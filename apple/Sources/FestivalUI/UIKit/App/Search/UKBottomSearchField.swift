@@ -220,6 +220,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         onSubmit?()
+        textField.resignFirstResponder()
         return true
     }
 }

@@ -263,8 +263,9 @@ final class SongsChromeJourneyTests: XCTestCase {
 
     /// HIG Buttons: "the hit region is at least 44x44 pt". The backing capsule takes no
     /// touches, so taps 21 pt from the field's centre, at the edges of its 44 pt target,
-    /// must still focus the system field, and XCUITest's hit-region audit must report
-    /// nothing for it. Each tap ends the search with the system's end-search button.
+    /// must still focus the field, and XCUITest's hit-region audit must report nothing
+    /// for it. A managed drawer field ends with its navigation-bar button; the Duo
+    /// bottom field ends with its native Search key.
     ///
     /// - Parameters:
     ///   - app: Foreground app on the Songs root with the field at rest (not focused).
@@ -290,22 +291,49 @@ final class SongsChromeJourneyTests: XCTestCase {
                 "Filter Songs \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt from its centre",
                 line: line
             )
-            // iOS 26+ ends search with a close button trailing the field (older: "Cancel").
             let active = field.frame
-            let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
-            let end = barButtons.first {
-                $0.isHittable && $0.frame.minX >= active.maxX - 1
-                    && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
+            let fieldInNavigationBar = app.navigationBars.firstMatch
+                .descendants(matching: .searchField).matching(identifier: field.identifier)
+                .firstMatch.exists
+            if fieldInNavigationBar {
+                // The system drawer owns Cancel (or iOS 26's close button) beside its field.
+                let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
+                let end = barButtons.first {
+                    $0.isHittable && $0.frame.minX >= active.maxX - 1
+                        && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
+                }
+                let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
+                try XCTUnwrap(
+                    end,
+                    "No end-search button beside Filter Songs \(active): \(labels)",
+                    line: line
+                ).tap()
+            } else {
+                // The Duo bottom field is app-owned: end editing with its native Search key.
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertTrue(
+                    keyboard.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no keyboard", line: line
+                )
+                let searchKey = keyboard.descendants(matching: .any).matching(
+                    NSPredicate(format: "label ==[c] 'Search'")
+                ).firstMatch
+                XCTAssertTrue(
+                    searchKey.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no Search key", line: line
+                )
+                searchKey.tap()
             }
-            let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
-            try XCTUnwrap(end, "No end-search button beside Filter Songs \(active): \(labels)", line: line).tap()
             XCTAssertEqual(
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unfocused, object: field)],
                                timeout: FestivalApp.budget(3)),
-                .completed, "Filter Songs kept focus after Cancel", line: line
+                .completed, "Filter Songs kept focus after Search or Cancel", line: line
             )
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
-            XCTAssertEqual(field.frame.minY, frame.minY, accuracy: 1, "Filter Songs moved after Cancel", line: line)
+            XCTAssertEqual(
+                field.frame.minY, frame.minY, accuracy: 1,
+                "Filter Songs moved after Search or Cancel", line: line
+            )
         }
     }
 
@@ -1311,6 +1339,16 @@ final class SongsChromeJourneyTests: XCTestCase {
         else {
             throw XCTSkip("Catalogue lacks the A–Z sections; use mock_service.py --large-catalogue.")
         }
+        #if FST_UIKIT_PORT
+        let indexSelection = app.descendants(matching: .any)
+            .matching(identifier: "fst.songs.section-index.adjustable").firstMatch
+        XCTAssertTrue(
+            indexSelection.waitForExistence(timeout: FestivalApp.budget(3)),
+            "UIKit's rail did not expose its adjustable stop"
+        )
+        #else
+        let indexSelection = rail
+        #endif
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         let sectionBar = app.staticTexts["fst.songs.section-bar"]
         func title(_ letter: String) -> XCUIElement {
@@ -1375,7 +1413,7 @@ final class SongsChromeJourneyTests: XCTestCase {
                 )
             }
             #endif
-            XCTAssertEqual(rail.value as? String, letter, "Rail selection")
+            XCTAssertEqual(indexSelection.value as? String, letter, "Rail selection")
             return first
         }
 
@@ -1621,10 +1659,18 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [reached], timeout: FestivalApp.budget(10)), .completed,
                            "The app never simulated \(duoWindow)")
         }
-        // The index: one named, adjustable element whose value is the current letter.
-        XCTAssertEqual(rail.label, "Jump to section")
-        XCTAssertEqual(rail.value as? String, "#")
-        XCTAssertGreaterThanOrEqual(rail.frame.height, 44, "Index target \(rail.frame)")
+        // UIKit keeps the touch/paint container noninteractive; its one adjustable child
+        // owns the spoken selection. The SwiftUI strip is itself the adjustable control.
+        #if FST_UIKIT_PORT
+        let indexSelection = app.descendants(matching: .any)
+            .matching(identifier: "fst.songs.section-index.adjustable").firstMatch
+        #else
+        let indexSelection = rail
+        #endif
+        XCTAssertTrue(indexSelection.waitForExistence(timeout: FestivalApp.budget(3)))
+        XCTAssertEqual(indexSelection.label, "Jump to section")
+        XCTAssertEqual(indexSelection.value as? String, "#")
+        XCTAssertGreaterThanOrEqual(indexSelection.frame.height, 44, "Index target \(indexSelection.frame)")
 
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         let sectionBar = app.staticTexts["fst.songs.section-bar"]
@@ -1681,8 +1727,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertGreaterThanOrEqual(first.frame.height, 44, "\(letter) first row \(first.frame)")
             XCTAssertTrue(window.intersects(first.frame), "\(letter) first row off screen: \(first.frame)")
-            waitUntil("Index value \(String(describing: rail.value)), not \(letter)") {
-                rail.value as? String == letter
+            waitUntil("Index value \(String(describing: indexSelection.value)), not \(letter)") {
+                indexSelection.value as? String == letter
             }
             return first
         }
