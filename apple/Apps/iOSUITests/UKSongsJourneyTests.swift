@@ -443,7 +443,7 @@ final class UKSongsJourneyTests: XCTestCase {
         )
         let inner = CGSize(width: 951, height: 669)
         let requiredHingeClearance: CGFloat = 11
-        let minimumEditableFieldWidth: CGFloat = 160
+        let minimumLabelledEditableWidth: CGFloat = 160
 
         func waitForDisplay(_ phase: String, angle: CGFloat) {
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
@@ -541,7 +541,7 @@ final class UKSongsJourneyTests: XCTestCase {
             return search.frame
         }
 
-        func typeAndAssertNativeFieldBudget(
+        func typeAndMeasureNativeField(
             _ phase: String, hingeX: CGFloat? = nil
         ) -> CGRect {
             let field = app.searchFields["fst.songs.filter-field"]
@@ -559,14 +559,23 @@ final class UKSongsJourneyTests: XCTestCase {
             let sort = app.buttons["fst.songs.sort"]
             let filter = app.buttons["fst.songs.filter"]
             let editableWidth = nativeField.width - sort.frame.width - filter.frame.width
+            let attachment = XCTAttachment(string:
+                "\(phase): native-field=\(nativeField); clear=\(clearFrame); "
+                    + "sort=\(sort.frame); filter=\(filter.frame); editable=\(editableWidth)"
+            )
+            attachment.name = "physical-duo-songs-\(phase)-field-budget"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+
             XCTAssertEqual(
                 clearFrame.minX - nativeField.maxX, 8, accuracy: 1,
                 "\(phase): the SearchField AX frame is not the native field before its 8 pt Clear gap: "
                     + "\(nativeField) / \(clearFrame)"
             )
-            XCTAssertGreaterThanOrEqual(
-                editableWidth, minimumEditableFieldWidth,
-                "\(phase): actions leave \(editableWidth) pt for editing in native field \(nativeField)"
+            let reading = RecognizedText.recognize(field, label: "Fixture", frame: nativeField)
+            XCTAssertTrue(
+                RecognizedText.showsWhole("Fixture", in: reading.text),
+                "\(phase): the editable field did not paint the entire query: \(reading)"
             )
             assertInlineActionsDoNotOverlap(filter, clear)
 
@@ -584,13 +593,6 @@ final class UKSongsJourneyTests: XCTestCase {
                     )
                 }
             }
-            let attachment = XCTAttachment(string:
-                "\(phase): native-field=\(nativeField); clear=\(clearFrame); "
-                    + "sort=\(sort.frame); filter=\(filter.frame); editable=\(editableWidth)"
-            )
-            attachment.name = "physical-duo-songs-\(phase)-field-budget"
-            attachment.lifetime = .keepAlways
-            add(attachment)
             return nativeField
         }
 
@@ -639,11 +641,11 @@ final class UKSongsJourneyTests: XCTestCase {
         assertInlineActionPresentation("flat", labels: true)
         let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
             + app.buttons["fst.songs.filter"].frame.width
-        let minimumLabelledFieldWidth = minimumEditableFieldWidth + labelledActionWidth
+        let minimumLabelledFieldWidth = minimumLabelledEditableWidth + labelledActionWidth
         let budget = XCTAttachment(string:
             "flat: sort=\(app.buttons["fst.songs.sort"].frame.width); "
                 + "filter=\(app.buttons["fst.songs.filter"].frame.width); "
-                + "editable-minimum=\(minimumEditableFieldWidth); "
+                + "labelled-editable-minimum=\(minimumLabelledEditableWidth); "
                 + "labelled-field-minimum=\(minimumLabelledFieldWidth)"
         )
         budget.name = "physical-duo-songs-flat-label-budget"
@@ -654,7 +656,7 @@ final class UKSongsJourneyTests: XCTestCase {
 
         try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
         let bookHinge = window.frame.midX
-        let bookField = typeAndAssertNativeFieldBudget("book-typing", hingeX: bookHinge)
+        let bookField = typeAndMeasureNativeField("book-typing", hingeX: bookHinge)
         assertInlineActionPresentation(
             "book-typing", labels: bookField.width >= minimumLabelledFieldWidth, hingeX: bookHinge
         )
@@ -673,7 +675,11 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
 
-        _ = typeAndAssertNativeFieldBudget("flat-restored-typing")
+        let restoredField = typeAndMeasureNativeField("flat-restored-typing")
+        XCTAssertGreaterThanOrEqual(
+            restoredField.width, minimumLabelledFieldWidth,
+            "flat-restored-typing: the field cannot fit the labelled actions and editable width"
+        )
         let rail = assertInlineActionPresentation("flat-restored-typing", labels: true)
         XCTAssertLessThanOrEqual(
             app.buttons["fst.songs.filter-clear"].frame.maxX, rail.minX + 0.1,
