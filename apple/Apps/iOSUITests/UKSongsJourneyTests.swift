@@ -2771,13 +2771,15 @@ final class UKSongsJourneyTests: XCTestCase {
         }
 
         func attachGeometry(
-            _ stage: String, metrics: ShopScrollMetrics, offer: XCUIElement, grid: Bool
+            _ stage: String, metrics: ShopScrollMetrics,
+            offerID: String, offer: XCUIElementSnapshot?, grid: Bool
         ) throws -> (usableTop: CGFloat, chromeBottom: CGFloat) {
             let window = app.windows.firstMatch.frame
             let navigation = app.navigationBars.firstMatch.frame
             let chromeBottom = try FestivalApp.navigationBarContentBottom(in: app)
-            let offerFrame = offer.frame
             let usableTop = list.frame.minY + metrics.inset
+            let offerFrame = offer.map { "\($0.frame)" } ?? "offscreen"
+            let offerClearance = offer.map { "\($0.frame.minY - max(usableTop, chromeBottom))" } ?? "offscreen"
             let stageName = "shop-layout-\(stage)"
             XCTContext.runActivity(named: stageName) { activity in
                 let geometry = XCTAttachment(string: """
@@ -2794,10 +2796,10 @@ final class UKSongsJourneyTests: XCTestCase {
                 navigation=\(navigation)
                 navigationDrawnBottom=\(chromeBottom)
                 usableTop=\(usableTop)
-                firstOfferID=\(offer.identifier)
-                firstOfferLabel=\(offer.label)
+                firstOfferID=\(offerID)
+                firstOfferLabel=\(offer?.label ?? "offscreen")
                 firstOfferFrame=\(offerFrame)
-                firstOfferSpaceUnderChrome=\(offerFrame.minY - max(usableTop, chromeBottom))
+                firstOfferSpaceUnderChrome=\(offerClearance)
                 """)
                 geometry.name = "\(stageName)-geometry"
                 geometry.lifetime = .keepAlways
@@ -2825,11 +2827,12 @@ final class UKSongsJourneyTests: XCTestCase {
                     && abs(metrics.offset) <= 1 && metrics.range > 200
             }
             let reset = try scrollMetrics()
+            let firstOffer = try current.snapshot()
             let origin = try attachGeometry(
                 String(format: "%02d-%@-top", index + 1, modeName),
-                metrics: reset, offer: current, grid: grid
+                metrics: reset, offerID: firstOffer.identifier, offer: firstOffer, grid: grid
             )
-            let frame = current.frame
+            let frame = firstOffer.frame
             let painted = RecognizedText.recognize(current, label: "Fixture Pulse", frame: frame)
             XCTAssertTrue(settledTop, "\(grid ? "Grid" : "List") did not settle at its top")
             XCTAssertEqual(detail.exists, !grid)
@@ -2865,17 +2868,20 @@ final class UKSongsJourneyTests: XCTestCase {
                     return metrics.offset > 20 && metrics.offset <= metrics.maximum + 1
                 }
                 let scrolled = try scrollMetrics()
+                // The collection can recycle the first offer once it scrolls offscreen.
+                let scrolledOffer = FestivalApp.node(firstOffer.identifier, in: try app.snapshot())
                 _ = try attachGeometry(
                     String(format: "%02d-%@-scrolled", index + 1, modeName),
-                    metrics: scrolled, offer: current, grid: grid
+                    metrics: scrolled, offerID: firstOffer.identifier, offer: scrolledOffer, grid: grid
                 )
                 XCTAssertTrue(acquiredOffset, "\(grid ? "Grid" : "List") did not acquire an actual nonzero scroll offset")
+                XCTAssertGreaterThan(scrolled.offset, 20, "Shop did not remain scrolled before switching")
                 XCTAssertLessThanOrEqual(
                     scrolled.offset, scrolled.maximum + 1,
                     "\(grid ? "Grid" : "List") exceeded its useful scroll range: \(scrolled)"
                 )
                 XCTAssertTrue(
-                    !current.exists || current.frame.minY < before - 20,
+                    scrolledOffer.map { $0.frame.minY < before - 20 } ?? true,
                     "\(grid ? "Grid" : "List") had no scroll offset to carry into its next mode"
                 )
                 toggle.tap()
