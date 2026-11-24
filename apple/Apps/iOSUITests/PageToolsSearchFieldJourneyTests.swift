@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Accessibility of Songs' page tools in and beside the Filter Songs field.
@@ -184,6 +185,189 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         try assertShellSurvives("while reopened Quick Links is open", accountsHittable: false)
         XCTAssertTrue(year.isSelected, "The reopened Quick Links menu lost the active section")
     }
+
+    #if FST_UIKIT_PORT
+    /// R30 on the actual folded Duo cover in landscape: the constrained native tab
+    /// control exposes a hidden destination on hold, while account and contextual
+    /// actions remain separate groups in the system vertical bar.
+    @MainActor
+    func testPhysicalFoldedLandscapeTabChooserKeepsAccountAndContextualGroups() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let deviceName = environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipUnless(
+            environment["FST_DUO_R30_COVER_LANDSCAPE_TEST"] == "1" && deviceName.contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the large-catalogue fixture"
+        )
+        guard #available(iOS 27.3, *) else {
+            throw XCTSkip("Needs the iOS 27.3 XCUIHinge runtime")
+        }
+        let components = try XCTUnwrap(URLComponents(string: Self.fixtureURL))
+        guard components.scheme == "http",
+              components.host == "127.0.0.1" || components.host == "localhost"
+        else {
+            throw XCTSkip("R30 requires an explicit loopback fixture origin, got \(Self.fixtureURL)")
+        }
+        let fixtureReachable: Bool
+        do {
+            var probeComponents = components
+            probeComponents.path = "/api/features"
+            let (_, response) = try await URLSession.shared.data(
+                from: try XCTUnwrap(probeComponents.url)
+            )
+            fixtureReachable = (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            fixtureReachable = false
+        }
+        try XCTSkipUnless(
+            fixtureReachable,
+            "Start tools/mock_service.py --large-catalogue at \(Self.fixtureURL)"
+        )
+
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The dedicated Duo has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let landscape = originalOrientation.isLandscape ? originalOrientation : .landscapeLeft
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": Self.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_FIRST_RUN": "off",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_DEBUG_TAB": "songs",
+        ])
+        defer {
+            app.terminate()
+            hinge.angle = originalAngle
+            device.orientation = originalOrientation
+        }
+
+        // This is the physical cover and system orientation, never DebugDuoWindow.
+        hinge.angle = 0
+        device.orientation = landscape
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle) < 0.05
+                && abs(window.frame.width - 678) < 1
+                && abs(window.frame.height - 466) < 1
+        }, "Expected the rotated physical cover, got \(window.frame) at \(hinge.angle) rad")
+
+        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(25)),
+                      "The fixture song did not load on Songs")
+        XCTAssertTrue(song.isHittable, "The fixture song is not reachable on the cover")
+        song.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["fst.song-detail.hero-title"]
+            .waitForExistence(timeout: FestivalApp.budget(20)),
+            "The production Songs row did not open Song Detail")
+
+        let notifications = app.buttons["fst.shell.notifications"]
+        let profile = app.buttons["fst.shell.profile"]
+        let contextualMore = app.buttons["fst.shell.rail.page-actions"]
+        for (name, control) in [
+            ("Notifications", notifications),
+            ("Profile", profile),
+            ("contextual More", contextualMore),
+        ] {
+            XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(15)),
+                          "\(name) is missing from the vertical bar")
+            XCTAssertTrue(control.isHittable, "\(name) is not directly reachable")
+        }
+        XCTAssertTrue(profile.label.hasPrefix("Profile:"), "Profile reads an account name: '\(profile.label)'")
+        XCTAssertTrue(notifications.label.hasPrefix("Notifications"),
+                      "Notifications lost its semantic name: '\(notifications.label)'")
+        XCTAssertEqual(contextualMore.label, "More page actions")
+        let contextualCenter = CGPoint(x: contextualMore.frame.midX, y: contextualMore.frame.midY)
+        let profileCenter = CGPoint(x: profile.frame.midX, y: profile.frame.midY)
+        let notificationCenter = CGPoint(x: notifications.frame.midX, y: notifications.frame.midY)
+        XCTAssertFalse(contextualCenter == profileCenter || contextualCenter == notificationCenter,
+                       "The contextual group shares an account item")
+
+        let tabTitles = ["Songs", "Suggestions", "Compete", "Settings", "Search"]
+        func hittableTabs(_ title: String) -> [XCUIElement] {
+            ShellUITestSupport.tabButtons(title, in: app).filter(\.isHittable)
+        }
+        let selectedSong = try XCTUnwrap(
+            hittableTabs("Songs").first(where: \.isSelected),
+            "The physical vertical bar has no selected Songs tab"
+        )
+        let hiddenDestination = try XCTUnwrap(
+            tabTitles.dropFirst().first(where: { hittableTabs($0).isEmpty }),
+            "The landscape cover did not constrain the native tab set"
+        )
+        XCTAssertLessThan(
+            tabTitles.filter { !hittableTabs($0).isEmpty }.count, tabTitles.count,
+            "Every tab remained expanded in the constrained vertical bar"
+        )
+        try recordPhysicalR30State(
+            "compressed-tabs", in: app, hingeAngle: hinge.angle,
+            detail: "selected tab \(selectedSong.label); hidden tab \(hiddenDestination)"
+        )
+
+        contextualMore.tap()
+        func hittableAction(_ label: String, identifier: String) -> XCUIElement? {
+            let matches = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+                identifier, label, "\(label), "
+            ))
+            return matches.allElementsBoundByIndex.first(where: \.isHittable)
+        }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            hittableAction("Paths", identifier: "fst.song-detail.paths") != nil
+                && hittableAction("Quick Links", identifier: "fst.quick-links.open") != nil
+        }, "The contextual group did not expose Song Detail's Paths and Quick Links")
+        XCTAssertTrue(notifications.exists && profile.exists,
+                      "Opening contextual More dismissed the independent account group")
+        try recordPhysicalR30State(
+            "contextual-more", in: app, hingeAngle: hinge.angle,
+            detail: "Paths and Quick Links are semantic actions in the page group"
+        )
+        let paths = try XCTUnwrap(
+            hittableAction("Paths", identifier: "fst.song-detail.paths"),
+            "Paths disappeared after the contextual group opened"
+        )
+        paths.tap()
+        let closePaths = app.buttons["fst.paths.close"]
+        XCTAssertTrue(closePaths.waitForExistence(timeout: FestivalApp.budget(10)))
+        closePaths.tap()
+        XCTAssertTrue(closePaths.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(contextualMore.waitForExistence(timeout: FestivalApp.budget(10)))
+
+        // Do not name UIKit's native tab chooser or its presentation as More. The
+        // selected semantic tab is the public interaction target; the destination
+        // proves the chooser opened when its previously hidden native button appears.
+        let holdTarget = try XCTUnwrap(
+            hittableTabs("Songs").first(where: \.isSelected),
+            "Songs left the selected native tab slot after closing Paths"
+        )
+        holdTarget.press(forDuration: 0.8)
+        func nativeTabChoice(_ title: String) -> XCUIElement? {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "label == %@ AND NOT (identifier BEGINSWITH %@)",
+                title, "fst.shell.drawer"
+            )).allElementsBoundByIndex.first(where: \.isHittable)
+        }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            nativeTabChoice(hiddenDestination) != nil
+        }, "Holding the collapsed \(holdTarget.label) tab exposed no \(hiddenDestination) choice")
+        let tabChoice = try XCTUnwrap(nativeTabChoice(hiddenDestination),
+                                      "The native chooser lost its \(hiddenDestination) choice")
+        try recordPhysicalR30State(
+            "held-tab-chooser", in: app, hingeAngle: hinge.angle,
+            detail: "held Songs; newly hittable tab choice \(hiddenDestination)"
+        )
+        tabChoice.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            hittableTabs(hiddenDestination).contains(where: \.isSelected)
+        }, "The native tab chooser did not select \(hiddenDestination)")
+        for (name, control) in [("Notifications", notifications), ("Profile", profile)] {
+            XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(10)))
+            XCTAssertTrue(control.isHittable, "\(name) left the rail after the tab choice")
+        }
+    }
+    #endif
     #endif
 
     // MARK: - Leaderboards (Quick Links alone)
@@ -394,6 +578,61 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         walk(try app.snapshot())
         return entries
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator) && FST_UIKIT_PORT
+    /// Saves the active physical screen and a compact semantic tree for an R30 state.
+    ///
+    /// - Parameters:
+    ///   - name: Stable attachment phase name.
+    ///   - app: The running app.
+    ///   - hingeAngle: Physical hinge angle in radians.
+    ///   - detail: State-specific context for the capture.
+    @MainActor
+    private func recordPhysicalR30State(
+        _ name: String, in app: XCUIApplication, hingeAngle: CGFloat, detail: String
+    ) throws {
+        let window = app.windows.firstMatch.frame
+        let capture = XCUIScreen.main.screenshot()
+        let image = try XCTUnwrap(capture.image.cgImage, "\(name): no framebuffer")
+        let scale = UIScreen.main.scale
+        XCTAssertEqual(Double(image.width), Double(window.width * scale), accuracy: 2)
+        XCTAssertEqual(Double(image.height), Double(window.height * scale), accuracy: 2)
+        let screenshot = XCTAttachment(screenshot: capture)
+        screenshot.name = "r30-cover-landscape-\(name)"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let snapshot = try app.snapshot()
+        var rows = [
+            "angle=\(hingeAngle); window=\(window); scale=\(scale)",
+            detail,
+        ]
+        func walk(_ node: XCUIElementSnapshot, depth: Int) {
+            let types: [XCUIElement.ElementType] = [.button, .navigationBar, .tabBar, .toolbar]
+            let semanticLabels = ["Paths", "Quick Links", "Songs", "Suggestions", "Compete",
+                                  "Settings", "Search", "More page actions"]
+            if types.contains(node.elementType) || node.identifier.hasPrefix("fst.shell.")
+                || node.identifier.hasPrefix("fst.song-detail.")
+                || node.identifier.hasPrefix("fst.quick-links.")
+                || semanticLabels.contains(node.label)
+                || semanticLabels.contains(where: { node.label.hasPrefix("\($0), ") })
+            {
+                let value = (node.value as? String) ?? String(describing: node.value ?? "")
+                rows.append(
+                    "\(String(repeating: "  ", count: depth))\(node.elementType.rawValue)"
+                        + " id='\(node.identifier)' label='\(node.label)' value='\(value)'"
+                        + " enabled=\(node.isEnabled) frame=\(node.frame)"
+                )
+            }
+            node.children.forEach { walk($0, depth: depth + 1) }
+        }
+        walk(snapshot, depth: 0)
+        let accessibility = XCTAttachment(string: rows.joined(separator: "\n"))
+        accessibility.name = "r30-cover-landscape-\(name)-accessibility"
+        accessibility.lifetime = .keepAlways
+        add(accessibility)
+    }
+    #endif
 
     /// Require `tools` to be named 44 pt buttons read in drawn order. Sort and Filter
     /// occupy the field row while Quick Links stays outside it; then audit them.
