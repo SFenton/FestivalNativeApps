@@ -516,6 +516,11 @@ final class UKSongsJourneyTests: XCTestCase {
         app.launch()
         waitForDisplay("flat", angle: .pi)
         assertPair("flat")
+        for (id, title) in [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter")] {
+            let button = app.buttons[id]
+            let painted = RecognizedText.recognize(button, label: title, frame: button.frame)
+            XCTAssertTrue(RecognizedText.showsWhole(title, in: painted.text), "\(id) did not draw \(title): \(painted)")
+        }
         let initialLeadLabel = lead.label
         let initialTrailLabel = trail.label
 
@@ -594,12 +599,20 @@ final class UKSongsJourneyTests: XCTestCase {
         }
         assertSongsReflowFrame(last.frames.leading, target.leading, "\(phase): leading end differs from target")
         assertSongsReflowFrame(last.frames.trailing, target.trailing, "\(phase): trailing end differs from target")
-        assertSongsReflowFrame(target.leading, settled.leading, "\(phase): leading target differs from the settled card")
-        assertSongsReflowFrame(target.trailing, settled.trailing, "\(phase): trailing target differs from the settled card")
-        assertSongsReflowFrame(first.frames.leading, previous.leading, "\(phase): leading did not begin at its settled card")
-        assertSongsReflowFrame(first.frames.trailing, previous.trailing, "\(phase): trailing did not begin at its settled card")
+        // The Duo AX server can round the layer's subpixel edges to a display pixel.
+        let axTolerance: CGFloat = 0.34
+        assertSongsReflowFrame(target.leading, settled.leading, "\(phase): leading target differs from the settled card",
+                               accuracy: axTolerance)
+        assertSongsReflowFrame(target.trailing, settled.trailing, "\(phase): trailing target differs from the settled card",
+                               accuracy: axTolerance)
+        assertSongsReflowFrame(first.frames.leading, previous.leading, "\(phase): leading did not begin at its settled card",
+                               accuracy: axTolerance)
+        assertSongsReflowFrame(first.frames.trailing, previous.trailing, "\(phase): trailing did not begin at its settled card",
+                               accuracy: axTolerance)
 
-        let intermediate = trace.samples.dropFirst().dropLast().map(\.frames)
+        let intermediate = trace.samples.dropFirst().dropLast().filter {
+            $0.elapsedMilliseconds > first.elapsedMilliseconds && $0.elapsedMilliseconds < last.elapsedMilliseconds
+        }.map(\.frames)
         let leading = distinctSongsReflowFrames(intermediate.map(\.leading), excluding: [first.frames.leading, target.leading])
         let trailing = distinctSongsReflowFrames(intermediate.map(\.trailing), excluding: [first.frames.trailing, target.trailing])
         XCTAssertGreaterThanOrEqual(
@@ -614,13 +627,13 @@ final class UKSongsJourneyTests: XCTestCase {
 
     @MainActor
     private func assertSongsReflowFrame(
-        _ actual: CGRect, _ expected: CGRect, _ message: String,
+        _ actual: CGRect, _ expected: CGRect, _ message: String, accuracy: CGFloat = 0.001,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        XCTAssertEqual(actual.minX, expected.minX, accuracy: 0.001, message, file: file, line: line)
-        XCTAssertEqual(actual.minY, expected.minY, accuracy: 0.001, message, file: file, line: line)
-        XCTAssertEqual(actual.width, expected.width, accuracy: 0.001, message, file: file, line: line)
-        XCTAssertEqual(actual.height, expected.height, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: accuracy, message, file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: accuracy, message, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: accuracy, message, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, message, file: file, line: line)
     }
 
     private func distinctSongsReflowFrames(_ frames: [CGRect], excluding: [CGRect]) -> [CGRect] {
@@ -632,10 +645,10 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     private func songsReflowFramesMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) < 0.001
-            && abs(lhs.minY - rhs.minY) < 0.001
-            && abs(lhs.width - rhs.width) < 0.001
-            && abs(lhs.height - rhs.height) < 0.001
+        abs(lhs.minX - rhs.minX) < 0.5
+            && abs(lhs.minY - rhs.minY) < 0.5
+            && abs(lhs.width - rhs.width) < 0.5
+            && abs(lhs.height - rhs.height) < 0.5
     }
 
     private static func parseSongsReflowTrace(_ raw: String?) -> SongsReflowTrace? {

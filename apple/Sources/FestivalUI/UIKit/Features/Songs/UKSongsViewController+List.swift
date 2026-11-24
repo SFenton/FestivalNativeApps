@@ -422,8 +422,8 @@ extension UKSongsViewController {
            let leading = songCell(songId: "fixture-orbit"),
            let trailing = songCell(songId: "fixture-pulse"),
            let generation = trace.begin(leading: leading, trailing: trailing) {
-            collectionView.setCollectionViewLayout(makeLayout(), animated: true) { [weak trace] _ in
-                trace?.finish(generation: generation)
+            collectionView.setCollectionViewLayout(makeLayout(), animated: true) { [weak trace] completed in
+                trace?.finish(generation: generation, completed: completed)
             }
             return true
         }
@@ -437,7 +437,6 @@ extension UKSongsViewController {
     func installSongsReflowTraceIfEnabled() {
         guard songsReflowTrace == nil,
               let trace = UKSongsReflowTraceView.makeIfEnabled() else { return }
-        trace.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         view.addSubview(trace)
     }
 
@@ -573,54 +572,59 @@ private final class UKSongsReflowTraceView: UIView {
         return generation
     }
 
-    /// Stops at UIKit's animation completion and records the model destination.
-    func finish(generation: Int) {
-        guard activeGeneration == generation, let target = modelFrames() else { return }
+    /// Records the model destination, then lets the next presented frame prove it settled.
+    func finish(generation: Int, completed: Bool) {
+        guard activeGeneration == generation else { return }
+        guard completed, let target = modelFrames() else {
+            end(state: "interrupted")
+            return
+        }
         self.target = target
-        record(CACurrentMediaTime(), frames: presentedFrames())
+        tick(CACurrentMediaTime(), generation: generation)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, activeGeneration != nil { end(state: "interrupted") }
+    }
+
+    private func end(state: String) {
         ticker.stop()
         activeGeneration = nil
-        accessibilityValue = value(state: "settled")
+        accessibilityValue = value(state: state)
     }
 
     private func tick(_ timestamp: CFTimeInterval, generation: Int) {
-        guard activeGeneration == generation,
-              let presented = presentedFrames() else { return }
-        record(timestamp, frames: presented)
-        accessibilityValue = value(state: "running")
-        if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
-            ticker.stop()
-            activeGeneration = nil
-            accessibilityValue = value(state: "timed-out")
+        guard activeGeneration == generation else { return }
+        record(timestamp)
+        if let target, samples.last?.frames == target {
+            end(state: "settled")
+        } else if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
+            end(state: "timed-out")
         }
     }
 
-    private func record(_ timestamp: CFTimeInterval, frames: Frames? = nil) {
-        guard let frames = frames ?? presentedFrames() else { return }
+    private func record(_ timestamp: CFTimeInterval) {
+        guard let frames = presentedFrames() else { return }
         guard frames != samples.last?.frames else { return }
         samples.append(Sample(elapsed: max(0, timestamp - startedAt), frames: frames))
     }
 
     private func presentedFrames() -> Frames? {
-        convertedFrames { $0.presentation()?.frame }
+        guard let leading = leadingLayer?.presentation(),
+              let trailing = trailingLayer?.presentation(),
+              let window = tracedWindow?.layer.presentation() else { return nil }
+        return convertedFrames(leading: leading, trailing: trailing, window: window)
     }
 
     private func modelFrames() -> Frames? {
-        convertedFrames { $0.frame }
+        guard let leadingLayer, let trailingLayer, let window = tracedWindow?.layer else { return nil }
+        return convertedFrames(leading: leadingLayer, trailing: trailingLayer, window: window)
     }
 
-    private func convertedFrames(_ frame: (CALayer) -> CGRect?) -> Frames? {
-        guard let leadingLayer, let trailingLayer, let window = tracedWindow,
-              let leading = convertedFrame(leadingLayer, frame, in: window),
-              let trailing = convertedFrame(trailingLayer, frame, in: window) else { return nil }
-        return Frames(leading: leading, trailing: trailing)
-    }
-
-    private func convertedFrame(
-        _ layer: CALayer, _ frame: (CALayer) -> CGRect?, in window: UIWindow
-    ) -> CGRect? {
-        guard let parent = layer.superlayer, let source = frame(layer) else { return nil }
-        return parent.convert(source, to: window.layer)
+    private func convertedFrames(leading: CALayer, trailing: CALayer, window: CALayer) -> Frames {
+        Frames(leading: leading.convert(leading.bounds, to: window),
+               trailing: trailing.convert(trailing.bounds, to: window))
     }
 
     private func value(state: String) -> String {
