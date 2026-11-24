@@ -184,77 +184,6 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         let originalOrientation = XCUIDevice.shared.orientation
         defer { XCUIDevice.shared.orientation = originalOrientation }
         XCUIDevice.shared.orientation = .landscapeLeft
-        let leaderboardIDs = ["03", "Solo_Guitar", "Solo_Bass"]
-        let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
-
-        func cards(_ prefix: String, in app: XCUIApplication) -> [XCUIElement] {
-            leaderboardIDs.map { app.descendants(matching: .any)["\(prefix)\($0)"].firstMatch }
-        }
-
-        func assertColumns(_ app: XCUIApplication, expected: Int, phase: String) throws {
-            let boardCards = cards("fst.compete.leaderboard-card.", in: app)
-            let rivalCards = cards("fst.compete.rival-card.", in: app)
-            let rivalHeadingLabels = rivalHeadings.map { app.staticTexts[$0].firstMatch }
-            XCTAssertTrue(boardCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
-                          "\(phase): Leaderboard card containers loaded: \(boardCards.map(\.frame))")
-            XCTAssertTrue(rivalCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
-                          "\(phase): Rival card containers loaded: \(rivalCards.map(\.frame))")
-            XCTAssertTrue(rivalHeadingLabels.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
-                          "\(phase): Rival headings loaded")
-            let leaderboardHeading = app.staticTexts["Leaderboards"].firstMatch
-            let rivalsHeading = app.staticTexts["Rivals"].firstMatch
-            let boardFrames = boardCards.map(\.frame)
-            let rivalFrames = rivalCards.map(\.frame)
-            let frameTolerance: CGFloat = 1
-            XCTAssertGreaterThan(leaderboardHeading.frame.width, 0, "\(phase): Leaderboards heading is measurable")
-            XCTAssertGreaterThan(rivalsHeading.frame.width, 0, "\(phase): Rivals heading is measurable")
-            XCTAssertLessThanOrEqual(
-                leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min()! + frameTolerance,
-                "\(phase): Leaderboards heading spans the row above its cards"
-            )
-            XCTAssertLessThanOrEqual(
-                rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min()! + frameTolerance,
-                "\(phase): Rivals heading spans the row above its cards"
-            )
-            XCTAssertGreaterThanOrEqual(
-                rivalsHeading.frame.minY + frameTolerance, boardFrames.map(\.maxY).max()!,
-                "\(phase): Rivals starts below the full Leaderboards group: "
-                    + "boards=\(boardFrames), Rivals heading=\(rivalsHeading.frame)"
-            )
-            if expected == 2 {
-                XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: frameTolerance,
-                               "\(phase): first Leaderboards row is paired: \(boardFrames)")
-                XCTAssertLessThan(boardFrames[0].maxX, boardFrames[1].minX)
-                XCTAssertGreaterThanOrEqual(
-                    boardFrames[2].minY, max(boardFrames[0].maxY, boardFrames[1].maxY) - frameTolerance,
-                    "\(phase): third Leaderboards card starts after the paired row"
-                )
-                XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: frameTolerance,
-                               "\(phase): first Rivals row is paired: \(rivalFrames)")
-                XCTAssertLessThan(rivalFrames[0].maxX, rivalFrames[1].minX)
-                XCTAssertGreaterThanOrEqual(
-                    rivalFrames[2].minY, max(rivalFrames[0].maxY, rivalFrames[1].maxY) - frameTolerance,
-                    "\(phase): third Rivals card starts after the paired row"
-                )
-            } else {
-                XCTAssertGreaterThanOrEqual(
-                    boardFrames[1].minY, boardFrames[0].maxY - frameTolerance,
-                    "\(phase): second Leaderboards card follows the first: \(boardFrames)"
-                )
-                XCTAssertGreaterThanOrEqual(
-                    boardFrames[2].minY, boardFrames[1].maxY - frameTolerance,
-                    "\(phase): third Leaderboards card follows the second: \(boardFrames)"
-                )
-                XCTAssertGreaterThanOrEqual(
-                    rivalFrames[1].minY, rivalFrames[0].maxY - frameTolerance,
-                    "\(phase): second Rivals card follows the first: \(rivalFrames)"
-                )
-                XCTAssertGreaterThanOrEqual(
-                    rivalFrames[2].minY, rivalFrames[1].maxY - frameTolerance,
-                    "\(phase): third Rivals card follows the second: \(rivalFrames)"
-                )
-            }
-        }
 
         let standard = launch(
             contentSize: UIContentSizeCategory.large.rawValue, duoWindow: "unfolded-landscape"
@@ -264,7 +193,7 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
             standard.terminate()
             throw XCTSkip("Wide Compete columns require the landscape iPad or Duo inner display")
         }
-        try assertColumns(standard, expected: 2, phase: "wide")
+        assertColumns(standard, expected: 2, phase: "wide")
         assertReadingOrder(standard, size: "wide")
         try auditCompete(standard, size: "wide")
         record(standard, name: "compete-wide-columns")
@@ -274,11 +203,209 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
             contentSize: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
             duoWindow: "unfolded-landscape"
         )
-        try assertColumns(accessible, expected: 1, phase: "wide AX5")
+        assertColumns(accessible, expected: 1, phase: "wide AX5")
         assertReadingOrder(accessible, size: "wide AX5")
         try auditCompete(accessible, size: "wide AX5")
         record(accessible, name: "compete-wide-ax5-single-column")
     }
+
+    /// Assert row-major card groups under full-width headings at either two columns
+    /// or the AX5 readable one-column policy.
+    @MainActor
+    private func assertColumns(_ app: XCUIApplication, expected: Int, phase: String) {
+        let scopeIDs = ["03", "Solo_Guitar", "Solo_Bass"]
+        let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
+        let boardCards = scopeIDs.map {
+            app.descendants(matching: .any)["fst.compete.leaderboard-card.\($0)"].firstMatch
+        }
+        let rivalCards = scopeIDs.map {
+            app.descendants(matching: .any)["fst.compete.rival-card.\($0)"].firstMatch
+        }
+        let rivalHeadingLabels = rivalHeadings.map { app.staticTexts[$0].firstMatch }
+        XCTAssertTrue(boardCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
+                      "\(phase): Leaderboard card containers loaded: \(boardCards.map(\.frame))")
+        XCTAssertTrue(rivalCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                      "\(phase): Rival card containers loaded: \(rivalCards.map(\.frame))")
+        XCTAssertTrue(rivalHeadingLabels.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                      "\(phase): Rival headings loaded")
+        let leaderboardHeading = app.staticTexts["Leaderboards"].firstMatch
+        let rivalsHeading = app.staticTexts["Rivals"].firstMatch
+        let boardFrames = boardCards.map(\.frame)
+        let rivalFrames = rivalCards.map(\.frame)
+        let frameTolerance: CGFloat = 1
+        XCTAssertGreaterThan(leaderboardHeading.frame.width, 0, "\(phase): Leaderboards heading is measurable")
+        XCTAssertGreaterThan(rivalsHeading.frame.width, 0, "\(phase): Rivals heading is measurable")
+        XCTAssertLessThanOrEqual(
+            leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min()! + frameTolerance,
+            "\(phase): Leaderboards heading spans the row above its cards"
+        )
+        XCTAssertLessThanOrEqual(
+            rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min()! + frameTolerance,
+            "\(phase): Rivals heading spans the row above its cards"
+        )
+        XCTAssertGreaterThanOrEqual(
+            rivalsHeading.frame.minY + frameTolerance, boardFrames.map(\.maxY).max()!,
+            "\(phase): Rivals starts below the full Leaderboards group: "
+                + "boards=\(boardFrames), Rivals heading=\(rivalsHeading.frame)"
+        )
+        if expected == 2 {
+            XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: frameTolerance,
+                           "\(phase): first Leaderboards row is paired: \(boardFrames)")
+            XCTAssertLessThan(boardFrames[0].maxX, boardFrames[1].minX)
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[2].minY, max(boardFrames[0].maxY, boardFrames[1].maxY) - frameTolerance,
+                "\(phase): third Leaderboards card starts after the paired row"
+            )
+            XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: frameTolerance,
+                           "\(phase): first Rivals row is paired: \(rivalFrames)")
+            XCTAssertLessThan(rivalFrames[0].maxX, rivalFrames[1].minX)
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[2].minY, max(rivalFrames[0].maxY, rivalFrames[1].maxY) - frameTolerance,
+                "\(phase): third Rivals card starts after the paired row"
+            )
+        } else {
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[1].minY, boardFrames[0].maxY - frameTolerance,
+                "\(phase): second Leaderboards card follows the first: \(boardFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[2].minY, boardFrames[1].maxY - frameTolerance,
+                "\(phase): third Leaderboards card follows the second: \(boardFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[1].minY, rivalFrames[0].maxY - frameTolerance,
+                "\(phase): second Rivals card follows the first: \(rivalFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[2].minY, rivalFrames[1].maxY - frameTolerance,
+                "\(phase): third Rivals card follows the second: \(rivalFrames)"
+            )
+        }
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The real flat inner landscape proves Compete's two-column groups, AX5 stack,
+    /// reading order and audits plus both View All trailing-pane routes without
+    /// `FST_DEBUG_DUO_WINDOW`.
+    @MainActor
+    func testPhysicalDuoCompeteWideGeometryAndViewAllStacks() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["FST_DUO_COMPETE_TEST"] == "1" else {
+            throw XCTSkip("Opt in with TEST_RUNNER_FST_DUO_COMPETE_TEST=1 on a physical Duo model")
+        }
+        let deviceName = environment["SIMULATOR_DEVICE_NAME"] ?? ""
+        guard deviceName.contains("Duo") else {
+            throw physicalDuoCompetePrerequisite(
+                "FST_DUO_COMPETE_TEST=1 requires an iPhone Duo simulator, got '\(deviceName)'"
+            )
+        }
+        guard #available(iOS 27.3, *) else {
+            throw physicalDuoCompetePrerequisite("The physical Duo Compete journey requires iOS 27.3")
+        }
+        guard let fixture = URLComponents(string: Self.fixtureService),
+              fixture.scheme == "http", fixture.host == "127.0.0.1", fixture.port != nil else {
+            throw physicalDuoCompetePrerequisite(
+                "The physical Duo Compete journey requires a plain owned loopback fixture URL, got "
+                    + Self.fixtureService
+            )
+        }
+
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+
+        let standard = launch(contentSize: UIContentSizeCategory.large.rawValue)
+        defer { standard.terminate() }
+        assertPhysicalDuoInterior(standard, hinge: hinge)
+        XCTAssertNil(
+            standard.launchEnvironment["FST_DEBUG_DUO_WINDOW"],
+            "The physical path must not use the synthetic Duo window"
+        )
+        XCTAssertNil(
+            standard.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"],
+            "The physical path must not use the synthetic Duo window controller"
+        )
+        assertColumns(standard, expected: 2, phase: "physical Duo wide")
+        assertReadingOrder(standard, size: "physical Duo wide")
+        try auditCompete(standard, size: "physical Duo wide")
+        recordPhysicalDuoCompete(standard, hinge: hinge, phase: "wide-large")
+
+        try SplitBandUITestSupport.assertCompeteViewAllKeepsHubAndNestedRivals(in: standard) { _ in
+            let back = standard.buttons["BackButton"].firstMatch
+            return back.waitForExistence(timeout: FestivalApp.budget(5)) ? back : nil
+        }
+        recordPhysicalDuoCompete(standard, hinge: hinge, phase: "wide-routes-restored")
+        standard.terminate()
+
+        let accessible = launch(
+            contentSize: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        )
+        defer { accessible.terminate() }
+        assertPhysicalDuoInterior(accessible, hinge: hinge)
+        assertColumns(accessible, expected: 1, phase: "physical Duo wide AX5")
+        assertReadingOrder(accessible, size: "physical Duo wide AX5")
+        try auditCompete(accessible, size: "physical Duo wide AX5")
+        recordPhysicalDuoCompete(accessible, hinge: hinge, phase: "wide-ax5-single-column")
+    }
+
+    /// Fail an opted-in physical run with a prerequisite error rather than silently
+    /// treating a different model or remote fixture as a skipped journey.
+    @MainActor
+    private func physicalDuoCompetePrerequisite(_ message: String) -> NSError {
+        NSError(
+            domain: "CompeteAccessibilityJourneyTests.PhysicalDuo",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+
+    /// Wait for the live 951 × 669 pt inner display at a flat physical hinge.
+    @MainActor
+    private func assertPhysicalDuoInterior(_ app: XCUIApplication, hinge: XCUIHinge) {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(window.frame.width - 951) < 1
+                && abs(window.frame.height - 669) < 1
+        }, "Expected the live 951x669 inner window, got \(window.frame) at \(hinge.angle) rad")
+    }
+
+    /// Capture the active inner-display framebuffer and the fresh accessibility tree.
+    @available(iOS 27.3, *)
+    @MainActor
+    private func recordPhysicalDuoCompete(
+        _ app: XCUIApplication,
+        hinge: XCUIHinge,
+        phase: String
+    ) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let size = screenshot.image.size
+        XCTAssertEqual(
+            min(size.width, size.height) / max(size.width, size.height),
+            669.0 / 951.0,
+            accuracy: 0.002,
+            "The active panel must be the inner display"
+        )
+        let image = XCTAttachment(screenshot: screenshot)
+        image.name = "physical-duo-compete-\(phase)-inner-framebuffer"
+        image.lifetime = .keepAlways
+        add(image)
+        let hierarchy = XCTAttachment(
+            string: "angle=\(hinge.angle); window=\(app.windows.firstMatch.frame)\n\(app.debugDescription)"
+        )
+        hierarchy.name = "physical-duo-compete-\(phase)-accessibility"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+    }
+    #endif
 #endif
 
     /// Headings, rows and View Full Leaderboard buttons grow, stay whole, in order and

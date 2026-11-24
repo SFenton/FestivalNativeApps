@@ -123,6 +123,77 @@ enum SplitBandUITestSupport {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// Compete keeps the hub mounted while each View All route opens in its trailing
+    /// stack. All Rivals can then push Rival Detail inside that stack: one Back returns
+    /// to All Rivals and the root Back closes the pane.
+    ///
+    /// - Parameters:
+    ///   - app: A loaded Compete hub.
+    ///   - nestedBack: Resolves the native Back for a depth-pushed page. iPad resolves
+    ///     it from the trailing navigation bar; physical Duo resolves the system
+    ///     `BackButton` without using application-origin coordinates.
+    @MainActor
+    static func assertCompeteViewAllKeepsHubAndNestedRivals(
+        in app: XCUIApplication,
+        nestedBack: (CGRect) throws -> XCUIElement?
+    ) throws {
+        let hub = app.navigationBars["Compete"]
+        let trailing = element(app, paneID)
+        let rootBack = app.buttons[rootBackID]
+        let rankingsAction = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+        XCTAssertTrue(rankingsAction.waitForExistence(timeout: 20))
+        SongsUITestSupport.reveal(rankingsAction, in: app, scrollingUp: true)
+        rankingsAction.tap()
+
+        XCTAssertTrue(waitForPane(app, open: true), "Full Rankings opens beside Compete")
+        let rankings = trailing.descendants(matching: .any)["fst.full-rankings.title"].firstMatch
+        XCTAssertTrue(rankings.waitForExistence(timeout: 15), "Full Rankings loads in the trailing pane")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertGreaterThanOrEqual(rankings.frame.minX, trailing.frame.minX - 1)
+        }
+        XCTAssertTrue(hub.exists, "Compete stays mounted beside Full Rankings")
+        XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "Full Rankings has root Back")
+        rootBack.tap()
+        XCTAssertTrue(waitForPane(app, open: false), "Back closes Full Rankings")
+
+        let quickLinks = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(quickLinks.waitForExistence(timeout: 10))
+        quickLinks.tap()
+        let rivals = FestivalApp.quickLinkRow("rivals", label: "Rivals", in: app)
+        XCTAssertTrue(rivals.waitForExistence(timeout: 5))
+        rivals.tap()
+        let rivalsAction = app.buttons["fst.rivals.song.Solo_Guitar.view-all"]
+        XCTAssertTrue(rivalsAction.waitForExistence(timeout: 15))
+        SongsUITestSupport.reveal(rivalsAction, in: app, scrollingUp: true)
+        rivalsAction.tap()
+
+        XCTAssertTrue(waitForPane(app, open: true), "All Rivals opens beside Compete")
+        let rows = trailing.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'fst.all-rivals.row.'"
+        ))
+        let rival = rows.firstMatch
+        XCTAssertTrue(rival.waitForExistence(timeout: 15), "All Rivals loads in the trailing pane")
+        XCTAssertTrue(rival.isHittable)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertGreaterThanOrEqual(rival.frame.minX, trailing.frame.minX - 1)
+        }
+        rival.tap()
+
+        let detail = trailing.descendants(matching: .any)["fst.rival-detail.view-profile"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 15), "Rival Detail pushes in the All Rivals stack")
+        XCTAssertTrue(hub.exists, "Compete stays mounted beside Rival Detail")
+        XCTAssertTrue(rootBack.waitForNonExistence(timeout: 5), "Rival Detail replaces the pane's root Back")
+
+        let back = try XCTUnwrap(try nestedBack(trailing.frame), "Rival Detail has native depth Back")
+        back.tap()
+        XCTAssertTrue(rival.waitForExistence(timeout: 10), "The first Back returns to All Rivals")
+        XCTAssertTrue(trailing.exists, "All Rivals remains in the trailing pane")
+        XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "All Rivals restores root Back")
+        rootBack.tap()
+        XCTAssertTrue(waitForPane(app, open: false), "The second Back closes All Rivals")
+        XCTAssertTrue(hub.exists, "Compete remains mounted after the trailing stack closes")
+    }
+
     /// The trailing pane's frame, or nil while the split is closed.
     ///
     /// Read from a retried snapshot (``FestivalApp/currentSnapshot(of:retryFor:)``), not a

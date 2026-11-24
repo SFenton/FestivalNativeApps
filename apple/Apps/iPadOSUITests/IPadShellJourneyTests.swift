@@ -542,53 +542,9 @@ final class IPadShellJourneyTests: XCTestCase {
     @MainActor
     func testCompeteViewAllKeepsTheHubAndNestedRivalsInTheirPanes() throws {
         let app = launchCompete()
-        let hub = app.navigationBars["Compete"]
-        let trailing = element(app, "fst.split.trailing")
-        let rootBack = app.buttons[SplitBandUITestSupport.rootBackID]
-        let rankingsAction = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
-        XCTAssertTrue(rankingsAction.waitForExistence(timeout: 20))
-        SongsUITestSupport.reveal(rankingsAction, in: app, scrollingUp: true)
-        rankingsAction.tap()
-
-        XCTAssertTrue(trailing.waitForExistence(timeout: 10), "View Full Leaderboard opens beside Compete")
-        let rankings = element(app, "fst.full-rankings.title")
-        XCTAssertTrue(rankings.waitForExistence(timeout: 15))
-        XCTAssertGreaterThanOrEqual(rankings.frame.minX, trailing.frame.minX - 1)
-        XCTAssertTrue(hub.exists)
-        XCTAssertTrue(rootBack.waitForExistence(timeout: 5))
-        rootBack.tap()
-        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10))
-
-        let quickLinks = app.buttons["fst.quick-links.open"]
-        XCTAssertTrue(quickLinks.waitForExistence(timeout: 10))
-        quickLinks.tap()
-        let rivals = FestivalApp.quickLinkRow("rivals", label: "Rivals", in: app)
-        XCTAssertTrue(rivals.waitForExistence(timeout: 5))
-        rivals.tap()
-        let rivalsAction = app.buttons["fst.rivals.song.Solo_Guitar.view-all"]
-        XCTAssertTrue(rivalsAction.waitForExistence(timeout: 15))
-        SongsUITestSupport.reveal(rivalsAction, in: app, scrollingUp: true)
-        rivalsAction.tap()
-
-        XCTAssertTrue(trailing.waitForExistence(timeout: 10), "View All Rivals opens beside Compete")
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.all-rivals.row.'"))
-        let rival = rows.firstMatch
-        XCTAssertTrue(rival.waitForExistence(timeout: 15))
-        XCTAssertTrue(rival.isHittable)
-        XCTAssertGreaterThanOrEqual(rival.frame.minX, trailing.frame.minX - 1)
-        rival.tap()
-        XCTAssertTrue(element(app, "fst.rival-detail.view-profile").waitForExistence(timeout: 15))
-        XCTAssertTrue(hub.exists)
-        XCTAssertTrue(waitForDisappearance(of: rootBack, timeout: 5), "Rival Detail pushes over All Rivals")
-
-        let back = try XCTUnwrap(trailingBack(app, pane: trailing.frame))
-        back.tap()
-        XCTAssertTrue(rival.waitForExistence(timeout: 10), "The first Back returns to All Rivals")
-        XCTAssertTrue(trailing.exists)
-        XCTAssertTrue(rootBack.waitForExistence(timeout: 5))
-        rootBack.tap()
-        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "The second Back closes All Rivals")
-        XCTAssertTrue(hub.exists)
+        try SplitBandUITestSupport.assertCompeteViewAllKeepsHubAndNestedRivals(in: app) { pane in
+            self.trailingBack(app, pane: pane)
+        }
     }
 
     /// Landscape: a rival row on Compete opens Rival Detail in the trailing half beside
