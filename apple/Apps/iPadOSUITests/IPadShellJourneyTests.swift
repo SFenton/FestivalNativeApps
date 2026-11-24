@@ -241,7 +241,7 @@ final class IPadShellJourneyTests: XCTestCase {
 
     /// Song Detail splits on demand: its full leaderboard opens in the trailing half
     /// beside the song page; the second page and its accuracy survive pushing
-    /// in portrait and splitting again in landscape. Close returns to full width.
+    /// in portrait and splitting again in landscape. Root Back returns to full width.
     @MainActor
     func testSongDetailOpensLeaderboardInTrailingHalf() throws {
         let app = fixtureApp(profile: false)
@@ -296,8 +296,8 @@ final class IPadShellJourneyTests: XCTestCase {
         let pageOne = app.descendants(matching: .any).matching(identifier: "fst.song-leaderboard.page-info")
             .matching(NSPredicate(format: "value == %@", "1 of 2")).firstMatch
         XCTAssertTrue(pageOne.waitForExistence(timeout: 10), "pagination still works after reflow")
-        element(app, "fst.split.close").tap()
-        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "Close returns to full width")
+        element(app, SplitBandUITestSupport.rootBackID).tap()
+        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "Back returns to full width")
     }
 
     /// Song Detail → a band size's "View full leaderboard" opens that band board in the
@@ -398,7 +398,7 @@ final class IPadShellJourneyTests: XCTestCase {
     /// View All Rankings opens Full Rankings in the trailing half beside the overview and
     /// stays selected; portrait pushes it and landscape lifts it back. A player opened
     /// from it is a full page over both halves; Back returns to the split with the board
-    /// and its selection kept; Close returns to the full-width overview (issue #352).
+    /// and its selection kept; root Back returns to the full-width overview (issue #352).
     @MainActor
     func testFullRankingsOpensBesideLeaderboards() throws {
         let app = fixtureApp(profile: false)
@@ -436,10 +436,10 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(viewAll.waitForSelection(timeout: 10), "Back returns to the split, selection kept")
         XCTAssertTrue(viewAll.isHittable, "the overview is beside the board again")
         XCTAssertEqual(trailing.frame.minX, midX, accuracy: 30, "Full Rankings is back in the trailing half")
-        element(app, "fst.split.close").tap()
-        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "Close returns to full width")
+        element(app, SplitBandUITestSupport.rootBackID).tap()
+        XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "Back returns to full width")
         XCTAssertTrue(viewAll.isHittable, "the overview is full width again")
-        XCTAssertFalse(viewAll.isSelected, "Close clears the ranking selection")
+        XCTAssertFalse(viewAll.isSelected, "Back clears the ranking selection")
     }
 
     /// A player row on the Leaderboards overview pushes the full profile page (no
@@ -530,9 +530,9 @@ final class IPadShellJourneyTests: XCTestCase {
     }
 
     /// Landscape: a rival row on Compete opens Rival Detail in the trailing half beside
-    /// Compete, with Close on the pane's root and the row selected; a category's View
-    /// All pushes Rivalry inside the pane with Back (no Close), and that Back returns to
-    /// Rival Detail with Close. Portrait pushes the open rival and landscape lifts it
+    /// Compete, with Back on the pane's root and the row selected; a category's View
+    /// All pushes Rivalry inside the pane with its own Back, and that Back returns to
+    /// Rival Detail with root Back. Portrait pushes the open rival and landscape lifts it
     /// back. Compete's own Back closes the pane first and keeps Compete in place; a
     /// second Back leaves Compete (issue #369, back-keeps-place R6, split-panes).
     @MainActor
@@ -545,7 +545,7 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertFalse(trailing.exists, "Compete starts full width")
         row.tap()
 
-        // Rival Detail beside Compete; its root has Close, not Back.
+        // Rival Detail beside Compete; its root has a chevron Back.
         XCTAssertTrue(trailing.waitForExistence(timeout: 10), "the rival opens in the trailing half")
         let midX = app.windows.firstMatch.frame.midX
         XCTAssertEqual(trailing.frame.minX, midX, accuracy: 30, "split at the midpoint")
@@ -554,28 +554,30 @@ final class IPadShellJourneyTests: XCTestCase {
         let selected = competeRivalRows(app).matching(NSPredicate(format: "isSelected == true"))
         XCTAssertTrue(selected.firstMatch.waitForExistence(timeout: 5), "the opened rival's row is selected")
         XCTAssertTrue(selected.allElementsBoundByIndex.allSatisfy { $0.identifier == rowID }, "only the opened rival is selected")
-        let close = element(app, "fst.split.close")
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "the pane's root has Close")
-        XCTAssertGreaterThanOrEqual(close.frame.minX, trailing.frame.minX - 1, "Close sits in the trailing pane")
-        XCTAssertNil(trailingBack(app, pane: trailing.frame), "the pane's root has no Back")
+        let rootBack = element(app, SplitBandUITestSupport.rootBackID)
+        XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "the pane's root has Back")
+        XCTAssertEqual(rootBack.label, "Back")
+        XCTAssertGreaterThanOrEqual(rootBack.frame.minX, trailing.frame.minX - 1, "Back sits in the trailing pane")
+        XCTAssertNil(trailingBack(app, pane: trailing.frame), "the pane root's Back is not a depth push")
         let listBack = app.buttons["fst.split.list-back"]
         XCTAssertTrue(listBack.waitForExistence(timeout: 5), "Compete's Back closes the pane first")
         XCTAssertLessThan(listBack.frame.maxX, midX, "Compete's Back sits in the leading pane")
 
-        // A sub-page pushes inside the pane, with Back instead of Close.
+        // A sub-page pushes inside the pane, with its native depth Back.
         let viewAll = rivalCategoryViewAll(app)
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15), "a Rival Detail category has View All")
         viewAll.tap()
         XCTAssertTrue(app.buttons["fst.rivalry.view-profile"].waitForExistence(timeout: 15), "Rivalry opens")
         XCTAssertEqual(trailing.frame.minX, midX, accuracy: 30, "Rivalry stays in the trailing half")
         XCTAssertTrue(app.navigationBars["Compete"].exists, "Compete stays beside Rivalry")
-        XCTAssertTrue(waitForDisappearance(of: close, timeout: 5), "a pushed pane page has no Close")
+        XCTAssertTrue(waitForDisappearance(of: rootBack, timeout: 5), "a pushed pane page has no root Back")
         let paneBack = try XCTUnwrap(trailingBack(app, pane: trailing.frame), "the pushed page's Back in the pane")
         paneBack.tap()
         XCTAssertTrue(waitForDisappearance(of: app.buttons["fst.rivalry.view-profile"], timeout: 10), "Back leaves Rivalry")
         XCTAssertTrue(element(app, "fst.rival-detail.view-profile").waitForExistence(timeout: 10), "back on Rival Detail")
         XCTAssertTrue(trailing.exists, "still in the trailing pane")
-        XCTAssertTrue(close.waitForExistence(timeout: 5), "the pane's root has Close again")
+        XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "the pane's root has Back again")
+        XCTAssertEqual(rootBack.label, "Back")
 
         // Portrait pushes the open rival full width; landscape lifts it back beside Compete.
         XCUIDevice.shared.orientation = .portrait
@@ -632,7 +634,8 @@ final class IPadShellJourneyTests: XCTestCase {
         row.tap()
         XCTAssertTrue(element(app, "fst.rival-detail.view-profile").waitForExistence(timeout: 15), "\(window): Rival Detail opens")
         XCTAssertFalse(element(app, "fst.split.trailing").exists, "\(window): no trailing pane")
-        XCTAssertFalse(element(app, "fst.split.close").exists, "\(window): a pushed page has Back, not Close")
+        XCTAssertFalse(element(app, SplitBandUITestSupport.rootBackID).exists,
+                       "\(window): a pushed page has native depth Back")
         XCTAssertFalse(app.navigationBars["Compete"].exists, "\(window): Rival Detail covers Compete")
         let viewAll = rivalCategoryViewAll(app)
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15), "\(window): a category has View All")

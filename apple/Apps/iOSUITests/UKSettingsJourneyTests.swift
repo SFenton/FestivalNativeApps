@@ -1009,7 +1009,7 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     // MARK: - Privacy Policy and Licenses
 
-    /// Settings retains the single window-level account group while Licenses has its own Close.
+    /// Settings retains the single leading account group while Licenses has its own Back.
     @MainActor
     func testSplitLicensesKeepsAccountControlsInSettings() throws {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
@@ -1024,8 +1024,9 @@ final class UKSettingsJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width >= 720 && window.width > window.height,
                           "Requires a landscape iPad or unfolded landscape Duo")
-        let close = app.buttons["fst.split.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 20), "Licenses opens beside Settings")
+        let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
+        XCTAssertTrue(rootBack.firstMatch.waitForExistence(timeout: 20), "Licenses opens beside Settings")
+        XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
         let pane = element(app, "fst.split.trailing")
         XCTAssertTrue(pane.exists)
         let note = app.staticTexts["fst.licenses.empty"]
@@ -1037,17 +1038,24 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(showIcons.isHittable)
         XCTAssertEqual(pane.frame.minX - showIcons.frame.maxX, 33, accuracy: 3,
                        "The Settings row ends at its card margin, not an inherited rail inset")
-        XCTAssertEqual(close.label, "Back")
-        XCTAssertGreaterThan(try bluePixels(in: close), 20, "split Close uses the app accent")
+        XCTAssertEqual(rootBack.firstMatch.label, "Back")
+        XCTAssertTrue(rootBack.firstMatch.isHittable)
+        XCTAssertTrue(pane.frame.contains(CGPoint(
+            x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY
+        )), "root Back belongs to the trailing pane's chrome")
+        XCTAssertGreaterThan(try bluePixels(in: rootBack.firstMatch), 20, "split Back uses the app accent")
         let profile = app.buttons.matching(identifier: "fst.shell.profile")
         let notifications = app.buttons.matching(identifier: "fst.shell.notifications")
         XCTAssertEqual(profile.count, 1)
         XCTAssertEqual(notifications.count, 1)
         XCTAssertEqual(profile.firstMatch.label, "Profile: Fixture Player 1")
-        XCTAssertLessThan(profile.firstMatch.frame.midX, pane.frame.minX)
-        close.tap()
+        XCTAssertLessThan(profile.firstMatch.frame.maxX, pane.frame.minX, "Profile remains in leading chrome")
+        XCTAssertLessThan(
+            notifications.firstMatch.frame.maxX, pane.frame.minX, "Notifications remains in leading chrome"
+        )
+        rootBack.firstMatch.tap()
         XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
-        XCTAssertFalse(close.exists)
+        XCTAssertFalse(rootBack.firstMatch.exists)
         XCTAssertFalse(note.exists)
         XCTAssertEqual(profile.count, 1)
     }

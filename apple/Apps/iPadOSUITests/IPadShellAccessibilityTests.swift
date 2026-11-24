@@ -94,15 +94,18 @@ final class IPadShellAccessibilityTests: XCTestCase {
     /// the system "More" menu when the pane's page has many bar items.
     @MainActor
     private func closeSplit(_ app: XCUIApplication) {
-        let close = element(app, "fst.split.close")
-        if close.waitForExistence(timeout: 3), close.isHittable {
-            close.tap()
+        let rootBack = element(app, SplitBandUITestSupport.rootBackID)
+        if rootBack.waitForExistence(timeout: 3), rootBack.isHittable {
+            XCTAssertEqual(rootBack.label, "Back")
+            rootBack.tap()
             return
         }
         let more = app.buttons.matching(NSPredicate(format: "label IN %@", ["More", "Show More"])).firstMatch
         if more.waitForExistence(timeout: 3) {
             more.tap()
-            let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Back'")).firstMatch
+            let item = app.descendants(matching: .any).matching(NSPredicate(
+                format: "label == 'Back' AND identifier != %@", "fst.split.list-back"
+            )).firstMatch
             if item.waitForExistence(timeout: 3) { item.tap(); return }
         }
         XCTFail("the trailing pane's Back is neither in the bar nor its overflow menu")
@@ -280,7 +283,7 @@ final class IPadShellAccessibilityTests: XCTestCase {
 
     /// Every split page in a landscape window: starts full width; the opened row reads
     /// before the trailing pane and is the one selected row; focus moves to the trailing
-    /// pane's title (a heading inside the pane); Close returns to full width, clears the
+    /// pane's title (a heading inside the pane); Back returns to full width, clears the
     /// selection and gives focus back to that row.
     @MainActor
     func testSplitReadingOrderSelectionAndFocus() throws {
@@ -362,7 +365,7 @@ final class IPadShellAccessibilityTests: XCTestCase {
             if let placeholder = page.placeholder {
                 XCTAssertTrue(
                     IPadAccessibilityAuditTests.anyElement(app, placeholder).waitForExistence(timeout: 10),
-                    "\(page.name): Close returns to the placeholder"
+                    "\(page.name): Back returns to the placeholder"
                 )
                 XCTAssertFalse(
                     IPadAccessibilityAuditTests.anyElement(app, "fst.split.trailing").exists,
@@ -373,7 +376,7 @@ final class IPadShellAccessibilityTests: XCTestCase {
                 while IPadAccessibilityAuditTests.trailingPane(app) != nil, Date.now < deadline {
                     Thread.sleep(forTimeInterval: 0.3)
                 }
-                XCTAssertNil(IPadAccessibilityAuditTests.trailingPane(app), "\(page.name): Close returns to full width")
+                XCTAssertNil(IPadAccessibilityAuditTests.trailingPane(app), "\(page.name): Back returns to full width")
             }
             let back = waitForTrace(app) { $0.hasPrefix("row: ") }
             XCTAssertTrue(back.hasPrefix("row: "), "\(page.name): focus returns to the opened row (\(back))")
@@ -440,16 +443,16 @@ final class IPadShellAccessibilityTests: XCTestCase {
             XCTFail("row \(selected?.identifier ?? "(none selected)") or trailing pane missing from the tree")
         }
 
-        // Close: XCUITest reports a system bar button's glass (36 pt on iPadOS 26.5), not
+        // Root Back: XCUITest reports a system bar button's glass (36 pt on iPadOS 26.5), not
         // its hit region, so prove 44 × 44 pt with near-miss taps (each must close the
         // pane; the row reopens it between taps), or through More when it overflows.
         guard let rowID = selected?.identifier else { return }
-        SplitBandUITestSupport.assertCloseHitRegion(app, "AX5, Increase Contrast") {
+        SplitBandUITestSupport.assertRootBackHitRegion(app, "AX5, Increase Contrast") {
             SplitBandUITestSupport.reopen(app, row: rowID)
         }
-        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Close returns to full width")
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Back returns to full width")
         let closed = FestivalApp.currentSnapshot(of: app)
-        XCTAssertNotNil(closed, "a snapshot after Close")
+        XCTAssertNotNil(closed, "a snapshot after Back")
         XCTAssertFalse(closed.map { FestivalApp.contains(SplitBandUITestSupport.bandID, in: $0) } ?? false,
                        "no band without a split")
     }

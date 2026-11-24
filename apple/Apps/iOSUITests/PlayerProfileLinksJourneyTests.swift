@@ -171,7 +171,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
         selection.tap()
-        let close = app.buttons[SplitBandUITestSupport.closeID]
+        let rootBack = app.buttons[SplitBandUITestSupport.rootBackID]
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
         let bookPane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
         XCTAssertGreaterThan(bookPane.minX, window.frame.midX)
@@ -273,7 +273,9 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
             tree.lifetime = .keepAlways
             add(tree)
             XCTAssertFalse(behind.contains { $0.hittable }, "\(phase): rankings can be tapped through the profile")
-            XCTAssertFalse(close.exists && close.isHittable, "\(phase): a pushed profile has Back, not Close")
+            XCTAssertFalse(
+                rootBack.exists && rootBack.isHittable, "\(phase): a pushed profile has native depth Back"
+            )
             if size == landscape {
                 XCTAssertTrue(pane?.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) == true,
                               "\(phase): the profile must cover the split")
@@ -309,9 +311,9 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         XCTAssertEqual(restoredRow.label, originalRowLabel)
         XCTAssertEqual(restoredRow.frame.minX, originalRowFrame.minX, accuracy: 1)
         XCTAssertEqual(restoredRow.frame.minY, originalRowFrame.minY, accuracy: 1)
-        XCTAssertTrue(close.isHittable)
-        XCTAssertEqual(close.label, "Back")
-        close.tap()
+        XCTAssertTrue(rootBack.isHittable)
+        XCTAssertEqual(rootBack.label, "Back")
+        rootBack.tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
     }

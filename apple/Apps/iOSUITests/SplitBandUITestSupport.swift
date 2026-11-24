@@ -22,7 +22,7 @@ enum SplitBandUITestSupport {
     /// The trailing pane's container.
     static let paneID = "fst.split.trailing"
     /// The trailing pane's root Back (`fst.split.close` remains the stable automation ID).
-    static let closeID = "fst.split.close"
+    static let rootBackID = "fst.split.close"
 
     /// Offsets from a button's centre, all inside a 44 × 44 pt square
     /// (`NavButtonHitRegionJourneyTests.nearMisses`).
@@ -35,7 +35,7 @@ enum SplitBandUITestSupport {
     /// Labels of the system bar's overflow button.
     static let overflowLabels = ["More", "Show More"]
 
-    /// Tap a list row again to reopen its item beside the list, as `assertCloseHitRegion`'s
+    /// Tap a list row again to reopen its item beside the list, as `assertRootBackHitRegion`'s
     /// `reopen` does between near-miss taps.
     ///
     /// - Parameters:
@@ -45,7 +45,7 @@ enum SplitBandUITestSupport {
     @MainActor
     static func reopen(_ app: XCUIApplication, row rowID: String,
                        file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        // The list widens back to full width after Close; wait until the row settles on
+        // The list widens back to full width after Back; wait until the row settles on
         // screen, read from retried snapshots rather than live `isHittable` polls (#703).
         var last: CGRect?, settled = false
         _ = try? FestivalApp.snapshot(of: app, within: FestivalApp.budget(5)) { root in
@@ -56,11 +56,11 @@ enum SplitBandUITestSupport {
             return settled
         }
         guard let frame = last else {
-            XCTFail("reopen: no row \(rowID) after Close", file: file, line: line)
+            XCTFail("reopen: no row \(rowID) after Back", file: file, line: line)
             return false
         }
         guard settled else {
-            XCTFail("reopen: row \(rowID) \(frame) did not settle on screen after Close", file: file, line: line)
+            XCTFail("reopen: row \(rowID) \(frame) did not settle on screen after Back", file: file, line: line)
             return false
         }
         // A coordinate tap at the snapshot's frame, as root Back's near misses are tapped: no
@@ -119,16 +119,18 @@ enum SplitBandUITestSupport {
     /// - Returns: Back's node once its frame is on screen, or nil when it is not in the bar
     ///   (it overflowed into More) or every snapshot failed.
     @MainActor
-    static func waitForClose(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElementSnapshot? {
-        func close(_ root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+    static func waitForRootBack(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElementSnapshot? {
+        func rootBack(_ root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
             FestivalApp.nodes(in: root) {
-                $0.identifier == closeID && $0.elementType == .button && !$0.frame.isEmpty
+                $0.identifier == rootBackID && $0.elementType == .button && !$0.frame.isEmpty
                     && root.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
             }.first
         }
-        guard let root = try? FestivalApp.snapshot(of: app, within: FestivalApp.budget(timeout), until: { close($0) != nil })
+        guard let root = try? FestivalApp.snapshot(
+            of: app, within: FestivalApp.budget(timeout), until: { rootBack($0) != nil }
+        )
         else { return nil }
-        return close(root)
+        return rootBack(root)
     }
 
     /// Wait until the trailing pane is open (and stops sliding in) or closed.
@@ -225,7 +227,7 @@ enum SplitBandUITestSupport {
     /// - Returns: Whether Back was in the bar (false: it overflowed into More).
     @MainActor
     @discardableResult
-    static func assertCloseHitRegion(
+    static func assertRootBackHitRegion(
         _ app: XCUIApplication, _ context: String, reopen: () -> Bool,
         file: StaticString = #filePath, line: UInt = #line
     ) -> Bool {
@@ -234,15 +236,15 @@ enum SplitBandUITestSupport {
             return false
         }
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        if var close = waitForClose(app, timeout: 3) {
-            XCTAssertEqual(close.label, "Back", "\(context): the pane root is named Back", file: file, line: line)
-            XCTAssertTrue(pane.contains(CGPoint(x: close.frame.midX, y: close.frame.midY)),
-                          "\(context): Back \(close.frame) is in the trailing pane \(pane)", file: file, line: line)
+        if var rootBack = waitForRootBack(app, timeout: 3) {
+            XCTAssertEqual(rootBack.label, "Back", "\(context): the pane root is named Back", file: file, line: line)
+            XCTAssertTrue(pane.contains(CGPoint(x: rootBack.frame.midX, y: rootBack.frame.midY)),
+                          "\(context): Back \(rootBack.frame) is in the trailing pane \(pane)", file: file, line: line)
             for (index, offset) in nearMisses.enumerated() {
-                let frame = close.frame
+                let frame = rootBack.frame
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     // The Duo rail can live outside the application's coordinate space.
-                    app.buttons[closeID].firstMatch
+                    app.buttons[rootBackID].firstMatch
                         .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(offset).tap()
                 } else {
                     origin.withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
@@ -254,18 +256,18 @@ enum SplitBandUITestSupport {
                 }
                 if index < nearMisses.count - 1 {
                     guard reopen() else { return true }
-                    guard waitForClose(app, timeout: 5) != nil else {
+                    guard waitForRootBack(app, timeout: 5) != nil else {
                         XCTFail("\(context): the reopened pane has no Back", file: file, line: line)
                         return true
                     }
                     // A tap during the slide-in can land on the moving bar; read Back once
                     // the bar has settled.
                     RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
-                    guard let settled = waitForClose(app, timeout: 5) else {
+                    guard let settled = waitForRootBack(app, timeout: 5) else {
                         XCTFail("\(context): the reopened pane's Back is not on screen", file: file, line: line)
                         return true
                     }
-                    close = settled
+                    rootBack = settled
                 }
             }
             return true
@@ -275,7 +277,9 @@ enum SplitBandUITestSupport {
                     file: file, line: line)
             return false
         }
-        let item = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
+        let item = app.buttons.matching(NSPredicate(
+            format: "label == 'Back' AND identifier != %@", "fst.split.list-back"
+        )).firstMatch
         for offset in nearMisses {
             let frame = more.frame
             origin.withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()

@@ -341,11 +341,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(pane.contains(title.frame), "The title is outside the trailing pane")
         XCTAssertFalse(element("fst.song-band-leaderboard.header", in: app).exists)
         XCTAssertTrue(open.isSelected, "Song Detail must keep the open Duos board selected")
-        let close = app.buttons.matching(identifier: SplitBandUITestSupport.closeID)
-        XCTAssertEqual(close.count, 1)
-        XCTAssertTrue(close.firstMatch.isHittable)
-        XCTAssertEqual(close.firstMatch.label, "Back")
-        XCTAssertTrue(pane.contains(CGPoint(x: close.firstMatch.frame.midX, y: close.firstMatch.frame.midY)))
+        let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
+        XCTAssertEqual(rootBack.count, 1)
+        XCTAssertTrue(rootBack.firstMatch.isHittable)
+        XCTAssertEqual(rootBack.firstMatch.label, "Back")
+        XCTAssertTrue(pane.contains(CGPoint(x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY)))
         #if FST_UIKIT_PORT
         let bandSize = app.buttons.matching(identifier: "fst.song-band-leaderboard.band-type-menu")
         func assertBandSizeRail(in pane: CGRect) {
@@ -354,7 +354,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertTrue(action.isHittable)
             XCTAssertEqual(action.label, "Band size: Duos")
             XCTAssertTrue(pane.contains(CGPoint(x: action.frame.midX, y: action.frame.midY)))
-            XCTAssertLessThan(close.firstMatch.frame.midY, action.frame.midY, "Close leads the Duo rail")
+            XCTAssertLessThan(rootBack.firstMatch.frame.midY, action.frame.midY, "Back leads the Duo rail")
         }
         assertBandSizeRail(in: pane)
         #endif
@@ -448,7 +448,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 XCTAssertEqual(selectedFooter.frame.height, flatFooterHeight, accuracy: 1,
                                "This roster fits on one line in both panes; the rank and score keep their own line")
             }
-            XCTAssertEqual(close.count, 1)
+            XCTAssertEqual(rootBack.count, 1)
             #if FST_UIKIT_PORT
             assertBandSizeRail(in: try XCTUnwrap(SplitBandUITestSupport.trailingPane(app)))
             #endif
@@ -486,19 +486,19 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 XCTAssertTrue(titleClearsChrome(), "Book reflow must not jump back to the last row")
                 assertPagerStaysCenteredInPane()
             }
-            SplitBandUITestSupport.assertCloseHitRegion(app, "Duos, physical book pose") {
+            SplitBandUITestSupport.assertRootBackHitRegion(app, "Duos, physical book pose") {
                 for _ in 0..<6 where !(open.exists && open.isHittable) {
                     lower.press(forDuration: 0.05, thenDragTo: upper)
                 }
                 return SplitBandUITestSupport.reopen(app, row: openID)
             }
         } else {
-            close.firstMatch.tap()
+            rootBack.firstMatch.tap()
         }
 
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertFalse(title.exists)
-        XCTAssertFalse(close.firstMatch.exists)
+        XCTAssertFalse(rootBack.firstMatch.exists)
         XCTAssertTrue(open.exists && !open.isSelected, "Closing must clear the selection, not leave Song Detail")
         recordDuosSplit(in: app, hinge: hinge, phase: "closed")
         for _ in 0..<10 where !(hero.exists && hero.isHittable) {

@@ -88,7 +88,7 @@ final class RivalsJourneyTests: XCTestCase {
     // MARK: - Compete -> rival row (#369)
 
     /// A phone window (iPhone, the folded iPhone Duo) never splits: a rival row on
-    /// Compete pushes Rival Detail full width with the system Back (no split Close), a
+    /// Compete pushes Rival Detail full width with native depth Back (no split root Back), a
     /// category's View All pushes Rivalry on the same stack, and Back returns step by
     /// step to Compete. The split-capable layouts open the rival beside Compete instead
     /// (`IPadShellJourneyTests.testCompeteRivalOpensBesideCompete`).
@@ -108,7 +108,7 @@ final class RivalsJourneyTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.buttons["fst.rival-detail.view-profile"].waitForExistence(timeout: 15), "Rival Detail opens")
         XCTAssertFalse(app.descendants(matching: .any)["fst.split.trailing"].exists, "no trailing pane on a phone")
-        XCTAssertFalse(app.buttons["fst.split.close"].exists, "a pushed page has Back, not Close")
+        XCTAssertFalse(app.buttons["fst.split.close"].exists, "a pushed page has native depth Back")
         XCTAssertFalse(app.navigationBars["Compete"].exists, "Rival Detail covers Compete")
         let viewAll = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "fst.rival-detail.category.", ".view-all"
@@ -116,7 +116,7 @@ final class RivalsJourneyTests: XCTestCase {
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15))
         viewAll.tap()
         XCTAssertTrue(app.buttons["fst.rivalry.view-profile"].waitForExistence(timeout: 15), "Rivalry opens")
-        XCTAssertFalse(app.buttons["fst.split.close"].exists, "Rivalry has Back, not Close")
+        XCTAssertFalse(app.buttons["fst.split.close"].exists, "Rivalry has native depth Back")
         tapBack(app)
         XCTAssertTrue(app.buttons["fst.rival-detail.view-profile"].waitForExistence(timeout: 10), "Back to Rival Detail")
         tapBack(app)
