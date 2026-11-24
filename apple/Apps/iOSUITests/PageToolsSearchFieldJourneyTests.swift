@@ -109,40 +109,51 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertGreaterThan(app.buttons[Self.filter.id].frame.width, 60)
     }
 
-    /// A native Quick Links selection refreshes the active section without reinstalling
-    /// the page controls or the independent selected-account group on the folded rail.
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// A native Quick Links selection preserves the independent account group and
+    /// native rail on the actual folded Duo cover.
     @MainActor
     func testFoldedSelectedRailSurvivesQuickLinksRefresh() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
+        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge, hinge.angle < 0.05 else {
+            throw XCTSkip("Requires the folded Duo cover and mock_service.py --large-catalogue")
+        }
         continueAfterFailure = false
         let app = launch(
             ["FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1"],
             arguments: ["-fst.songs.sortMode", "year", "-fst.songs.sortAscending", "YES"],
-            typeSize: nil, duoWindow: "folded"
+            typeSize: nil, duoWindow: nil
         )
         defer { app.terminate() }
+        XCTAssertEqual(app.windows.firstMatch.frame.size, CGSize(width: 466, height: 678))
+        let rail = app.tabBars.firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: FestivalApp.budget(10)))
+        let railFrame = rail.frame
+        XCTAssertLessThan(railFrame.width, railFrame.height)
         let notifications = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
         XCTAssertTrue(notifications.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(10)))
-        openQuickLinks(in: app)
+        XCTAssertTrue(notifications.isHittable && profile.isHittable)
         let year = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
-        XCTAssertTrue(year.waitForExistence(timeout: FestivalApp.budget(10)), "Quick Links has the 2001 section")
+        openQuickLinks(in: app, entry: year)
+        XCTAssertTrue(rail.exists, "The native rail disappeared under Quick Links")
         XCTAssertTrue(notifications.exists && profile.exists, "The account group disappeared under Quick Links")
         year.tap()
         XCTAssertTrue(year.waitForNonExistence(timeout: FestivalApp.budget(10)))
 
-        let landing = app.descendants(matching: .any)["fst.songs.year-section.2001"]
+        let landing = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ OR (identifier == %@ AND label == %@)",
+            "fst.songs.year-section.2001", "fst.songs.section-bar", "2001"
+        )).firstMatch
         XCTAssertTrue(landing.waitForExistence(timeout: FestivalApp.budget(10)),
                       "Quick Links did not land the 2001 section")
         XCTAssertTrue(notifications.isHittable && profile.isHittable,
                       "The account group did not survive the active-section refresh")
-        openQuickLinks(in: app)
-        let selected = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
-        XCTAssertTrue(selected.waitForExistence(timeout: FestivalApp.budget(10)),
-                      "The rail's retained Quick Links anchor did not open again")
-        XCTAssertTrue(selected.isSelected, "The reopened Quick Links menu lost the active section")
+        XCTAssertEqual(rail.frame, railFrame, "The menu changed the underlying rail geometry")
+        openQuickLinks(in: app, entry: year)
+        XCTAssertTrue(year.isSelected, "The reopened Quick Links menu lost the active section")
     }
+    #endif
 
     // MARK: - Leaderboards (Quick Links alone)
 
@@ -301,23 +312,32 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         return app
     }
 
-    /// Open Quick Links directly, or hold the page group's native representative when
-    /// the 27.1 vertical rail compressed the individual controls.
+    /// Open Quick Links directly or via the native contextual overflow, then wait for
+    /// a destination rather than treating opening the overflow itself as success.
     @MainActor
-    private func openQuickLinks(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    private func openQuickLinks(
+        in app: XCUIApplication, entry: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) {
         let direct = app.buttons[Self.quickLinks.id]
-        if direct.waitForExistence(timeout: FestivalApp.budget(5)), direct.isHittable {
-            direct.tap()
-            return
-        }
         let representative = app.buttons["fst.shell.rail.page-actions"]
-        if representative.waitForExistence(timeout: FestivalApp.budget(5)) && representative.isHittable {
-            representative.press(forDuration: 1.2)
-            return
+        if direct.exists, direct.isHittable {
+            direct.tap()
+        } else if representative.waitForExistence(timeout: FestivalApp.budget(5)), representative.isHittable {
+            representative.tap()
+            if !entry.waitForExistence(timeout: FestivalApp.budget(1)) {
+                let action = app.buttons.matching(
+                    NSPredicate(format: "label BEGINSWITH %@", Self.quickLinks.label)
+                ).firstMatch
+                XCTAssertTrue(action.waitForExistence(timeout: FestivalApp.budget(5)), file: file, line: line)
+                action.tap()
+            }
+        } else {
+            ShellUITestSupport.tapToolbarItem(
+                Self.quickLinks.id, overflowLabels: [Self.quickLinks.label], in: app, file: file, line: line
+            )
         }
-        ShellUITestSupport.tapToolbarItem(
-            Self.quickLinks.id, overflowLabels: [Self.quickLinks.label], in: app, file: file, line: line
-        )
+        XCTAssertTrue(entry.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Quick Links did not expose its section", file: file, line: line)
     }
 
     // MARK: - Assertions
