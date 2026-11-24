@@ -50,7 +50,105 @@ final class UKSongDetailJourneyTests: XCTestCase {
         })
     }
 
+    /// Arms or releases the plain Shop fixture used by the Song Detail first-load journey.
+    ///
+    /// - Parameter phase: `hold` before launch or `release` once the loading geometry is recorded.
+    @MainActor
+    private static func setShopHold(_ phase: String) async throws {
+        var url = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        guard url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost" else {
+            throw XCTSkip("The Shop hold requires a loopback fixture")
+        }
+        url.path = "/__fixture__/hold-shop"
+        url.queryItems = [URLQueryItem(name: "phase", value: phase)]
+        let (data, response) = try await URLSession.shared.data(from: try XCTUnwrap(url.url))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+    }
+
     // MARK: - Journeys
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The held first load exposes one native 48 pt indicator centred in the actual
+    /// page region between the unfolded Duo's navigation bar and trailing system rail.
+    @MainActor
+    func testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        try await Self.setShopHold("hold")
+        addTeardownBlock { try await Self.setShopHold("release") }
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_UIKIT_DEBUG_SONGDETAIL": "fixture-pulse",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(window.frame.width - 951) < 1
+                && abs(window.frame.height - 669) < 1
+        }, "Expected the physical 951x669 inner landscape window, got \(window.frame) at \(hinge.angle) rad")
+
+        let loading = app.activityIndicators.matching(identifier: "fst.song-detail.loading")
+        let spinner = loading.firstMatch
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(loading.count, 1, "Song Detail exposes one busy indicator")
+        let snapshot = try spinner.snapshot()
+        XCTAssertEqual(snapshot.elementType, .activityIndicator)
+        XCTAssertEqual(snapshot.frame.width, 48, accuracy: 1)
+        XCTAssertEqual(snapshot.frame.height, 48, accuracy: 1)
+
+        let bar = app.navigationBars.firstMatch
+        let rail = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        XCTAssertLessThan(rail.frame.width, rail.frame.height, "Expected the Duo's native vertical tab rail")
+        XCTAssertEqual(rail.frame.maxX, window.frame.maxX, accuracy: 1)
+        let usable = CGRect(
+            x: bar.frame.minX,
+            y: bar.frame.maxY,
+            width: rail.frame.minX - bar.frame.minX,
+            height: min(rail.frame.maxY, window.frame.maxY) - bar.frame.maxY
+        )
+        XCTAssertFalse(usable.isEmpty, "The native chrome did not yield a usable page region")
+        XCTAssertEqual(snapshot.frame.midX, usable.midX, accuracy: 1)
+        XCTAssertEqual(snapshot.frame.midY, usable.midY, accuracy: 1)
+        let geometry = XCTAttachment(string:
+            "window \(window.frame); navigation \(bar.frame); rail \(rail.frame); "
+                + "usable \(usable); spinner \(snapshot.frame)"
+        )
+        geometry.name = "song-detail-first-load-inner-landscape-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+
+        try await Self.setShopHold("release")
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
+    }
+    #endif
 
     /// Pushing a song takes its cover as the backdrop; popping returns to the carousel, which
     /// resumes without the loader or the backdrop view being rebuilt.

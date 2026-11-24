@@ -358,7 +358,7 @@ final class SuggestionsJourneyTests: XCTestCase {
     }
 
     /// Returning to the top rematerializes Suggestions' system title without covering
-    /// the first card. The page's base scroller is hidden, so this is the nested
+    /// the leading visible category. The page's base scroller is hidden, so this is the nested
     /// collection's native title/scroll-edge seam (UIKit, scroll-edge R6).
     @MainActor
     func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5() throws {
@@ -370,29 +370,63 @@ final class SuggestionsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
+        defer { app.terminate() }
+        try assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in: app)
+    }
+
+    /// The leading category visible when the title returns clears it without requiring
+    /// a reverse swipe all the way to the catalogue start.
+    @MainActor
+    private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
         let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
         try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
         for _ in 0..<3 { list.swipeUp(velocity: .slow) }
-        let title = app.navigationBars.staticTexts["Suggestions"]
-        let first = app.descendants(matching: .any)
+        let navigation = app.navigationBars.firstMatch
+        let title = navigation.staticTexts["Suggestions"]
+        let categories = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
-            .firstMatch
+        let window = app.windows.firstMatch.frame
+        var leadingVisible: CGRect?
         for _ in 0..<8 {
-            let frame = first.frame
-            if !frame.isEmpty && frame.minY >= app.navigationBars.firstMatch.frame.maxY - 1
-                && frame.minY < app.windows.firstMatch.frame.maxY {
+            leadingVisible = categories.allElementsBoundByIndex.lazy
+                .map(\.frame)
+                .filter {
+                    !$0.isEmpty && $0.maxY > navigation.frame.maxY + 0.5
+                        && $0.minY < window.maxY && $0.intersects(window)
+                }
+                .min { $0.minY < $1.minY }
+            if title.exists && leadingVisible != nil {
                 break
             }
             list.swipeDown(velocity: .slow)
         }
+        let leading = try XCTUnwrap(
+            leadingVisible, "No Suggestions category became visible while the title returned"
+        )
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
-        XCTAssertTrue(first.waitForExistence(timeout: 5), "No Suggestions category at the top")
-        XCTAssertLessThanOrEqual(title.frame.maxY, first.frame.minY + 0.5,
-                                 "The returned title overlaps the first category")
-        XCTAssertGreaterThanOrEqual(first.frame.minY, app.navigationBars.firstMatch.frame.minY,
-                                    "The first category leaves the bar's accessible geometry")
+        XCTAssertLessThanOrEqual(
+            title.frame.maxY, leading.minY + 0.5,
+            "The returned title overlaps the leading visible category"
+        )
+        XCTAssertGreaterThanOrEqual(
+            leading.minY, navigation.frame.minY,
+            "The leading visible category leaves the bar's accessible geometry"
+        )
         try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Run the reverse-scroll title journey against the real unfolded Duo hinge and window.
+    @MainActor
+    func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        try withPhysicalUnfoldedDuo(
+            arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        ) { app in
+            try assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in: app)
+        }
+    }
+    #endif
 
     /// Scroll the populated mix at both speeds and observe more cards than fit in the
     /// first batch. If the mix ends, verify that it can restart.
@@ -407,6 +441,14 @@ final class SuggestionsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
         app.launch()
         defer { app.terminate() }
+        try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)
+    }
+
+    /// Exercise mixed-speed scrolling and Start New Mix in one already launched app.
+    @MainActor
+    private func assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(
+        in app: XCUIApplication, largeCatalogue: String?
+    ) throws {
         let settled = awaitSuggestionsSettled(in: app)
         if largeCatalogue != nil {
             XCTAssertEqual(settled.identifier, "fst.suggestions.list", "The large catalogue must populate the mix")
@@ -446,6 +488,76 @@ final class SuggestionsJourneyTests: XCTestCase {
             record(app, name: "suggestions-mix-restarted")
         }
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Run the mixed-speed incremental journey on the physical unfolded Duo.
+    @MainActor
+    func testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        try withPhysicalUnfoldedDuo { app in
+            try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(
+                in: app,
+                largeCatalogue: ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+                    ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
+            )
+        }
+    }
+
+    /// Open the lit inner landscape on an opted-in Duo and restore its original pose.
+    ///
+    /// - Parameters:
+    ///   - arguments: Additional launch arguments.
+    ///   - body: Assertions in the running Suggestions app.
+    @available(iOS 27.3, *)
+    @MainActor
+    private func withPhysicalUnfoldedDuo(
+        arguments: [String] = [], body: (XCUIApplication) throws -> Void
+    ) throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the large-catalogue fixture"
+        )
+        guard let origin = environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+            ?? environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
+        else {
+            throw XCTSkip("Set TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL to mock_service.py --large-catalogue")
+        }
+        let fixture = try XCTUnwrap(URLComponents(string: origin))
+        try XCTSkipUnless(
+            fixture.scheme == "http" && (fixture.host == "127.0.0.1" || fixture.host == "localhost")
+                && fixture.port != nil,
+            "The physical Duo journey requires an owned loopback large-catalogue fixture"
+        )
+
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchArguments += arguments
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(window.frame.width - 951) < 1
+                && abs(window.frame.height - 669) < 1
+        }, "Expected the physical 951x669 inner landscape window, got \(window.frame) at \(hinge.angle) rad")
+        try body(app)
+    }
+    #endif
 
     /// Attach the app's current display to the Xcode result bundle.
     ///
