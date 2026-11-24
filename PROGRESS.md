@@ -60,6 +60,8 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **UIKit regression integration (2026-11-24, local `integration/uikit-regressions`):** staged shared loader placement, Duo rail and flyout, split motion and Back, Songs headings and controls, Compete/Shop routing, and Suggestions scrolling. At `4f593c278` both Xcode 27.3 UI-test bundles compiled. Full-width split chrome is still in its implementation lane. Native acceptance remains open: the final Duo and iPad journeys did not run; a different project was using the shared simulator. Debug window overrides are not hinge or rail evidence.
+
 - **UIKit Licenses (local lane):** The empty-dependency note remeasures when its pane narrows. In the actual Duo book pose, it now draws all four lines instead of clipping the last two. The Settings typography spacing still differs from SwiftUI.
 
 - **UIKit Songs Filter (local lane):** The Score/FC disclosure opens separate Player Scores, All enabled charts and Individual charts groups. iPhone 18 Pro and folded Duo fixture journeys verify that a Lead-only check leaves the global check off, survives reopening, clears on Reset, and cannot be enabled while scores sync. Year and single-chart Stars put the named 44 pt bulk actions before the disclosure and remove them when it closes. Hiding the instrument buckets leaves no blank row before Reset. Expo confirms matching grouped fill and header order, not equal typography, spacing or animation. On the live service, SFentonX's Has FCs switch could be enabled and restored on both iPhone builds.
