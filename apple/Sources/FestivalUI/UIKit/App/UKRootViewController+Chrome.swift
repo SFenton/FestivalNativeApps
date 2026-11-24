@@ -3,6 +3,45 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+#if DEBUG
+@MainActor
+private final class UKDrawerUITestActionGate {
+    static let shared = UKDrawerUITestActionGate()
+    static let releaseNotification = "com.festival.debug.drawer-action.release"
+
+    private var pending: (() -> Void)?
+    private var observesRelease = false
+
+    /// Queues one real drawer action until the UI test has finished the native tap.
+    func queue(_ action: @escaping () -> Void) {
+        if !observesRelease {
+            observesRelease = true
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+                Task { @MainActor in UKDrawerUITestActionGate.shared.release() }
+            }, Self.releaseNotification as CFString, nil, .deliverImmediately)
+        }
+        pending = action
+    }
+
+    /// Releases the action after a bounded lead that lets compositor capture start.
+    private func release() {
+        guard let action = pending else { return }
+        pending = nil
+        let raw = ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_DELAY"]
+        guard let delay = raw.flatMap(Double.init), delay.isFinite, delay > 0 else {
+            action()
+            return
+        }
+        let nanoseconds = UInt64(min(delay, 2) * 1_000_000_000)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            action()
+        }
+    }
+}
+#endif
+
 // MARK: - Chrome actions
 
 extension UKRootViewController: UKChromeActions {
@@ -233,10 +272,14 @@ extension UKRootViewController {
 
     // MARK: Drawer
 
-    /// Lets XCTest return from a native drawer action before an opt-in rendered
-    /// journey starts the first animator; normal launches run the action immediately.
+    /// Lets a rendered journey gate a real drawer action until its native tap returns;
+    /// normal launches run immediately.
     private func performDrawerUIAction(_ action: @escaping () -> Void) {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_GATE"] == "1" {
+            UKDrawerUITestActionGate.shared.queue(action)
+            return
+        }
         if let raw = ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_DELAY"],
            let delay = Double(raw), delay.isFinite, delay > 0 {
             let nanoseconds = UInt64(min(delay, 2) * 1_000_000_000)

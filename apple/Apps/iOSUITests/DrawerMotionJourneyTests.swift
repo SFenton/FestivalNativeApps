@@ -8,7 +8,8 @@ import XCTest
 ///
 /// The app runs the real sequence through the real root (the full-window touch shield
 /// remains mounted until the transition settles) in slow motion
-/// (`FST_DEBUG_DRAWER_SLOWMO`, Debug only), and the test samples screenshots throughout.
+/// (`FST_DEBUG_DRAWER_SLOWMO`, Debug only). XCTest gates the tap's action until the native
+/// toolbar or scrim interaction returns, then samples the system compositor throughout.
 /// Each sample is compared with the closed window: the scrim's darkening is measured
 /// beside the panel, and the panel's presence as the share of pixels that differ from a
 /// uniformly dimmed window, in vertical strips across the panel's header and first
@@ -39,8 +40,10 @@ final class DrawerMotionJourneyTests: XCTestCase {
     /// ``DrawerMotion/totalDuration``, in seconds at normal speed.
     private static let sequence = 0.4
 
-    /// Gap after the native tap returns, before the Debug launch starts the action.
+    /// Gap after XCTest releases the gated action, before the first animator starts.
     private static let actionStartDelay = 0.5
+    /// Debug app notification that releases the queued drawer action.
+    private static let actionReleaseNotification = "com.festival.debug.drawer-action.release"
 
     /// Window points below the top kept out of the measured regions (the status bar).
     static let statusBarClearance: CGFloat = 64
@@ -92,11 +95,41 @@ final class DrawerMotionJourneyTests: XCTestCase {
 
     /// One screenshot taken during a sequence.
     private struct Sample {
-        /// Seconds since the open or close action returned.
+        /// Seconds since XCTest released the open or close action.
         let time: TimeInterval
         let bitmap: ButtonFillPixels
         /// The screenshot, attached to the report for a few samples.
         var screenshot: XCUIScreenshot?
+    }
+
+    /// One compositor capture and its window-to-framebuffer coordinate space.
+    private struct Capture {
+        let screenshot: XCUIScreenshot
+        let bitmap: ButtonFillPixels
+        let space: CaptureSpace
+    }
+
+    /// Maps the interface's window points into the simulator's physical framebuffer.
+    private struct CaptureSpace: Equatable {
+        let size: CGSize
+        let turned: Bool
+        let landscapeLeft: Bool
+
+        /// - Parameter frame: A rectangle in window-local points.
+        /// - Returns: The same rectangle in compositor-capture points.
+        func captured(_ frame: CGRect) -> CGRect {
+            guard turned else { return frame }
+            if landscapeLeft {
+                return CGRect(
+                    x: size.width - frame.maxY, y: frame.minX,
+                    width: frame.height, height: frame.width
+                )
+            }
+            return CGRect(
+                x: frame.minY, y: size.height - frame.maxX,
+                width: frame.height, height: frame.width
+            )
+        }
     }
 
     /// What one sample shows, measured against the closed window.
@@ -143,6 +176,7 @@ final class DrawerMotionJourneyTests: XCTestCase {
             "FST_DEBUG_FLAT_BACKDROP": "1",
             "FST_DEBUG_DRAWER_SLOWMO": String(slowMotion),
             "FST_FIXTURE_SCENARIO": "demo",
+            "FST_UI_TEST_DRAWER_ACTION_GATE": "1",
             "FST_UI_TEST_DRAWER_ACTION_DELAY": String(Self.actionStartDelay),
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
             "FST_UI_TEST_RESET_VISUALS": "1",
@@ -176,24 +210,30 @@ final class DrawerMotionJourneyTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         let windowFrame = window.frame
         let shell = "\(reduceMotion ? "reduce-motion" : "slide")-\(Int(windowFrame.width))x\(Int(windowFrame.height))"
-        let closed = try bitmap(of: app, width: windowFrame.width, name: "drawer-motion-closed-\(shell)")
+        let closed = try capture(window: windowFrame, name: "drawer-motion-closed-\(shell)")
 
         // Open: sample the whole sequence, then read the panel's resting frame.
         ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
-        let opening = samples(of: app, width: windowFrame.width, slowMotion: slowMotion)
+        Self.releaseDrawerAction()
+        let opening = try samples(window: windowFrame, slowMotion: slowMotion)
         let panelElement = app.descendants(matching: .any)["fst.shell.drawer"]
         XCTAssertTrue(panelElement.waitForExistence(timeout: 5), "\(shell): the drawer never opened")
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        let open = try bitmap(of: app, width: windowFrame.width, name: "drawer-motion-open-\(shell)")
+        let open = try capture(window: windowFrame, name: "drawer-motion-open-\(shell)")
+        XCTAssertEqual(open.space, closed.space, "\(shell): the compositor geometry changed while opening")
         let panel = panelElement.frame
-        let geometry = try Geometry(window: windowFrame, panel: panel, closed: closed, open: open)
+        let geometry = try Geometry(
+            window: windowFrame, panel: panel,
+            space: closed.space, closed: closed.bitmap, open: open.bitmap
+        )
 
         // Close with a tap on the shield/scrim beside the panel.
         let tap = geometry.scrimTap
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: tap.x, dy: tap.y)).tap()
-        let closing = samples(of: app, width: windowFrame.width, slowMotion: slowMotion)
+        Self.releaseDrawerAction()
+        let closing = try samples(window: windowFrame, slowMotion: slowMotion)
         XCTAssertTrue(waitForDisappearance(of: panelElement), "\(shell): the drawer did not close")
-        let after = try bitmap(of: app, width: windowFrame.width, name: "drawer-motion-after-\(shell)")
+        let after = try capture(window: windowFrame, name: "drawer-motion-after-\(shell)")
 
         let openReadings = opening.map(geometry.read)
         let closeReadings = closing.map(geometry.read)
@@ -205,7 +245,7 @@ final class DrawerMotionJourneyTests: XCTestCase {
 
         assertOpening(openReadings, geometry: geometry, slides: !reduceMotion, shell: shell)
         assertClosing(closeReadings, geometry: geometry, slides: !reduceMotion, shell: shell)
-        let restored = geometry.read(Sample(time: 0, bitmap: after))
+        let restored = geometry.read(Sample(time: 0, bitmap: after.bitmap))
         XCTAssertGreaterThan(restored.scrim, 0.95, "\(shell): the scrim stayed after closing (\(restored))")
     }
 
@@ -299,24 +339,39 @@ final class DrawerMotionJourneyTests: XCTestCase {
         /// Vertical strips across the panel's open frame.
         let strips: [CGRect]
         let closed: ButtonFillPixels
+        let space: CaptureSpace
         /// Each strip's changed share against the dimmed closed window when fully open.
         let openDifference: [Double]
         /// Luminance kept beside the panel when fully open.
         let fullScrim: Double
 
-        init(window: CGRect, panel: CGRect, closed: ButtonFillPixels, open: ButtonFillPixels) throws {
+        init(
+            window: CGRect, panel: CGRect, space: CaptureSpace,
+            closed: ButtonFillPixels, open: ButtonFillPixels
+        ) throws {
             let element = panel.offsetBy(dx: -window.minX, dy: -window.minY)
             // The status bar draws above the scrim and never dims: stay below it.
             let bandTop = max(element.minY + 24, DrawerMotionJourneyTests.statusBarClearance)
             let band = CGRect(x: element.minX, y: bandTop, width: element.width, height: min(element.maxY - 24 - bandTop, 240))
             let edgeGain = open.drawerMotionGain(
-                in: CGRect(x: window.width - 14, y: window.height * 0.25, width: 12, height: window.height * 0.67),
+                in: space.captured(
+                    CGRect(x: window.width - 14, y: window.height * 0.25, width: 12, height: window.height * 0.67)
+                ),
                 against: closed
             ) ?? 0.55
             // The drawer element can be wider than its glass (the folded Duo's spans the
             // whole window, the iPad flyout's the window): find the glass's trailing
             // edge where the open window stops differing from the dimmed closed one.
-            let glassMaxX = open.drawerGlassMaxX(in: band, against: closed, gain: edgeGain) ?? element.maxX
+            var glassMaxX = element.maxX
+            for x in stride(from: band.maxX - 4, to: band.minX + 40, by: -4) {
+                let column = CGRect(x: x, y: band.minY, width: 4, height: band.height)
+                if (open.drawerMotionChanged(
+                    in: space.captured(column), against: closed, gain: edgeGain
+                ) ?? 0) > 0.5 {
+                    glassMaxX = x + 4
+                    break
+                }
+            }
             let local = CGRect(x: element.minX, y: element.minY, width: glassMaxX - element.minX, height: element.height)
             // The shadow (radius 20, x 4) is negligible 28 pt past the panel.
             let scrimMinX = local.maxX + 28
@@ -340,10 +395,13 @@ final class DrawerMotionJourneyTests: XCTestCase {
                        width: body.width / CGFloat(count), height: body.height)
             }
             self.closed = closed
-            let lit = closed.drawerMotionMeanLuma(in: scrimSample) ?? 0
+            self.space = space
+            let lit = closed.drawerMotionMeanLuma(in: space.captured(scrimSample)) ?? 0
             guard lit > 6 else { throw XCTSkip("The window beside the panel is too dark to measure (\(lit))") }
-            let full = open.drawerMotionGain(in: scrimSample, against: closed) ?? 1
-            let difference = strips.map { open.drawerMotionChanged(in: $0, against: closed, gain: full) ?? 0 }
+            let full = open.drawerMotionGain(in: space.captured(scrimSample), against: closed) ?? 1
+            let difference = strips.map {
+                open.drawerMotionChanged(in: space.captured($0), against: closed, gain: full) ?? 0
+            }
             fullScrim = full
             openDifference = difference
             XCTAssertLessThan(full, 0.75, "The open drawer did not dim the window (\(full))")
@@ -352,28 +410,32 @@ final class DrawerMotionJourneyTests: XCTestCase {
 
         /// Measure one sample.
         func read(_ sample: Sample) -> Reading {
-            let scrim = sample.bitmap.drawerMotionGain(in: scrimSample, against: closed) ?? 1
+            let scrim = sample.bitmap.drawerMotionGain(in: space.captured(scrimSample), against: closed) ?? 1
             let panel = zip(strips, openDifference).map { strip, open in
-                min(1.5, (sample.bitmap.drawerMotionChanged(in: strip, against: closed, gain: scrim) ?? 0) / open)
+                min(
+                    1.5,
+                    (sample.bitmap.drawerMotionChanged(
+                        in: space.captured(strip), against: closed, gain: scrim
+                    ) ?? 0) / open
+                )
             }
-            let gains = strips.map { sample.bitmap.drawerMotionGain(in: $0, against: closed) ?? 1 }
+            let gains = strips.map {
+                sample.bitmap.drawerMotionGain(in: space.captured($0), against: closed) ?? 1
+            }
             return Reading(time: sample.time, scrim: scrim, strips: gains, panel: panel)
         }
     }
 
-    /// Screenshots taken back to back for the sequence plus a margin.
+    /// Compositor captures taken back to back for the sequence plus a margin.
     @MainActor
-    private func samples(of app: XCUIApplication, width: CGFloat, slowMotion: Double) -> [Sample] {
+    private func samples(window: CGRect, slowMotion: Double) throws -> [Sample] {
         let start = Date()
         let end = Self.actionStartDelay + Self.sequence * slowMotion + 1
         var samples: [Sample] = []
         while Date().timeIntervalSince(start) < end {
             let time = Date().timeIntervalSince(start)
-            let screenshot = app.screenshot()
-            if let image = screenshot.image.cgImage,
-               let bitmap = ButtonFillPixels(image: image, pointWidth: width) {
-                samples.append(Sample(time: time, bitmap: bitmap, screenshot: screenshot))
-            }
+            let frame = try capture(window: window)
+            samples.append(Sample(time: time, bitmap: frame.bitmap, screenshot: frame.screenshot))
         }
         return samples
     }
@@ -409,16 +471,47 @@ final class DrawerMotionJourneyTests: XCTestCase {
         return XCTWaiter().wait(for: [probe], timeout: 5) == .completed
     }
 
-    /// Screenshot the app into a bitmap and attach it to the report.
+    /// Capture the actual compositor framebuffer and attach it to the report.
     @MainActor
-    private func bitmap(of app: XCUIApplication, width: CGFloat, name: String) throws -> ButtonFillPixels {
-        let screenshot = app.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        let image = try XCTUnwrap(screenshot.image.cgImage, "\(name): no bitmap")
-        return try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: width), "\(name): no bitmap context")
+    private func capture(window: CGRect, name: String? = nil) throws -> Capture {
+        let screenshot = XCUIScreen.main.screenshot()
+        if let name {
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let image = try XCTUnwrap(screenshot.image.cgImage, "\(name ?? "capture"): no bitmap")
+        let pixelsPerPoint = CGFloat(max(image.width, image.height)) / max(window.width, window.height)
+        let captureSize = CGSize(
+            width: CGFloat(image.width) / pixelsPerPoint,
+            height: CGFloat(image.height) / pixelsPerPoint
+        )
+        XCTAssertEqual(
+            min(captureSize.width, captureSize.height), min(window.width, window.height),
+            accuracy: 2,
+            "\(name ?? "capture"): compositor dimensions \(captureSize) do not match \(window.size)"
+        )
+        let turned = (captureSize.width > captureSize.height) != (window.width > window.height)
+        let space = CaptureSpace(
+            size: captureSize,
+            turned: turned,
+            landscapeLeft: turned && XCUIDevice.shared.orientation != .landscapeRight
+        )
+        let bitmap = try XCTUnwrap(
+            ButtonFillPixels(image: image, pointWidth: captureSize.width),
+            "\(name ?? "capture"): no bitmap context"
+        )
+        return Capture(screenshot: screenshot, bitmap: bitmap, space: space)
+    }
+
+    /// Releases the Debug drawer action after the native interaction has returned.
+    private static func releaseDrawerAction() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName(actionReleaseNotification as CFString),
+            nil, nil, true
+        )
     }
 
     /// Attach the readings and every third frame of a sequence.
