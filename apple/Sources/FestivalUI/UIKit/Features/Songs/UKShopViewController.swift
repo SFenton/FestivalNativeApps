@@ -323,9 +323,15 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
+#if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_SHOP_SCROLL_ROOM"] == "1" {
+            // The two-offer fixture needs scroll range to pin mode-switch offset behavior.
+            collectionView.contentInset.bottom = 640
+        }
+#endif
         setContentScrollView(collectionView)
         configureDataSource()
-        gate = UKReloadGate(key: viewMode, isLoading: true, spinnerLabel: "Loading Item Shop")
+        gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
         gate.onReveal = { [weak self] in self?.revealOffers() }
         gate.spinnerHingeProvider = { [weak self] in self?.ukLayout.splitHinge }
         gate.translatesAutoresizingMaskIntoConstraints = false
@@ -746,7 +752,8 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
             lastItems = items
             collectionView.collectionViewLayout.invalidateLayout()
             dataSource.apply(snapshot, animatingDifferences: false)
-            if reordered, collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
+            if modeChanged || reordered,
+               collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
                 UIView.performWithoutAnimation {
                     collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
                 }
@@ -757,7 +764,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
             current.reconfigureItems(current.itemIdentifiers)
             dataSource.apply(current, animatingDifferences: false)
         }
-        gate.update(key: viewMode, isLoading: state.isLoading)
+        gate.update(key: "offers", isLoading: state.isLoading)
         updateTools()
     }
 

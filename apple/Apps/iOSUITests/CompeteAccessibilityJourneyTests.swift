@@ -175,6 +175,76 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+#if FST_UIKIT_PORT
+    /// Full-width section headings lead into row-major two-column card grids in wide
+    /// landscape, while the largest text size keeps the same cards in one readable column.
+    @MainActor
+    func testWideCompeteCardsReflowUnderFullWidthHeadings() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let leaderboardIDs = ["03", "Solo_Guitar", "Solo_Bass"]
+        let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
+
+        func cards(_ app: XCUIApplication) -> [XCUIElement] {
+            leaderboardIDs.map { app.descendants(matching: .any)["fst.compete.leaderboard-card.\($0)"].firstMatch }
+        }
+
+        func assertColumns(_ app: XCUIApplication, expected: Int, phase: String) throws {
+            let boardCards = cards(app)
+            let boards = rivalHeadings.map { app.staticTexts[$0].firstMatch }
+            XCTAssertTrue(boardCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
+                          "\(phase): Compete cards loaded")
+            XCTAssertTrue(boards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                          "\(phase): Rivals cards loaded")
+            let leaderboardHeading = app.staticTexts["Leaderboards"].firstMatch
+            let rivalsHeading = app.staticTexts["Rivals"].firstMatch
+            let boardFrames = boardCards.map(\.frame)
+            let rivalFrames = boards.map(\.frame)
+            XCTAssertLessThanOrEqual(leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min() ?? 0)
+            XCTAssertLessThanOrEqual(
+                rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min() ?? 0,
+                "\(phase): Rivals heading spans the row above its cards"
+            )
+            if expected == 2 {
+                XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: 1)
+                XCTAssertLessThan(boardFrames[0].maxX, boardFrames[1].minX)
+                XCTAssertGreaterThan(boardFrames[2].minY, boardFrames[0].minY)
+                XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: 1)
+                XCTAssertLessThan(rivalFrames[0].maxX, rivalFrames[1].minX)
+                XCTAssertGreaterThan(rivalFrames[2].minY, rivalFrames[0].minY)
+            } else {
+                XCTAssertGreaterThan(boardFrames[1].minY, boardFrames[0].minY)
+                XCTAssertGreaterThan(boardFrames[2].minY, boardFrames[1].minY)
+                XCTAssertGreaterThan(rivalFrames[1].minY, rivalFrames[0].minY)
+                XCTAssertGreaterThan(rivalFrames[2].minY, rivalFrames[1].minY)
+            }
+        }
+
+        let standard = launch(
+            contentSize: UIContentSizeCategory.large.rawValue, duoWindow: "unfolded-landscape"
+        )
+        let standardWindow = standard.windows.firstMatch.frame
+        guard standardWindow.width > 850, standardWindow.width > standardWindow.height else {
+            standard.terminate()
+            throw XCTSkip("Wide Compete columns require the landscape iPad or Duo inner display")
+        }
+        try assertColumns(standard, expected: 2, phase: "wide")
+        assertReadingOrder(standard, size: "wide")
+        try auditCompete(standard, size: "wide")
+        record(standard, name: "compete-wide-columns")
+        standard.terminate()
+
+        let accessible = launch(
+            contentSize: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            duoWindow: "unfolded-landscape"
+        )
+        try assertColumns(accessible, expected: 1, phase: "wide AX5")
+        assertReadingOrder(accessible, size: "wide AX5")
+        try auditCompete(accessible, size: "wide AX5")
+        record(accessible, name: "compete-wide-ax5-single-column")
+    }
+#endif
+
     /// Headings, rows and View Full Leaderboard buttons grow, stay whole, in order and
     /// reachable above the bottom chrome at AX5.
     @MainActor
@@ -484,13 +554,20 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
     ///   - profile: The selected player, `accountId:displayName`.
     /// - Returns: The loaded app.
     @MainActor
-    private func launch(contentSize: String, profile: String = "fixture-riv:Fixture Riv") -> XCUIApplication {
-        let app = FestivalApp.makeApp([
+    private func launch(
+        contentSize: String, profile: String = "fixture-riv:Fixture Riv", duoWindow: String? = nil
+    ) -> XCUIApplication {
+        var environment = [
             "FST_API_BASE_URL": Self.fixtureService,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_PROFILE": profile,
             "FST_DEBUG_TAB": "compete",
-        ])
+        ]
+        if let duoWindow {
+            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            environment["FST_DEBUG_DUO_WINDOW"] = duoWindow
+        }
+        let app = FestivalApp.makeApp(environment)
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
         for key in Self.instrumentKeys {
             app.launchArguments += ["-\(key)", Self.shownKeys.contains(key) ? "YES" : "NO"]

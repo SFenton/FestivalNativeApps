@@ -156,9 +156,19 @@ enum UKRivalCards {
     }
 
     /// "View All Rivals" for a preview card.
-    static func viewAll(route: AppRoute, identifier: String, card: String, context: UKContext) -> UIView {
+    ///
+    /// - Parameters:
+    ///   - route: The all-rivals route the action opens.
+    ///   - identifier: Accessibility identifier.
+    ///   - card: Spoken card name.
+    ///   - context: The page context.
+    ///   - selectsDetail: Whether a list page should ask the canonical split stack to select
+    ///     the route; false preserves an ordinary full-page push for existing consumers.
+    static func viewAll(
+        route: AppRoute, identifier: String, card: String, context: UKContext, selectsDetail: Bool = false
+    ) -> UIView {
         UKPurpleActionButton(title: "View All Rivals", card: card, identifier: identifier) { [weak navigator = context.navigator] in
-            navigator?.push(route)
+            if selectsDetail { navigator?.selectDetail(route) } else { navigator?.push(route) }
         }
     }
 
@@ -170,11 +180,13 @@ enum UKRivalCards {
     ///   - detailScope: Scope a tapped rival opens with; nil opens the card's own.
     ///   - emptyMessage: Copy for an empty result; nil hides the card.
     ///   - context: The page's context.
+    ///   - viewAllSelectsDetail: Whether View All opts into the page's canonical detail selection.
     ///   - retry: Reads the rivals again.
     /// - Returns: The card, or nil when it hides.
     static func songCard(
         scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil,
-        emptyMessage: String? = nil, context: UKContext, retry: @escaping () -> Void
+        emptyMessage: String? = nil, context: UKContext, viewAllSelectsDetail: Bool = false,
+        retry: @escaping () -> Void
     ) -> UIView? {
         let title = "\(scope.label) Rivals"
         let header = UKInstrumentSectionHeaderView(scope: scope, title: title)
@@ -202,7 +214,10 @@ enum UKRivalCards {
             }
             return section(
                 header: header, rows: rows,
-                action: viewAll(route: .allRivals(scope: ownScope), identifier: "\(stem).view-all", card: title, context: context)
+                action: viewAll(
+                    route: .allRivals(scope: ownScope), identifier: "\(stem).view-all", card: title,
+                    context: context, selectsDetail: viewAllSelectsDetail
+                )
             )
         }
     }

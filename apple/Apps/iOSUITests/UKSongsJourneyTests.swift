@@ -2090,11 +2090,16 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(filter.value as? String, "No filters")
     }
 
-    /// A wide Shop can switch layouts without keeping the old cell's actions.
+    /// A wide Shop can switch layouts promptly, from the top, without keeping the old
+    /// cell's actions or replaying the load gate.
     @MainActor
     func testShopLayoutSwitchReplacesOfferActions() throws {
         continueAfterFailure = false
         let app = fixtureApp(size: UIContentSizeCategory.large.rawValue, route: "shop")
+        app.launchEnvironment["FST_UI_TEST_SHOP_SCROLL_ROOM"] = "1"
+        app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+        app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
+        app.launchArguments += ["-fst.shop.viewMode", "grid"]
         app.launch()
         defer { app.terminate() }
         guard app.windows.firstMatch.frame.width > 600 else {
@@ -2102,27 +2107,50 @@ final class UKSongsJourneyTests: XCTestCase {
         }
         let toggle = app.buttons["fst.shop.view-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(20)))
-        let initialGrid = toggle.label == "List View"
         let detail = app.buttons["fst.shop.song.fixture-pulse"]
         let link = app.links["fst.shop.external.fixture-pulse"]
+        let list = app.scrollViews["fst.shop.list"]
+        let loading = app.activityIndicators.matching(NSPredicate(format: "label == %@", "Loading Item Shop"))
+        var settledGridTop: CGFloat?
 
-        let stages = [initialGrid, !initialGrid, initialGrid]
-        for (index, grid) in stages.enumerated() {
+        for (index, grid) in [true, false, true].enumerated() {
             let label = grid ? "Fixture Pulse, Synthetic Quartet, New, Open Official Item Shop"
                 : "Fixture Pulse, Open Official Item Shop"
-            let match = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "hittable == YES AND label == %@", label), object: link
+            let current = grid ? link : detail
+            XCTAssertTrue(
+                current.waitForExistence(timeout: FestivalApp.budget(index == 0 ? 15 : 2)),
+                "\(grid ? "grid" : "list") appeared promptly: \(current.debugDescription)"
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: FestivalApp.budget(15)), .completed)
+            XCTAssertEqual(current.label, label)
             XCTAssertEqual(detail.exists, !grid)
             XCTAssertEqual(toggle.label, grid ? "List View" : "Grid View")
+            XCTAssertFalse(loading.firstMatch.exists, "A loaded mode switch must not replay the page spinner")
             if grid {
+                XCTAssertTrue(link.isHittable)
                 XCTAssertGreaterThan(link.frame.height, 44)
+                if let settledGridTop {
+                    XCTAssertEqual(link.frame.minY, settledGridTop, accuracy: 2, "Grid returned to its top")
+                } else {
+                    settledGridTop = link.frame.minY
+                }
             } else {
                 XCTAssertTrue(detail.isHittable)
                 XCTAssertGreaterThanOrEqual(link.frame.height, 44)
             }
-            if index < stages.count - 1 { toggle.tap() }
+            if index < 2 {
+                let before = current.frame.minY
+                list.swipeUp(velocity: .slow)
+                SongsUITestSupport.waitUntilFrameSettles(current)
+                XCTAssertLessThan(
+                    current.frame.minY, before - 20,
+                    "\(grid ? "Grid" : "List") had no scroll offset to carry into its next mode"
+                )
+                toggle.tap()
+            }
+        }
+        try app.performAccessibilityAudit(for: [.dynamicType, .textClipped, .hitRegion, .sufficientElementDescription]) { issue in
+            let id = issue.element?.identifier ?? ""
+            return !id.hasPrefix("fst.shop.")
         }
     }
 
