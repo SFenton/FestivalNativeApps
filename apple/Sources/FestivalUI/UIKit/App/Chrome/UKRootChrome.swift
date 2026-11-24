@@ -210,11 +210,13 @@ enum UKRootChrome {
     ///   - drawerSupplementsBack: Whether the drawer is a native leading group beside the
     ///     display-edge item's existing Back rather than replacing it.
     ///   - pageItems: The page's own trailing actions, listed before the account group.
+    ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
     ///   - showsNotifications: Whether that group includes the bell.
     static func install(
         on controller: UIViewController, actions: any UKChromeActions, drawer: Bool,
         drawerSupplementsBack: Bool = false, pageItems: [UIBarButtonItem] = [],
+        forwardsPageItems: Bool = false,
         showsAccount: Bool = true, showsNotifications: Bool = true
     ) {
         let item = controller.navigationItem
@@ -225,6 +227,9 @@ enum UKRootChrome {
             if item.verticalBarCompressionBehavior != (vertical ? .prefersBarItems : .automatic) {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
             }
+        }
+        if !drawer || !drawerSupplementsBack {
+            removeSupplementalDrawer(from: item, installation: installation)
         }
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
@@ -238,9 +243,9 @@ enum UKRootChrome {
                 groups.append(installation.drawerGroup)
                 if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
                 item.leftItemsSupplementBackButton = true
-            // UIKit reserves the leading slot before considering trailing priorities.
             } else if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
+                // UIKit reserves the leading slot before considering trailing priorities.
                 item.leftBarButtonItem = nil
                 sync([button], in: installation.drawerGroup)
                 installation.drawerGroup.menuRepresentation = button.menuRepresentation
@@ -251,8 +256,10 @@ enum UKRootChrome {
                 if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
                 if item.leftBarButtonItem !== button { item.leftBarButtonItem = button }
             }
+        } else {
+            clearDrawer(from: item, installation: installation)
         }
-        let page = installation.reconcile(pageItems, scope: "page")
+        let page = installation.reconcile(pageItems, scope: forwardsPageItems ? "split" : "page")
         for pageItem in page {
             applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
@@ -298,16 +305,8 @@ enum UKRootChrome {
         ) as? UKRootChromeInstallation else {
             return
         }
-        if item.leftBarButtonItem === installation.drawer {
-            item.leftBarButtonItem = nil
-        }
-        if sameObjects(item.centerItemGroups, [installation.drawerGroup]) {
-            item.centerItemGroups = []
-        }
-        if item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) {
-            item.leadingItemGroups.removeAll { $0 === installation.drawerGroup }
-            if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
-        }
+        clearDrawer(from: item, installation: installation)
+        removeSupplementalDrawer(from: item, installation: installation)
         if item.trailingItemGroups.contains(where: {
             $0 === installation.pageGroup || $0 === installation.accountGroup
         }) {
@@ -316,6 +315,19 @@ enum UKRootChrome {
         if (item.rightBarButtonItems ?? []).contains(where: installation.owns) {
             item.rightBarButtonItems = []
         }
+    }
+
+    private static func clearDrawer(from item: UINavigationItem, installation: UKRootChromeInstallation) {
+        if item.leftBarButtonItem === installation.drawer { item.leftBarButtonItem = nil }
+        if sameObjects(item.centerItemGroups, [installation.drawerGroup]) { item.centerItemGroups = [] }
+    }
+
+    private static func removeSupplementalDrawer(
+        from item: UINavigationItem, installation: UKRootChromeInstallation
+    ) {
+        guard item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) else { return }
+        item.leadingItemGroups.removeAll { $0 === installation.drawerGroup }
+        if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
     }
 
     /// Installs pinned navigation actions as a stable leading group on a vertical bar.
@@ -332,11 +344,14 @@ enum UKRootChrome {
         for pinned in stable {
             applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
         }
-        if item.leftItemsSupplementBackButton != !stable.isEmpty {
-            item.leftItemsSupplementBackButton = !stable.isEmpty
-        }
         sync(stable, in: installation.leadingGroup)
-        let groups = stable.isEmpty ? [] : [installation.leadingGroup]
+        var groups = stable.isEmpty ? [] : [installation.leadingGroup]
+        if item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) {
+            groups.append(installation.drawerGroup)
+        }
+        if item.leftItemsSupplementBackButton != !groups.isEmpty {
+            item.leftItemsSupplementBackButton = !groups.isEmpty
+        }
         if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
     }
 
@@ -406,8 +421,8 @@ private final class UKRootChromeInstallation {
         accountGroup.alwaysAvailable = true
     }
 
-    /// Retains page-owned bar items by stable identifier, copying the newly generated
-    /// presentation into the old object when a provider builds a fresh item.
+    /// Retains bar items by stable identifier. Split anchors never borrow a page's own
+    /// item: another pane can supply a different action under the same identifier.
     func reconcile(_ incoming: [UIBarButtonItem], scope: String) -> [UIBarButtonItem] {
         var retained = scope == "leading" ? leadingItems : pageItems
         let result = incoming.enumerated().map { index, source in
@@ -417,8 +432,10 @@ private final class UKRootChromeInstallation {
                 if target !== source { copy(source, to: target) }
                 return target
             }
-            retained[key] = source
-            return source
+            let target = scope == "split" ? UIBarButtonItem() : source
+            if target !== source { copy(source, to: target) }
+            retained[key] = target
+            return target
         }
         if scope == "leading" { leadingItems = retained } else { pageItems = retained }
         return result
@@ -442,32 +459,44 @@ private final class UKRootChromeInstallation {
 
     /// Copies the mutable presentation of a page-generated item onto its retained anchor.
     private func copy(_ source: UIBarButtonItem, to target: UIBarButtonItem) {
-        target.title = source.title
-        target.image = source.image
-        target.primaryAction = source.primaryAction
-        target.menu = source.menu
-        target.menuRepresentation = source.menuRepresentation
-        target.preferredMenuElementOrder = source.preferredMenuElementOrder
-        target.style = source.style
-        target.tintColor = source.tintColor
-        target.width = source.width
-        target.isEnabled = source.isEnabled
-        target.isHidden = source.isHidden
-        target.isSelected = source.isSelected
-        target.changesSelectionAsPrimaryAction = source.changesSelectionAsPrimaryAction
-        target.possibleTitles = source.possibleTitles
-        target.customView = source.customView
-        target.accessibilityIdentifier = source.accessibilityIdentifier
-        target.accessibilityLabel = source.accessibilityLabel
-        target.accessibilityValue = source.accessibilityValue
-        target.accessibilityHint = source.accessibilityHint
-        target.accessibilityTraits = source.accessibilityTraits
-        target.largeContentSizeImage = source.largeContentSizeImage
+        if target.title != source.title { target.title = source.title }
+        if target.image != source.image { target.image = source.image }
+        if target.target !== source.target { target.target = source.target }
+        if target.action != source.action { target.action = source.action }
+        if target.primaryAction !== source.primaryAction { target.primaryAction = source.primaryAction }
+        if target.menu !== source.menu { target.menu = source.menu }
+        if target.menuRepresentation !== source.menuRepresentation { target.menuRepresentation = source.menuRepresentation }
+        if target.preferredMenuElementOrder != source.preferredMenuElementOrder {
+            target.preferredMenuElementOrder = source.preferredMenuElementOrder
+        }
+        if target.style != source.style { target.style = source.style }
+        if target.tintColor != source.tintColor { target.tintColor = source.tintColor }
+        if target.width != source.width { target.width = source.width }
+        if target.isEnabled != source.isEnabled { target.isEnabled = source.isEnabled }
+        if target.isHidden != source.isHidden { target.isHidden = source.isHidden }
+        if target.isSelected != source.isSelected { target.isSelected = source.isSelected }
+        if target.changesSelectionAsPrimaryAction != source.changesSelectionAsPrimaryAction {
+            target.changesSelectionAsPrimaryAction = source.changesSelectionAsPrimaryAction
+        }
+        if target.possibleTitles != source.possibleTitles { target.possibleTitles = source.possibleTitles }
+        if target.customView !== source.customView { target.customView = source.customView }
+        if target.accessibilityIdentifier != source.accessibilityIdentifier {
+            target.accessibilityIdentifier = source.accessibilityIdentifier
+        }
+        if target.accessibilityLabel != source.accessibilityLabel { target.accessibilityLabel = source.accessibilityLabel }
+        if target.accessibilityValue != source.accessibilityValue { target.accessibilityValue = source.accessibilityValue }
+        if target.accessibilityHint != source.accessibilityHint { target.accessibilityHint = source.accessibilityHint }
+        if target.accessibilityTraits != source.accessibilityTraits { target.accessibilityTraits = source.accessibilityTraits }
+        if target.largeContentSizeImage != source.largeContentSizeImage {
+            target.largeContentSizeImage = source.largeContentSizeImage
+        }
         if #available(iOS 26.0, *) {
-            target.identifier = source.identifier
+            if target.identifier != source.identifier { target.identifier = source.identifier }
             target.badge = source.badge
-            target.hidesSharedBackground = source.hidesSharedBackground
-            target.sharesBackground = source.sharesBackground
+            if target.hidesSharedBackground != source.hidesSharedBackground {
+                target.hidesSharedBackground = source.hidesSharedBackground
+            }
+            if target.sharesBackground != source.sharesBackground { target.sharesBackground = source.sharesBackground }
         }
     }
 }

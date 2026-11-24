@@ -103,12 +103,14 @@ struct UIKitRootChromeInstallationTests {
     }
 
     @Test("Forwarded split tools leave the leading item and install once at the display edge")
-    func forwardedSplitToolsHaveOneOwner() {
+    func forwardedSplitToolsHaveOneOwner() throws {
         let leading = UIViewController()
         let displayEdge = UIViewController()
         let actions = TestUKChromeActions(layout: Self.folded)
         let paths = pageItem(identifier: "fst.song-detail.paths", label: "Paths")
         let quickLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        let listMenu = UIMenu(title: "List sections", children: [])
+        quickLinks.menu = listMenu
         let back = UIBarButtonItem(
             image: UIImage(systemName: "chevron.backward"), style: .plain, target: nil, action: nil
         )
@@ -119,7 +121,7 @@ struct UIKitRootChromeInstallationTests {
         UKRootChrome.clear(on: leading)
         UKRootChrome.install(
             on: displayEdge, actions: actions, drawer: true, drawerSupplementsBack: true,
-            pageItems: [paths, quickLinks]
+            pageItems: [paths, quickLinks], forwardsPageItems: true
         )
 
         #expect(leading.navigationItem.leftBarButtonItem == nil)
@@ -134,6 +136,26 @@ struct UIKitRootChromeInstallationTests {
                 ["fst.song-detail.paths", "fst.quick-links.open"])
         #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
+
+        let drawer = try #require(displayEdge.navigationItem.leadingItemGroups.first)
+        let pinned = pageItem(identifier: "fst.detail.pinned", label: "Pinned")
+        UKRootChrome.installLeadingRailItems([pinned], on: displayEdge)
+        #expect(displayEdge.navigationItem.leadingItemGroups.last === drawer)
+        UKRootChrome.installLeadingRailItems([], on: displayEdge)
+        #expect(displayEdge.navigationItem.leadingItemGroups.first === drawer)
+
+        let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last)
+        let detailLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        let detailMenu = UIMenu(title: "Detail sections", children: [])
+        detailLinks.menu = detailMenu
+        UKRootChrome.install(
+            on: displayEdge, actions: actions, drawer: false, pageItems: [paths, detailLinks], forwardsPageItems: true
+        )
+        #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last === installedQuickLinks)
+        #expect(installedQuickLinks.menu?.title == "Detail sections")
+        #expect(quickLinks.menu?.title == "List sections")
+        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
+        #expect(displayEdge.navigationItem.leftBarButtonItem === back)
     }
 
     @Test("Pinned page actions occupy their own leading group at standard priority")

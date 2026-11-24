@@ -571,6 +571,15 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(listBack.waitForExistence(timeout: 5), "Compete's Back closes the pane first")
         XCTAssertLessThan(listBack.frame.maxX, midX, "Compete's Back sits in the leading pane")
 
+        let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
+        XCTAssertTrue(quickLinks.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(quickLinks.count, 1)
+        quickLinks.firstMatch.tap()
+        let closestBattles = FestivalApp.quickLinkRow("rival-category:closest_battles", label: "Closest Battles", in: app)
+        XCTAssertTrue(closestBattles.waitForExistence(timeout: 10), "Quick Links acts on Rival Detail, not Compete")
+        closestBattles.tap()
+        XCTAssertTrue(waitForDisappearance(of: closestBattles, timeout: 5))
+
         // A sub-page pushes inside the pane, with its native depth Back.
         let viewAll = rivalCategoryViewAll(app)
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15), "a Rival Detail category has View All")

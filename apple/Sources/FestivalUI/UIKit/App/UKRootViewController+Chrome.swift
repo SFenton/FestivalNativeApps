@@ -52,24 +52,23 @@ extension UKRootViewController {
         UKRootChrome.installLeadingRailItems(items, on: page)
     }
 
-    /// The one deduplicated action group for every page currently visible in a stack.
+    /// The one action group for the visible pages. When both panes offer the same
+    /// tool, its frontmost instance acts on the detail rather than the list behind it.
     private func chromeItems(for stack: UKSectionStack) -> [UIBarButtonItem] {
         var identifiers: Set<String> = []
-        var items: [UIBarButtonItem] = []
-        for page in stack.chromePages {
-            for (index, item) in barTools(of: page).enumerated() {
-                let key: String
-                if let identifier = item.accessibilityIdentifier, !identifier.isEmpty {
-                    key = "accessibility:\(identifier)"
-                } else if #available(iOS 26.0, *), let identifier = item.identifier {
-                    key = "system:\(identifier)"
-                } else {
-                    key = "object:\(ObjectIdentifier(item)):\(index)"
-                }
-                if identifiers.insert(key).inserted { items.append(item) }
+        let visible = stack.chromePages.flatMap { barTools(of: $0) }
+        let unique = visible.reversed().filter { item in
+            let key: String
+            if let identifier = item.accessibilityIdentifier, !identifier.isEmpty {
+                key = "accessibility:\(identifier)"
+            } else if #available(iOS 26.0, *), let identifier = item.identifier {
+                key = "system:\(identifier)"
+            } else {
+                key = "object:\(ObjectIdentifier(item))"
             }
+            return identifiers.insert(key).inserted
         }
-        return items
+        return Array(unique.reversed())
     }
 
     /// Installs one window-chrome plan for a section stack. During a side-by-side split,
@@ -84,6 +83,7 @@ extension UKRootViewController {
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
             drawerSupplementsBack: stack.chromeDrawerSupplementsBack,
             pageItems: chromeItems(for: stack),
+            forwardsPageItems: stack.usesSharedPageTopEdge,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
         chromeControllers.add(owner)
