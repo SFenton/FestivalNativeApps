@@ -53,7 +53,7 @@ final class UKSongsJourneyTests: XCTestCase {
 
     @MainActor
     private func assertInlineFilterActions(
-        in app: XCUIApplication, field: XCUIElement, wide: Bool,
+        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat = 45,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let sort = app.buttons["fst.songs.sort"]
@@ -79,8 +79,12 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertGreaterThan(sort.frame.width, 60, "Wide Sort lost its text", file: file, line: line)
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
         } else {
-            XCTAssertLessThanOrEqual(sort.frame.width, 45, "Narrow Sort should be icon-only", file: file, line: line)
-            XCTAssertLessThanOrEqual(filter.frame.width, 45, "Narrow Filter should be icon-only", file: file, line: line)
+            XCTAssertLessThanOrEqual(
+                sort.frame.width, maximumIconWidth, "Narrow Sort should be icon-only", file: file, line: line
+            )
+            XCTAssertLessThanOrEqual(
+                filter.frame.width, maximumIconWidth, "Narrow Filter should be icon-only", file: file, line: line
+            )
         }
     }
 
@@ -439,6 +443,7 @@ final class UKSongsJourneyTests: XCTestCase {
         )
         let inner = CGSize(width: 951, height: 669)
         let requiredHingeClearance: CGFloat = 11
+        let minimumEditableFieldWidth: CGFloat = 160
 
         func waitForDisplay(_ phase: String, angle: CGFloat) {
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
@@ -476,10 +481,10 @@ final class UKSongsJourneyTests: XCTestCase {
             assertTarget(trail, "\(phase) Fixture Pulse")
             let field = app.descendants(matching: .any)["fst.songs.filter-field"]
             XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
-            assertInlineFilterActions(in: app, field: field, wide: true)
             let geometry = XCTAttachment(string:
                 "\(phase): angle=\(hinge.angle); window=\(window.frame); "
                     + "lead=\(lead.frame); trail=\(trail.frame); "
+                    + "field=\(field.frame); "
                     + "sort=\(app.buttons["fst.songs.sort"].frame); "
                     + "filter=\(app.buttons["fst.songs.filter"].frame); "
                     + "labels=\(lead.label) | \(trail.label)"
@@ -491,6 +496,54 @@ final class UKSongsJourneyTests: XCTestCase {
             capture.name = "physical-duo-songs-\(phase)-inner-framebuffer"
             capture.lifetime = .keepAlways
             add(capture)
+        }
+
+        @discardableResult
+        func assertInlineActionPresentation(
+            _ phase: String, labels: Bool, hingeX: CGFloat? = nil
+        ) -> CGRect {
+            let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            // The physical Duo's body-SF-symbol button is 46.33 pt wide with insets.
+            // Its compact geometry is therefore deliberately above the 45 pt ceiling
+            // used by the other narrow-layout journeys.
+            assertInlineFilterActions(
+                in: app, field: field, wide: labels, maximumIconWidth: 48
+            )
+            let sort = app.buttons["fst.songs.sort"]
+            let filter = app.buttons["fst.songs.filter"]
+            let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5), "\(phase): Search rail action missing")
+            let railEdge = search.frame.minX
+            for element in [field, sort, filter] {
+                XCTAssertLessThanOrEqual(
+                    element.frame.maxX, railEdge + 0.1,
+                    "\(phase): \(element.label) overlaps the Search rail \(element.frame) / \(search.frame)"
+                )
+                if let hingeX {
+                    XCTAssertGreaterThanOrEqual(
+                        element.frame.minX, hingeX + requiredHingeClearance,
+                        "\(phase): \(element.label) crosses the hinge gutter \(element.frame), fold=\(hingeX)"
+                    )
+                }
+            }
+            let editableWidth = field.frame.width - sort.frame.width - filter.frame.width
+            XCTAssertGreaterThanOrEqual(
+                editableWidth, minimumEditableFieldWidth,
+                "\(phase): actions leave \(editableWidth) pt for editing in \(field.frame)"
+            )
+
+            for (id, title) in [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter")] {
+                let button = app.buttons[id]
+                let painted = RecognizedText.recognize(button, label: title, frame: button.frame)
+                let showsTitle = RecognizedText.showsWhole(title, in: painted.text)
+                if labels {
+                    XCTAssertTrue(showsTitle, "\(phase): \(id) did not draw \(title): \(painted)")
+                } else {
+                    XCTAssertFalse(showsTitle, "\(phase): icon-only \(id) painted a title: \(painted)")
+                }
+            }
+            return search.frame
         }
 
         func reflow(
@@ -516,16 +569,26 @@ final class UKSongsJourneyTests: XCTestCase {
         app.launch()
         waitForDisplay("flat", angle: .pi)
         assertPair("flat")
-        for (id, title) in [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter")] {
-            let button = app.buttons[id]
-            let painted = RecognizedText.recognize(button, label: title, frame: button.frame)
-            XCTAssertTrue(RecognizedText.showsWhole(title, in: painted.text), "\(id) did not draw \(title): \(painted)")
-        }
+        assertInlineActionPresentation("flat", labels: true)
+        let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
+            + app.buttons["fst.songs.filter"].frame.width
+        let minimumLabelledFieldWidth = minimumEditableFieldWidth + labelledActionWidth
         let initialLeadLabel = lead.label
         let initialTrailLabel = trail.label
 
         try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
+        let bookField = app.descendants(matching: .any)["fst.songs.filter-field"]
+        let bookHinge = window.frame.midX
+        let bookLabelsFit = bookField.frame.width >= minimumLabelledFieldWidth
+        assertInlineActionPresentation("book", labels: bookLabelsFit, hingeX: bookHinge)
+
         try reflow(to: .pi, phase: "flat-restored")
+        let restoredField = app.descendants(matching: .any)["fst.songs.filter-field"]
+        XCTAssertTrue(
+            restoredField.frame.width >= minimumLabelledFieldWidth,
+            "flat-restored: the measured flat labels no longer fit in \(restoredField.frame)"
+        )
+        assertInlineActionPresentation("flat-restored", labels: true)
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
@@ -535,15 +598,20 @@ final class UKSongsJourneyTests: XCTestCase {
         field.typeText("Pulse")
         let clear = app.buttons["fst.songs.filter-clear"]
         XCTAssertTrue(clear.waitForExistence(timeout: 5), "The Duo field did not expose Clear Search")
+        XCTAssertEqual(clear.label, "Clear Search")
         assertTarget(clear, "Clear Search")
-        assertInlineFilterActions(in: app, field: field, wide: true)
+        let rail = assertInlineActionPresentation("flat-restored-typing", labels: true)
         assertInlineActionsDoNotOverlap(app.buttons["fst.songs.filter"], clear)
+        XCTAssertLessThanOrEqual(
+            clear.frame.maxX, rail.minX + 0.1,
+            "Clear Search overlaps the rail: \(clear.frame) / \(rail)"
+        )
         clear.tap()
         XCTAssertTrue(
             FeedbackJourney.waitUntil(timeout: 5) { !clear.exists },
             "Clear Search remained after clearing"
         )
-        assertInlineFilterActions(in: app, field: field, wide: true)
+        assertInlineActionPresentation("flat-restored-cleared", labels: true)
     }
 
     @MainActor
