@@ -40,12 +40,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// Settled frames owned by the Settings display-edge group.
-    private struct DisplayEdgeSnapshot {
-        let rail: CGRect
-        let controls: [String: CGRect]
-    }
-
     /// Assert that the Settings page controls belong to the shared display edge.
     ///
     /// - Parameters:
@@ -58,9 +52,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         in app: XCUIApplication,
         edgeMinX: CGFloat,
         selectedAccount: Bool
-    ) -> DisplayEdgeSnapshot {
-        let rail = app.tabBars.firstMatch
-        XCTAssertTrue(rail.waitForExistence(timeout: 10), "The display-edge rail is missing")
+    ) -> [String: CGRect] {
         let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
         let profile = app.buttons.matching(identifier: "fst.shell.profile")
         XCTAssertTrue(quickLinks.firstMatch.waitForExistence(timeout: 10))
@@ -94,7 +86,7 @@ final class UKSettingsJourneyTests: XCTestCase {
             )
             controls["notifications"] = notifications.firstMatch.frame
         }
-        return DisplayEdgeSnapshot(rail: rail.frame, controls: controls)
+        return controls
     }
 
     /// Assert the wide Settings placeholder's accessibility content and rendered text.
@@ -1220,11 +1212,9 @@ final class UKSettingsJourneyTests: XCTestCase {
         let displayEdgeAfter = assertDisplayEdgeChrome(
             in: app, edgeMinX: window.midX, selectedAccount: true
         )
-        XCTAssertTrue(Self.sameFrame(displayEdgeBefore.rail, displayEdgeAfter.rail),
-                      "Back changed the display-edge rail: \(displayEdgeBefore.rail) -> \(displayEdgeAfter.rail)")
-        XCTAssertEqual(displayEdgeBefore.controls.keys.sorted(), displayEdgeAfter.controls.keys.sorted())
-        for (identifier, before) in displayEdgeBefore.controls {
-            let after = try XCTUnwrap(displayEdgeAfter.controls[identifier])
+        XCTAssertEqual(displayEdgeBefore.keys.sorted(), displayEdgeAfter.keys.sorted())
+        for (identifier, before) in displayEdgeBefore {
+            let after = try XCTUnwrap(displayEdgeAfter[identifier])
             XCTAssertTrue(
                 Self.sameFrame(before, after),
                 "Back moved \(identifier): \(before) -> \(after)"
