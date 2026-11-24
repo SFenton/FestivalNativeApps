@@ -86,8 +86,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
     var lastLayoutKey: [String] = []
-    var tools: [UKPageTool] = []
-    var toolsToken: [String] = []
 
     // MARK: Views
 
@@ -99,8 +97,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var debugPushed = false
     lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
     var dataSource: UICollectionViewDiffableDataSource<UKSongsSectionID, UKSongsItem>!
-    let sectionBar = UKSongsSectionBar()
-    let barBlocker = UIView()
     let indexView = UKSongSectionIndexView()
     let indexScrollChrome = SongsScrollChrome()
     var gate: UKReloadGate!
@@ -110,9 +106,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var statusView: UIView?
     weak var statusFieldLimit: NSLayoutConstraint?
     private var pageTopScrollEdge: UKPageTopScrollEdge?
-    var edgeFade: UKPinnedHeaderEdgeFade?
     var bottomFade: UKBottomChromeFade?
     var bottomField: UKBottomSearchField?
+    let systemFilterActions = UKSongsFilterActions()
+    var bottomFilterActions: UKSongsFilterActions?
     let searchController = UISearchController(searchResultsController: nil)
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
     var searchDrawerAccessibility: UKAccessibilityObserver?
@@ -177,14 +174,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         bottomContainer.addSubview(collectionView)
         collectionView.frame = bottomContainer.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        edgeFade = UKPinnedHeaderEdgeFade(maskedView: listContainer)
         for proxy in [refreshAnchor, refreshMarker] {
             proxy.isUserInteractionEnabled = false
             proxy.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
             view.addSubview(proxy)
         }
-        view.addSubview(barBlocker)
-        view.addSubview(sectionBar)
         view.addSubview(indexView)
         pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
@@ -221,26 +215,35 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         super.viewDidLayoutSubviews()
         layoutNavigationNotice(in: ukWindowLayout)
         pageTopScrollEdge?.layout()
-        edgeFade?.layout()
         bottomFade?.layout()
         layoutChrome()
         let width = collectionView.bounds.width
         let widthChanged = width != lastLayoutWidth
         let band = profilePanelFoldBand
         let bandChanged = band != lastProfilePanelFoldBand
+        let gridBand = songGridFoldBand
+        let gridBandChanged = gridBand != lastSongGridFoldBand
         let noticeReserve = noticeFoldReserve
         let noticeWidthChanged = noticeReserve != lastNoticeFoldReserve
         lastLayoutWidth = width
         lastProfilePanelFoldBand = band
+        lastSongGridFoldBand = gridBand
         lastNoticeFoldReserve = noticeReserve
-        if widthChanged || noticeWidthChanged { collectionView.collectionViewLayout.invalidateLayout() }
+        let layoutChanged = widthChanged || noticeWidthChanged || gridBandChanged
+        if presented.isList, refreshSongLayout(animated: layoutChanged) {
+            if layoutChanged { reconfigureRows() }
+        } else if widthChanged || noticeWidthChanged {
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         if (widthChanged || bandChanged) && (session.selectedPlayer != nil || session.selectedBand != nil) {
             reconfigureRows()
         }
+        updateTools(pipeline: makePipeline())
     }
 
     private var lastLayoutWidth: CGFloat = 0
     private var lastProfilePanelFoldBand: HingeBand?
+    private var lastSongGridFoldBand: HingeBand?
     private var lastNoticeFoldReserve: CGFloat = 0
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -270,8 +273,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
         }, for: .valueChanged)
         collectionView.refreshControl = refresh
-        barBlocker.isHidden = true
-        barBlocker.isAccessibilityElement = false
     }
 
     // MARK: Observation

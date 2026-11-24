@@ -13,6 +13,11 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.placeholder = "Filter Songs"
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.overrideUserInterfaceStyle = .dark
+        searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
+        searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
+        systemFilterActions.install(in: searchController.searchBar.searchTextField)
+        systemFilterActions.onSort = { [weak self] in self?.presentSort() }
+        systemFilterActions.onFilter = { [weak self] in self?.presentFilter() }
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true
@@ -62,6 +67,11 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 field.onChange = { [weak self] text in self?.setSearch(text) }
                 field.onTopChange = { [weak self] _ in self?.layoutChrome() }
                 field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
+                let actions = UKSongsFilterActions()
+                actions.onSort = { [weak self] in self?.presentSort() }
+                actions.onFilter = { [weak self] in self?.presentFilter() }
+                actions.install(in: field.field)
+                bottomFilterActions = actions
                 bottomField = field
                 bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
             }
@@ -360,14 +370,15 @@ extension UKSongsViewController {
 // MARK: - Scroll chrome
 
 extension UKSongsViewController {
+    /// Gives a Songs boundary supplementary the registered section-bar pin policy.
+    func pinSongsSectionHeader(_ header: NSCollectionLayoutBoundarySupplementaryItem) {
+        UKSongsSectionBar.pin(header)
+    }
+
     /// The top of the collection view's unobscured region, in page coordinates.
     private var barTop: CGFloat { gate.frame.minY + collectionView.adjustedContentInset.top }
 
     func layoutChrome() {
-        let top = barTop
-        let barHeight = UKSongsSectionBar.height()
-        sectionBar.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, view.bounds.height - top))
-        barBlocker.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: barHeight)
         if let field = bottomField, !field.isHidden {
             let fadeTop = bottomContainer.convert(field.bounds, from: field).minY
             if bottomFade?.chromeTop != fadeTop { bottomFade?.chromeTop = fadeTop }
@@ -392,25 +403,24 @@ extension UKSongsViewController {
     func hideCutRows(barBottom: CGFloat?) {
         for cell in collectionView.visibleCells {
             cell.accessibilityElementsHidden = barBottom.map { cell.frame.maxY <= $0 && cell is UKSongRowCell } ?? false
+            if barBottom == nil, let row = cell as? UKSongRowCell {
+                row.updateSectionFade(frame: cell.frame, edge: nil, visibleTop: 0, scrollOffset: 0)
+            }
         }
     }
 
-    /// Updates the section bar, the row fade under it, Quick Links and the rail position.
+    /// Updates the native pinned heading, row fades, Quick Links and the rail position.
     func updateScrollChrome() {
         quickLinks?.scrollViewDidScroll()
         guard presented.isList, let groups else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
+            updatePinnedHeading(section: nil)
             hideCutRows(barBottom: nil)
             return
         }
         let inset = collectionView.adjustedContentInset.top
         let scrolled = collectionView.contentOffset.y + inset > 1
         guard scrolled else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
+            updatePinnedHeading(section: nil)
             hideCutRows(barBottom: nil)
             return
         }
@@ -427,35 +437,32 @@ extension UKSongsViewController {
             order.append(index)
         }
         guard let current = tops.lastIndex(where: { $0 <= visibleTop + 0.5 }), groups.indices.contains(current) else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
+            updatePinnedHeading(section: nil)
             hideCutRows(barBottom: nil)
             return
         }
+        let section = order[current]
         let barHeight = UKSongsSectionBar.height()
-        var currentY: CGFloat = 0
-        var incoming: String?
-        var incomingY: CGFloat = 0
-        var outgoing: String?
-        if current + 1 < tops.count, groups.indices.contains(current + 1) {
-            let relative = tops[current + 1] - visibleTop
-            if relative < barHeight {
-                currentY = relative - barHeight
-                incoming = groups[current + 1].label
-                incomingY = relative
-            }
+        updatePinnedHeading(section: section)
+        let edge = visibleTop + barHeight
+        for cell in collectionView.visibleCells {
+            guard let song = cell as? UKSongRowCell else { continue }
+            song.updateSectionFade(
+                frame: cell.frame, edge: edge, visibleTop: visibleTop, scrollOffset: visibleTop
+            )
         }
-        _ = outgoing
-        outgoing = nil
-        let group = groups[current]
-        sectionBar.update(
-            current: (group.label, group.spokenLabel ?? group.label), currentY: currentY, outgoing: outgoing, outgoingY: 0,
-            incoming: incoming, incomingY: incomingY
-        )
-        barBlocker.isHidden = false
-        edgeFade?.update(edge: inset + barHeight, scrollOffset: visibleTop)
-        hideCutRows(barBottom: visibleTop + barHeight)
+        hideCutRows(barBottom: edge)
+    }
+
+    /// Marks only the boundary supplementary currently at the pin line as the
+    /// established pinned heading while the compositional layout moves both titles.
+    private func updatePinnedHeading(section: Int?) {
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UKSongsSectionHeaderView.kind) {
+            let header = collectionView.supplementaryView(
+                forElementKind: UKSongsSectionHeaderView.kind, at: indexPath
+            ) as? UKSongsSectionHeaderView
+            header?.setPinned(indexPath.section == section)
+        }
     }
 
     // MARK: Rail and Quick Links
@@ -561,74 +568,64 @@ extension UKSongsViewController {
 extension UKSongsViewController {
     private var sortCustomized: Bool { !(settings.sortMode == .title && settings.sortAscending) }
 
-    private var foldsInBar: Bool {
-        guard ukWindowLayout.sectionChrome == .tabBar else { return false }
-        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return true }
-        let width = view.bounds.width
-        return width > 0 && width < SongsToolbarFold.minimumUnfoldedWidth
+    private var canLabelFilterActions: Bool {
+        guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
+        let layout = ukWindowLayout
+        let duoLandscape = layout.orientation == .landscape
+            && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
+        let iPadLandscape = layout.pose == .standard
+            && layout.sectionChrome == .sidebar
+            && layout.orientation == .landscape
+            && layout.widthClass == .regular
+        return duoLandscape || iPadLandscape
     }
 
-    func pageTools() -> [UKPageTool] { tools + [quickLinks?.tool].compactMap { $0 } }
+    func pageTools() -> [UKPageTool] { [quickLinks?.tool].compactMap { $0 } }
 
     func updateTools(pipeline: SongsPipeline) {
         let filterActive = pipeline.generalFilterActive || pipeline.appliedPlayerScoreFilter?.isActive == true
         let canFilter = pipeline.canPresentFilter
-        let floating = ukShell?.floatsPageTools ?? false
-        let folds: Bool
-        if floating {
-            folds = FloatingPageToolsFit.folds(
-                windowWidth: view.window?.bounds.width ?? 0, pageTools: (canFilter ? 2 : 1) + (quickLinks?.tool != nil ? 1 : 0)
-            )
-        } else {
-            folds = foldsInBar
-        }
-        let token = [
-            settings.sortMode.label, String(settings.sortAscending), pipeline.sortPausedMessage ?? "",
-            pipeline.filterAccessibilityValue, String(filterActive), String(canFilter), String(folds), String(floating),
-        ]
-        guard token != toolsToken else { return }
-        toolsToken = token
-        let highlighted = sortCustomized || filterActive
-        var built: [UKPageTool] = []
-        if folds {
-            let sort = UIAction(title: "Sort…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.presentSort() }
-            sort.accessibilityIdentifier = "fst.songs.tools.sort"
-            var children: [UIMenuElement] = [sort]
-            if canFilter {
-                let filter = UIAction(title: "Filter…", image: UIImage(systemName: "line.3.horizontal.decrease")) { [weak self] _ in self?.presentFilter() }
-                filter.accessibilityIdentifier = "fst.songs.tools.filter"
-                children.append(filter)
-            }
-            let item = UIBarButtonItem(title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: children))
-            item.preferredMenuElementOrder = .fixed
-            item.tintColor = highlighted ? BrandUIColors.gold : BrandUIColors.accentBlue
-            item.accessibilityLabel = "Sort and Filter"
-            item.accessibilityIdentifier = "fst.songs.tools"
-            built.append(UKPageTool(order: PageToolOrder.primary, item: item))
-        } else {
-            let sort = UIBarButtonItem(
-                title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
-            )
-            sort.accessibilityLabel = "Sort"
-            sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
-                + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
-            sort.accessibilityIdentifier = "fst.songs.sort"
-            sort.tintColor = sortCustomized ? BrandUIColors.gold : BrandUIColors.accentBlue
-            built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
-            if canFilter {
-                let filter = UIBarButtonItem(
-                    title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"),
-                    primaryAction: UIAction { [weak self] _ in self?.presentFilter() }
+        let sortValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
+            + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
+        let labels = canLabelFilterActions
+        updateFilterActions(
+            systemFilterActions, in: searchController.searchBar.searchTextField, preferLabels: labels,
+            canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
+            sortActive: sortCustomized, filterActive: filterActive
+        )
+        if let bottomFilterActions {
+            if let field = bottomField?.field {
+                updateFilterActions(
+                    bottomFilterActions, in: field, preferLabels: labels,
+                    canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
+                    sortActive: sortCustomized, filterActive: filterActive
                 )
-                filter.accessibilityLabel = "Filter Songs"
-                filter.accessibilityValue = pipeline.filterAccessibilityValue
-                filter.accessibilityIdentifier = "fst.songs.filter"
-                filter.tintColor = filterActive ? BrandUIColors.gold : BrandUIColors.accentBlue
-                built.append(UKPageTool(order: PageToolOrder.secondary, item: filter))
+            } else {
+                bottomFilterActions.update(
+                    showLabels: false, canFilter: canFilter, sortValue: sortValue,
+                    filterValue: pipeline.filterAccessibilityValue,
+                    sortActive: sortCustomized, filterActive: filterActive
+                )
             }
         }
-        tools = built
-        ukPageToolsDidChange()
+    }
+
+    private func updateFilterActions(
+        _ actions: UKSongsFilterActions, in field: UITextField, preferLabels: Bool,
+        canFilter: Bool, sortValue: String, filterValue: String,
+        sortActive: Bool, filterActive: Bool
+    ) {
+        actions.update(
+            showLabels: preferLabels, canFilter: canFilter, sortValue: sortValue,
+            filterValue: filterValue, sortActive: sortActive, filterActive: filterActive
+        )
+        if preferLabels, field.bounds.width < UKSongsFilterActions.minimumFieldWidth + actions.intrinsicContentSize.width {
+            actions.update(
+                showLabels: false,
+                canFilter: canFilter, sortValue: sortValue, filterValue: filterValue,
+                sortActive: sortActive, filterActive: filterActive
+            )
+        }
     }
 
     // MARK: Debug

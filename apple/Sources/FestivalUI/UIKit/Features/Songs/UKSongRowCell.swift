@@ -106,6 +106,7 @@ final class UKSongRowCell: UICollectionViewCell {
     private var childProxies: [UKRowAccessibilityView] = []
     private let invalidButton = UIButton(type: .custom)
     private var invalidWarning: InvalidScoreWarning?
+    private lazy var edgeFade = UKPinnedHeaderEdgeFade(maskedView: contentView)
     nonisolated(unsafe) private var voiceOver: NSObjectProtocol?
     /// Opens the song (tap, VoiceOver activate).
     var onOpen: (() -> Void)?
@@ -218,6 +219,7 @@ final class UKSongRowCell: UICollectionViewCell {
         shopLink = nil
         rowIdentifierOverride = nil
         rowOpens = true
+        edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
     }
 
     private func configureShopLink() {
@@ -237,6 +239,7 @@ final class UKSongRowCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        edgeFade.layout()
         let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
         card.frame = CGRect(x: 0, y: 0, width: contentView.bounds.width, height: contentView.bounds.height - below)
         row.frame = card.bounds
@@ -251,6 +254,19 @@ final class UKSongRowCell: UICollectionViewCell {
         contrastRim.frame = card.bounds
         pulse.frame = card.bounds
         rebuildAccessibility()
+    }
+
+    /// Applies the shared pinned-heading fade to this row without masking the native
+    /// supplementary header itself.
+    func updateSectionFade(frame: CGRect, edge: CGFloat?, visibleTop: CGFloat, scrollOffset: CGFloat) {
+        guard let edge else {
+            edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+            return
+        }
+        edgeFade.updateRow(top: frame.minY, edge: edge, scrollOffset: scrollOffset)
+        accessibilityElementsHidden = PinnedHeaderEdgeFade.hiddenInCut(
+            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        )
     }
 
     // MARK: Accessibility

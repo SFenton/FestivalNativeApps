@@ -6,15 +6,25 @@ import UIKit
 // MARK: - Layout and data source
 
 extension UKSongsViewController {
+    /// Two ordinary cards in an unfolded iPhone Duo landscape row, even with a selected
+    /// profile. Other surfaces retain the shared profile-panel grid policy.
+    var usesDuoLandscapeGrid: Bool {
+        let layout = ukLayout
+        return layout.orientation == .landscape
+            && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
+    }
+
     /// Cards per list row: two side by side in a landscape regular window, else one.
     var songColumns: Int {
-        SongProfilePanelPolicy.gridColumns(
+        if usesDuoLandscapeGrid { return SongGridPolicy.columns(layout: ukLayout) }
+        return SongProfilePanelPolicy.gridColumns(
             layout: ukLayout, hasSelectedProfile: session.selectedPlayer != nil || session.selectedBand != nil
         )
     }
 
     /// Rows may split into song | profile score cards: regular width and height.
     var allowsProfilePanel: Bool {
+        guard !usesDuoLandscapeGrid else { return false }
         let layout = ukLayout
         return layout.widthClass == .regular && layout.heightClass == .regular
     }
@@ -39,6 +49,15 @@ extension UKSongsViewController {
             top: 0, left: rtl ? insets.trailing : insets.leading,
             bottom: 0, right: rtl ? insets.leading : insets.trailing
         ))
+    }
+
+    /// The active book-pose band, expressed across the list row margins and scrubber reserve.
+    var songGridFoldBand: HingeBand? {
+        guard songColumns == 2, usesDuoLandscapeGrid else { return nil }
+        return UKHinge.band(
+            in: collectionView, layout: ukLayout, gutter: SongGridPolicy.spacing,
+            contentFrame: songRowFrame
+        )
     }
 
     /// A selected profile uses one full-width row; measure the band inside its card padding.
@@ -76,14 +95,23 @@ extension UKSongsViewController {
             return section
         }
         let columns = max(1, songColumns)
-        let item = NSCollectionLayoutItem(
-            layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(72))
-        )
-        let group = NSCollectionLayoutGroup.horizontal(
-            layoutSize: NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(72)),
-            repeatingSubitem: item, count: columns
-        )
-        group.interItemSpacing = .fixed(SongGridPolicy.spacing)
+        let groupSize = NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(72))
+        let group: NSCollectionLayoutGroup
+        if columns == 2, let band = songGridFoldBand {
+            let items = [band.leadingWidth, band.trailingWidth].map {
+                NSCollectionLayoutItem(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .absolute($0), heightDimension: .estimated(72))
+                )
+            }
+            group = .horizontal(layoutSize: groupSize, subitems: items)
+            group.interItemSpacing = .fixed(band.gap)
+        } else {
+            let item = NSCollectionLayoutItem(
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(72))
+            )
+            group = .horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(SongGridPolicy.spacing)
+        }
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = 4
         section.contentInsets = songRowInsets
@@ -92,6 +120,7 @@ extension UKSongsViewController {
                 layoutSize: NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(32)),
                 elementKind: UKSongsSectionHeaderView.kind, alignment: .top
             )
+            pinSongsSectionHeader(header)
             section.boundarySupplementaryItems = [header]
             section.supplementariesFollowContentInsets = false
         }
@@ -99,8 +128,8 @@ extension UKSongsViewController {
     }
 
     func configureDataSource() {
-        let songRegistration = UICollectionView.CellRegistration<UKSongRowCell, String> { [weak self] cell, _, id in
-            self?.configure(cell, songId: id)
+        let songRegistration = UICollectionView.CellRegistration<UKSongRowCell, String> { [weak self] cell, indexPath, id in
+            self?.configure(cell, songId: id, at: indexPath)
         }
         let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, Int> { [weak self] cell, _, index in
             guard let self, self.disclosures.indices.contains(index) else { return }
@@ -206,18 +235,21 @@ extension UKSongsViewController {
         return input
     }
 
-    private func cellWidth() -> CGFloat {
+    private func cellWidth(at indexPath: IndexPath) -> CGFloat {
         let columns = CGFloat(max(1, songColumns))
         let content = songRowFrame.width
+        if let band = songGridFoldBand, columns == 2 {
+            return indexPath.item.isMultiple(of: 2) ? band.leadingWidth : band.trailingWidth
+        }
         return (content - (columns - 1) * SongGridPolicy.spacing) / columns
     }
 
-    func configure(_ cell: UKSongRowCell, songId: String) {
+    func configure(_ cell: UKSongRowCell, songId: String, at indexPath: IndexPath) {
         guard case let .loaded(payload) = state, let song = songsById[songId] else { return }
         let row = makeRowContext(pipeline: makePipeline(), payload: payload)
         var input = rowInput(for: song, context: row)
         input.profilePanelFoldBand = profilePanelFoldBand
-        cell.configure(input, width: cellWidth(), traits: collectionView.traitCollection)
+        cell.configure(input, width: cellWidth(at: indexPath), traits: collectionView.traitCollection)
         cell.onOpen = { [weak self] in self?.open(song) }
         cell.onInvalidScore = { [weak self] warning in self?.explain(warning) }
     }
@@ -315,10 +347,7 @@ extension UKSongsViewController {
         default:
             collectionView.isHidden = true
             installStatusView()
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
             indexView.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
             quickLinks = nil
             quickLinksController.discover([])
             lastSnapshotKey = []
@@ -345,17 +374,11 @@ extension UKSongsViewController {
             snapshot.appendItems(visibleSongs.map { .song($0.songId) }, toSection: .group("all"))
         }
         let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
-        let columns = songColumns
-        let layoutKey = ["\(columns)", "\(showsIndex)", "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)"]
+        let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
-        if key != lastSnapshotKey || layoutKey != lastLayoutKey {
+        if key != lastSnapshotKey || layoutChanged {
             let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
-            let layoutChanged = layoutKey != lastLayoutKey
-            if layoutChanged {
-                lastLayoutKey = layoutKey
-                collectionView.collectionViewLayout.invalidateLayout()
-            }
             // A filter can change both membership and the content of surviving cells.
             let existing = Set(dataSource.snapshot().itemIdentifiers)
             snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
@@ -373,6 +396,25 @@ extension UKSongsViewController {
         collectionView.layoutIfNeeded()
         sectionBarNeedsUpdate()
         if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
+    }
+
+    /// Replaces only the compositional layout when its measured geometry changes.
+    /// UIKit reuses every existing cell and the diffable snapshot/offset; the first wide
+    /// reflow glides under the normal 300 ms system transition.
+    @discardableResult
+    func refreshSongLayout(animated: Bool) -> Bool {
+        let band = songGridFoldBand.map { "\($0.leadingWidth):\($0.gap):\($0.trailingWidth)" } ?? "flat"
+        let key = [
+            "\(songColumns)", band, "\(songRowFrame.width)", "\(showsIndex)",
+            "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)",
+        ]
+        guard key != lastLayoutKey else { return false }
+        let hadLayout = !lastLayoutKey.isEmpty
+        lastLayoutKey = key
+        let animates = hadLayout && animated && !UKAccessibility.reduceMotion
+            && !UIAccessibility.isReduceMotionEnabled
+        collectionView.setCollectionViewLayout(makeLayout(), animated: animates)
+        return true
     }
 
     /// Re-binds the visible rows after the session or settings changed under them.

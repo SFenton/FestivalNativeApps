@@ -5,17 +5,33 @@ import UIKit
 
 // MARK: - Section header
 
-/// A section's in-list title (`SongsInlineSectionTitle`): a plain row that carries the jump
-/// target; the floating bar draws the same name once it has passed (the mask hides this copy
-/// above the bar's edge).
+/// Canonical Songs section-bar policy for compositional-list pinning.
+enum UKSongsSectionBar {
+    /// Enables native pinning for one boundary supplementary header.
+    static func pin(_ header: NSCollectionLayoutBoundarySupplementaryItem) {
+        header.pinToVisibleBounds = true
+        header.zIndex = 100
+    }
+
+    /// Pinned header height at the current text size.
+    static func height() -> CGFloat {
+        ceil(UKFont.font(.subheadline, weight: .bold).lineHeight)
+            + UKSongsSectionHeaderView.topPadding + UKSongsSectionHeaderView.bottomPadding
+    }
+}
+
+/// A section's native pinned title (`SongsInlineSectionTitle`): the collection pins this
+/// boundary supplementary view while rows receive the separate edge mask.
 final class UKSongsSectionHeaderView: UICollectionReusableView {
     static let kind = "UKSongsSectionHeader"
     static let topPadding: CGFloat = 8
     static let bottomPadding: CGFloat = 2
     private let label = UILabel()
+    private var listIdentifier = ""
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = BrandUIColors.appBackground
         label.font = UKFont.font(.subheadline, weight: .bold)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BrandUIColors.textPrimary
@@ -32,8 +48,15 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     func configure(group: SongsListGroup) {
         label.text = group.label
         accessibilityLabel = group.spokenLabel ?? group.label
-        accessibilityIdentifier = group.accessibilityID
+        listIdentifier = group.accessibilityID
+        setPinned(false)
         setNeedsLayout()
+    }
+
+    /// Keeps the pinned heading discoverable under the established UIKit test/accessibility
+    /// identifier while retaining the group's identifier for its in-list state.
+    func setPinned(_ pinned: Bool) {
+        accessibilityIdentifier = pinned ? "fst.songs.section-bar" : listIdentifier
     }
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -49,82 +72,94 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     }
 }
 
-// MARK: - Floating section bar
+// MARK: - Filter row actions
 
-/// The current section's title, floating just below the navigation bar once the list has
-/// scrolled (`SongsSectionBar`), with the incoming title pushing it out. No backing: the
-/// rows fade out under its bottom edge (``UKPinnedHeaderEdgeFade``).
-final class UKSongsSectionBar: UIView {
-    private let current = UILabel()
-    private let outgoing = UILabel()
-    private let incoming = UILabel()
-    /// The bar's own height.
-    private(set) var barHeight: CGFloat = 0
-    private var currentText = ""
+/// Sort and Filter controls embedded in Songs' Filter Songs field. One instance belongs
+/// to the system drawer and one to the Duo bottom field so only the visible row exposes
+/// page actions.
+final class UKSongsFilterActions: UIView {
+    /// Minimum width left for the editable part of a labelled field.
+    static let minimumFieldWidth: CGFloat = 160
+
+    var onSort: (() -> Void)?
+    var onFilter: (() -> Void)?
+
+    private let stack = UIStackView()
+    private let sort = UIButton(type: .system)
+    private let filter = UIButton(type: .system)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        clipsToBounds = true
-        isUserInteractionEnabled = false
-        for label in [current, outgoing, incoming] {
-            label.font = UKFont.font(.subheadline, weight: .bold)
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = BrandUIColors.textPrimary
-            label.numberOfLines = 1
-            label.isHidden = true
-            addSubview(label)
-        }
-        for label in [outgoing, incoming] { label.isAccessibilityElement = false }
-        current.isAccessibilityElement = true
-        current.accessibilityTraits = [.staticText, .header]
-        current.accessibilityIdentifier = "fst.songs.section-bar"
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(stack)
         isAccessibilityElement = false
-        isHidden = true
+        sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
+        filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
+        for (button, symbol) in [(sort, "arrow.up.arrow.down"), (filter, "line.3.horizontal.decrease")] {
+            var configuration = UIButton.Configuration.plain()
+            configuration.image = UIImage(systemName: symbol)
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+            button.configuration = configuration
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            stack.addArrangedSubview(button)
+        }
+        sort.accessibilityIdentifier = "fst.songs.sort"
+        sort.accessibilityLabel = "Sort"
+        filter.accessibilityIdentifier = "fst.songs.filter"
+        filter.accessibilityLabel = "Filter Songs"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The bar's height for the current text size.
-    static func height() -> CGFloat {
-        ceil(UKFont.font(.subheadline, weight: .bold).lineHeight) + UKSongsSectionHeaderView.topPadding + UKSongsSectionHeaderView.bottomPadding
+    /// Installs the action controls as a native text field's trailing accessory.
+    func install(in field: UITextField) {
+        field.rightView = self
+        field.rightViewMode = .always
     }
 
-    /// Shows the titles.
-    ///
-    /// - Parameters:
-    ///   - current: The current title and its spoken form.
-    ///   - currentY: Its top within the bar (0 at rest, negative while pushed).
-    ///   - outgoing: The previous title, drawn only while it leaves.
-    ///   - incoming: The next title and its top while it enters.
+    /// Updates names, values, active tint and whether visible text accompanies each icon.
     func update(
-        current: (label: String, spoken: String)?, currentY: CGFloat, outgoing: String?, outgoingY: CGFloat,
-        incoming: String?, incomingY: CGFloat
+        showLabels: Bool, canFilter: Bool, sortValue: String, filterValue: String,
+        sortActive: Bool, filterActive: Bool
     ) {
-        barHeight = Self.height()
-        guard let current else { isHidden = true; return }
-        isHidden = false
-        let width = bounds.width - 40
-        self.current.text = current.label
-        self.current.accessibilityLabel = current.spoken
-        place(self.current, y: currentY, width: width)
-        if let outgoing {
-            self.outgoing.text = outgoing
-            place(self.outgoing, y: outgoingY, width: width)
-        } else {
-            self.outgoing.isHidden = true
-        }
-        if let incoming {
-            self.incoming.text = incoming
-            place(self.incoming, y: incomingY, width: width)
-        } else {
-            self.incoming.isHidden = true
-        }
+        Self.apply(sort, title: showLabels ? "Sort" : nil, active: sortActive)
+        Self.apply(filter, title: showLabels ? "Filter" : nil, active: filterActive)
+        sort.accessibilityValue = sortValue
+        filter.accessibilityValue = filterValue
+        filter.isHidden = !canFilter
+        invalidateIntrinsicContentSize()
+        sizeToFit()
     }
 
-    private func place(_ label: UILabel, y: CGFloat, width: CGFloat) {
-        label.isHidden = false
-        label.frame = CGRect(x: 20, y: y + UKSongsSectionHeaderView.topPadding, width: max(0, width), height: ceil(label.font.lineHeight))
+    private static func apply(_ button: UIButton, title: String?, active: Bool) {
+        var configuration = button.configuration ?? .plain()
+        configuration.title = title
+        configuration.imagePadding = title == nil ? 0 : 6
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        configuration.baseForegroundColor = active ? BrandUIColors.gold : BrandUIColors.accentBlue
+        button.configuration = configuration
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(
+            width: stack.systemLayoutSizeFitting(
+                CGSize(width: UIView.layoutFittingCompressedSize.width, height: 44),
+                withHorizontalFittingPriority: .fittingSizeLevel,
+                verticalFittingPriority: .required
+            ).width,
+            height: 44
+        )
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        stack.frame = bounds
     }
 }
 

@@ -142,6 +142,14 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(filter.value as? String, "No filters")
         assertTarget(sort, "Sort")
         assertTarget(filter, "Filter")
+        #if FST_UIKIT_PORT
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        for tool in [sort, filter] {
+            XCTAssertTrue(tool.frame.intersects(field.frame))
+            XCTAssertEqual(tool.frame.midY, field.frame.midY, accuracy: 3)
+        }
+        #endif
     }
 
     /// Songs keeps the shared title scrim across the window without obstructing its first row.
@@ -228,45 +236,49 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Reply.self, from: data).phase, phase)
     }
 
-    /// Resize the same Songs list from compact to flat, book and back without changing its selection.
+    /// Unfolded Duo Songs keeps ordinary two-up rows for a selected band, meeting at the
+    /// flat usable midpoint and at the active hinge in book pose.
     @MainActor
-    func testWideSongsPutScoredBandInSeparateTrailingCard() throws {
+    func testWideSongsKeepSelectedBandInOrdinaryTwoCardRows() throws {
         continueAfterFailure = false
-        let app = wideBandApp(size: UIContentSizeCategory.large.rawValue, pose: "folded")
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
+        let app = wideBandApp(size: UIContentSizeCategory.large.rawValue, pose: "unfolded-landscape")
         app.launch()
         defer { app.terminate() }
 
-        let song = app.buttons["fst.songs.row.fixture-pulse"]
-        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
-        try XCTSkipUnless(song.frame.width >= 600, "Requires an inner-display Duo canvas")
-        let bandID = "fst.songs.profile-panel.fixture-pulse.band"
+        let lead = app.buttons["fst.songs.row.fixture-orbit"]
+        let trail = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(lead.waitForExistence(timeout: FestivalApp.budget(12)))
+        XCTAssertTrue(trail.waitForExistence(timeout: FestivalApp.budget(12)))
+        try XCTSkipUnless(app.windows.firstMatch.frame.width > 720, "Requires an inner-display Duo canvas")
         let children = app.descendants(matching: .any)
-        let card = app.staticTexts[bandID]
-        let score = "Score 1,234,567"
-        func expectInlineScore() {
-            let inline = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label CONTAINS %@", score), object: song
-            )
-            XCTAssertEqual(XCTWaiter.wait(for: [inline], timeout: FestivalApp.budget(8)), .completed)
-            XCTAssertFalse(card.exists)
+        func assertOrdinaryPair(centerAt hinge: CGFloat? = nil, phase: String) {
+            XCTAssertEqual(lead.frame.minY, trail.frame.minY, accuracy: 2, phase)
+            let gapStart = lead.frame.maxX
+            let gapEnd = trail.frame.minX
+            XCTAssertGreaterThan(gapEnd, gapStart, phase)
+            if let hinge {
+                XCTAssertLessThanOrEqual(gapStart, hinge - 11, phase)
+                XCTAssertGreaterThanOrEqual(gapEnd, hinge + 11, phase)
+                XCTAssertEqual((gapStart + gapEnd) / 2, hinge, accuracy: 1, phase)
+            } else {
+                XCTAssertEqual(
+                    (gapStart + gapEnd) / 2,
+                    (lead.frame.minX + trail.frame.maxX) / 2,
+                    accuracy: 1,
+                    phase
+                )
+            }
+            XCTAssertTrue(trail.label.contains("Score 1,234,567"), phase)
+            XCTAssertFalse(children["fst.songs.profile-panel.fixture-orbit.band"].exists, phase)
+            XCTAssertFalse(children["fst.songs.profile-panel.fixture-pulse.band"].exists, phase)
+            assertTarget(lead, "Fixture Orbit")
+            assertTarget(trail, "Fixture Pulse")
         }
-        expectInlineScore()
-
-        DuoWindowSwitch.post("unfolded-landscape")
-        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(8)),
-                      "Wide Songs should show the band score in a separate trailing card. Row: \(song.label)")
-        XCTAssertEqual(card.label, "Fixture Band, Duos band: Score 1,234,567, Full combo, accuracy 97 percent")
-        XCTAssertFalse(song.label.contains(score))
-        XCTAssertGreaterThan(card.frame.minX, song.frame.midX)
-        XCTAssertLessThanOrEqual(card.frame.maxX, song.frame.maxX)
-        let order = children.allElementsBoundByIndex.map(\.identifier)
-        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: song.identifier)),
-                          try XCTUnwrap(order.firstIndex(of: bandID)))
-        XCTAssertFalse(children["fst.songs.profile-panel.fixture-orbit.band"].exists)
-        XCTAssertFalse(children["fst.songs.metadata.score.fixture-orbit"].exists)
-        assertTarget(song, "Fixture Pulse")
-        SongsUITestSupport.record(app, name: "wide-songs-band-profile-card")
-        let flatFrame = card.frame
+        assertOrdinaryPair(phase: "flat")
+        SongsUITestSupport.record(app, name: "wide-songs-band-two-card-flat")
 
         DuoWindowSwitch.post("book")
         let readout = children.matching(identifier: "fst.shell.debug.duo-window").firstMatch
@@ -277,35 +289,37 @@ final class UKSongsJourneyTests: XCTestCase {
         let fold = try XCTUnwrap(readout.label.components(separatedBy: "fold=").last?.split(separator: " ").first)
         let hingeX = try XCTUnwrap(Double(fold))
         let clearsHinge = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            // Debug book reserves 24 pt; the readout rounds its centre to whole points.
-            card.exists && card.frame.minX >= hingeX + 11 && abs(card.frame.maxX - flatFrame.maxX) <= 1
+            abs((lead.frame.maxX + trail.frame.minX) / 2 - hingeX) < 1
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [clearsHinge], timeout: FestivalApp.budget(8)), .completed,
-                       "Score card \(card.frame) did not clear the book hinge at x=\(hingeX)")
-        XCTAssertEqual(card.label, "Fixture Band, Duos band: Score 1,234,567, Full combo, accuracy 97 percent")
-        SongsUITestSupport.record(app, name: "book-songs-band-profile-card")
+                       "Cards \(lead.frame) / \(trail.frame) did not centre on hinge x=\(hingeX)")
+        assertOrdinaryPair(centerAt: CGFloat(hingeX), phase: "book")
+        SongsUITestSupport.record(app, name: "wide-songs-band-two-card-book")
 
         DuoWindowSwitch.post("unfolded-landscape")
         let returnsToFlat = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            card.exists && abs(card.frame.minX - flatFrame.minX) <= 1
+            lead.exists && trail.exists && abs(lead.frame.minY - trail.frame.minY) < 2
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [returnsToFlat], timeout: FestivalApp.budget(8)), .completed)
-
-        DuoWindowSwitch.post("folded")
-        expectInlineScore()
+        assertOrdinaryPair(phase: "flat restored")
     }
 
-    /// An inner-display book pose must not replace the readable stacked row at AX5.
+    /// Book pose retains a readable two-up list at AX5 without a score-panel strip.
     @MainActor
     func testWideSongsKeepBandScoreInlineAtAX5() throws {
         continueAfterFailure = false
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
         let app = wideBandApp(size: Self.ax5, pose: "book")
         app.launch()
         defer { app.terminate() }
 
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
-        try XCTSkipUnless(song.frame.width >= 600, "Requires an inner-display Duo canvas")
+        let first = app.buttons["fst.songs.row.fixture-orbit"]
+        XCTAssertTrue(first.exists)
+        try XCTSkipUnless(app.windows.firstMatch.frame.width > 720, "Requires an inner-display Duo canvas")
         let readout = app.descendants(matching: .any).matching(identifier: "fst.shell.debug.duo-window").firstMatch
         XCTAssertTrue(readout.label.hasPrefix("book ") && readout.label.contains("fold="))
         let inline = XCTNSPredicateExpectation(
@@ -314,14 +328,19 @@ final class UKSongsJourneyTests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [inline], timeout: FestivalApp.budget(8)), .completed)
         XCTAssertFalse(app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"].exists)
+        XCTAssertEqual(first.frame.minY, song.frame.minY, accuracy: 2)
+        XCTAssertLessThan(first.frame.maxX, song.frame.minX)
         assertTarget(song, "Fixture Pulse")
         SongsUITestSupport.record(app, name: "book-songs-band-inline-ax5")
     }
 
-    /// Each drawn player card is immediately reachable in the book pose, including the first row.
+    /// A selected player's ordinary rows remain paired, named and score-safe in book pose.
     @MainActor
-    func testBookSongsExposeBothPlayerScoreCardsInRowOrder() throws {
+    func testBookSongsKeepPlayerRowsInOrderWithoutScorePanels() throws {
         continueAfterFailure = false
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
         let app = fixtureApp(profile: true, size: UIContentSizeCategory.large.rawValue)
         app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = "book"
         app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
@@ -341,36 +360,22 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(readout.waitForExistence(timeout: FestivalApp.budget(8)))
         XCTAssertTrue(readout.label.hasPrefix("book "))
         let hinge = try XCTUnwrap(readout.label.components(separatedBy: " fold=").last.flatMap(Double.init))
-        var ids: [String] = []
-        for id in ["fixture-orbit", "fixture-pulse"] {
-            let song = app.buttons["fst.songs.row.\(id)"]
-            let card = app.staticTexts["fst.songs.profile-panel.\(id).Solo_Guitar"]
-            XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
-            XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(12)), "No Lead score stop for \(id)")
-            XCTAssertEqual(card.label, "Lead: Score 99,900, Accuracy 97.9 percent")
-            XCTAssertGreaterThanOrEqual(card.frame.minX, hinge + 11)
-            XCTAssertGreaterThanOrEqual(card.frame.minY, song.frame.minY)
-            XCTAssertLessThanOrEqual(card.frame.maxY, song.frame.maxY)
-            #if FST_UIKIT_PORT
-            let chips = children["fst.songs.instrument-status.\(id)"]
-            let bag = children["fst.songs.shop-bag.\(id)"]
-            XCTAssertTrue(chips.exists && bag.exists)
-            XCTAssertEqual(bag.frame.minX - chips.frame.maxX, 28, accuracy: 1,
-                           "Reserve the spacer and both stack gaps before the Shop group")
-            #endif
-            ids += [song.identifier, card.identifier]
-        }
-        let order = children.allElementsBoundByIndex.map(\.identifier).filter { ids.contains($0) }
-        #if FST_UIKIT_PORT
-        XCTAssertEqual(order, ids)
-        #else
-        // SwiftUI publishes the card anchors outside the List, after its row buttons.
-        for index in stride(from: 0, to: ids.count, by: 2) {
-            XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: ids[index])),
-                              try XCTUnwrap(order.firstIndex(of: ids[index + 1])))
-        }
-        #endif
-        SongsUITestSupport.record(app, name: "book-songs-player-profile-cards")
+        let orbit = app.buttons["fst.songs.row.fixture-orbit"]
+        let pulse = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(orbit.waitForExistence(timeout: FestivalApp.budget(12)))
+        XCTAssertTrue(pulse.waitForExistence(timeout: FestivalApp.budget(12)))
+        XCTAssertEqual(orbit.frame.minY, pulse.frame.minY, accuracy: 2)
+        XCTAssertLessThanOrEqual(orbit.frame.maxX, hinge - 11)
+        XCTAssertGreaterThanOrEqual(pulse.frame.minX, hinge + 11)
+        XCTAssertTrue(pulse.label.contains("Lead, full combo"))
+        XCTAssertFalse(children["fst.songs.profile-panel.fixture-orbit.Solo_Guitar"].exists)
+        XCTAssertFalse(children["fst.songs.profile-panel.fixture-pulse.Solo_Guitar"].exists)
+        let order = children.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: orbit.identifier)),
+                          try XCTUnwrap(order.firstIndex(of: pulse.identifier)))
+        assertTarget(orbit, "Fixture Orbit")
+        assertTarget(pulse, "Fixture Pulse")
+        SongsUITestSupport.record(app, name: "book-songs-player-two-card-row")
     }
 
     @MainActor
