@@ -615,11 +615,17 @@ final class SongDetailJourneyTests: XCTestCase {
             pinned.frame.minY, app.windows.firstMatch.frame.height * 0.2,
             "Pinned title is not in the navigation bar"
         )
+        #if FST_UIKIT_PORT
+        let caption = "Synthetic Quartet · 2026"
+        let painted = RecognizedText.recognize(pinned, label: caption, frame: pinned.frame)
+        XCTAssertTrue(RecognizedText.showsWhole(caption, in: painted.text),
+                      "The pinned header must paint the whole artist and year: \(painted)")
+        #endif
         SongsUITestSupport.record(app, name: "song-detail-pinned-title-shown")
 
         let viewFull = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]
         XCTAssertTrue(viewFull.waitForExistence(timeout: 10))
-        XCTAssertEqual(viewFull.label, "View full Lead leaderboard")
+        XCTAssertEqual(viewFull.label, "View Full Leaderboard, Lead")
         XCTAssertGreaterThan(
             viewFull.frame.minY, tenth.frame.maxY,
             "View full leaderboard must sit under the ten preview rows"
