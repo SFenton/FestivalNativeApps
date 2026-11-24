@@ -1294,8 +1294,7 @@ final class UKSettingsJourneyTests: XCTestCase {
                 @MainActor
                 func revealInSettingsScroll(
                     _ target: XCUIElement,
-                    type: XCUIElement.ElementType,
-                    scrollingUp: Bool
+                    type: XCUIElement.ElementType
                 ) {
                     let identifier = target.identifier
                     let ancestors = app.scrollViews.containing(
@@ -1306,7 +1305,8 @@ final class UKSettingsJourneyTests: XCTestCase {
                         "\(identifier) must have one Settings scroll ancestor"
                     )
                     let settingsScroll = ancestors.firstMatch
-                    for direction in [scrollingUp, !scrollingUp] {
+                    let swipeUpFirst = target.frame.midY >= settingsScroll.frame.midY
+                    for direction in [swipeUpFirst, !swipeUpFirst] {
                         for _ in 0..<8 {
                             if target.isHittable && settingsScroll.frame.contains(target.frame) {
                                 return
@@ -1329,12 +1329,12 @@ final class UKSettingsJourneyTests: XCTestCase {
                 }
                 let licenses = app.buttons["fst.settings.licenses"]
                 XCTAssertTrue(licenses.waitForExistence(timeout: 10))
-                revealInSettingsScroll(licenses, type: .button, scrollingUp: false)
+                revealInSettingsScroll(licenses, type: .button)
                 XCTAssertTrue(licenses.isHittable)
                 licenses.tap()
                 let showIcons = app.switches["fst.settings.show-instrument-icons"]
                 XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
-                revealInSettingsScroll(showIcons, type: .switch, scrollingUp: true)
+                revealInSettingsScroll(showIcons, type: .switch)
                 try self.assertSplitLicensesKeepsAccountControlsInSettings(
                     in: app, window: window
                 )
