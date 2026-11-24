@@ -416,9 +416,46 @@ extension UKSongsViewController {
         lastLayoutKey = key
         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
             && !UIAccessibility.isReduceMotionEnabled
+        #if DEBUG
+        if animates,
+           let trace = songsReflowTrace,
+           let leading = songCell(songId: "fixture-orbit"),
+           let trailing = songCell(songId: "fixture-pulse"),
+           let generation = trace.begin(leading: leading, trailing: trailing) {
+            collectionView.setCollectionViewLayout(makeLayout(), animated: true) { [weak trace] _ in
+                trace?.finish(generation: generation)
+            }
+            return true
+        }
+        #endif
         collectionView.setCollectionViewLayout(makeLayout(), animated: animates)
         return true
     }
+
+    #if DEBUG
+    /// Installs the one-element compositor probe only for its explicit Debug launch opt-in.
+    func installSongsReflowTraceIfEnabled() {
+        guard songsReflowTrace == nil,
+              let trace = UKSongsReflowTraceView.makeIfEnabled() else { return }
+        trace.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        view.addSubview(trace)
+    }
+
+    private var songsReflowTrace: UKSongsReflowTraceView? {
+        view.subviews.compactMap { $0 as? UKSongsReflowTraceView }.first
+    }
+
+    private func songCell(songId: String) -> UKSongRowCell? {
+        for cell in collectionView.visibleCells {
+            guard let row = cell as? UKSongRowCell,
+                  let indexPath = collectionView.indexPath(for: row),
+                  case let .song(itemSongID)? = dataSource.itemIdentifier(for: indexPath),
+                  itemSongID == songId else { continue }
+            return row
+        }
+        return nil
+    }
+    #endif
 
     /// Re-binds the visible rows after the session or settings changed under them.
     func reconfigureRows() {
@@ -466,5 +503,150 @@ extension UKSongsViewController.Presented {
         if case .list = self { true } else { false }
     }
 }
+
+#if DEBUG
+/// Bounded Debug evidence for the real composited Songs cells during an animated list reflow.
+@MainActor
+private final class UKSongsReflowTraceView: UIView {
+    static func makeIfEnabled() -> UKSongsReflowTraceView? {
+        ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_REFLOW_TRACE"] == "1"
+            ? UKSongsReflowTraceView()
+            : nil
+    }
+
+    private struct Frames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct Sample {
+        let elapsed: CFTimeInterval
+        let frames: Frames
+    }
+
+    private let ticker = FrameTicker()
+    private weak var leadingLayer: CALayer?
+    private weak var trailingLayer: CALayer?
+    private weak var tracedWindow: UIWindow?
+    private var activeGeneration: Int?
+    private var generation = 0
+    private var startedAt: CFTimeInterval = 0
+    private var target: Frames?
+    private var samples: [Sample] = []
+    private let maximumSamples = 120
+    private let maximumDuration: CFTimeInterval = 2
+
+    private init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        alpha = 0.02
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.debug.songs-reflow-trace"
+        accessibilityLabel = "Songs reflow trace"
+        accessibilityValue = value(state: "idle")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Starts one trace immediately before the canonical collection layout animation.
+    ///
+    /// - Parameters:
+    ///   - leading: The existing Fixture Orbit cell.
+    ///   - trailing: The existing Fixture Pulse cell.
+    func begin(leading: UKSongRowCell, trailing: UKSongRowCell) -> Int? {
+        guard let window = leading.window, trailing.window === window,
+              leading.layer.presentation() != nil, trailing.layer.presentation() != nil else { return nil }
+        ticker.stop()
+        generation += 1
+        activeGeneration = generation
+        leadingLayer = leading.layer
+        trailingLayer = trailing.layer
+        tracedWindow = window
+        startedAt = CACurrentMediaTime()
+        target = nil
+        samples = []
+        record(CACurrentMediaTime())
+        accessibilityValue = value(state: "running")
+        let generation = generation
+        ticker.start { [weak self] timestamp in self?.tick(timestamp, generation: generation) }
+        return generation
+    }
+
+    /// Stops at UIKit's animation completion and records the model destination.
+    func finish(generation: Int) {
+        guard activeGeneration == generation, let target = modelFrames() else { return }
+        self.target = target
+        record(CACurrentMediaTime(), frames: presentedFrames())
+        ticker.stop()
+        activeGeneration = nil
+        accessibilityValue = value(state: "settled")
+    }
+
+    private func tick(_ timestamp: CFTimeInterval, generation: Int) {
+        guard activeGeneration == generation,
+              let presented = presentedFrames() else { return }
+        record(timestamp, frames: presented)
+        accessibilityValue = value(state: "running")
+        if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
+            ticker.stop()
+            activeGeneration = nil
+            accessibilityValue = value(state: "timed-out")
+        }
+    }
+
+    private func record(_ timestamp: CFTimeInterval, frames: Frames? = nil) {
+        guard let frames = frames ?? presentedFrames() else { return }
+        guard frames != samples.last?.frames else { return }
+        samples.append(Sample(elapsed: max(0, timestamp - startedAt), frames: frames))
+    }
+
+    private func presentedFrames() -> Frames? {
+        convertedFrames { $0.presentation()?.frame }
+    }
+
+    private func modelFrames() -> Frames? {
+        convertedFrames { $0.frame }
+    }
+
+    private func convertedFrames(_ frame: (CALayer) -> CGRect?) -> Frames? {
+        guard let leadingLayer, let trailingLayer, let window = tracedWindow,
+              let leading = convertedFrame(leadingLayer, frame, in: window),
+              let trailing = convertedFrame(trailingLayer, frame, in: window) else { return nil }
+        return Frames(leading: leading, trailing: trailing)
+    }
+
+    private func convertedFrame(
+        _ layer: CALayer, _ frame: (CALayer) -> CGRect?, in window: UIWindow
+    ) -> CGRect? {
+        guard let parent = layer.superlayer, let source = frame(layer) else { return nil }
+        return parent.convert(source, to: window.layer)
+    }
+
+    private func value(state: String) -> String {
+        let targetValue = target.map(encode) ?? "none"
+        let sampleValue = samples.map {
+            "\(Int(($0.elapsed * 1_000).rounded()))@\(encode($0.frames))"
+        }.joined(separator: "|")
+        return [
+            "format=songs-reflow-presentation-v1",
+            "generation=\(generation)",
+            "state=\(state)",
+            "target=\(targetValue)",
+            "samples=\(sampleValue)",
+        ].joined(separator: ";")
+    }
+
+    private func encode(_ frames: Frames) -> String {
+        "\(encode(frames.leading))/\(encode(frames.trailing))"
+    }
+
+    private func encode(_ frame: CGRect) -> String {
+        [frame.minX, frame.minY, frame.width, frame.height]
+            .map { String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0)) }
+            .joined(separator: ",")
+    }
+}
+#endif
 
 #endif

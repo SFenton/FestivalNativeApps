@@ -182,6 +182,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.addSubview(indexView)
         pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
+        #if DEBUG
+        installSongsReflowTraceIfEnabled()
+        #endif
         observeEverything()
     }
 

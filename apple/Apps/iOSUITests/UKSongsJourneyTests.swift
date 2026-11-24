@@ -10,6 +10,25 @@ import XCTest
 /// off) are in `.agents/platforms/apple/uikit-port.md`. Loopback fixture only.
 final class UKSongsJourneyTests: XCTestCase {
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    private static let songsReflowTraceID = "fst.debug.songs-reflow-trace"
+
+    private struct SongsReflowFrames {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct SongsReflowSample {
+        let elapsedMilliseconds: Int
+        let frames: SongsReflowFrames
+    }
+
+    private struct SongsReflowTrace {
+        let generation: Int
+        let state: String
+        let target: SongsReflowFrames?
+        let samples: [SongsReflowSample]
+        let raw: String
+    }
 
     @MainActor
     private func fixtureApp(profile: Bool = false, size: String? = nil, route: String? = nil) -> XCUIApplication {
@@ -375,9 +394,7 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
-    /// Physical flat, book and restored-flat endpoints keep the selected band in ordinary paired cards.
-    ///
-    /// Settled accessibility frames prove reflow and clearance, not compositor animation.
+    /// Physical flat → book → flat reflow retains selected-band rows through real compositor motion.
     @MainActor
     func testPhysicalDuoWideSongsKeepSelectedBandInOrdinaryTwoCardRows() throws {
         #if !FST_UIKIT_PORT
@@ -401,7 +418,11 @@ final class UKSongsJourneyTests: XCTestCase {
         let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
         let originalAngle = hinge.angle
         let originalOrientation = device.orientation
-        let app = wideBandApp(size: UIContentSizeCategory.large.rawValue, pose: nil)
+        let app = wideBandApp(
+            size: UIContentSizeCategory.large.rawValue,
+            pose: nil,
+            animatesReflow: true
+        )
         XCTAssertNil(app.launchEnvironment["FST_DEBUG_DUO_WINDOW"])
         XCTAssertNil(app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"])
         defer {
@@ -472,6 +493,24 @@ final class UKSongsJourneyTests: XCTestCase {
             add(capture)
         }
 
+        func reflow(
+            to angle: CGFloat, phase: String, hingeX: (() -> CGFloat?)? = nil
+        ) throws {
+            let previousLead = lead.frame
+            let previousTrail = trail.frame
+            let generation = try songsReflowTraceGeneration(in: app)
+            hinge.angle = angle
+            waitForDisplay(phase, angle: angle)
+            assertPair(phase, hingeX: hingeX?())
+            let trace = try waitForSongsReflowTrace(in: app, after: generation, phase: phase)
+            assertSongsReflowAnimation(
+                trace,
+                from: (previousLead, previousTrail),
+                settled: (lead.frame, trail.frame),
+                phase: phase
+            )
+        }
+
         device.orientation = .portrait
         hinge.angle = .pi
         app.launch()
@@ -480,13 +519,8 @@ final class UKSongsJourneyTests: XCTestCase {
         let initialLeadLabel = lead.label
         let initialTrailLabel = trail.label
 
-        hinge.angle = .pi / 2
-        waitForDisplay("book", angle: .pi / 2)
-        assertPair("book", hingeX: window.frame.midX)
-
-        hinge.angle = .pi
-        waitForDisplay("flat-restored", angle: .pi)
-        assertPair("flat-restored")
+        try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
+        try reflow(to: .pi, phase: "flat-restored")
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
@@ -505,6 +539,142 @@ final class UKSongsJourneyTests: XCTestCase {
             "Clear Search remained after clearing"
         )
         assertInlineFilterActions(in: app, field: field, wide: true)
+    }
+
+    @MainActor
+    private func songsReflowTraceProbe(in app: XCUIApplication) throws -> XCUIElement {
+        let probe = app.descendants(matching: .any)[Self.songsReflowTraceID].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "The opt-in Songs reflow probe is absent")
+        return try XCTUnwrap(probe.exists ? probe : nil)
+    }
+
+    @MainActor
+    private func songsReflowTraceGeneration(in app: XCUIApplication) throws -> Int {
+        let probe = try songsReflowTraceProbe(in: app)
+        return try XCTUnwrap(Self.parseSongsReflowTrace(probe.value as? String)).generation
+    }
+
+    @MainActor
+    private func waitForSongsReflowTrace(
+        in app: XCUIApplication, after generation: Int, phase: String
+    ) throws -> SongsReflowTrace {
+        let probe = try songsReflowTraceProbe(in: app)
+        var result: SongsReflowTrace?
+        let finished = FeedbackJourney.waitUntil(timeout: 15) {
+            guard let trace = Self.parseSongsReflowTrace(probe.value as? String),
+                  trace.generation > generation, trace.state != "running" else { return false }
+            result = trace
+            return true
+        }
+        let raw = probe.value as? String ?? "missing"
+        let attachment = XCTAttachment(string: raw)
+        attachment.name = "physical-duo-songs-\(phase)-presentation-trace"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(
+            finished,
+            "\(phase): no terminal Songs presentation trace after generation \(generation): \(raw)"
+        )
+        return try XCTUnwrap(result, "\(phase): Songs presentation trace did not parse: \(raw)")
+    }
+
+    @MainActor
+    private func assertSongsReflowAnimation(
+        _ trace: SongsReflowTrace,
+        from previous: (leading: CGRect, trailing: CGRect),
+        settled: (leading: CGRect, trailing: CGRect),
+        phase: String
+    ) {
+        XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
+        guard let target = trace.target,
+              let first = trace.samples.first,
+              let last = trace.samples.last else {
+            XCTFail("\(phase): trace has no target or presented frames: \(trace.raw)")
+            return
+        }
+        assertSongsReflowFrame(last.frames.leading, target.leading, "\(phase): leading end differs from target")
+        assertSongsReflowFrame(last.frames.trailing, target.trailing, "\(phase): trailing end differs from target")
+        assertSongsReflowFrame(target.leading, settled.leading, "\(phase): leading target differs from the settled card")
+        assertSongsReflowFrame(target.trailing, settled.trailing, "\(phase): trailing target differs from the settled card")
+        assertSongsReflowFrame(first.frames.leading, previous.leading, "\(phase): leading did not begin at its settled card")
+        assertSongsReflowFrame(first.frames.trailing, previous.trailing, "\(phase): trailing did not begin at its settled card")
+
+        let intermediate = trace.samples.dropFirst().dropLast().map(\.frames)
+        let leading = distinctSongsReflowFrames(intermediate.map(\.leading), excluding: [first.frames.leading, target.leading])
+        let trailing = distinctSongsReflowFrames(intermediate.map(\.trailing), excluding: [first.frames.trailing, target.trailing])
+        XCTAssertGreaterThanOrEqual(
+            leading.count, 2,
+            "\(phase): leading cell has no distinct intermediate presentation: \(trace.raw)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            trailing.count, 2,
+            "\(phase): trailing cell has no distinct intermediate presentation: \(trace.raw)"
+        )
+    }
+
+    @MainActor
+    private func assertSongsReflowFrame(
+        _ actual: CGRect, _ expected: CGRect, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 0.001, message, file: file, line: line)
+    }
+
+    private func distinctSongsReflowFrames(_ frames: [CGRect], excluding: [CGRect]) -> [CGRect] {
+        frames.reduce(into: [CGRect]()) { unique, frame in
+            guard !excluding.contains(where: { songsReflowFramesMatch($0, frame) }),
+                  !unique.contains(where: { songsReflowFramesMatch($0, frame) }) else { return }
+            unique.append(frame)
+        }
+    }
+
+    private func songsReflowFramesMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) < 0.001
+            && abs(lhs.minY - rhs.minY) < 0.001
+            && abs(lhs.width - rhs.width) < 0.001
+            && abs(lhs.height - rhs.height) < 0.001
+    }
+
+    private static func parseSongsReflowTrace(_ raw: String?) -> SongsReflowTrace? {
+        guard let raw else { return nil }
+        let fields = Dictionary(uniqueKeysWithValues: raw.split(
+            separator: ";", omittingEmptySubsequences: true
+        ).compactMap { field -> (String, String)? in
+            let pair = field.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2 else { return nil }
+            return (String(pair[0]), String(pair[1]))
+        })
+        guard fields["format"] == "songs-reflow-presentation-v1",
+              let generation = Int(fields["generation"] ?? ""),
+              let state = fields["state"] else { return nil }
+        let target = parseSongsReflowFrames(fields["target"])
+        let samples = (fields["samples"] ?? "").split(separator: "|").compactMap { value -> SongsReflowSample? in
+            let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard sample.count == 2, let elapsed = Int(sample[0]),
+                  let frames = parseSongsReflowFrames(String(sample[1])) else { return nil }
+            return SongsReflowSample(elapsedMilliseconds: elapsed, frames: frames)
+        }
+        return SongsReflowTrace(
+            generation: generation, state: state, target: target, samples: samples, raw: raw
+        )
+    }
+
+    private static func parseSongsReflowFrames(_ raw: String?) -> SongsReflowFrames? {
+        guard let raw, raw != "none" else { return nil }
+        let frames = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard frames.count == 2,
+              let leading = parseSongsReflowFrame(String(frames[0])),
+              let trailing = parseSongsReflowFrame(String(frames[1])) else { return nil }
+        return SongsReflowFrames(leading: leading, trailing: trailing)
+    }
+
+    private static func parseSongsReflowFrame(_ raw: String) -> CGRect? {
+        let values = raw.split(separator: ",", omittingEmptySubsequences: false).compactMap(Double.init)
+        guard values.count == 4 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
     #endif
 
@@ -616,16 +786,21 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func wideBandApp(size: String, pose: String?) -> XCUIApplication {
+    private func wideBandApp(
+        size: String, pose: String?, animatesReflow: Bool = false
+    ) -> XCUIApplication {
         let app = fixtureApp(size: size)
         app.launchEnvironment["FST_DEBUG_BAND"] = "Band_Duets/fixture-player-1:fixture-player-2/Fixture Band"
+        if animatesReflow {
+            app.launchEnvironment["FST_DEBUG_SONGS_REFLOW_TRACE"] = "1"
+        }
         if let pose {
             app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
             app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = pose
         }
         app.launchArguments += [
             "-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES",
-            "-fst.accessibility.reduceMotion", "YES", "-fst.settings.metadataScore", "YES",
+            "-fst.accessibility.reduceMotion", animatesReflow ? "NO" : "YES", "-fst.settings.metadataScore", "YES",
             "-fst.settings.metadataPercentage", "YES", "-fst.settings.metadataPercentile", "NO",
             "-fst.settings.metadataStars", "NO", "-fst.settings.metadataSeason", "NO",
         ]
