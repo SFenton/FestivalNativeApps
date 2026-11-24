@@ -63,8 +63,11 @@ changes, native rail compression or rail hit regions.
 
 For iPad Songs, `PageToolsSearchFieldJourneyTests/testSongsToolsUseLabelsInIPadLandscape`
 uses the large catalogue and a filled landscape window. Check painted Sort and Filter
-labels, their inline 44 pt targets, and a separate Quick Links action. The portrait
-counterpart, `testSongsToolsShareTheFilterFieldRow`, requires named icon buttons.
+labels, their inline 44 pt targets, and a separate Quick Links action above the search row.
+While editing, check the painted query and the native Clear button beside, not under,
+the actions. Clearing may restore `Filter Songs` as the accessibility value; require
+the Clear button to disappear as well. The portrait counterpart,
+`testSongsToolsShareTheFilterFieldRow`, requires named icon buttons.
 
 With the same fixture and opt-in, run
 `PlayerProfileLinksJourneyTests/testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation`
