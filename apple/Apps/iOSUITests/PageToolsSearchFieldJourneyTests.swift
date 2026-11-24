@@ -159,6 +159,16 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let paintedQuery = RecognizedText.recognize(field, label: "Flare", frame: field.frame)
         XCTAssertTrue(RecognizedText.showsWhole("Flare", in: paintedQuery.text), "Filter Songs covered its query")
 
+        let suffix = " with enough text to keep the native CaretTail visible"
+        let longQuery = "Flare" + suffix
+        field.typeText(suffix)
+        XCTAssertEqual(field.value as? String, longQuery, "Filter Songs lost a long query")
+        let paintedTail = RecognizedText.recognize(field, label: "CaretTail", frame: field.frame)
+        XCTAssertTrue(
+            RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
+            "Filter Songs covered the long-query caret tail"
+        )
+
         let clear: XCUIElement
         if systemClear {
             clear = field.buttons.matching(
@@ -176,6 +186,13 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 clear.frame.insetBy(dx: 0.5, dy: 0.5).intersects(button.frame.insetBy(dx: 0.5, dy: 0.5)),
                 "\(tool.id) overlaps Clear Search: \(button.frame) / \(clear.frame)"
             )
+            if systemClear {
+                XCTAssertGreaterThanOrEqual(
+                    field.frame.maxX - button.frame.maxX,
+                    44 - 0.5,
+                    "\(tool.id) did not leave a full native Clear target beside it"
+                )
+            }
         }
 
         clear.tap()

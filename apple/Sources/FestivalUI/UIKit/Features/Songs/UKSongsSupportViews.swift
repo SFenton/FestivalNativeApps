@@ -139,7 +139,10 @@ final class UKSongsFilterActions: UIView {
             translatesAutoresizingMaskIntoConstraints = false
             searchBar.addSubview(self)
             overlayConstraints = [
-                trailingAnchor.constraint(equalTo: field.trailingAnchor),
+                trailingAnchor.constraint(
+                    equalTo: field.trailingAnchor,
+                    constant: -GlobalSearchField.clearTarget
+                ),
                 centerYAnchor.constraint(equalTo: field.centerYAnchor),
                 heightAnchor.constraint(equalToConstant: 44),
             ]
@@ -172,11 +175,9 @@ final class UKSongsFilterActions: UIView {
     }
 
     /// Whether the field has the required editable width with labels and, for a managed
-    /// search field, its native Clear Search control.
+    /// search field, UIKit's trailing Clear Search target.
     func labelsFit(in field: UITextField) -> Bool {
-        let clearWidth = overlayHost != nil && !(field.text ?? "").isEmpty
-            ? GlobalSearchField.clearTarget
-            : 0
+        let clearWidth = overlayHost != nil ? GlobalSearchField.clearTarget : 0
         return field.bounds.width - intrinsicContentSize.width - clearWidth
             >= Self.minimumFieldWidth
     }
@@ -270,7 +271,13 @@ private final class UKSongsFilterActionReserve: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override var intrinsicContentSize: CGSize { actions?.intrinsicContentSize ?? .zero }
+    override var intrinsicContentSize: CGSize {
+        let actionSize = actions?.intrinsicContentSize ?? .zero
+        return CGSize(
+            width: actionSize.width + GlobalSearchField.clearTarget,
+            height: actionSize.height
+        )
+    }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         intrinsicContentSize
