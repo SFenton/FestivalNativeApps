@@ -33,7 +33,6 @@ private final class TestUKChromeActions: UKChromeActions {
 }
 
 @MainActor
-@available(iOS 27.1, *)
 @Suite("UIKit Duo rail installation")
 struct UIKitRootChromeInstallationTests {
     private static let folded = DeviceLayout.resolve(LayoutSignals(
@@ -43,7 +42,7 @@ struct UIKitRootChromeInstallationTests {
     ))
 
     @Test("Page controls and account retain independent stable rail groups")
-    func pageAndAccountGroupsStayIndependent() {
+    func pageAndAccountGroupsStayIndependent() throws {
         let controller = UIViewController()
         let actions = TestUKChromeActions(layout: Self.folded)
         let quickLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
@@ -54,44 +53,51 @@ struct UIKitRootChromeInstallationTests {
         )
 
         let groups = controller.navigationItem.trailingItemGroups
-        #expect(groups.count == 2)
+        try #require(groups.count == 2)
         let page = groups[0]
         let account = groups[1]
         #expect(page.representativeItem != nil)
         #expect(page.representativeItem?.accessibilityIdentifier == "fst.shell.rail.page-actions")
-        #expect(page.barButtonItems.count == 1)
+        try #require(page.barButtonItems.count == 1)
         #expect(page.barButtonItems[0] === quickLinks)
         #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
-        #expect(controller.navigationItem.verticalBarCompressionBehavior == .prefersBarItems)
-        #expect(page.barButtonItems.allSatisfy { $0.visibilityPriority == .standard })
-        #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
+        if #available(iOS 27.1, *) {
+            #expect(controller.navigationItem.verticalBarCompressionBehavior == .prefersBarItems)
+        }
+        if #available(iOS 27.0, *) {
+            #expect(page.barButtonItems.allSatisfy { $0.visibilityPriority == .standard })
+            #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
+        }
         #expect(controller.navigationItem.centerItemGroups.count == 1)
     }
 
     @Test("Regenerating a page item updates its retained menu anchor")
-    func regeneratedPageItemKeepsItsInstalledObject() {
+    func regeneratedPageItemKeepsItsInstalledObject() throws {
         let controller = UIViewController()
         let actions = TestUKChromeActions(layout: Self.folded)
-        let original = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        let identifier = "fst.quick-links.open"
+        let original = pageItem(identifier: identifier, label: "Quick Links")
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [original])
         let originalGroups = controller.navigationItem.trailingItemGroups
-        let originalPage = originalGroups.first
-        let originalAccount = originalGroups.last
-        let replacement = pageItem(identifier: original.accessibilityIdentifier!, label: "Quick Links, Drums")
-        let replacementAction = UIAction(title: "Open replacement") {}
+        try #require(originalGroups.count == 2)
+        let originalPage = originalGroups[0]
+        let originalAccount = originalGroups[1]
+        let originalAccountItems = originalAccount.barButtonItems
+        let replacement = pageItem(identifier: identifier, label: "Quick Links, Drums")
+        let replacementAction = UIAction(title: "Open replacement") { _ in }
         replacement.primaryAction = replacementAction
 
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [replacement])
 
         let refreshed = controller.navigationItem.trailingItemGroups
+        try #require(refreshed.count == 2)
         #expect(refreshed[0] === originalPage)
         #expect(refreshed[1] === originalAccount)
-        #expect(refreshed[0].barButtonItems.count == 1)
+        try #require(refreshed[0].barButtonItems.count == 1)
         #expect(refreshed[0].barButtonItems[0] === original)
         #expect(original.accessibilityLabel == "Quick Links, Drums")
         #expect(original.primaryAction === replacementAction)
-        let originalAccountItems = originalGroups.last?.barButtonItems ?? []
         #expect(refreshed[1].barButtonItems.count == originalAccountItems.count)
         #expect(zip(refreshed[1].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
@@ -105,7 +111,9 @@ struct UIKitRootChromeInstallationTests {
         #expect(controller.navigationItem.leadingItemGroups.count == 1)
         #expect(group?.representativeItem == nil)
         #expect(group?.barButtonItems.first === pinned)
-        #expect(pinned.visibilityPriority == .standard)
+        if #available(iOS 27.0, *) {
+            #expect(pinned.visibilityPriority == .standard)
+        }
         #expect(controller.navigationItem.leftItemsSupplementBackButton)
 
         UKRootChrome.installLeadingRailItems([], on: controller)

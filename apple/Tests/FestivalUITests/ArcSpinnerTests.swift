@@ -77,8 +77,8 @@ struct ArcSpinnerMetricsTests {
 }
 
 #if os(iOS)
-import FestivalCore
 import UIKit
+@testable import FestivalCore
 
 // MARK: - UIKit spinner motion
 
