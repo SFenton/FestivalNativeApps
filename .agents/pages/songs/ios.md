@@ -89,12 +89,9 @@ Done for this page: Songs (and Song Detail/SongScorePreview/SongPathsSheet/Shop)
 - **Rows:** FC is the web `goldOutlineSkew` badge (as on Song Detail); percent pills are sized for "XX.X%"; stars use the web `MiniStars` circles and the intensity meter is scaled to the pills' height; the primary metric never wraps under a long title (marquee). Songs in the Item Shop get the web's `shopPulse` border (green / gold new / red leaving, 0 → 0.7 over 2 s, static under Reduce Motion or UI tests; `ShopRowPulseBorder`) and the bag icon.
 - **Filter:** web order (score checks, Item Shop, Instrument selector with Season / Percentile / Stars / Intensity), Select All / Clear All (red) as trailing header actions, red Reset. **Sort:** Ascending / Descending titled rows with the description beneath, red Reset.
 - **Filter Invalid Scores (issue #613; iPhone, Duo, iPad, Mac; [invalid-scores](../../patterns/invalid-scores.md)):** with a player selected, rows, chips, metadata, the wide profile panel, Score/FC filters and the Score/Percentile/Stars sorts use effective scores (`InvalidScorePolicy` via `SongsScreen.playerScoreIndex`); the old paused notices are gone and a guard keeps them out. A replaced, dropped or over-threshold chart adds the red (gold) `InvalidScoreGlyph` after the metric or chips, and a separate 44 pt button (`fst.songs.invalid-score.<songId>`, "Invalid score indicator") read after the song opens the **Filtered Score** alert (OK / Settings; Settings opens the Settings tab, or the Mac Paths pane). The glyph's pulse stops under Reduce Motion. Native decision: the chips row's alert names only Settings-visible charts (the web names every invalid chart). HIG: alerts.md ("you can use OK" for an informational alert), motion.md ("Make motion optional"), buttons.md (44 × 44 pt hit region). Tests: `SelectedSongRowRenderTests.filteredScoresShowEffectiveScoresAndAnIndicatorAfterTheSong`, `SongsSortSheetRenderTests.songsFilterSheetOffersOverThresholdOnlyWhileFilteringInvalidScores`.
-- Quick Links and the A–Z rail jump instantly (no animated scroll). UIKit navigation and
-  active-section tracking use an unpinned, nominal header frame derived from the first real
-  row, the section's 2 pt top inset and the live self-sized header height, including AX
-  sizes; the native pinned supplementary frame remains reserved for visual fade, push and
-  accessibility masking. HIG `layout.md`: "Accommodate Dynamic Type" and keep rows/content
-  clear of the system safe area.
+- Quick Links and the A–Z rail jump without animated scrolling. UIKit uses the unpinned
+  header position for both controls ([section-jump-landing](../../patterns/section-jump-landing.md)
+  R3). HIG `layout.md`: "Accommodate Dynamic Type" and keep content clear of the system safe area.
 
 ## Open (iPhone)
 

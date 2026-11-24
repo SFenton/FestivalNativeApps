@@ -377,6 +377,10 @@
             "symbol": "SongsScrollChrome"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
+            "symbol": "navigationHeaderFrame"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Features/Songs/SongSectionIndexScrubber.swift",
             "symbol": "SongSectionIndexScrubber"
           },

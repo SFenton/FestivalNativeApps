@@ -488,7 +488,7 @@ extension UKSongsViewController {
         guard let section = sectionIndex(forGroup: index) else { return nil }
         let headerPath = IndexPath(item: 0, section: section)
         guard let header = collectionView.layoutAttributesForSupplementaryElement(
-            ofKind: UKSongsSectionHeaderView.kind, at: IndexPath(item: 0, section: section)
+            ofKind: UKSongsSectionHeaderView.kind, at: headerPath
         ), let firstRow = collectionView.layoutAttributesForItem(at: headerPath) else { return nil }
         let liveHeader = collectionView.supplementaryView(
             forElementKind: UKSongsSectionHeaderView.kind, at: headerPath

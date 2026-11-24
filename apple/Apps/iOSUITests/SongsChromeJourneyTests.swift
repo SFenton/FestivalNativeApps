@@ -1272,8 +1272,7 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// title where it is. The row fade ends at that first row (unit-tested in
     /// `SongsScrollChromeTests`).
     ///
-    /// Needs the large fixture like the tests above (skips otherwise). With a profile,
-    /// as reported: the page tools remain in the navigation bar during the first jump.
+    /// Also reselect a section after scrolling within it. Needs the large fixture.
     @MainActor
     func testRailFarJumpLandsOnTheLetterAndNamesIt() throws {
         continueAfterFailure = false
@@ -1301,8 +1300,11 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         func top() -> CGFloat { app.navigationBars.firstMatch.frame.maxY }
         func list() -> XCUIElement { app.descendants(matching: .any)["fst.songs.list"] }
-        // iOS 26: the title row lands flush with the bar (`SongsScrollChrome.landingOffset`)
-        // and its text is 8 pt inside the row (`inlineTitleTopPadding`).
+        #if FST_UIKIT_PORT
+        let textInset: CGFloat = 0
+        let sectionBarShown = true
+        #else
+        // The legacy overlay exposes the text 8 pt inside the landed title row.
         let textInset: CGFloat
         let sectionBarShown: Bool
         if #available(iOS 26.0, *) {
@@ -1310,118 +1312,130 @@ final class SongsChromeJourneyTests: XCTestCase {
         } else {
             (textInset, sectionBarShown) = (0, false)
         }
+        #endif
         func line() -> CGFloat { top() + textInset }
         func tap(_ letter: String) {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
         }
-        func firstRow(for letter: String) throws -> XCUIElementSnapshot {
+        func firstRow(below top: CGFloat) throws -> XCUIElementSnapshot? {
             let rows = try FestivalApp.snapshotNodes(in: list()) {
                 $0.identifier.hasPrefix("fst.songs.row.")
-                    && $0.label.hasPrefix(letter)
-                    && $0.frame.minY >= sectionBar.frame.maxY - 1
+                    && $0.frame.minY >= top - 1
             }
-            return try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "No \(letter) row below the section bar")
+            return rows.min { $0.frame.minY < $1.frame.minY }
         }
-        func waitUntil(_ what: String, _ condition: @escaping () -> Bool) {
+        func waitUntil(_ what: @autoclosure () -> String, _ condition: @escaping () -> Bool) {
             let settled = XCTNSPredicateExpectation(
                 predicate: NSPredicate { _, _ in condition() }, object: nil
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, what)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, what())
         }
-        func assertLanded(on letter: String) {
+        func assertLanded(on letter: String) throws -> XCUIElementSnapshot {
+            #if FST_UIKIT_PORT
+            let target = sectionBar
+            #else
             let target = title(letter)
-            waitUntil("\(letter) title not on the line: \(target.frame), line \(line())") {
-                target.exists && abs(target.frame.minY - line()) <= 3
+            #endif
+            waitUntil("\(letter) title did not land on the pin line \(line())") {
+                target.exists && target.label == letter && abs(target.frame.minY - line()) <= 3
             }
-            // The section's first row follows the title at once: no dead space.
-            func rowFrames(_ node: XCUIElementSnapshot) -> [CGRect] {
-                (node.identifier.hasPrefix("fst.songs.row.") ? [node.frame] : [])
-                    + node.children.flatMap(rowFrames)
-            }
-            let list = app.descendants(matching: .any)["fst.songs.list"]
             let titleBottom = target.frame.maxY
-            let firstRow = ((try? list.snapshot()).map(rowFrames) ?? [])
-                .filter { $0.minY >= titleBottom - 1 }.min { $0.minY < $1.minY }
+            let first = try XCTUnwrap(firstRow(below: titleBottom), "No row below \(letter)")
+            XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertLessThanOrEqual(
-                (firstRow?.minY ?? .infinity) - titleBottom, 8,
-                "\(letter) first row not right below its title: \(String(describing: firstRow))"
+                first.frame.minY - titleBottom, 8, "\(letter) first row not right below its title: \(first.frame)"
             )
-            waitUntil("Section bar reads \(sectionBar.label), not \(letter)") {
-                sectionBar.exists && sectionBar.label == target.label
-            }
+            #if FST_UIKIT_PORT
+            XCTAssertFalse(title(letter).exists, "UIKit exposes one pinned heading, not a second in-list title")
+            #else
             if sectionBarShown {
+                waitUntil("Section bar did not name \(letter)") { sectionBar.exists && sectionBar.label == letter }
                 // The bar's title sits exactly on the landed title: it has nowhere to slide.
                 XCTAssertEqual(
                     sectionBar.frame.minY, target.frame.minY, accuracy: 1,
                     "\(letter) bar title \(sectionBar.frame) off its row \(target.frame)"
                 )
             }
+            #endif
             XCTAssertEqual(rail.value as? String, letter, "Rail selection")
+            return first
         }
 
         tap("#")
         tap("P")
-        assertLanded(on: "P")
+        let landedFirst = try assertLanded(on: "P")
         if sectionBarShown {
             // A small scroll after the jump leaves the bar's title pinned (issue #298).
-            // P's row leaves the accessibility tree once under the bar: read it first.
-            let (pinned, name) = (sectionBar.frame.minY, title("P").label)
+            let pinned = sectionBar.frame.minY
             let start = list().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)))
-            XCTAssertEqual(sectionBar.label, name, "Small scroll left P")
+            start.press(
+                forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
+                withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+            )
+            XCTAssertEqual(sectionBar.label, "P", "Small scroll left P")
             XCTAssertEqual(sectionBar.frame.minY, pinned, accuracy: 1, "Bar title moved")
 
+            #if FST_UIKIT_PORT
             // P remains pinned across a full row, but selecting P again must return to its
             // nominal first row. A pinned supplementary frame makes this a no-op.
-            let landedFirst = try firstRow(for: "P")
-            var moved = landedFirst.identifier
+            var moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
             for _ in 0..<4 where moved == landedFirst.identifier {
                 start.press(
                     forDuration: 0.05,
                     thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
                     withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
                 )
-                moved = (try? firstRow(for: "P"))?.identifier ?? moved
+                moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
                 XCTAssertEqual(sectionBar.label, "P", "The same-section test crossed into another letter")
             }
             XCTAssertNotEqual(moved, landedFirst.identifier, "The scroll did not move within P")
             tap("P")
             waitUntil("P reselect did not restore its first row") {
-                (try? firstRow(for: "P"))?.identifier == landedFirst.identifier
+                sectionBar.exists && sectionBar.label == "P"
+                    && (try? firstRow(below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
             }
-            let restored = try firstRow(for: "P")
-            XCTAssertLessThanOrEqual(
-                restored.frame.minY - sectionBar.frame.maxY, 8,
-                "P did not land at its nominal header: \(restored.frame), bar \(sectionBar.frame)"
-            )
+            _ = try assertLanded(on: "P")
+            #endif
         }
         tap("V")
-        assertLanded(on: "V")
+        _ = try assertLanded(on: "V")
         tap("A")
-        assertLanded(on: "A")
+        let firstA = try assertLanded(on: "A")
         // Scroll away from A by hand, then pick A again.
         app.swipeUp()
         waitUntil("Manual scroll did not leave A") {
+            #if FST_UIKIT_PORT
+            !sectionBar.exists || sectionBar.label != "A"
+                || (try? firstRow(below: sectionBar.frame.maxY))?.identifier != firstA.identifier
+            #else
             !title("A").exists || abs(title("A").frame.minY - line()) > 3
+            #endif
         }
         tap("A")
-        assertLanded(on: "A")
+        XCTAssertEqual(try assertLanded(on: "A").identifier, firstA.identifier)
         tap("P")
-        assertLanded(on: "P")
+        _ = try assertLanded(on: "P")
         // Z's few songs cannot lift its title to the top: the bar names Y, still at the top.
         tap("Z")
-        let z = title("Z")
+        func endHeading() -> XCUIElement {
+            #if FST_UIKIT_PORT
+            if sectionBar.exists, sectionBar.label == "Z" { return sectionBar }
+            #endif
+            return title("Z")
+        }
         // Issue #288: the bar draws a title over its own row until it pins, so the row is
         // not hit-testable there; check that it is in view below the bar instead.
         waitUntil("Did not reach the end for Z") {
-            z.exists && z.frame.minY >= top() - 1
+            let z = endHeading()
+            return z.exists && z.frame.minY >= top() - 1
                 && z.frame.maxY <= app.windows.firstMatch.frame.maxY
         }
-        if abs(z.frame.minY - line()) <= 3 {
-            waitUntil("Section bar reads \(sectionBar.label), not Z") { sectionBar.label == "Z" }
-        } else {
-            waitUntil("Section bar reads \(sectionBar.label), not Y") { sectionBar.label == "Y" }
+        #if !FST_UIKIT_PORT
+        if sectionBarShown {
+            let expected = abs(endHeading().frame.minY - line()) <= 3 ? "Z" : "Y"
+            waitUntil("Section bar did not name \(expected)") { sectionBar.exists && sectionBar.label == expected }
         }
+        #endif
     }
 
     /// Issue #288 accessibility (#452), at the largest text size: while the next section's
@@ -1610,13 +1624,12 @@ final class SongsChromeJourneyTests: XCTestCase {
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: FestivalApp.budget(8)), .completed, what())
         }
-        func firstRow(for letter: String, below top: CGFloat) throws -> XCUIElementSnapshot {
+        func firstRow(below top: CGFloat) throws -> XCUIElementSnapshot? {
             let rows = try FestivalApp.snapshotNodes(in: list) {
                 $0.identifier.hasPrefix("fst.songs.row.")
-                    && $0.label.hasPrefix(letter)
                     && $0.frame.minY >= top - 1
             }
-            return try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "\(letter): no row below its title")
+            return rows.min { $0.frame.minY < $1.frame.minY }
         }
         func jump(to letter: String) throws -> XCUIElementSnapshot {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
@@ -1644,7 +1657,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(target.label, letter)
             // Its first row follows at once, named, full size and in view.
             let titleBottom = target.frame.maxY
-            let first = try firstRow(for: letter, below: titleBottom)
+            let first = try XCTUnwrap(firstRow(below: titleBottom), "No row below \(letter)")
             let window = app.windows.firstMatch.frame
             XCTAssertLessThanOrEqual(first.frame.minY - titleBottom, 8, "\(letter) first row \(first.frame) far from its title")
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
@@ -1667,13 +1680,14 @@ final class SongsChromeJourneyTests: XCTestCase {
                 thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
                 withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
             )
-            moved = (try? firstRow(for: mid, below: sectionBar.frame.maxY))?.identifier ?? moved
+            moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
             XCTAssertEqual(sectionBar.label, mid, "The AX5 same-section test crossed into another letter")
         }
         XCTAssertNotEqual(moved, landedFirst.identifier, "The AX5 scroll did not move within \(mid)")
         rail.staticTexts.matching(NSPredicate(format: "label == %@", mid)).firstMatch.tap()
         waitUntil("AX5 \(mid) reselect did not restore its first row") {
-            (try? firstRow(for: mid, below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
+            sectionBar.exists && sectionBar.label == mid
+                && (try? firstRow(below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
         }
         #endif
         _ = try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
