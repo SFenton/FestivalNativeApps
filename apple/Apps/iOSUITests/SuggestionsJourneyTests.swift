@@ -380,6 +380,7 @@ final class SuggestionsJourneyTests: XCTestCase {
     private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
         let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
         try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
+        XCTAssertTrue(list.isHittable, "The Suggestions list is not reachable for reverse scrolling")
         let navigation = app.navigationBars.firstMatch
         let title = navigation.staticTexts.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
         let window = app.windows.firstMatch.frame
@@ -393,26 +394,73 @@ final class SuggestionsJourneyTests: XCTestCase {
         if let scrolled {
             XCTAssertLessThan(scrolled.frame.minY, first.frame.minY - 1, "The Suggestions list never moved")
         }
-        var leadingVisible: CGRect?
+        var leadingVisible: (
+            row: XCUIElementSnapshot,
+            painted: CGRect,
+            viewport: CGRect,
+            rows: [XCUIElementSnapshot]
+        )?
         for _ in 0..<8 {
             list.swipeDown(velocity: .slow)
             guard title.exists else { continue }
+            let content = list.frame.intersection(window)
+            let top = max(content.minY, navigation.frame.maxY)
+            guard !content.isNull, top < content.maxY else { continue }
+            let viewport = CGRect(
+                x: content.minX, y: top, width: content.width, height: content.maxY - top
+            )
             let rows = try FestivalApp.snapshotNodes(in: list) {
-                $0.identifier.hasPrefix("fst.suggestions.row.")
-                    && !$0.frame.isEmpty && $0.frame.intersects(window)
+                $0.elementType == .button
+                    && $0.identifier.hasPrefix("fst.suggestions.row.")
+                    && !$0.frame.isEmpty
+                    && $0.frame.intersects(viewport)
             }
-            // An AX5 category can be more than a viewport tall, so its offscreen top is
-            // unrelated to overlap. Its smallest row is an accessible content seam.
-            leadingVisible = rows.min { $0.frame.maxY < $1.frame.maxY }?.frame
+            // AX frames retain a scrolled row's geometry outside the clipped viewport.
+            // Intersect first: only the portion painted below the navigation bar is a seam.
+            if let row = rows.min(by: {
+                $0.frame.intersection(viewport).minY < $1.frame.intersection(viewport).minY
+            }) {
+                leadingVisible = (row, row.frame.intersection(viewport), viewport, rows)
+            }
             if leadingVisible != nil { break }
         }
         let leading = try XCTUnwrap(
             leadingVisible, "No Suggestions row became visible while the title returned"
         )
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
+        XCTAssertTrue(title.isHittable, "The returned Suggestions title is not reachable")
+        XCTAssertFalse(leading.row.label.isEmpty, "The leading visible Suggestions row has no name")
+        let namedRow = app.buttons[leading.row.identifier]
+        XCTAssertTrue(
+            namedRow.waitForExistence(timeout: 5),
+            "The leading painted Suggestions row is no longer named in the accessibility tree"
+        )
+        XCTAssertEqual(namedRow.label, leading.row.label, "The leading Suggestions row changed names")
+        let hierarchy = leading.rows.map { row in
+            let painted = row.frame.intersection(leading.viewport)
+            return "button id='\(row.identifier)' label='\(row.label)' frame=\(row.frame) painted=\(painted)"
+        }.joined(separator: "\n")
+        XCTContext.runActivity(named: "suggestions-return-to-top-ax5-painted-region") { activity in
+            let attachment = XCTAttachment(string: """
+            window=\(window)
+            navigation=\(navigation.frame)
+            title=\(title.frame)
+            list=\(list.frame)
+            paintedViewport=\(leading.viewport)
+            leadingID=\(leading.row.identifier)
+            leadingFrame=\(leading.row.frame)
+            leadingPainted=\(leading.painted)
+            rows:
+            \(hierarchy)
+            """)
+            attachment.name = "suggestions-return-to-top-ax5-geometry"
+            attachment.lifetime = .keepAlways
+            activity.add(attachment)
+        }
+        record(app, name: "suggestions-return-to-top-ax5")
         XCTAssertLessThanOrEqual(
-            title.frame.maxY, leading.maxY + 0.5,
-            "The returned title covers the leading visible Suggestions row"
+            title.frame.maxY, leading.painted.minY + 0.5,
+            "The returned title covers the painted part of \(leading.row.identifier)"
         )
         try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
     }
