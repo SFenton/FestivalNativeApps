@@ -562,8 +562,8 @@ final class SongDetailJourneyTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = SongsUITestSupport.fixtureApp()
-        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:8765"
         app.launch()
+        defer { app.terminate() }
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(song.waitForExistence(timeout: 15))
         song.tap()
@@ -589,9 +589,14 @@ final class SongDetailJourneyTests: XCTestCase {
 
         let pinned = app.descendants(matching: .any)
             .matching(identifier: "fst.song-detail.pinned-title").firstMatch
-        let pinnedShown = NSPredicate(format: "exists == true AND label == %@", "Fixture Pulse")
+        #if FST_UIKIT_PORT
+        let pinnedName = "Fixture Pulse, Synthetic Quartet · 2026"
+        #else
+        let pinnedName = "Fixture Pulse"
+        #endif
+        let pinnedShown = NSPredicate(format: "exists == true AND label == %@", pinnedName)
         XCTAssertFalse(
-            pinned.exists && pinned.label == "Fixture Pulse" && pinned.isHittable,
+            pinned.exists && pinned.isHittable,
             "Pinned title announced while the hero title is visible"
         )
         SongsUITestSupport.record(app, name: "song-detail-pinned-title-hidden")

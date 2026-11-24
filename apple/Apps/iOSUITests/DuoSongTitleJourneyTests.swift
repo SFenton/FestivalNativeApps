@@ -42,6 +42,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     @MainActor
     func testSongDetailTitleWaitsForTheHeader() throws {
         let app = try launch([:])
+        defer { app.terminate() }
         try assertTitleFollowsTheHeader(
             in: app, header: "fst.song-detail.hero-title", pinned: "fst.song-detail.pinned-title"
         )
@@ -838,6 +839,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         } while !(title.exists && title.isHittable) && attempts < 5
         XCTAssertTrue(title.waitForExistence(timeout: 10), "The title never appeared once \(header) scrolled away")
         XCTAssertTrue(title.label.hasPrefix(Self.titlePrefix), title.label)
+        #if FST_UIKIT_PORT
+        if pinned == "fst.song-detail.pinned-title" {
+            XCTAssertTrue(title.label.hasSuffix(", Synthetic Quartet · 2026"), title.label)
+        }
+        #endif
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(title.frame.minY, window.minY + window.height / 4, "The title is not at the top: \(title.frame)")
         XCTAssertTrue(window.contains(title.frame), "The title leaves the window: \(title.frame)")

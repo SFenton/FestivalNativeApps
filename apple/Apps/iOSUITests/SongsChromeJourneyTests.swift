@@ -385,22 +385,19 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(field.exists, "Filter Songs field disappeared")
     }
 
-    /// Issue #92, #632: Sort and Filter float above the tab bar, not in the navigation
-    /// bar, and stay reachable while the Songs list scrolls; the pinned Filter Songs field
-    /// remains present for local filtering. Issue #300: the row shows the same items
-    /// while the tab bar minimizes (no fold mid-scroll), and Profile stays the navigation
-    /// bar's trailing button.
+    /// Sort and Filter stay reachable in their row while Songs scrolls and the tab bar
+    /// minimizes. Profile remains in the header, separate from the page actions.
     ///
     /// Needs a catalogue that scrolls (`TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL`, as for
     /// ``testScrollingBackToTopNearTheTopStaysResponsive``); skips on the two-song fixture.
     @MainActor
-    func testToolsStayFloatingWhileScrolled() throws {
+    func testSongsActionsStayReachableWhileScrolled() throws {
         continueAfterFailure = false
         try assertToolsWhileScrolled(profile: false, tools: ["fst.songs.sort", "fst.songs.filter"])
         try assertToolsWhileScrolled(profile: true, tools: ["fst.songs.sort", "fst.songs.filter"])
     }
 
-    /// Launch the scrolling catalogue and check the Songs tools stay in the floating row.
+    /// Launch the scrolling catalogue and check the Songs tools stay with their row.
     ///
     /// - Parameters:
     ///   - profile: Launch with the fixture player selected.
@@ -427,6 +424,26 @@ final class SongsChromeJourneyTests: XCTestCase {
         let field = app.searchFields["Filter Songs"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         let who = profile ? "profile" : "anonymous"
+        #if FST_UIKIT_PORT
+        func assertInline(_ state: String) {
+            XCTAssertTrue(app.buttons["fst.shell.profile"].isHittable, "\(who): Profile left the header \(state)")
+            XCTAssertTrue(field.isHittable, "\(who): Filter Songs left the header \(state)")
+            for id in tools {
+                let matches = app.buttons.matching(identifier: id)
+                XCTAssertEqual(matches.count, 1, "\(who): expected one \(id) \(state)")
+                let tool = matches.firstMatch
+                XCTAssertTrue(tool.isHittable, "\(who): \(id) not hittable \(state)")
+                XCTAssertEqual(tool.frame.midY, field.frame.midY, accuracy: 3, "\(who): \(id) left the field row")
+                XCTAssertTrue(tool.frame.intersects(field.frame), "\(who): \(id) left the field accessory")
+                XCTAssertGreaterThanOrEqual(tool.frame.width, 43.5, "\(id) slot under 44 pt")
+                XCTAssertGreaterThanOrEqual(tool.frame.height, 43.5, "\(id) slot under 44 pt")
+            }
+        }
+        assertInline("at the top")
+        app.swipeUp()
+        assertInline("while scrolled")
+        SongsUITestSupport.record(app, name: "songs-tools-inline-\(who)")
+        #else
         let accessory = app.descendants(matching: .any).matching(identifier: "fst.page-tools").firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 5), "\(who): floating page tools missing")
         func assertFloating(_ ids: [String], _ state: String) {
@@ -455,6 +472,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         assertFloating(tools, "while scrolled")
         XCTAssertTrue(field.exists, "\(who): Filter Songs hid while scrolled")
         SongsUITestSupport.record(app, name: "songs-tools-floating-\(who)")
+        #endif
     }
 
     /// Reversing the sort re-orders the list and shows it from the top: the new first
