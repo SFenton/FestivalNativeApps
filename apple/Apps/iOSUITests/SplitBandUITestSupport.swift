@@ -140,17 +140,25 @@ enum SplitBandUITestSupport {
         let hub = app.navigationBars["Compete"]
         let trailing = element(app, paneID)
         let rootBack = app.buttons[rootBackID]
+
+        func assertInTrailingPane(_ content: XCUIElement, line: UInt = #line) {
+            let frame = content.frame
+            let pane = trailing.frame
+            XCTAssertFalse(frame.isEmpty, "\(content.identifier) must be measurable", line: line)
+            let location = "\(content.identifier) is outside \(pane): \(frame)"
+            XCTAssertGreaterThanOrEqual(frame.minX, pane.minX - 1, location, line: line)
+            XCTAssertTrue(pane.contains(CGPoint(x: frame.midX, y: frame.midY)), location, line: line)
+        }
+
         let rankingsAction = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
         XCTAssertTrue(rankingsAction.waitForExistence(timeout: 20))
         SongsUITestSupport.reveal(rankingsAction, in: app, scrollingUp: true)
         rankingsAction.tap()
 
         XCTAssertTrue(waitForPane(app, open: true), "Full Rankings opens beside Compete")
-        let rankings = trailing.descendants(matching: .any)["fst.full-rankings.title"].firstMatch
+        let rankings = element(app, "fst.full-rankings.title")
         XCTAssertTrue(rankings.waitForExistence(timeout: 15), "Full Rankings loads in the trailing pane")
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertGreaterThanOrEqual(rankings.frame.minX, trailing.frame.minX - 1)
-        }
+        assertInTrailingPane(rankings)
         XCTAssertTrue(hub.exists, "Compete stays mounted beside Full Rankings")
         XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "Full Rankings has root Back")
         rootBack.tap()
@@ -168,19 +176,21 @@ enum SplitBandUITestSupport {
         rivalsAction.tap()
 
         XCTAssertTrue(waitForPane(app, open: true), "All Rivals opens beside Compete")
-        let rows = trailing.buttons.matching(NSPredicate(
+        let rows = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'fst.all-rivals.row.'"
         ))
         let rival = rows.firstMatch
         XCTAssertTrue(rival.waitForExistence(timeout: 15), "All Rivals loads in the trailing pane")
         XCTAssertTrue(rival.isHittable)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            XCTAssertGreaterThanOrEqual(rival.frame.minX, trailing.frame.minX - 1)
-        }
+        assertInTrailingPane(rival)
         rival.tap()
 
-        let detail = trailing.descendants(matching: .any)["fst.rival-detail.view-profile"].firstMatch
+        let detail = element(app, "fst.rival-detail.title")
         XCTAssertTrue(detail.waitForExistence(timeout: 15), "Rival Detail pushes in the All Rivals stack")
+        assertInTrailingPane(detail)
+        // UIKit can promote this action from the pane's toolbar into the display-edge rail.
+        let profile = element(app, "fst.rival-detail.view-profile")
+        XCTAssertTrue(profile.waitForExistence(timeout: 15), "Rival Detail exposes View Profile")
         XCTAssertTrue(hub.exists, "Compete stays mounted beside Rival Detail")
         XCTAssertTrue(rootBack.waitForNonExistence(timeout: 5), "Rival Detail replaces the pane's root Back")
 
@@ -188,6 +198,7 @@ enum SplitBandUITestSupport {
         back.tap()
         XCTAssertTrue(rival.waitForExistence(timeout: 10), "The first Back returns to All Rivals")
         XCTAssertTrue(trailing.exists, "All Rivals remains in the trailing pane")
+        assertInTrailingPane(rival)
         XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "All Rivals restores root Back")
         rootBack.tap()
         XCTAssertTrue(waitForPane(app, open: false), "The second Back closes All Rivals")
