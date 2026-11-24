@@ -62,21 +62,59 @@ enum SplitBandUITestSupport {
             return settled
         }
         guard let frame = last else {
+            recordReopenFailure(app, rowID: rowID, reason: "no settled row snapshot exists after Back")
             XCTFail("reopen: no row \(rowID) after Back", file: file, line: line)
             return false
         }
         guard settled else {
+            recordReopenFailure(app, rowID: rowID, reason: "row snapshot did not settle after Back")
             XCTFail("reopen: row \(rowID) \(frame) did not settle on screen after Back", file: file, line: line)
             return false
         }
-        // A coordinate tap at the snapshot's frame, as root Back's near misses are tapped: no
-        // further live query to stall on the starved runner (#703).
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        let row = app.buttons.matching(identifier: rowID).firstMatch
+        guard row.exists, row.isHittable else {
+            recordReopenFailure(app, rowID: rowID, reason: "settled snapshot row is not a live hittable button")
+            XCTFail("reopen: row \(rowID) is not hittable after settling at \(frame)", file: file, line: line)
+            return false
+        }
+        let scroller = app.scrollViews.containing(.button, identifier: rowID)
+        guard scroller.count == 1, scroller.firstMatch.frame.intersects(row.frame) else {
+            recordReopenFailure(app, rowID: rowID, reason: "live row has no visible owning scroller")
+            XCTFail("reopen: row \(rowID) has no visible owning scroller", file: file, line: line)
+            return false
+        }
+        // On the physical Duo, XCTest's app origin and snapshot frames can use the
+        // display's opposite axes. Resolve the tap from the live semantic button.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         guard waitForPane(app, open: true), trailingPane(app) != nil else {
+            recordReopenFailure(app, rowID: rowID, reason: "live row tap did not reopen its pane")
             XCTFail("reopen: row \(rowID) did not reopen its item", file: file, line: line)
             return false
         }
+        guard row.isSelected else {
+            recordReopenFailure(app, rowID: rowID, reason: "reopened pane did not preserve row selection")
+            XCTFail("reopen: row \(rowID) did not retain selection", file: file, line: line)
+            return false
+        }
         return true
+    }
+
+    /// Captures the live semantic target and its hierarchy when a repeated reopen fails.
+    @MainActor
+    private static func recordReopenFailure(
+        _ app: XCUIApplication, rowID: String, reason: String
+    ) {
+        XCTContext.runActivity(named: "split reopen failed: \(rowID)") { activity in
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "split-reopen-failure-\(rowID)-inner-display"
+            screenshot.lifetime = .keepAlways
+            activity.add(screenshot)
+            let hierarchy = XCTAttachment(string: "\(reason)\nwindow=\(app.windows.firstMatch.frame)\n"
+                + app.debugDescription)
+            hierarchy.name = "split-reopen-failure-\(rowID)-hierarchy"
+            hierarchy.lifetime = .keepAlways
+            activity.add(hierarchy)
+        }
     }
 
     /// The first element with an identifier, of any type.
