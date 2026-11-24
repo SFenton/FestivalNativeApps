@@ -38,15 +38,26 @@ enum UKRootChrome {
     /// - Parameter actions: The shell.
     /// - Returns: The leading bar item.
     static func drawerItem(actions: any UKChromeActions) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+        return configureDrawerItem(item, actions: actions)
+    }
+
+    /// Updates a stable drawer item without replacing the object that owns an open menu.
+    private static func configureDrawerItem(
+        _ item: UIBarButtonItem, actions: any UKChromeActions
+    ) -> UIBarButtonItem {
         let image = UIImage(systemName: "line.3.horizontal")
         let action = UIAction(title: "Menu", image: image) { [weak actions] _ in
             actions?.chromeOpenDrawer()
         }
-        let item = UIBarButtonItem(image: image, primaryAction: action)
+        item.image = image
+        item.primaryAction = action
         item.menuRepresentation = action
         item.tintColor = BrandUIColors.textPrimary
         item.accessibilityLabel = "Open Navigation"
         item.accessibilityIdentifier = "fst.shell.drawer.open"
+        assignIdentifier("fst.shell.drawer.open", to: item)
+        applyRailPlacement(highPriority: false, to: item, chrome: actions.chromeLayout.sectionChrome)
         return item
     }
 
@@ -57,22 +68,24 @@ enum UKRootChrome {
     /// - Parameters:
     ///   - actions: The shell.
     ///   - showsNotifications: Whether the page offers the bell.
-    ///   - isRoot: Whether to prioritize the account group over page tools on the vertical rail.
+    ///   - installation: The navigation item's retained bar objects.
     /// - Returns: The trailing items in bar order (leading to trailing).
     private static func accountItems(
-        actions: any UKChromeActions, showsNotifications: Bool, isRoot: Bool
+        actions: any UKChromeActions, showsNotifications: Bool,
+        installation: UKRootChromeInstallation
     ) -> [UIBarButtonItem] {
         let session = actions.chromeSession
         let layout = actions.chromeLayout
         var items: [UIBarButtonItem] = []
         if showsNotifications, session.selectedPlayer != nil {
-            let bell = bellItem(actions: actions)
-            if isRoot { applyRailPriority(.bell, to: bell, chrome: layout.sectionChrome) }
+            let bell = configureBellItem(installation.bell, actions: actions)
             items.append(bell)
         }
-        let profile = profileItem(actions: actions)
-        if isRoot { applyRailPriority(.profile, to: profile, chrome: layout.sectionChrome) }
+        let profile = configureProfileItem(installation.profile, actions: actions)
         items.append(profile)
+        for item in items {
+            applyRailPlacement(highPriority: true, to: item, chrome: layout.sectionChrome)
+        }
         // `rightBarButtonItems` lays out trailing-most first.
         return items
     }
@@ -82,17 +95,27 @@ enum UKRootChrome {
     /// - Parameter actions: The shell.
     /// - Returns: The bar item with its unread badge.
     static func bellItem(actions: any UKChromeActions) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+        return configureBellItem(item, actions: actions)
+    }
+
+    /// Updates a stable bell item as unread state changes.
+    private static func configureBellItem(
+        _ item: UIBarButtonItem, actions: any UKChromeActions
+    ) -> UIBarButtonItem {
         let count = actions.chromeSession.notificationsCenter.unreadCount
         let image = UIImage(systemName: "bell")
         let action = UIAction(title: "Notifications", image: image) { [weak actions] _ in
             actions?.chromeOpenNotifications()
         }
-        let item = UIBarButtonItem(image: image, primaryAction: action)
+        item.image = image
+        item.primaryAction = action
         item.menuRepresentation = action
         item.tintColor = BrandUIColors.textPrimary
         item.accessibilityLabel = NotificationBadge.accessibilityLabel(unreadCount: count)
         item.accessibilityValue = ""
         item.accessibilityIdentifier = "fst.shell.notifications"
+        assignIdentifier("fst.shell.notifications", to: item)
         let text = NotificationBadge.text(unreadCount: count)
         if #available(iOS 26.0, *) {
             item.badge = text.map { UIBarButtonItem.Badge.string($0) }
@@ -106,6 +129,14 @@ enum UKRootChrome {
     /// - Parameter actions: The shell.
     /// - Returns: The bar item.
     static func profileItem(actions: any UKChromeActions) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+        return configureProfileItem(item, actions: actions)
+    }
+
+    /// Updates a stable profile item as identity and rail presentation change.
+    private static func configureProfileItem(
+        _ item: UIBarButtonItem, actions: any UKChromeActions
+    ) -> UIBarButtonItem {
         let session = actions.chromeSession
         let layout = actions.chromeLayout
         let scale = UIScreen.main.scale
@@ -113,24 +144,22 @@ enum UKRootChrome {
             displayName: session.selectedPlayer?.displayName, chrome: layout.sectionChrome
         )
         let action = UIAction { [weak actions] _ in actions?.chromePressProfile() }
-        let item: UIBarButtonItem
         switch presentation {
         case .choose:
             action.title = "Choose Profile"
-            item = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle"), primaryAction: action)
+            item.image = UIImage(systemName: "person.crop.circle")
         case let .monogram(name):
             let metrics = RootProfileButton.MonogramMetrics.current(inAccountPill: actions.chromeInAccountPill)
             action.title = "Profile: \(name)"
-            item = UIBarButtonItem(
-                image: UKMonogram.image(
-                    name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
-                    overhang: metrics.overhang
-                ), primaryAction: action
+            item.image = UKMonogram.image(
+                name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
+                overhang: metrics.overhang
             )
         case let .symbol(title):
             action.title = title
-            item = UIBarButtonItem(image: UIImage(systemName: "person.crop.circle.fill"), primaryAction: action)
+            item.image = UIImage(systemName: "person.crop.circle.fill")
         }
+        item.primaryAction = action
         item.tintColor = BrandUIColors.textPrimary
         if #available(iOS 26.0, *) {
             item.hidesSharedBackground = {
@@ -141,6 +170,7 @@ enum UKRootChrome {
         item.accessibilityLabel = session.selectedPlayer.map { "Profile: \($0.displayName)" } ?? "Choose Profile"
         item.accessibilityHint = RootProfileButton.accessibilityHint(hasPlayer: session.selectedPlayer != nil)
         item.accessibilityIdentifier = "fst.shell.profile"
+        assignIdentifier("fst.shell.profile", to: item)
         item.largeContentSizeImage = UIImage(systemName: "person.crop.circle")
         // Without an explicit menu action, the Duo's More menu names the symbol "account".
         action.image = layout.sectionChrome.isVerticalBar ? item.image : item.largeContentSizeImage
@@ -152,8 +182,20 @@ enum UKRootChrome {
     static func applyRailPriority(
         _ role: RootChromeRailItem, to item: UIBarButtonItem, chrome: DeviceLayout.SectionChrome
     ) {
-        if #available(iOS 27.0, *), chrome.isVerticalBar, role.staysVisibleAheadOfOthers {
-            item.visibilityPriority = .high
+        applyRailPlacement(highPriority: role.staysVisibleAheadOfOthers, to: item, chrome: chrome)
+    }
+
+    /// Keeps only account items at high priority and gives rail-capable items the native
+    /// 27.1 vertical-axis preference.
+    private static func applyRailPlacement(
+        highPriority: Bool, to item: UIBarButtonItem,
+        chrome: DeviceLayout.SectionChrome
+    ) {
+        if #available(iOS 27.0, *) {
+            item.visibilityPriority = chrome.isVerticalBar && highPriority ? .high : .standard
+        }
+        if #available(iOS 27.1, *) {
+            item.axisBehavior = chrome.isVerticalBar ? .verticalPreferred : .automatic
         }
     }
 
@@ -173,32 +215,209 @@ enum UKRootChrome {
         showsAccount: Bool = true, showsNotifications: Bool = true
     ) {
         let item = controller.navigationItem
+        let installation = installation(for: item)
+        let chrome = actions.chromeLayout.sectionChrome
+        let vertical = chrome.isVerticalBar
+        if #available(iOS 27.1, *) {
+            item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
+        }
         if drawer {
-            let button = drawerItem(actions: actions)
+            let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
             // UIKit reserves the leading slot before considering trailing priorities.
             if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
                 item.leftBarButtonItem = nil
-                let menu = UIBarButtonItemGroup(barButtonItems: [button], representativeItem: nil)
-                menu.menuRepresentation = button.menuRepresentation
-                item.centerItemGroups = [menu]
+                sync([button], in: installation.drawerGroup)
+                installation.drawerGroup.menuRepresentation = button.menuRepresentation
+                assignIfChanged([installation.drawerGroup], to: &item.centerItemGroups)
             } else {
-                item.centerItemGroups = []
-                item.leftBarButtonItem = button
+                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+                if item.leftBarButtonItem !== button { item.leftBarButtonItem = button }
             }
         }
-        // Bar order leading→trailing is [page tools][space][bell][profile]; UIKit's
-        // `rightBarButtonItems` lists trailing-most first.
-        var ordered = pageItems
-        if showsAccount {
-            if #available(iOS 26.0, *), !pageItems.isEmpty,
-               RootChromeTrailingGroups.separatesAccount(chrome: actions.chromeLayout.sectionChrome) {
-                ordered.append(.fixedSpace())
-            }
-            ordered += accountItems(actions: actions, showsNotifications: showsNotifications, isRoot: drawer)
+        let page = installation.reconcile(pageItems, scope: "page")
+        for pageItem in page {
+            applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
-        item.rightBarButtonItems = ordered.reversed()
+        let account = showsAccount
+            ? accountItems(actions: actions, showsNotifications: showsNotifications, installation: installation)
+            : []
+        if vertical {
+            // Every page action has one rail group with a native representative. The
+            // account group is independent and its items are the only high-priority ones,
+            // so the tab rail and page group may compress without moving Profile away.
+            sync(page, in: installation.pageGroup)
+            sync(account, in: installation.accountGroup)
+            var groups: [UIBarButtonItemGroup] = []
+            if !page.isEmpty { groups.append(installation.pageGroup) }
+            if !account.isEmpty { groups.append(installation.accountGroup) }
+            if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
+            assignIfChanged(groups, to: &item.trailingItemGroups)
+        } else {
+            if !item.trailingItemGroups.isEmpty { item.trailingItemGroups = [] }
+            // Bar order leading→trailing is [page tools][space][bell][profile]; UIKit's
+            // `rightBarButtonItems` lists trailing-most first.
+            var ordered = page
+            if !page.isEmpty, !account.isEmpty, #available(iOS 26.0, *),
+               RootChromeTrailingGroups.separatesAccount(chrome: chrome) {
+                ordered.append(installation.fixedSpace)
+            }
+            ordered += account
+            let trailing = Array(ordered.reversed())
+            if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
+                item.rightBarButtonItems = trailing
+            }
+        }
+    }
+
+    /// Installs pinned navigation actions as a stable leading group on a vertical bar.
+    ///
+    /// - Parameters:
+    ///   - items: Page-owned actions that supplement Back.
+    ///   - controller: The page that owns the navigation item.
+    static func installLeadingRailItems(
+        _ items: [UIBarButtonItem], on controller: UIViewController
+    ) {
+        let item = controller.navigationItem
+        let installation = installation(for: item)
+        let stable = installation.reconcile(items, scope: "leading")
+        for pinned in stable {
+            applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
+        }
+        item.leftItemsSupplementBackButton = !stable.isEmpty
+        sync(stable, in: installation.leadingGroup)
+        let groups = stable.isEmpty ? [] : [installation.leadingGroup]
+        assignIfChanged(groups, to: &item.leadingItemGroups)
+    }
+
+    /// Assigns the public 26+ transition identifier without changing a page's chosen
+    /// accessibility identifier.
+    private static func assignIdentifier(_ identifier: String, to item: UIBarButtonItem) {
+        if #available(iOS 26.0, *) { item.identifier = identifier }
+    }
+
+    /// Replaces a group's members only when their object identities actually changed.
+    private static func sync(_ items: [UIBarButtonItem], in group: UIBarButtonItemGroup) {
+        guard !sameObjects(group.barButtonItems, items) else { return }
+        group.barButtonItems = items
+    }
+
+    private static func sameObjects(_ lhs: [UIBarButtonItem], _ rhs: [UIBarButtonItem]) -> Bool {
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0 === $1 }
+    }
+
+    private static func assignIfChanged<T: AnyObject>(
+        _ values: [T], to property: inout [T]
+    ) {
+        guard values.count != property.count || !zip(values, property).allSatisfy({ $0 === $1 }) else { return }
+        property = values
+    }
+
+    /// The one retained installation state for a navigation item.
+    private static func installation(for item: UINavigationItem) -> UKRootChromeInstallation {
+        if let current = objc_getAssociatedObject(item, &chromeInstallationKey) as? UKRootChromeInstallation {
+            return current
+        }
+        let current = UKRootChromeInstallation()
+        objc_setAssociatedObject(item, &chromeInstallationKey, current, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return current
+    }
+}
+
+nonisolated(unsafe) private var chromeInstallationKey: UInt8 = 0
+
+/// Stable UIKit objects per navigation item. Pages may regenerate a bar item while
+/// refreshing state; matching transition/accessibility identifiers update the retained
+/// object instead of removing the menu's anchor from the rail.
+@MainActor
+private final class UKRootChromeInstallation {
+    let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    let fixedSpace: UIBarButtonItem
+    let pageRepresentative: UIBarButtonItem
+    let pageGroup: UIBarButtonItemGroup
+    let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
+    let leadingGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
+    let drawerGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
+    private var pageItems: [String: UIBarButtonItem] = [:]
+    private var leadingItems: [String: UIBarButtonItem] = [:]
+
+    init() {
+        if #available(iOS 26.0, *) {
+            fixedSpace = UIBarButtonItem.fixedSpace()
+        } else {
+            fixedSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+        }
+        let representative = UIBarButtonItem(
+            title: "More", image: UIImage(systemName: "ellipsis"), target: nil, action: nil
+        )
+        representative.accessibilityLabel = "More page actions"
+        representative.accessibilityIdentifier = "fst.shell.rail.page-actions"
+        if #available(iOS 26.0, *) { representative.identifier = "fst.shell.rail.page-actions" }
+        if #available(iOS 27.0, *) { representative.visibilityPriority = .standard }
+        if #available(iOS 27.1, *) { representative.axisBehavior = .verticalPreferred }
+        pageRepresentative = representative
+        pageGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: representative)
+        pageGroup.alwaysAvailable = true
+        accountGroup.alwaysAvailable = true
+    }
+
+    /// Retains page-owned bar items by stable identifier, copying the newly generated
+    /// presentation into the old object when a provider builds a fresh item.
+    func reconcile(_ incoming: [UIBarButtonItem], scope: String) -> [UIBarButtonItem] {
+        var retained = scope == "leading" ? leadingItems : pageItems
+        let result = incoming.enumerated().map { index, source in
+            let key = stableKey(for: source, scope: scope, index: index)
+            if #available(iOS 26.0, *), source.identifier == nil { source.identifier = key }
+            if let target = retained[key] {
+                if target !== source { copy(source, to: target) }
+                return target
+            }
+            retained[key] = source
+            return source
+        }
+        if scope == "leading" { leadingItems = retained } else { pageItems = retained }
+        return result
+    }
+
+    private func stableKey(for item: UIBarButtonItem, scope: String, index: Int) -> String {
+        if let identifier = item.accessibilityIdentifier, !identifier.isEmpty { return "\(scope):\(identifier)" }
+        if #available(iOS 26.0, *), let identifier = item.identifier { return "\(scope):\(identifier)" }
+        if let title = item.title, !title.isEmpty { return "\(scope):\(title)" }
+        return "\(scope):\(index)"
+    }
+
+    /// Copies the mutable presentation of a page-generated item onto its retained anchor.
+    private func copy(_ source: UIBarButtonItem, to target: UIBarButtonItem) {
+        target.title = source.title
+        target.image = source.image
+        target.primaryAction = source.primaryAction
+        target.menu = source.menu
+        target.menuRepresentation = source.menuRepresentation
+        target.preferredMenuElementOrder = source.preferredMenuElementOrder
+        target.style = source.style
+        target.tintColor = source.tintColor
+        target.width = source.width
+        target.isEnabled = source.isEnabled
+        target.isHidden = source.isHidden
+        target.isSelected = source.isSelected
+        target.changesSelectionAsPrimaryAction = source.changesSelectionAsPrimaryAction
+        target.possibleTitles = source.possibleTitles
+        target.customView = source.customView
+        target.accessibilityIdentifier = source.accessibilityIdentifier
+        target.accessibilityLabel = source.accessibilityLabel
+        target.accessibilityValue = source.accessibilityValue
+        target.accessibilityHint = source.accessibilityHint
+        target.accessibilityTraits = source.accessibilityTraits
+        target.largeContentSizeImage = source.largeContentSizeImage
+        if #available(iOS 26.0, *) {
+            target.identifier = source.identifier
+            target.badge = source.badge
+            target.hidesSharedBackground = source.hidesSharedBackground
+            target.sharesBackground = source.sharesBackground
+        }
     }
 }
 #endif

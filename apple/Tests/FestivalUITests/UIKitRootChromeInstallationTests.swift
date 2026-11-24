@@ -1,0 +1,147 @@
+#if os(iOS)
+import CoreGraphics
+import FestivalCore
+import SwiftUI
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+private final class TestUKChromeActions: UKChromeActions {
+    let chromeSession: FestivalSession
+    var chromeLayout: DeviceLayout
+    let chromeInAccountPill = false
+
+    init(layout: DeviceLayout) {
+        let suite = "fst.tests.uk-root-chrome.\(UUID().uuidString)"
+        let storage = UserDefaults(suiteName: suite)!
+        storage.set(
+            Data("""
+            {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
+            """.utf8),
+            forKey: SelectedPlayerIdentity.storageKey
+        )
+        chromeSession = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource }, selectionStorage: storage
+        )
+        chromeLayout = layout
+    }
+
+    func chromeOpenDrawer() {}
+    func chromeOpenNotifications() {}
+    func chromePressProfile() {}
+}
+
+@MainActor
+@available(iOS 27.1, *)
+@Suite("UIKit Duo rail installation")
+struct UIKitRootChromeInstallationTests {
+    private static let folded = DeviceLayout.resolve(LayoutSignals(
+        size: CGSize(width: 466, height: 678), widthClass: .compact,
+        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        verticalBarEdge: .trailing, hinge: .closed
+    ))
+
+    @Test("Page controls and account retain independent stable rail groups")
+    func pageAndAccountGroupsStayIndependent() {
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        let quickLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: true,
+            pageItems: [quickLinks], showsNotifications: true
+        )
+
+        let groups = controller.navigationItem.trailingItemGroups
+        #expect(groups.count == 2)
+        let page = groups[0]
+        let account = groups[1]
+        #expect(page.representativeItem != nil)
+        #expect(page.representativeItem?.accessibilityIdentifier == "fst.shell.rail.page-actions")
+        #expect(page.barButtonItems.count == 1)
+        #expect(page.barButtonItems[0] === quickLinks)
+        #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.notifications", "fst.shell.profile"])
+        #expect(controller.navigationItem.verticalBarCompressionBehavior == .prefersBarItems)
+        #expect(page.barButtonItems.allSatisfy { $0.visibilityPriority == .standard })
+        #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
+        #expect(controller.navigationItem.centerItemGroups.count == 1)
+    }
+
+    @Test("Regenerating a page item updates its retained menu anchor")
+    func regeneratedPageItemKeepsItsInstalledObject() {
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        let original = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [original])
+        let originalGroups = controller.navigationItem.trailingItemGroups
+        let originalPage = originalGroups.first
+        let originalAccount = originalGroups.last
+        let replacement = pageItem(identifier: original.accessibilityIdentifier!, label: "Quick Links, Drums")
+        let replacementAction = UIAction(title: "Open replacement") {}
+        replacement.primaryAction = replacementAction
+
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [replacement])
+
+        let refreshed = controller.navigationItem.trailingItemGroups
+        #expect(refreshed[0] === originalPage)
+        #expect(refreshed[1] === originalAccount)
+        #expect(refreshed[0].barButtonItems.count == 1)
+        #expect(refreshed[0].barButtonItems[0] === original)
+        #expect(original.accessibilityLabel == "Quick Links, Drums")
+        #expect(original.primaryAction === replacementAction)
+        let originalAccountItems = originalGroups.last?.barButtonItems ?? []
+        #expect(refreshed[1].barButtonItems.count == originalAccountItems.count)
+        #expect(zip(refreshed[1].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
+    }
+
+    @Test("Pinned page actions occupy their own leading group at standard priority")
+    func pinnedActionsUseLeadingGroup() {
+        let controller = UIViewController()
+        let pinned = pageItem(identifier: "fst.player.select", label: "Select Player")
+        UKRootChrome.installLeadingRailItems([pinned], on: controller)
+        let group = controller.navigationItem.leadingItemGroups.first
+        #expect(controller.navigationItem.leadingItemGroups.count == 1)
+        #expect(group?.representativeItem == nil)
+        #expect(group?.barButtonItems.first === pinned)
+        #expect(pinned.visibilityPriority == .standard)
+        #expect(controller.navigationItem.leftItemsSupplementBackButton)
+
+        UKRootChrome.installLeadingRailItems([], on: controller)
+        #expect(controller.navigationItem.leadingItemGroups.isEmpty)
+        #expect(!controller.navigationItem.leftItemsSupplementBackButton)
+    }
+
+    private func pageItem(identifier: String, label: String) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: label, image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: []))
+        item.accessibilityIdentifier = identifier
+        item.accessibilityLabel = label
+        return item
+    }
+}
+
+@MainActor
+@Suite("UIKit drawer gesture policy")
+struct UIKitDrawerMotionPolicyTests {
+    @Test("Drawer dismissal follows leading-edge direction in LTR and RTL")
+    func dismissalUsesLayoutDirection() {
+        let width: CGFloat = 340
+        #expect(UKDrawerMotion.closingOffset(translation: -100, direction: -1, width: width) == -100)
+        #expect(UKDrawerMotion.closingOffset(translation: 100, direction: -1, width: width) == 0)
+        #expect(UKDrawerMotion.closingOffset(translation: 100, direction: 1, width: width) == 100)
+        #expect(UKDrawerMotion.dismisses(translation: -120, predicted: -120, direction: -1, width: width))
+        #expect(UKDrawerMotion.dismisses(translation: 120, predicted: 120, direction: 1, width: width))
+    }
+
+    @Test("A short swipe can still complete on a closing flick")
+    func predictedFlickCompletes() {
+        #expect(UKDrawerMotion.dismisses(
+            translation: -60, predicted: -180, direction: -1, width: 340
+        ))
+        #expect(!UKDrawerMotion.dismisses(
+            translation: -40, predicted: -80, direction: -1, width: 340
+        ))
+    }
+}
+#endif

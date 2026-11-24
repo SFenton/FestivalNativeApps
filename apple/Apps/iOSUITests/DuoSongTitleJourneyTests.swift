@@ -44,9 +44,10 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         )
     }
 
-    /// A pushed board keeps Band Size on the cover rail and both account actions in More.
+    /// A pushed board keeps Band Size in the page group while Notifications and Profile
+    /// stay independently visible in the account group.
     @MainActor
-    func testSelectedBandBoardKeepsBandSizeOnTheFoldedRail() throws {
+    func testSelectedBandBoardKeepsBandSizeAndAccountOnTheFoldedRail() throws {
         try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
                           "Needs a folded iPhone Duo")
         let origin = try loopbackOrigin()
@@ -65,16 +66,20 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             try XCTSkipUnless(abs(window.frame.width - 466) < 1 && abs(window.frame.height - 678) < 1,
                               "Needs the portrait cover window")
             let bandSize = app.buttons["fst.song-band-leaderboard.band-type-menu"]
+            let notifications = app.buttons["fst.shell.notifications"]
+            let profile = app.buttons["fst.shell.profile"]
             let more = app.buttons["BottomOverflowBarButtonItem"]
             let row = app.buttons["fst.song-band-leaderboard.row.fixture-band-1:1"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "Expected the selected session's Duos board")
             SongsUITestSupport.record(app, name: "band-selected-rail-\(size)")
             XCTAssertTrue(bandSize.exists && bandSize.isHittable, "Band Size is hidden in More")
             XCTAssertEqual(bandSize.label, "Band size: Duos")
+            XCTAssertTrue(notifications.exists && notifications.isHittable, "Notifications left the rail")
+            XCTAssertTrue(profile.exists && profile.isHittable, "Profile left the rail")
             XCTAssertTrue(more.exists && more.isHittable)
             XCTAssertLessThan(bandSize.frame.midY, more.frame.midY)
-            XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
-            XCTAssertFalse(app.buttons["fst.shell.profile"].exists)
+            XCTAssertLessThan(bandSize.frame.midY, notifications.frame.midY)
+            XCTAssertLessThan(notifications.frame.midY, profile.frame.midY)
 
             // The system may report the artwork's bounds instead of the full rail hit region.
             bandSize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -84,22 +89,15 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             trios.tap()
             XCTAssertTrue(FeedbackJourney.waitUntil { bandSize.exists && bandSize.label == "Band size: Trios" })
 
-            more.tap()
-            SongsUITestSupport.record(app, name: "band-selected-more-\(size)")
-            let notifications = app.buttons.matching(NSPredicate(
-                format: "identifier == %@ OR label BEGINSWITH %@", "fst.shell.notifications", "Notifications"
-            )).firstMatch
-            XCTAssertTrue(notifications.exists && notifications.isHittable)
             notifications.tap()
+            SongsUITestSupport.record(app, name: "band-selected-account-\(size)")
             let close = app.buttons["fst.notifications.close"]
             XCTAssertTrue(close.waitForExistence(timeout: 10))
             close.tap()
             XCTAssertTrue(close.waitForNonExistence(timeout: 10))
             XCTAssertTrue(FeedbackJourney.waitUntil { bandSize.exists && bandSize.label == "Band size: Trios" })
 
-            ShellUITestSupport.tapToolbarItem(
-                "fst.shell.profile", overflowLabels: ["Profile: Fixture Player 1", "Fixture Player 1", "FP"], in: app
-            )
+            profile.tap()
             XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 15))
             SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
         }

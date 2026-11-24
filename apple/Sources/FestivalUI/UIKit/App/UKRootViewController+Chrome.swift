@@ -19,7 +19,6 @@ extension UKRootViewController: UKChromeActions {
 // MARK: - Installing and refreshing
 
 nonisolated(unsafe) private var accountOnlyKey: UInt8 = 0
-nonisolated(unsafe) private var pinnedRailItemsKey: UInt8 = 0
 
 extension UKRootViewController {
     /// Whether page tools float above the tab bar in this window.
@@ -50,13 +49,7 @@ extension UKRootViewController {
 
     /// Rail actions supplement native Back or follow an explicit split Back/Close.
     private func placeLeadingRailItems(_ items: [UIBarButtonItem], on page: UIViewController) {
-        let bar = page.navigationItem
-        let previous = objc_getAssociatedObject(bar, &pinnedRailItemsKey) as? [UIBarButtonItem] ?? []
-        guard !items.isEmpty || !previous.isEmpty else { return }
-        let leading = (bar.leftBarButtonItems ?? []).filter { item in !previous.contains { $0 === item } }
-        if leading.isEmpty { bar.leftItemsSupplementBackButton = !items.isEmpty }
-        bar.leftBarButtonItems = leading + items
-        objc_setAssociatedObject(bar, &pinnedRailItemsKey, items.isEmpty ? nil : items, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        UKRootChrome.installLeadingRailItems(items, on: page)
     }
 
     /// Floats the front page's tools above the tab bar, or clears the row.
@@ -206,6 +199,7 @@ extension UKRootViewController {
             footerScrolls: flyout || layout.pose != .standard, slides: !reduce,
             onIntent: { [weak self] intent in self?.handleDrawer(intent) },
             onClose: { [weak self] in self?.dismissDrawer() },
+            onReopen: { [weak self] in self?.openDrawer() },
             onDismissed: { [weak self] in self?.drawerDismissed() }
         )
         addChild(panel)

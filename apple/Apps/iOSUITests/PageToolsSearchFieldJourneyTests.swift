@@ -109,6 +109,41 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertGreaterThan(app.buttons[Self.filter.id].frame.width, 60)
     }
 
+    /// A native Quick Links selection refreshes the active section without reinstalling
+    /// the page controls or the independent selected-account group on the folded rail.
+    @MainActor
+    func testFoldedSelectedRailSurvivesQuickLinksRefresh() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
+        continueAfterFailure = false
+        let app = launch(
+            ["FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1"],
+            arguments: ["-fst.songs.sortMode", "year", "-fst.songs.sortAscending", "YES"],
+            typeSize: nil, duoWindow: "folded"
+        )
+        defer { app.terminate() }
+        let notifications = app.buttons["fst.shell.notifications"]
+        let profile = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(notifications.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(10)))
+        openQuickLinks(in: app)
+        let year = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
+        XCTAssertTrue(year.waitForExistence(timeout: FestivalApp.budget(10)), "Quick Links has the 2001 section")
+        XCTAssertTrue(notifications.exists && profile.exists, "The account group disappeared under Quick Links")
+        year.tap()
+        XCTAssertTrue(year.waitForNonExistence(timeout: FestivalApp.budget(10)))
+
+        let landing = app.descendants(matching: .any)["fst.songs.year-section.2001"]
+        XCTAssertTrue(landing.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Quick Links did not land the 2001 section")
+        XCTAssertTrue(notifications.isHittable && profile.isHittable,
+                      "The account group did not survive the active-section refresh")
+        openQuickLinks(in: app)
+        let selected = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
+        XCTAssertTrue(selected.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "The rail's retained Quick Links anchor did not open again")
+        XCTAssertTrue(selected.isSelected, "The reopened Quick Links menu lost the active section")
+    }
+
     // MARK: - Leaderboards (Quick Links alone)
 
     /// Leaderboards, the page #89 showed with a full-width Quick Links capsule: Quick
@@ -264,6 +299,25 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                            "the app never simulated \(duoWindow): \(readout.exists ? readout.label : "no readout")")
         }
         return app
+    }
+
+    /// Open Quick Links directly, or hold the page group's native representative when
+    /// the 27.1 vertical rail compressed the individual controls.
+    @MainActor
+    private func openQuickLinks(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let direct = app.buttons[Self.quickLinks.id]
+        if direct.waitForExistence(timeout: FestivalApp.budget(5)), direct.isHittable {
+            direct.tap()
+            return
+        }
+        let representative = app.buttons["fst.shell.rail.page-actions"]
+        if representative.waitForExistence(timeout: FestivalApp.budget(5)) && representative.isHittable {
+            representative.press(forDuration: 1.2)
+            return
+        }
+        ShellUITestSupport.tapToolbarItem(
+            Self.quickLinks.id, overflowLabels: [Self.quickLinks.label], in: app, file: file, line: line
+        )
     }
 
     // MARK: - Assertions
