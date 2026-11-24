@@ -69,11 +69,27 @@ final class UKSongDetailJourneyTests: XCTestCase {
     // MARK: - Journeys
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    @MainActor
+    private func debugRectValue(_ value: String?) throws -> CGRect {
+        let pairs = try XCTUnwrap(value).split(separator: ";").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+        let values = Dictionary(uniqueKeysWithValues: pairs)
+        return CGRect(
+            x: try XCTUnwrap(Double(values["x"] ?? "")),
+            y: try XCTUnwrap(Double(values["y"] ?? "")),
+            width: try XCTUnwrap(Double(values["width"] ?? "")),
+            height: try XCTUnwrap(Double(values["height"] ?? ""))
+        )
+    }
+
     /// The unfolded Duo keeps its held first load inside the physical inner page region.
     @MainActor
     func testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion() async throws {
         try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
-            angle: .pi, size: CGSize(width: 951, height: 669), phase: "inner-landscape"
+            angle: .pi, size: CGSize(width: 951, height: 669), phase: "inner-landscape",
+            requiresAsymmetricVerticalInsets: true
         )
     }
 
@@ -81,7 +97,8 @@ final class UKSongDetailJourneyTests: XCTestCase {
     @MainActor
     func testFirstLoadSpinnerUsesPhysicalFoldedDuoPageRegion() async throws {
         try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
-            angle: 0, size: CGSize(width: 466, height: 678), phase: "cover"
+            angle: 0, size: CGSize(width: 466, height: 678), phase: "cover",
+            requiresAsymmetricVerticalInsets: false
         )
     }
 
@@ -91,9 +108,11 @@ final class UKSongDetailJourneyTests: XCTestCase {
     ///   - angle: Physical hinge angle in radians.
     ///   - size: Expected live window in points.
     ///   - phase: Result-bundle attachment label.
+    ///   - requiresAsymmetricVerticalInsets: Whether this physical window must prove
+    ///     that top and bottom safe-area treatment differ.
     @MainActor
     private func assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
-        angle: CGFloat, size: CGSize, phase: String
+        angle: CGFloat, size: CGSize, phase: String, requiresAsymmetricVerticalInsets: Bool
     ) async throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
@@ -116,6 +135,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
             "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
             "FST_UIKIT_DEBUG_SONGDETAIL": "fixture-pulse",
             "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_SONG_DETAIL_SAFE_AREA": "1",
         ])
         defer {
             app.terminate()
@@ -144,6 +164,34 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertEqual(snapshot.frame.height, 48, accuracy: 1)
 
         let heldSpinnerFrame = snapshot.frame
+        let probes = app.descendants(matching: .any)
+            .matching(identifier: "fst.song-detail.debug.safe-area")
+        XCTAssertEqual(probes.count, 1, "Song Detail exposes one held-load safe-area probe")
+        let probe = probes.firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "The page safe-area probe is missing")
+        let safeRegion = probe.frame
+        let reportedRegion = try debugRectValue(probe.value as? String)
+        XCTAssertEqual(safeRegion, reportedRegion)
+        XCTAssertFalse(safeRegion.isEmpty, "The page controller did not yield a safe area")
+        XCTAssertLessThan(safeRegion.width, window.frame.width, "The page safe area includes the native rail")
+        let topInset = safeRegion.minY - window.frame.minY
+        let bottomInset = window.frame.maxY - safeRegion.maxY
+        if requiresAsymmetricVerticalInsets {
+            XCTAssertGreaterThan(
+                abs(topInset - bottomInset), 1,
+                "The physical inner window must exercise asymmetric vertical safe-area insets"
+            )
+        }
+        for identifier in ["fst.shell.notifications", "fst.shell.profile"] {
+            let railControl = app.buttons.matching(identifier: identifier).firstMatch
+            XCTAssertTrue(railControl.waitForExistence(timeout: 5), "\(identifier) is missing from the rail")
+            XCTAssertFalse(
+                safeRegion.intersects(railControl.frame),
+                "The measured page region intersects \(identifier): \(safeRegion) / \(railControl.frame)"
+            )
+        }
+        XCTAssertEqual(heldSpinnerFrame.midX, safeRegion.midX, accuracy: 0.01)
+        XCTAssertEqual(heldSpinnerFrame.midY, safeRegion.midY, accuracy: 0.01)
         let held = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         held.name = "song-detail-first-load-\(phase)-held"
         held.lifetime = .keepAlways
@@ -153,16 +201,9 @@ final class UKSongDetailJourneyTests: XCTestCase {
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
         XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
-        let content = app.scrollViews.matching(identifier: "fst.song-detail.scroll").firstMatch
-        XCTAssertTrue(content.waitForExistence(timeout: 5), "Song Detail did not expose its page region")
-        let viewport = content.frame
-        XCTAssertFalse(viewport.isEmpty, "The loaded page did not yield a usable page region")
-        XCTAssertTrue(viewport.contains(heldSpinnerFrame), "The busy indicator leaves the page viewport")
-        XCTAssertEqual(heldSpinnerFrame.midX, viewport.midX, accuracy: 1)
-        XCTAssertEqual(heldSpinnerFrame.midY, viewport.midY, accuracy: 1)
         let geometry = XCTAttachment(string:
-            "\(phase): angle \(hinge.angle); window \(window.frame); viewport \(viewport); "
-                + "held-spinner \(heldSpinnerFrame)"
+            "\(phase): angle \(hinge.angle); window \(window.frame); safe-area \(safeRegion); "
+                + "reported \(reportedRegion); held-spinner \(heldSpinnerFrame)"
         )
         geometry.name = "song-detail-first-load-\(phase)-geometry"
         geometry.lifetime = .keepAlways

@@ -138,6 +138,9 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         UKSongBarTitleView.configureNavigationItem(navigationItem, keepsVisible: true)
         configureScroll()
         configureLoading()
+        #if DEBUG
+        configureSafeAreaProbe()
+        #endif
         observations.observe { [weak self] in self?.sessionChanged() }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
@@ -214,6 +217,25 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     }
 
     private var loadingFill: UKLoadingView?
+
+    #if DEBUG
+    /// Installs an opt-in, non-interactive accessibility measurement surface on the
+    /// controller's actual safe-area guide. UI tests use it to read held-load geometry
+    /// without inferring it from a later scroller or from the loader's placement policy.
+    private func configureSafeAreaProbe() {
+        guard ProcessInfo.processInfo.environment["FST_DEBUG_SONG_DETAIL_SAFE_AREA"] == "1" else { return }
+        let probe = UKSongDetailSafeAreaProbe()
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(probe)
+        let safeArea = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: safeArea.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
+        ])
+    }
+    #endif
 
     // MARK: Observation
 
@@ -659,4 +681,31 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         }
     }
 }
+
+#if DEBUG
+/// A clear, inert element whose frame and accessibility frame follow the Song Detail
+/// controller's `safeAreaLayoutGuide`; absent unless a Debug journey opts in.
+private final class UKSongDetailSafeAreaProbe: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.song-detail.debug.safe-area"
+        accessibilityLabel = "Song Detail safe area"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let measured = window.map { convert(bounds, to: $0) } ?? bounds
+        accessibilityValue = [
+            "x=\(measured.minX)", "y=\(measured.minY)",
+            "width=\(measured.width)", "height=\(measured.height)",
+        ].joined(separator: ";")
+    }
+}
+#endif
 #endif
