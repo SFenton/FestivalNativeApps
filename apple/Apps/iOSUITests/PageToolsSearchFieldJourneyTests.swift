@@ -165,25 +165,27 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         // UIKit can extend adjacent tabs' AX bounds into the gap between their icons.
         XCTAssertLessThan(initialTabs[0].frame.midY, initialTabs[1].frame.midY)
 
-        let year = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
-        openQuickLinks(in: app, entry: year)
+        let decade = FestivalApp.quickLinkRow("year:2010", label: "2010s", in: app)
+        openQuickLinks(in: app, entry: decade)
         try assertShellSurvives("while Quick Links is open", accountsHittable: false)
-        year.tap()
-        XCTAssertTrue(year.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertFalse(decade.isSelected, "The fixture must jump to a different decade")
+        decade.tap()
+        XCTAssertTrue(decade.waitForNonExistence(timeout: FestivalApp.budget(10)))
 
         let landing = app.staticTexts.matching(NSPredicate(
             format: "identifier == %@ OR (identifier == %@ AND label == %@)",
-            "fst.songs.year-section.2001", "fst.songs.section-bar", "2001"
+            "fst.songs.year-section.2010", "fst.songs.section-bar", "2010s"
         )).firstMatch
-        XCTAssertTrue(landing.waitForExistence(timeout: FestivalApp.budget(10)),
-                      "Quick Links did not land the 2001 section")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            landing.exists && app.windows.firstMatch.frame.contains(landing.frame)
+        }, "Quick Links did not bring the 2010s section into view")
         try assertShellSurvives("after the active-section refresh", accountsHittable: true)
         for (before, after) in zip(initialTabFrames, try railTabs("after the active-section refresh").map(\.frame)) {
             XCTAssertEqual(after, before, "The menu changed the underlying rail geometry")
         }
-        openQuickLinks(in: app, entry: year)
+        openQuickLinks(in: app, entry: decade)
         try assertShellSurvives("while reopened Quick Links is open", accountsHittable: false)
-        XCTAssertTrue(year.isSelected, "The reopened Quick Links menu lost the active section")
+        XCTAssertTrue(decade.isSelected, "The reopened Quick Links menu lost the active section")
     }
 
     #if FST_UIKIT_PORT
