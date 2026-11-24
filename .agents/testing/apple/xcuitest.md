@@ -53,6 +53,9 @@ require an intermediate presented frame to claim animation. `FST_DEBUG_DUO_WINDO
 tests layout policy only; it cannot verify physical pose changes, native rail
 compression or rail hit regions.
 
+- **Song Detail loading:** `UKSongDetailJourneyTests/testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion` holds the plain fixture's first load and measures the 48 pt busy indicator against the real usable viewport.
+- **Suggestions:** `SuggestionsJourneyTests/testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo` and `testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo` use a separate `--large-catalogue` listener via `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL` to check reverse scroll and more than ten categories after mixed-speed scrolls. Use the same hinge opt-in as the split journeys.
+
 With the same fixture and opt-in, run
 `PlayerProfileLinksJourneyTests/testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation`
 for the [Full Rankings profile cover](../../design/apple/split-view.md#page-classification).

@@ -380,25 +380,29 @@ final class SuggestionsJourneyTests: XCTestCase {
     private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
         let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
         try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
-        for _ in 0..<3 { list.swipeUp(velocity: .slow) }
         let navigation = app.navigationBars.firstMatch
-        let title = navigation.staticTexts["Suggestions"]
-        let categories = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+        let title = navigation.staticTexts.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
         let window = app.windows.firstMatch.frame
+        let categories = { try FestivalApp.snapshotNodes(in: list) {
+            $0.identifier.hasPrefix("fst.suggestions.category.") && !$0.frame.isEmpty && $0.frame.intersects(window)
+        } }
+        let initial = try categories().min { $0.frame.minY < $1.frame.minY }
+        let first = try XCTUnwrap(initial, "No Suggestions category before scrolling")
+        for _ in 0..<3 { list.swipeUp(velocity: .slow) }
+        let scrolled = try categories().first { $0.identifier == first.identifier }
+        if let scrolled {
+            XCTAssertLessThan(scrolled.frame.minY, first.frame.minY - 1, "The Suggestions list never moved")
+        }
         var leadingVisible: CGRect?
         for _ in 0..<8 {
-            leadingVisible = categories.allElementsBoundByIndex.lazy
-                .map(\.frame)
-                .filter {
-                    !$0.isEmpty && $0.maxY > navigation.frame.maxY + 0.5
-                        && $0.minY < window.maxY && $0.intersects(window)
-                }
-                .min { $0.minY < $1.minY }
-            if title.exists && leadingVisible != nil {
-                break
-            }
             list.swipeDown(velocity: .slow)
+            guard title.exists else { continue }
+            let top = navigation.frame.maxY
+            leadingVisible = try categories().lazy
+                .map(\.frame)
+                .filter { $0.maxY > top + 0.5 }
+                .min { $0.minY < $1.minY }
+            if leadingVisible != nil { break }
         }
         let leading = try XCTUnwrap(
             leadingVisible, "No Suggestions category became visible while the title returned"
