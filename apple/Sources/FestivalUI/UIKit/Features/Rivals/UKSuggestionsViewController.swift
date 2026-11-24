@@ -112,6 +112,7 @@ final class UKSuggestionsViewController:
     private var visibleList: [SuggestionCategory] = []
     private var renderedCategories: [String: SuggestionCategory] = [:]
     private var renderedInstruments: Set<Instrument> = []
+    private var initialBatch: (mix: Int, batch: Int)?
     private var fadeIndexes: [String: Int] = [:]
     private var entered: Set<String> = []
     private var settledGenerations: Set<Int> = []
@@ -354,12 +355,18 @@ final class UKSuggestionsViewController:
             }
         }
         collection.isHidden = !showsCollection
-        guard showsCollection, let dataSource else { return }
         let generation = viewModel.batchGeneration
+        let mix = viewModel.mixGeneration
+        if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
+            initialBatch = (mix, generation)
+        }
+        guard showsCollection, let dataSource else { return }
+        // A prefetched continuation must be painted on its first visible frame, even during a fling.
+        let playsEntrance = initialBatch?.batch == generation && !settledGenerations.contains(generation)
         fadeIndexes = FadeStagger.batchIndexes(
-            order: visibleList.map(\.id), batch: viewModel.latestBatchIds, settled: settledGenerations.contains(generation)
+            order: visibleList.map(\.id), batch: viewModel.latestBatchIds, settled: !playsEntrance
         )
-        if !settledGenerations.contains(generation), entranceScopes[generation] == nil {
+        if playsEntrance, entranceScopes[generation] == nil {
             beginBatchEntrance(generation: generation, count: fadeIndexes.count)
         }
         let instruments = visibleInstruments
@@ -481,7 +488,7 @@ final class UKSuggestionsViewController:
 
     // MARK: Entrances
 
-    /// Re-arms one fade window for exactly the cards in a newly generated batch.
+    /// Opens the entrance window for the initial batch of the current mix.
     private func beginBatchEntrance(generation: Int, count: Int) {
         let scope = FestivalFadeInScope()
         entranceScopes[generation] = scope
@@ -500,7 +507,7 @@ final class UKSuggestionsViewController:
         }
     }
 
-    /// Fades a newly appended card once, while a reused old card appears immediately.
+    /// Fades a card from the first batch once, without replaying on reuse.
     private func enterSuggestion(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
         guard indexPath.section == 0, visibleList.indices.contains(indexPath.item) else { return }
         let category = visibleList[indexPath.item]

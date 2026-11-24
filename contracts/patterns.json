@@ -2438,6 +2438,7 @@
             "apple/Sources/FestivalUI/Features/SongLeaderboard/SoloLeaderboardScreen.swift",
             "apple/Sources/FestivalUI/Features/SongLeaderboard/SongBandLeaderboardScreen.swift",
             "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift"
           ],
           "debt": [],
