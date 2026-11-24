@@ -381,6 +381,8 @@ final class SuggestionsJourneyTests: XCTestCase {
         let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
         try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
         XCTAssertTrue(list.isHittable, "The Suggestions list is not reachable for reverse scrolling")
+        // Keep the audit out of the live reverse-scroll state used for hit testing.
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
         let navigation = app.navigationBars.firstMatch
         let title = navigation.staticTexts.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
         let window = app.windows.firstMatch.frame
@@ -416,10 +418,14 @@ final class SuggestionsJourneyTests: XCTestCase {
                     && $0.frame.intersects(viewport)
             }
             // An offscreen AX remnant or a sliver at the scroll edge isn't a row target.
-            let targets = rows.filter { $0.frame.intersection(viewport).height >= 44 }.sorted {
-                $0.frame.intersection(viewport).minY < $1.frame.intersection(viewport).minY
+            let targets = rows.filter {
+                // Tapping the row itself uses its centre, not the centre of the exposed sliver.
+                let hitArea = CGRect(x: $0.frame.midX - 22, y: $0.frame.midY - 22, width: 44, height: 44)
+                return viewport.contains(hitArea) && $0.frame.contains(hitArea)
+            }.sorted {
+                $0.frame.minY < $1.frame.minY
             }
-            if let row = targets.first(where: { app.buttons[$0.identifier].firstMatch.isHittable }) {
+            if let row = targets.first(where: { reachableSuggestionRow($0, in: list) != nil }) {
                 leadingVisible = (row, row.frame.intersection(viewport), viewport, rows)
             }
             if leadingVisible != nil { break }
@@ -429,12 +435,6 @@ final class SuggestionsJourneyTests: XCTestCase {
         )
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
         XCTAssertFalse(leading.row.label.isEmpty, "The leading visible Suggestions row has no name")
-        let namedRow = app.buttons[leading.row.identifier]
-        XCTAssertTrue(
-            namedRow.waitForExistence(timeout: 5),
-            "The leading painted Suggestions row is no longer named in the accessibility tree"
-        )
-        XCTAssertEqual(namedRow.label, leading.row.label, "The leading Suggestions row changed names")
         let hierarchy = leading.rows.map { row in
             let painted = row.frame.intersection(leading.viewport)
             return "button id='\(row.identifier)' label='\(row.label)' frame=\(row.frame) painted=\(painted)"
@@ -460,12 +460,27 @@ final class SuggestionsJourneyTests: XCTestCase {
         let titleReading = RecognizedText.recognize(title, label: "Suggestions", frame: title.frame)
         XCTAssertTrue(RecognizedText.showsWhole("Suggestions", in: titleReading.text),
                       "The returned title did not paint in full")
-        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
-        XCTAssertTrue(namedRow.isHittable, "The returned header blocked \(leading.row.identifier)")
+        let namedRow = try XCTUnwrap(
+            reachableSuggestionRow(leading.row, in: list),
+            "The painted row is no longer reachable: \(leading.row.identifier) \(leading.row.frame)"
+        )
         namedRow.tap()
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
         XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(15)),
                       "The leading visible row did not open Song Detail")
+        let songTitle = try XCTUnwrap(leading.row.label.components(separatedBy: ", ").first)
+        XCTAssertTrue(hero.label.hasPrefix("\(songTitle), "), "Tapped \(leading.row.label), but opened \(hero.label)")
+        record(app, name: "suggestions-return-to-top-ax5-song-detail")
+    }
+
+    /// Resolve the same named row at its captured location, even if another category repeats its song.
+    @MainActor
+    private func reachableSuggestionRow(_ row: XCUIElementSnapshot, in list: XCUIElement) -> XCUIElement? {
+        list.buttons.matching(identifier: row.identifier).allElementsBoundByIndex.first {
+            guard $0.exists, $0.isHittable, $0.label == row.label else { return false }
+            let frame = $0.frame
+            return abs(frame.midX - row.frame.midX) < 1 && abs(frame.midY - row.frame.midY) < 1
+        }
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
