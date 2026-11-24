@@ -37,14 +37,21 @@ needed.
 Use `DuoSongTitleJourneyTests/testDuosBoardOpensBesideSongAndClosesOnInnerLandscape`
 on a dedicated Duo with Xcode and iOS 27.3, the plain loopback fixture
 (`TEST_RUNNER_FST_FIXTURE_URL`) and `TEST_RUNNER_FST_DUO_SPLIT_TEST=1`. Run it
-under `--app phone`; for an A/B comparison, run the same selector from the
-[pinned SwiftUI checkout](uikit-perf.md#method). Physical portrait followed
+under `--app uikit`; for an A/B comparison, run the same selector from the
+[pinned SwiftUI checkout](uikit-perf.md#method). Use `--device duo` or the
+installed dedicated Duo's UUID if the alias is stale. Physical portrait followed
 by a flat hinge produces inner interface landscape; verify the 951 × 669 pt
 live window and active panel rather than relying on the reported device
 orientation. The journey opens Duos from its Song Detail button and keeps the
 open/closed framebuffer and accessibility tree. The two renderers can expose
 the same heading as different XCTest element types: match its identifier and
 spoken name, not its framework-specific element type.
+
+`testDuosBoardSurvivesPhysicalBookPoseAndCloseEdgeTaps` changes the hinge
+without restarting the page. A settled pane position proves reflow, not motion:
+require an intermediate presented frame to claim animation. `FST_DEBUG_DUO_WINDOW`
+tests layout policy only; it cannot verify physical pose changes, native rail
+compression or rail hit regions.
 
 With the same fixture and opt-in, run
 `PlayerProfileLinksJourneyTests/testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation`
