@@ -37,12 +37,10 @@ needed.
 Use `DuoSongTitleJourneyTests/testDuosBoardOpensBesideSongAndClosesOnInnerLandscape`
 on a dedicated Duo with Xcode and iOS 27.3, the plain loopback fixture
 (`TEST_RUNNER_FST_FIXTURE_URL`) and `TEST_RUNNER_FST_DUO_SPLIT_TEST=1`. Run it
-under `--app uikit`; for an A/B comparison, run the same selector from the
-[pinned SwiftUI checkout](uikit-perf.md#method). Use `--device duo` or the
-installed dedicated Duo's UUID if the alias is stale. Physical portrait followed
-by a flat hinge produces inner interface landscape; verify the 951 × 669 pt
-live window and active panel rather than relying on the reported device
-orientation. The journey opens Duos from its Song Detail button and keeps the
+under `--app uikit`, or use the [pinned SwiftUI checkout](uikit-perf.md#method) for A/B.
+Use `--device duo` or the installed dedicated Duo's UUID if the alias is stale.
+Physical portrait with a flat hinge gives inner landscape; check the 951 × 669 pt
+live window and active panel. The journey opens Duos from its Song Detail button and keeps the
 open/closed framebuffer and accessibility tree. The two renderers can expose
 the same heading as different XCTest element types: match its identifier and
 spoken name, not its framework-specific element type.
@@ -53,7 +51,9 @@ require an intermediate presented frame to claim animation. `FST_DEBUG_DUO_WINDO
 tests layout policy only; it cannot verify physical pose changes, native rail
 compression or rail hit regions.
 
-- **Song Detail loading:** `UKSongDetailJourneyTests/testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion` holds the plain fixture's first load and measures the 48 pt busy indicator against the real usable viewport.
+- **Song Detail loading:** `UKSongDetailJourneyTests/testFirstLoadSpinnerUsesPhysicalFoldedDuoPageRegion` and `testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion` hold the plain fixture's first load and measure the named 48 pt busy indicator against the usable cover and inner viewports, respectively.
+- **Songs grid:** `UKSongsJourneyTests/testPhysicalDuoWideSongsKeepSelectedBandInOrdinaryTwoCardRows` uses the plain fixture and `TEST_RUNNER_FST_DUO_SONGS_HINGE_TEST=1`. It records the two ordinary rows, inline selected-band score, and the gutter at settled flat, book and restored-flat poses.
+- **Folded Quick Links:** `PageToolsSearchFieldJourneyTests/testFoldedSelectedRailSurvivesQuickLinksRefresh` uses the `--large-catalogue` listener, a closed hinge and the actual cover. The native rail and account buttons must survive jumping to a year and reopening Quick Links.
 - **Suggestions:** `SuggestionsJourneyTests/testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo` and `testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo` use a separate `--large-catalogue` listener via `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL` to check reverse scroll and more than ten categories after mixed-speed scrolls. Use the same hinge opt-in as the split journeys.
 
 With the same fixture and opt-in, run
