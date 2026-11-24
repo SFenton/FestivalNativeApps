@@ -303,6 +303,112 @@ private func suggestionsScreenImage(
     #expect(image.width > 0 && image.height > 0)
 }
 
+// MARK: - Initial mix loading
+
+/// Holds only Suggestions' optional rivals annotation while the first generator builds.
+private actor HeldSuggestionsRivalsTransport: HTTPTransport {
+    private var heldRivals: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    /// Serve one coherent selected-player fixture and suspend `/rivals/all`.
+    ///
+    /// - Parameter request: One keyless public read from Suggestions.
+    /// - Returns: A publication-pinned profile/catalogue or the held rivals response.
+    /// - Throws: Unsafe or unrelated requests.
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "X-API-Key") == nil,
+              request.allHTTPHeaderFields?.keys.contains(where: {
+                  $0.lowercased().hasPrefix("x-fst-selected-")
+              }) != true else {
+            throw FestivalAPIError.invalidResponse
+        }
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/player/fixture-player-1":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player",
+                 "totalScores":1,"scores":[{"si":"fixture-pulse","ins":"01",
+                 "sc":99900,"acc":979,"fc":false,"st":5,"sn":9,"pct":0.1,"rk":1,"te":10}]}
+                """.utf8),
+                headers: ["X-FST-Publication-Id": "7"]
+            )
+        case "/api/songs":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {"count":1,"currentSeason":9,"songs":[{"songId":"fixture-pulse",
+                 "title":"Fixture Pulse","artist":"Fixture",
+                 "difficulty":{"guitar":3},"maxScores":{"Solo_Guitar":100000}}]}
+                """.utf8),
+                headers: ["X-FST-Publication-Id": "7"]
+            )
+        case "/api/player/fixture-player-1/rivals/all":
+            return try await withCheckedThrowingContinuation { continuation in
+                heldRivals = continuation
+                waiting?.resume()
+                waiting = nil
+            }
+        default:
+            throw FestivalAPIError.invalidResource
+        }
+    }
+
+    /// Wait until the optional rivals request is actually suspended.
+    func waitForHeldRivals() async {
+        if heldRivals != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    /// Complete the optional annotation read as an ordinary no-rivals result.
+    func releaseRivals() {
+        heldRivals?.resume(returning: HTTPResult(status: 404, data: Data()))
+        heldRivals = nil
+    }
+}
+
+/// A menu remix during the first optional annotation read must not orphan that build.
+@MainActor
+@Test func remixDuringInitialRivalsReadKeepsTheFirstSuggestionsMix() async throws {
+    let transport = HeldSuggestionsRivalsTransport()
+    let client = try FestivalAPI(transport: transport)
+    let identity = try JSONDecoder().decode(
+        SelectedPlayerIdentity.self,
+        from: Data("""
+        {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player"}
+        """.utf8)
+    )
+    let session = FestivalSession(factory: { client }, debugSelectedPlayer: identity)
+    let model = SuggestionsViewModel(filter: .defaults())
+
+    let firstLoad = Task { await model.ensureLoaded(session: session) }
+    await transport.waitForHeldRivals()
+    let buildingGeneration = model.mixGeneration
+
+    model.startNewMix()
+    await model.ensureLoaded(session: session)
+    #expect(model.mixGeneration == buildingGeneration)
+
+    await transport.releaseRivals()
+    await firstLoad.value
+    #expect(model.loadState == .loaded)
+
+    model.startNewMix()
+    #expect(model.mixGeneration == buildingGeneration + 1)
+}
+
 // MARK: - Local pagination
 
 @MainActor

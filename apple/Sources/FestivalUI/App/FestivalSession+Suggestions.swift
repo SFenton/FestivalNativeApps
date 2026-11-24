@@ -267,6 +267,11 @@ final class SuggestionsViewModel {
 
     /// Discard emitted-category history and start over with the same source ("Start New Mix").
     func startNewMix() {
+        let isBuildingInitialGenerator = generator == nil
+            && categories.isEmpty
+            && sourceIdentity != nil
+            && loadState == .loading
+        guard !isBuildingInitialGenerator else { return }
         mixGeneration += 1
         latestBatchIds = []
         guard let generator else { return }
