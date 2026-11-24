@@ -120,14 +120,10 @@ extension UKRootViewController {
         }
     }
 
-    /// Go back one page in the selected section (⌘[): the open item first, then the page.
+    /// Go back one page in the selected section (⌘[), including within a trailing pane.
     func goBack() {
-        guard let stack = stacks[selected], !searchActive else { return }
-        if stack.isDetailOpen, let next = OnDemandSplitPolicy.pathAfterListBack(stack.path, section: selected) {
-            stack.setPath(next, animated: true)
-        } else {
-            stack.pop()
-        }
+        guard !searchActive else { return }
+        stacks[selected]?.pop()
     }
 
     /// Reacts to a changed selected profile or catalogue-independent session state.

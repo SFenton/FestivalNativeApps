@@ -130,8 +130,11 @@ final class RivalsJourneyTests: XCTestCase {
     @MainActor
     func testCompeteAllRivalsKeepsTrailingStackDepth() throws {
         continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if isPad { XCUIDevice.shared.orientation = .portrait } }
         let app = fixtureApp()
-        app.launchEnvironment["FST_DEBUG_TAB"] = "compete"
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = "compete"
         app.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch.frame
