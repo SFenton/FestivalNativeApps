@@ -32,6 +32,43 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
+    @MainActor
+    private func assertInlineFilterActions(
+        in app: XCUIApplication, field: XCUIElement, wide: Bool,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let sort = app.buttons["fst.songs.sort"]
+        let filter = app.buttons["fst.songs.filter"]
+        for (name, action) in [("Sort", sort), ("Filter Songs", filter)] {
+            XCTAssertTrue(action.exists, "\(name) is missing from Filter Songs", file: file, line: line)
+            XCTAssertEqual(action.label, name, file: file, line: line)
+            assertTarget(action, name, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(
+                action.frame.minX, field.frame.minX - 1,
+                "\(name) left the field row: \(action.frame) / \(field.frame)",
+                file: file, line: line
+            )
+            XCTAssertLessThanOrEqual(
+                action.frame.maxX, field.frame.maxX + 1,
+                "\(name) left the field row: \(action.frame) / \(field.frame)",
+                file: file, line: line
+            )
+            XCTAssertEqual(action.frame.midY, field.frame.midY, accuracy: 3, file: file, line: line)
+        }
+        XCTAssertLessThanOrEqual(
+            sort.frame.maxX, filter.frame.minX,
+            "Sort and Filter overlap: \(sort.frame) / \(filter.frame)",
+            file: file, line: line
+        )
+        if wide {
+            XCTAssertGreaterThan(sort.frame.width, 60, "Wide Sort lost its text", file: file, line: line)
+            XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
+        } else {
+            XCTAssertLessThanOrEqual(sort.frame.width, 45, "Narrow Sort should be icon-only", file: file, line: line)
+            XCTAssertLessThanOrEqual(filter.frame.width, 45, "Narrow Filter should be icon-only", file: file, line: line)
+        }
+    }
+
     // MARK: Songs
 
     /// Damaged preferences block the catalogue until Reset, which stays reachable at AX5.
@@ -145,10 +182,19 @@ final class UKSongsJourneyTests: XCTestCase {
         #if FST_UIKIT_PORT
         let field = app.descendants(matching: .any)["fst.songs.filter-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        for tool in [sort, filter] {
-            XCTAssertTrue(tool.frame.intersects(field.frame))
-            XCTAssertEqual(tool.frame.midY, field.frame.midY, accuracy: 3)
-        }
+        assertInlineFilterActions(in: app, field: field, wide: false)
+
+        field.tap()
+        field.typeText("Pulse")
+        let clear = field.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
+        ).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5), "The system field did not expose Clear")
+        XCTAssertLessThanOrEqual(clear.frame.maxX, sort.frame.minX, "Clear overlaps Sort")
+        assertInlineFilterActions(in: app, field: field, wide: false)
+        clear.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { !clear.exists })
+        assertInlineFilterActions(in: app, field: field, wide: false)
         #endif
     }
 
@@ -396,9 +442,15 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertEqual(panels.count, 0, "\(phase): wide score panel appeared")
             assertTarget(lead, "\(phase) Fixture Orbit")
             assertTarget(trail, "\(phase) Fixture Pulse")
+            let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            assertInlineFilterActions(in: app, field: field, wide: true)
             let geometry = XCTAttachment(string:
                 "\(phase): angle=\(hinge.angle); window=\(window.frame); "
-                    + "lead=\(lead.frame); trail=\(trail.frame); labels=\(lead.label) | \(trail.label)"
+                    + "lead=\(lead.frame); trail=\(trail.frame); "
+                    + "sort=\(app.buttons["fst.songs.sort"].frame); "
+                    + "filter=\(app.buttons["fst.songs.filter"].frame); "
+                    + "labels=\(lead.label) | \(trail.label)"
             )
             geometry.name = "physical-duo-songs-\(phase)-geometry"
             geometry.lifetime = .keepAlways
@@ -427,6 +479,24 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
+
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+        field.tap()
+        field.typeText("Pulse")
+        let clear = app.buttons["fst.songs.filter-clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5), "The Duo field did not expose Clear Search")
+        assertTarget(clear, "Clear Search")
+        assertInlineFilterActions(in: app, field: field, wide: true)
+        XCTAssertLessThanOrEqual(
+            app.buttons["fst.songs.filter"].frame.maxX, clear.frame.minX,
+            "Duo Clear Search overlaps Filter"
+        )
+        clear.tap()
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: 5) { !clear.exists },
+            "Clear Search remained after clearing"
+        )
+        assertInlineFilterActions(in: app, field: field, wide: true)
     }
     #endif
 

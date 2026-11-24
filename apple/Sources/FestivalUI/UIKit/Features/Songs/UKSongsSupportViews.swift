@@ -81,6 +81,7 @@ final class UKSongsFilterActions: UIView {
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
+    private weak var field: UITextField?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -113,8 +114,11 @@ final class UKSongsFilterActions: UIView {
 
     /// Installs the action controls as a native text field's trailing accessory.
     func install(in field: UITextField) {
+        self.field = field
         field.rightView = self
         field.rightViewMode = .always
+        sizeToFit()
+        field.setNeedsLayout()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -128,7 +132,9 @@ final class UKSongsFilterActions: UIView {
         filter.accessibilityValue = filterValue
         filter.isHidden = !canFilter
         invalidateIntrinsicContentSize()
+        stack.setNeedsLayout()
         sizeToFit()
+        field?.setNeedsLayout()
     }
 
     private static func apply(_ button: UIButton, title: String?, active: Bool) {
@@ -149,6 +155,12 @@ final class UKSongsFilterActions: UIView {
             ).width,
             height: 44
         )
+    }
+
+    /// A text field asks its `rightView` to size itself; a plain `UIView` otherwise
+    /// returns its current (initially zero) bounds.
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
     }
 
     override func layoutSubviews() {
