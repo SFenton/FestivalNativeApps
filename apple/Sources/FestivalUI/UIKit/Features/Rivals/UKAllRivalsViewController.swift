@@ -132,7 +132,9 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
                 direction: row.direction, identifier: "fst.all-rivals.row.\(row.accountId)"
             )
             let route = AppRoute.rivalDetail(rivalId: row.accountId, name: row.displayName, scope: scope)
-            view.onSelect = { [weak navigator = context.navigator] in navigator?.selectDetail(route) }
+            // All Rivals can itself be the trailing Compete page. Nested actions append to
+            // that stack; list-page rival rows still use `selectDetail` to replace a selection.
+            view.onSelect = { [weak navigator = context.navigator] in navigator?.push(route) }
             return view
         })
         let padded = group.ukPadded()

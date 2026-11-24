@@ -123,6 +123,47 @@ final class RivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: 10), "Back to Compete")
     }
 
+    #if FST_UIKIT_PORT
+    /// In a split-eligible window, All Rivals is Compete's trailing root and a row there
+    /// adds Rival Detail to that actual trailing stack. Back therefore reveals All Rivals
+    /// rather than resetting the trail to Compete.
+    @MainActor
+    func testCompeteAllRivalsKeepsTrailingStackDepth() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchEnvironment["FST_DEBUG_TAB"] = "compete"
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch.frame
+        try XCTSkipUnless(window.width >= 720 && window.width > window.height,
+                          "Requires a split-eligible landscape iPad or unfolded Duo")
+
+        let viewAll = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                        "fst.rivals.", ".view-all")
+        ).firstMatch
+        for _ in 0..<12 where !viewAll.isHittable { app.swipeUp() }
+        XCTAssertTrue(viewAll.waitForExistence(timeout: FestivalApp.budget(15)), "Compete lists View All Rivals")
+        viewAll.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["fst.split.trailing"].waitForExistence(timeout: FestivalApp.budget(5)))
+
+        let row = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "fst.all-rivals.row."
+        )).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(row.label.contains(" songs ahead, "), "All Rivals rows retain their accessible count description")
+        row.tap()
+        XCTAssertTrue(app.buttons["fst.rival-detail.view-profile"].waitForExistence(timeout: FestivalApp.budget(15)))
+
+        let systemBack = app.buttons["BackButton"]
+        (systemBack.exists && systemBack.isHittable ? systemBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Back from the nested rival returns to the trailing All Rivals stack")
+        XCTAssertTrue(app.descendants(matching: .any)["fst.split.trailing"].exists)
+        XCTAssertTrue(app.navigationBars["Compete"].exists, "Compete remains the leading page")
+    }
+    #endif
+
     /// The system Back: in the iPhone Duo vertical bar when it has one, else the
     /// navigation bar's first button.
     @MainActor
