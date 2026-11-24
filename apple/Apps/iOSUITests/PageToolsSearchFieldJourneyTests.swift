@@ -280,11 +280,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
         let notifications = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
-        let contextualMore = app.buttons["fst.shell.rail.page-actions"]
         for (name, control) in [
             ("Notifications", notifications),
             ("Profile", profile),
-            ("contextual More", contextualMore),
         ] {
             XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(15)),
                           "\(name) is missing from the vertical bar")
@@ -293,12 +291,35 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertTrue(profile.label.hasPrefix("Profile:"), "Profile reads an account name: '\(profile.label)'")
         XCTAssertTrue(notifications.label.hasPrefix("Notifications"),
                       "Notifications lost its semantic name: '\(notifications.label)'")
-        XCTAssertEqual(contextualMore.label, "More page actions")
-        let contextualCenter = CGPoint(x: contextualMore.frame.midX, y: contextualMore.frame.midY)
-        let profileCenter = CGPoint(x: profile.frame.midX, y: profile.frame.midY)
-        let notificationCenter = CGPoint(x: notifications.frame.midX, y: notifications.frame.midY)
-        XCTAssertFalse(contextualCenter == profileCenter || contextualCenter == notificationCenter,
-                       "The contextual group shares an account item")
+        XCTAssertEqual(notifications.frame.midX, profile.frame.midX, accuracy: 1,
+                       "The account actions do not form one native rail")
+        let railAxis = (notifications.frame.midX + profile.frame.midX) / 2
+        let accountFrames = [notifications.frame, profile.frame]
+        func sharesAccountRail(_ control: XCUIElement) -> Bool {
+            control.exists && control.isHittable
+                && abs(control.frame.midX - railAxis) <= 2
+                && window.frame.contains(control.frame)
+        }
+        func visibleContextualOverflow() -> XCUIElement? {
+            let owned = app.buttons["fst.shell.rail.page-actions"]
+            if owned.exists, owned.label == "More page actions", sharesAccountRail(owned) {
+                return owned
+            }
+            return app.buttons.matching(identifier: "BottomOverflowBarButtonItem")
+                .allElementsBoundByIndex.first {
+                    $0.label == "More" && sharesAccountRail($0)
+                }
+        }
+        var resolvedOverflow: XCUIElement?
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            resolvedOverflow = visibleContextualOverflow()
+            return resolvedOverflow != nil
+        }, "No owned page-action representative or native More is on the account rail")
+        let contextualMore = try XCTUnwrap(resolvedOverflow)
+        XCTAssertFalse(
+            contextualMore.frame == notifications.frame || contextualMore.frame == profile.frame,
+            "The contextual overflow shares an account control"
+        )
 
         let tabTitles = ["Songs", "Suggestions", "Compete", "Settings", "Search"]
         func hittableTabs(_ title: String) -> [XCUIElement] {
@@ -321,7 +342,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             detail: "selected tab \(selectedSong.label); hidden tab \(hiddenDestination)"
         )
 
-        contextualMore.tap()
         func hittableAction(_ label: String, identifier: String) -> XCUIElement? {
             let matches = app.descendants(matching: .any).matching(NSPredicate(
                 format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
@@ -329,12 +349,48 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             ))
             return matches.allElementsBoundByIndex.first(where: \.isHittable)
         }
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
-            hittableAction("Paths", identifier: "fst.song-detail.paths") != nil
-                && hittableAction("Quick Links", identifier: "fst.quick-links.open") != nil
-        }, "The contextual group did not expose Song Detail's Paths and Quick Links")
-        XCTAssertTrue(notifications.exists && profile.exists,
-                      "Opening contextual More dismissed the independent account group")
+        func nestedContextualGroup() -> XCUIElement? {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@",
+                "fst.shell.rail.page-actions", "More page actions", "More page actions, "
+            )).allElementsBoundByIndex.first {
+                $0.isHittable && $0.frame != contextualMore.frame && !sharesAccountRail($0)
+            }
+        }
+        func exposeContextualActions() throws {
+            let trigger = try XCTUnwrap(
+                visibleContextualOverflow(),
+                "The contextual overflow left the account rail"
+            )
+            trigger.tap()
+            var nested: XCUIElement?
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                if hittableAction("Paths", identifier: "fst.song-detail.paths") != nil
+                    && hittableAction("Quick Links", identifier: "fst.quick-links.open") != nil {
+                    return true
+                }
+                nested = nestedContextualGroup()
+                return nested != nil
+            }, "The contextual overflow exposed neither actions nor its native contextual group")
+            if hittableAction("Paths", identifier: "fst.song-detail.paths") == nil
+                || hittableAction("Quick Links", identifier: "fst.quick-links.open") == nil {
+                let group = try XCTUnwrap(nested, "The contextual group disappeared before activation")
+                group.tap()
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                    hittableAction("Paths", identifier: "fst.song-detail.paths") != nil
+                        && hittableAction("Quick Links", identifier: "fst.quick-links.open") != nil
+                }, "The native contextual group did not expose Paths and Quick Links")
+            }
+        }
+        func assertAccountsReachable(_ state: String) {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                notifications.isHittable && profile.isHittable
+            }, "\(state): the account operations did not return outside More")
+        }
+
+        try exposeContextualActions()
+        XCTAssertEqual([notifications.frame, profile.frame], accountFrames,
+                       "Opening contextual More moved the account group")
         try recordPhysicalR30State(
             "contextual-more", in: app, hingeAngle: hinge.angle,
             detail: "Paths and Quick Links are semantic actions in the page group"
@@ -344,11 +400,41 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             "Paths disappeared after the contextual group opened"
         )
         paths.tap()
+        PathsUITestSupport.dismissKaraokeNotice(in: app)
         let closePaths = app.buttons["fst.paths.close"]
         XCTAssertTrue(closePaths.waitForExistence(timeout: FestivalApp.budget(10)))
         closePaths.tap()
         XCTAssertTrue(closePaths.waitForNonExistence(timeout: FestivalApp.budget(10)))
-        XCTAssertTrue(contextualMore.waitForExistence(timeout: FestivalApp.budget(10)))
+        assertAccountsReachable("after Paths dismissal")
+        XCTAssertTrue(visibleContextualOverflow() != nil, "The contextual group did not return")
+
+        try exposeContextualActions()
+        let quickLinks = try XCTUnwrap(
+            hittableAction("Quick Links", identifier: "fst.quick-links.open"),
+            "Quick Links disappeared after reopening the contextual group"
+        )
+        quickLinks.tap()
+        let duos = FestivalApp.revealQuickLinkRow(
+            "band-Band_Duets", label: "Duos", in: app
+        )
+        XCTAssertTrue(duos.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Quick Links did not expose Song Detail's Duos section")
+        try recordPhysicalR30State(
+            "quick-links", in: app, hingeAngle: hinge.angle,
+            detail: "contextual Quick Links opened its native destination choices"
+        )
+        duos.tap()
+        XCTAssertTrue(duos.waitForNonExistence(timeout: FestivalApp.budget(10)),
+                      "Quick Links did not close after choosing Duos")
+        let duosHeading = app.descendants(matching: .any)["fst.song-detail.band-header.Band_Duets"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            duosHeading.exists && window.frame.intersects(duosHeading.frame)
+        }, "Quick Links did not bring Duos into the painted cover")
+        assertAccountsReachable("after Quick Links activation")
+        try recordPhysicalR30State(
+            "quick-links-activation", in: app, hingeAngle: hinge.angle,
+            detail: "contextual Quick Links activated Duos and returned the rail"
+        )
 
         // Do not name UIKit's native tab chooser or its presentation as More. The
         // selected semantic tab is the public interaction target; the destination
@@ -381,6 +467,10 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(10)))
             XCTAssertTrue(control.isHittable, "\(name) left the rail after the tab choice")
         }
+        try recordPhysicalR30State(
+            "activated-tab", in: app, hingeAngle: hinge.angle,
+            detail: "native tab chooser activated \(hiddenDestination)"
+        )
     }
     #endif
     #endif
