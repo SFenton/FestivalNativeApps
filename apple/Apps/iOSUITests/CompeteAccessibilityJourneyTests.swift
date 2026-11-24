@@ -181,6 +181,8 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
     @MainActor
     func testWideCompeteCardsReflowUnderFullWidthHeadings() throws {
         continueAfterFailure = false
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = originalOrientation }
         XCUIDevice.shared.orientation = .landscapeLeft
         let leaderboardIDs = ["03", "Solo_Guitar", "Solo_Bass"]
         let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
@@ -552,6 +554,7 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - contentSize: `UIContentSizeCategory` raw value.
     ///   - profile: The selected player, `accountId:displayName`.
+    ///   - duoWindow: Optional wide-layout case: fill the real iPad window or select this Duo window.
     /// - Returns: The loaded app.
     @MainActor
     private func launch(
@@ -563,7 +566,11 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
             "FST_DEBUG_PROFILE": profile,
             "FST_DEBUG_TAB": "compete",
         ]
-        if let duoWindow {
+        let fillsIPad = duoWindow != nil && UIDevice.current.userInterfaceIdiom == .pad
+        if fillsIPad {
+            environment.removeValue(forKey: "FST_DEBUG_TAB")
+            environment["FST_DEBUG_ROUTE"] = "compete"
+        } else if let duoWindow {
             environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
             environment["FST_DEBUG_DUO_WINDOW"] = duoWindow
         }
@@ -573,6 +580,9 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
             app.launchArguments += ["-\(key)", Self.shownKeys.contains(key) ? "YES" : "NO"]
         }
         app.launch()
+        if fillsIPad {
+            XCTAssertTrue(WindowResize.fill(app), "Wide Compete needs a filled iPad window: \(app.windows.firstMatch.frame)")
+        }
         XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: FestivalApp.budget(30)), "Compete opened")
         let last = app.buttons["View Full Leaderboard, Bass"]
         XCTAssertTrue(last.waitForExistence(timeout: FestivalApp.budget(30)),

@@ -56,11 +56,24 @@ final class ShopJourneyTests: XCTestCase {
     @MainActor
     func testShopFromAnotherTabHasOneSongsBackStep() throws {
         continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let originalOrientation = XCUIDevice.shared.orientation
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = SongsUITestSupport.fixtureApp()
         app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
-        app.launch()
-        defer { app.terminate() }
+        app.launchArguments += ["-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "list"]
+        func launch() {
+            app.launch()
+            if isPad {
+                XCTAssertTrue(WindowResize.fill(app), "Shop navigation needs a filled iPad window: \(app.windows.firstMatch.frame)")
+            }
+        }
+        launch()
+        defer {
+            app.terminate()
+            if isPad { XCUIDevice.shared.orientation = originalOrientation }
+        }
 
         SongsUITestSupport.openItemShop(in: app)
         XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)))
@@ -78,7 +91,7 @@ final class ShopJourneyTests: XCTestCase {
 
         app.terminate()
         app.launchEnvironment["FST_DEBUG_TAB"] = "shop"
-        app.launch()
+        launch()
         XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
                       "the debug Shop tab resolves to Songs' Shop route")
         let debugBack = app.buttons["BackButton"]

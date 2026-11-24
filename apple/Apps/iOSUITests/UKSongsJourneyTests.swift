@@ -2527,12 +2527,24 @@ final class UKSongsJourneyTests: XCTestCase {
     @MainActor
     func testShopLayoutSwitchReplacesOfferActions() throws {
         continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let originalOrientation = XCUIDevice.shared.orientation
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         let app = fixtureApp(size: UIContentSizeCategory.large.rawValue, route: "shop")
+        app.launchArguments += ["-fst.settings.hideShop", "NO"]
         app.launchEnvironment["FST_UI_TEST_SHOP_SCROLL_ROOM"] = "1"
-        app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
-        app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
+        if !isPad {
+            app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
+        }
         app.launch()
-        defer { app.terminate() }
+        defer {
+            app.terminate()
+            if isPad { XCUIDevice.shared.orientation = originalOrientation }
+        }
+        if isPad {
+            XCTAssertTrue(WindowResize.fill(app), "Shop layout needs a filled iPad window: \(app.windows.firstMatch.frame)")
+        }
         guard app.windows.firstMatch.frame.width > 600 else {
             throw XCTSkip("The Shop layout switch requires a wide display")
         }
