@@ -1172,10 +1172,16 @@ final class UKSettingsJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - app: The running Settings app with Licenses open.
     ///   - window: The live app window.
+    ///   - initialPlaceholderFrame: The placeholder frame before Licenses opened, when known.
+    ///   - initialDisplayEdgeFrames: Display-edge frames before Licenses opened, when known.
+    ///   - captureRestored: Captures the restored placeholder before invariance assertions.
     @MainActor
     private func assertSplitLicensesKeepsAccountControlsInSettings(
         in app: XCUIApplication,
-        window: CGRect
+        window: CGRect,
+        initialPlaceholderFrame: CGRect? = nil,
+        initialDisplayEdgeFrames: [String: CGRect]? = nil,
+        captureRestored: (() -> Void)? = nil
     ) throws {
         let pane = element(app, "fst.split.trailing")
         XCTAssertTrue(pane.waitForExistence(timeout: 10), "Licenses opens in the trailing pane")
@@ -1209,7 +1215,7 @@ final class UKSettingsJourneyTests: XCTestCase {
                 "native primary navigation leads the Duo rail"
             )
         }
-        let displayEdgeBefore = assertDisplayEdgeChrome(
+        let displayEdgeInDetail = assertDisplayEdgeChrome(
             in: app, edgeMinX: pane.frame.minX, selectedAccount: true
         )
         let settingsTitle = app.navigationBars["Settings"].staticTexts["Settings"].firstMatch
@@ -1218,19 +1224,33 @@ final class UKSettingsJourneyTests: XCTestCase {
             settingsTitle.frame.maxX, pane.frame.minX, "the Settings title remains in the leading pane"
         )
         rootBack.firstMatch.tap()
-        XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
+        let restoredPlaceholder = element(app, "fst.settings.placeholder")
+        XCTAssertTrue(restoredPlaceholder.waitForExistence(timeout: 10))
+        captureRestored?()
         XCTAssertFalse(rootBack.firstMatch.exists)
         XCTAssertFalse(note.exists)
-        let displayEdgeAfter = assertDisplayEdgeChrome(
+        let restoredDisplayEdge = assertDisplayEdgeChrome(
             in: app, edgeMinX: window.midX, selectedAccount: true
         )
-        XCTAssertEqual(displayEdgeBefore.keys.sorted(), displayEdgeAfter.keys.sorted())
-        for (identifier, before) in displayEdgeBefore {
-            let after = try XCTUnwrap(displayEdgeAfter[identifier])
+        XCTAssertEqual(displayEdgeInDetail.keys.sorted(), restoredDisplayEdge.keys.sorted(),
+                       "detail and placeholder keep the same display-edge controls")
+        if let initialPlaceholderFrame {
             XCTAssertTrue(
-                Self.sameFrame(before, after),
-                "Back moved \(identifier): \(before) -> \(after)"
+                Self.sameFrame(initialPlaceholderFrame, restoredPlaceholder.frame),
+                "Licenses Back did not restore the placeholder frame: "
+                    + "\(initialPlaceholderFrame) -> \(restoredPlaceholder.frame)"
             )
+        }
+        if let initialDisplayEdgeFrames {
+            XCTAssertEqual(initialDisplayEdgeFrames.keys.sorted(), restoredDisplayEdge.keys.sorted())
+            for (identifier, initial) in initialDisplayEdgeFrames {
+                let restored = try XCTUnwrap(restoredDisplayEdge[identifier])
+                XCTAssertTrue(
+                    Self.sameFrame(initial, restored),
+                    "Licenses Back moved \(identifier) from its placeholder position: "
+                        + "\(initial) -> \(restored)"
+                )
+            }
         }
     }
 
@@ -1341,17 +1361,31 @@ final class UKSettingsJourneyTests: XCTestCase {
                 }
                 let licenses = app.buttons["fst.settings.licenses"]
                 XCTAssertTrue(licenses.waitForExistence(timeout: 10))
+                let placeholder = self.element(app, "fst.settings.placeholder")
+                XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
+                let initialPlaceholderFrame = placeholder.frame
+                let initialDisplayEdgeFrames = self.assertDisplayEdgeChrome(
+                    in: app, edgeMinX: window.midX, selectedAccount: true
+                )
                 revealInSettingsScroll(licenses, type: .button)
                 XCTAssertTrue(licenses.isHittable)
                 licenses.tap()
                 let showIcons = app.switches["fst.settings.show-instrument-icons"]
                 XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
                 revealInSettingsScroll(showIcons, type: .switch)
-                try self.assertSplitLicensesKeepsAccountControlsInSettings(
-                    in: app, window: window
-                )
                 self.recordPhysicalDuoSettings(
-                    in: app, hinge: hinge, phase: "\(phase)-licenses-back"
+                    in: app, hinge: hinge, phase: "\(phase)-licenses-open"
+                )
+                try self.assertSplitLicensesKeepsAccountControlsInSettings(
+                    in: app,
+                    window: window,
+                    initialPlaceholderFrame: initialPlaceholderFrame,
+                    initialDisplayEdgeFrames: initialDisplayEdgeFrames,
+                    captureRestored: {
+                        self.recordPhysicalDuoSettings(
+                            in: app, hinge: hinge, phase: "\(phase)-licenses-back"
+                        )
+                    }
                 )
             }
         )
