@@ -55,11 +55,7 @@ final class UKSongsJourneyTests: XCTestCase {
             )
             XCTAssertEqual(action.frame.midY, field.frame.midY, accuracy: 3, file: file, line: line)
         }
-        XCTAssertLessThanOrEqual(
-            sort.frame.maxX, filter.frame.minX,
-            "Sort and Filter overlap: \(sort.frame) / \(filter.frame)",
-            file: file, line: line
-        )
+        assertInlineActionsDoNotOverlap(sort, filter, file: file, line: line)
         if wide {
             XCTAssertGreaterThan(sort.frame.width, 60, "Wide Sort lost its text", file: file, line: line)
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
@@ -67,6 +63,21 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(sort.frame.width, 45, "Narrow Sort should be icon-only", file: file, line: line)
             XCTAssertLessThanOrEqual(filter.frame.width, 45, "Narrow Filter should be icon-only", file: file, line: line)
         }
+    }
+
+    @MainActor
+    private func assertInlineActionsDoNotOverlap(
+        _ leading: XCUIElement, _ trailing: XCUIElement,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let leadingFrame = leading.frame
+        let trailingFrame = trailing.frame
+        // XCUITest converts the two frames separately; touching edges can differ by roundoff.
+        XCTAssertLessThanOrEqual(
+            leadingFrame.maxX, trailingFrame.minX + 0.1,
+            "\(leading.label) overlaps \(trailing.label): \(leadingFrame) / \(trailingFrame)",
+            file: file, line: line
+        )
     }
 
     // MARK: Songs
@@ -190,7 +201,7 @@ final class UKSongsJourneyTests: XCTestCase {
             NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
         ).firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5), "The system field did not expose Clear")
-        XCTAssertLessThanOrEqual(clear.frame.maxX, sort.frame.minX, "Clear overlaps Sort")
+        assertInlineActionsDoNotOverlap(clear, sort)
         assertInlineFilterActions(in: app, field: field, wide: false)
         clear.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { !clear.exists })
@@ -487,10 +498,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(clear.waitForExistence(timeout: 5), "The Duo field did not expose Clear Search")
         assertTarget(clear, "Clear Search")
         assertInlineFilterActions(in: app, field: field, wide: true)
-        XCTAssertLessThanOrEqual(
-            app.buttons["fst.songs.filter"].frame.maxX, clear.frame.minX,
-            "Duo Clear Search overlaps Filter"
-        )
+        assertInlineActionsDoNotOverlap(app.buttons["fst.songs.filter"], clear)
         clear.tap()
         XCTAssertTrue(
             FeedbackJourney.waitUntil(timeout: 5) { !clear.exists },
