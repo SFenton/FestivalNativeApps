@@ -2665,8 +2665,8 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(filter.value as? String, "No filters")
     }
 
-    /// A wide Shop can switch layouts promptly, from the top, without keeping the old
-    /// cell's actions or replaying the load gate.
+    /// A wide Shop can switch layouts from a real offset, return to the first offer and
+    /// replace the old cell's actions without replaying the load gate.
     @MainActor
     func testShopLayoutSwitchReplacesOfferActions() throws {
         continueAfterFailure = false
@@ -2700,6 +2700,29 @@ final class UKSongsJourneyTests: XCTestCase {
         let loading = app.activityIndicators.matching(NSPredicate(format: "label == %@", "Loading Item Shop"))
         var initialTop: CGFloat?
 
+        func scrollMetrics() throws -> (mode: String, offset: CGFloat, range: CGFloat, maximum: CGFloat) {
+            let raw = try XCTUnwrap(
+                list.value as? String,
+                "The Shop scroll probe is missing: \(list.debugDescription)"
+            )
+            var fields: [String: Double] = [:]
+            var mode: String?
+            for field in raw.split(separator: ";") {
+                let pair = field.split(separator: "=", maxSplits: 1)
+                if pair.count == 2, let value = Double(pair[1]) {
+                    fields[String(pair[0])] = value
+                } else if pair.count == 2, pair[0] == "mode" {
+                    mode = String(pair[1])
+                }
+            }
+            return (
+                try XCTUnwrap(mode, "Missing mode in \(raw)"),
+                CGFloat(try XCTUnwrap(fields["offset"], "Missing offset in \(raw)")),
+                CGFloat(try XCTUnwrap(fields["range"], "Missing range in \(raw)")),
+                CGFloat(try XCTUnwrap(fields["max"], "Missing max in \(raw)"))
+            )
+        }
+
         for (index, grid) in [initialGrid, !initialGrid, initialGrid].enumerated() {
             let label = grid ? "Fixture Pulse, Synthetic Quartet, New, Open Official Item Shop"
                 : "Fixture Pulse, Open Official Item Shop"
@@ -2714,6 +2737,18 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertEqual(toggle.label, grid ? "List View" : "Grid View")
             XCTAssertFalse(loading.firstMatch.exists, "A loaded mode switch must not replay the page spinner")
             XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+            XCTAssertTrue(FeedbackJourney.waitUntil {
+                guard let metrics = try? scrollMetrics() else { return false }
+                return metrics.mode == (grid ? "grid" : "list")
+                    && abs(metrics.offset) <= 1 && metrics.range > 200
+            }, "\(grid ? "Grid" : "List") did not settle at its top")
+            let reset = try scrollMetrics()
+            XCTAssertEqual(reset.mode, grid ? "grid" : "list")
+            XCTAssertLessThanOrEqual(
+                abs(reset.offset), 1,
+                "\(grid ? "Grid" : "List") did not reset to its top: \(reset)"
+            )
+            XCTAssertGreaterThan(reset.range, 200, "\(grid ? "Grid" : "List") has no useful scroll range: \(reset)")
             if index == 0 { initialTop = current.frame.minY }
             if index == 2, let initialTop {
                 XCTAssertEqual(current.frame.minY, initialTop, accuracy: 2, "The original layout returned to its top")
@@ -2721,6 +2756,10 @@ final class UKSongsJourneyTests: XCTestCase {
             if index < 2 {
                 let before = current.frame.minY
                 list.swipeUp(velocity: .slow)
+                XCTAssertTrue(FeedbackJourney.waitUntil {
+                    guard let metrics = try? scrollMetrics() else { return false }
+                    return metrics.offset > 20 && metrics.offset <= metrics.maximum + 1
+                }, "\(grid ? "Grid" : "List") did not acquire an actual nonzero scroll offset")
                 XCTAssertTrue(
                     !current.exists || current.frame.minY < before - 20,
                     "\(grid ? "Grid" : "List") had no scroll offset to carry into its next mode"

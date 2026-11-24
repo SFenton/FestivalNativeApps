@@ -323,12 +323,6 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
-#if DEBUG
-        if ProcessInfo.processInfo.environment["FST_UI_TEST_SHOP_SCROLL_ROOM"] == "1" {
-            // The two-offer fixture needs scroll range to pin mode-switch offset behavior.
-            collectionView.contentInset.bottom = 640
-        }
-#endif
         setContentScrollView(collectionView)
         configureDataSource()
         gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
@@ -382,6 +376,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if lastOfferLayout != offerLayout { recompute() }
+        updateScrollRoomProbe()
     }
 
     // MARK: Load
@@ -637,8 +632,32 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateScrollRoomProbe()
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         entranceScope.noteContentOffset(scrollView.contentOffset.y)
+    }
+
+    /// Gives the short Shop fixture a measured scroll range for mode-reset journeys.
+    private func updateScrollRoomProbe() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["FST_UI_TEST_SHOP_SCROLL_ROOM"] == "1" else { return }
+        let minimumRange: CGFloat = 320
+        let bottom = max(640, collectionView.bounds.height + minimumRange)
+        if abs(collectionView.contentInset.bottom - bottom) > 0.5 {
+            collectionView.contentInset.bottom = bottom
+        }
+        let minimum = -collectionView.adjustedContentInset.top
+        let maximum = max(
+            minimum,
+            collectionView.contentSize.height - collectionView.bounds.height
+                + collectionView.adjustedContentInset.bottom
+        )
+        let offset = collectionView.contentOffset.y - minimum
+        collectionView.accessibilityValue = String(
+            format: "offset=%.1f;max=%.1f;range=%.1f;mode=%@",
+            offset, maximum - minimum, maximum - minimum, viewMode.rawValue
+        )
+        #endif
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
