@@ -15,7 +15,7 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.overrideUserInterfaceStyle = .dark
         searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
         searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
-        systemFilterActions.install(in: searchController.searchBar.searchTextField)
+        systemFilterActions.install(in: searchController.searchBar)
         systemFilterActions.onSort = { [weak self] in self?.presentSort() }
         systemFilterActions.onFilter = { [weak self] in self?.presentFilter() }
         navigationItem.hidesSearchBarWhenScrolling = false
@@ -81,6 +81,7 @@ extension UKSongsViewController: UISearchResultsUpdating {
             bottomField?.isHidden = true
             bottomFade?.chromeTop = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
+            systemFilterActions.install(in: searchController.searchBar)
         }
         searchDrawerTransition.installBacking()
         constrainStatusAboveFilterField()
@@ -600,6 +601,7 @@ extension UKSongsViewController {
         let sortValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
             + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
         let labels = canLabelFilterActions
+        systemFilterActions.install(in: searchController.searchBar)
         updateFilterActions(
             systemFilterActions, in: searchController.searchBar.searchTextField, preferLabels: labels,
             canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
@@ -607,6 +609,7 @@ extension UKSongsViewController {
         )
         if let bottomFilterActions {
             if let field = bottomField?.field {
+                bottomFilterActions.install(in: field)
                 updateFilterActions(
                     bottomFilterActions, in: field, preferLabels: labels,
                     canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
@@ -631,13 +634,14 @@ extension UKSongsViewController {
             showLabels: preferLabels, canFilter: canFilter, sortValue: sortValue,
             filterValue: filterValue, sortActive: sortActive, filterActive: filterActive
         )
-        if preferLabels, field.bounds.width < UKSongsFilterActions.minimumFieldWidth + actions.intrinsicContentSize.width {
+        if preferLabels, !actions.labelsFit(in: field) {
             actions.update(
                 showLabels: false,
                 canFilter: canFilter, sortValue: sortValue, filterValue: filterValue,
                 sortActive: sortActive, filterActive: filterActive
             )
         }
+        actions.refreshPresentation()
     }
 
     // MARK: Debug

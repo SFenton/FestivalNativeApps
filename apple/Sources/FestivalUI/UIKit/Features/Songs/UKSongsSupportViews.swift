@@ -82,6 +82,9 @@ final class UKSongsFilterActions: UIView {
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
     private weak var field: UITextField?
+    private weak var overlayHost: UIView?
+    private var overlayConstraints: [NSLayoutConstraint] = []
+    private lazy var rightViewReserve = UKSongsFilterActionReserve(actions: self)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -91,6 +94,8 @@ final class UKSongsFilterActions: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = true
         addSubview(stack)
         isAccessibilityElement = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
         for (button, symbol) in [(sort, "arrow.up.arrow.down"), (filter, "line.3.horizontal.decrease")] {
@@ -114,11 +119,35 @@ final class UKSongsFilterActions: UIView {
 
     /// Installs the action controls as a native text field's trailing accessory.
     func install(in field: UITextField) {
+        detachOverlay()
+        overlayHost = nil
         self.field = field
-        field.rightView = self
-        field.rightViewMode = .always
-        sizeToFit()
-        field.setNeedsLayout()
+        maintainPresentation()
+    }
+
+    /// Presents the interactive controls beside a managed `UISearchTextField` while a
+    /// noninteractive right-view reserve keeps the native text and Clear button clear.
+    func install(in searchBar: UISearchBar) {
+        let field = searchBar.searchTextField
+        let presentationChanged = overlayHost !== searchBar
+            || self.field !== field
+            || overlayConstraints.isEmpty
+        if presentationChanged {
+            detachOverlay()
+            overlayHost = searchBar
+            self.field = field
+            translatesAutoresizingMaskIntoConstraints = false
+            searchBar.addSubview(self)
+            overlayConstraints = [
+                trailingAnchor.constraint(equalTo: field.trailingAnchor),
+                centerYAnchor.constraint(equalTo: field.centerYAnchor),
+                heightAnchor.constraint(equalToConstant: 44),
+            ]
+            NSLayoutConstraint.activate(overlayConstraints)
+        } else if superview !== searchBar {
+            searchBar.addSubview(self)
+        }
+        maintainPresentation()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -132,9 +161,25 @@ final class UKSongsFilterActions: UIView {
         filter.accessibilityValue = filterValue
         filter.isHidden = !canFilter
         invalidateIntrinsicContentSize()
+        rightViewReserve.invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
         sizeToFit()
         field?.setNeedsLayout()
+    }
+
+    /// Whether the field has the required editable width with labels and, for a managed
+    /// search field, its native Clear Search control.
+    func labelsFit(in field: UITextField) -> Bool {
+        let clearWidth = overlayHost != nil && !(field.text ?? "").isEmpty
+            ? GlobalSearchField.clearTarget
+            : 0
+        return field.bounds.width - intrinsicContentSize.width - clearWidth
+            >= Self.minimumFieldWidth
+    }
+
+    /// Restores the attachment UIKit may have relaid out after navigation-bar placement.
+    func refreshPresentation() {
+        maintainPresentation()
     }
 
     private static func apply(_ button: UIButton, title: String?, active: Bool) {
@@ -166,6 +211,69 @@ final class UKSongsFilterActions: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         stack.frame = bounds
+        maintainPresentation()
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        maintainPresentation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        maintainPresentation()
+    }
+
+    private func detachOverlay() {
+        NSLayoutConstraint.deactivate(overlayConstraints)
+        overlayConstraints.removeAll()
+        if overlayHost != nil { removeFromSuperview() }
+    }
+
+    private func maintainPresentation() {
+        guard let field else { return }
+        if let overlayHost {
+            if superview !== overlayHost { overlayHost.addSubview(self) }
+            overlayHost.bringSubviewToFront(self)
+            let reserveChanged = field.rightView !== rightViewReserve
+                || field.rightViewMode != .always
+            if reserveChanged {
+                field.rightView = rightViewReserve
+                field.rightViewMode = .always
+                field.setNeedsLayout()
+            }
+        } else {
+            let accessoryChanged = field.rightView !== self
+                || field.rightViewMode != .always
+            if accessoryChanged {
+                field.rightView = self
+                field.rightViewMode = .always
+                sizeToFit()
+                field.setNeedsLayout()
+            }
+        }
+    }
+}
+
+/// The noninteractive width reservation for actions that are siblings of `UISearchBar`.
+private final class UKSongsFilterActionReserve: UIView {
+    private weak var actions: UKSongsFilterActions?
+
+    init(actions: UKSongsFilterActions) {
+        self.actions = actions
+        super.init(frame: .zero)
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        isUserInteractionEnabled = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var intrinsicContentSize: CGSize { actions?.intrinsicContentSize ?? .zero }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
     }
 }
 

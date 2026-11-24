@@ -109,6 +109,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-landscape"
         )
         assertWideSongsActionsPaintTitles(in: app)
+        assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: false)
     }
 
     /// A full iPad landscape window fits labelled inline actions without moving Quick Links.
@@ -132,6 +133,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ipad-landscape"
         )
         assertWideSongsActionsPaintTitles(in: app)
+        assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: true)
     }
 
     /// The action's AX name is unchanged in icon-only mode; read the painted label instead.
@@ -143,6 +145,41 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             let reading = RecognizedText.recognize(button, label: title, frame: button.frame)
             XCTAssertTrue(RecognizedText.showsWhole(title, in: reading.text), "\(tool.id) did not paint \(title)")
         }
+    }
+
+    /// Editing reserves native Clear and the query; neither can be covered by the inline tools.
+    @MainActor
+    private func assertWideSongsActionsKeepQueryAndClear(
+        in app: XCUIApplication, systemClear: Bool
+    ) {
+        let field = SongsUITestSupport.songsSearchField(in: app)
+        field.tap()
+        field.typeText("Flare")
+        XCTAssertEqual(field.value as? String, "Flare", "Filter Songs lost its query")
+
+        let clear: XCUIElement
+        if systemClear {
+            clear = field.buttons.matching(
+                NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
+            ).firstMatch
+        } else {
+            clear = app.buttons["fst.songs.filter-clear"]
+        }
+        XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "Clear Search is missing while editing")
+        XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
+        for tool in [Self.sort, Self.filter] {
+            let button = app.buttons[tool.id]
+            XCTAssertTrue(button.exists && button.isHittable, "\(tool.id) disappeared while editing")
+            XCTAssertFalse(
+                clear.frame.insetBy(dx: 0.5, dy: 0.5).intersects(button.frame.insetBy(dx: 0.5, dy: 0.5)),
+                "\(tool.id) overlaps Clear Search: \(button.frame) / \(clear.frame)"
+            )
+        }
+
+        clear.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(5)) {
+            (field.value as? String ?? "").isEmpty
+        }, "Clear Search did not empty Filter Songs")
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
