@@ -9,6 +9,8 @@ import XCTest
 ///
 /// Run with `python3 tools/ios_sim.py uitest --app uikit --only UKSongDetailJourneyTests`.
 final class UKSongDetailJourneyTests: XCTestCase {
+    private static let safeAreaProbeID = "fst.song-detail.debug.safe-area"
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -165,7 +167,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
 
         let heldSpinnerFrame = snapshot.frame
         let probes = app.descendants(matching: .any)
-            .matching(identifier: "fst.song-detail.debug.safe-area")
+            .matching(identifier: Self.safeAreaProbeID)
         XCTAssertEqual(probes.count, 1, "Song Detail exposes one held-load safe-area probe")
         let probe = probes.firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 5), "The page safe-area probe is missing")
@@ -204,6 +206,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
         XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
+        try assertHeroStartsAtPageTop(hero, in: app)
         let geometry = XCTAttachment(string:
             "\(phase): angle \(hinge.angle); window \(window.frame); safe-area \(safeRegion); "
                 + "reported \(reportedRegion); held-spinner \(heldSpinnerFrame)"
@@ -345,7 +348,10 @@ final class UKSongDetailJourneyTests: XCTestCase {
     /// grow instead of clipping; the scoped audit finds no hit-area or clipping problems.
     @MainActor
     func testAccessibilityTextSizeGrowthAndAudit() throws {
-        let app = try openSongDetail(contentSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        let app = try openSongDetail(
+            ["FST_DEBUG_SONG_DETAIL_SAFE_AREA": "1"],
+            contentSize: "UICTContentSizeCategoryAccessibilityXXXL"
+        )
         let scroll = app.scrollViews["fst.song-detail.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 5), "Song Detail did not register its page scroller")
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
@@ -354,15 +360,11 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertGreaterThan(row.frame.height, 80, "the row did not grow at AX5")
         XCTAssertLessThanOrEqual(row.frame.maxX, app.windows.firstMatch.frame.maxX + 1)
-        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
-
-        let window = app.windows.firstMatch.frame
-        if window.height > window.width {
-            let bar = app.navigationBars.firstMatch.frame
-            XCTAssertEqual(hero.frame.minY - bar.maxY, 16, accuracy: 2, "The stack margin, not an added inset, follows the bar")
-        } else {
-            XCTAssertLessThan(hero.frame.minY, 64, "Unfolded Duo has no second adjusted-inset gap above the hero")
+        try assertHeroStartsAtPageTop(hero, in: app)
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription]) { issue in
+            issue.element?.identifier == Self.safeAreaProbeID
         }
+
         for _ in 0..<5 where !app.descendants(matching: .any)["fst.song-detail.pinned-title"].exists {
             scroll.swipeUp(velocity: .slow)
         }
@@ -370,6 +372,27 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5), "The song identity did not pin after the hero")
         XCTAssertEqual(pinned.label, "Fixture Pulse, Synthetic Quartet · 2026")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(pinned.frame))
-        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription]) { issue in
+            issue.element?.identifier == Self.safeAreaProbeID
+        }
+    }
+
+    /// The hero starts one stack margin below the page's own safe area in any pose.
+    ///
+    /// - Parameters:
+    ///   - hero: The loaded hero containing the artwork and title.
+    ///   - app: The app with the opt-in page safe-area probe.
+    @MainActor
+    private func assertHeroStartsAtPageTop(_ hero: XCUIElement, in app: XCUIApplication) throws {
+        let probe = app.descendants(matching: .any)
+            .matching(identifier: Self.safeAreaProbeID).firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "The Song Detail safe-area probe is missing")
+        let safeArea = try probe.snapshot().frame
+        let heroFrame = try hero.snapshot().frame
+        XCTAssertFalse(safeArea.isEmpty || heroFrame.isEmpty, "Measure the loaded hero and current safe area")
+        XCTAssertEqual(
+            heroFrame.minY - safeArea.minY, 16, accuracy: 2,
+            "The hero must follow the page safe area by one margin: \(heroFrame) vs \(safeArea)"
+        )
     }
 }
