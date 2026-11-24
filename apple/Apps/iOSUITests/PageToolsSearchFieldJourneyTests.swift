@@ -3,12 +3,10 @@ import XCTest
 
 /// Accessibility of Songs' page tools in and beside the Filter Songs field.
 ///
-/// #89 reported Sort and Filter drawn inside the Songs search capsule and a lone Quick
-/// Links stretched into a full-width text capsule. Since #92/#300 the tools are separate
-/// icon-only buttons inside the Filter Songs row on touch Apple surfaces, while Songs'
-/// text filter uses the system navigation-bar drawer or `BottomSearchField` at the bottom
-/// of the Duo page. These journeys measure the production
-/// chrome, which the hosted `NavButtonAccessibilityTests` cannot reproduce:
+/// UIKit Sort and Filter share the Filter Songs row (R31). They use named icons in
+/// narrow layouts and add text when it fits on unfolded Duo or landscape iPad. Songs'
+/// field uses the system navigation-bar drawer or `BottomSearchField` on Duo.
+/// These journeys measure production chrome that hosted tests cannot reproduce:
 ///
 /// - Sort and Filter are one named button each in the field's trailing row; Quick Links
 ///   remains the one external page tool and never overlaps the row;
@@ -42,10 +40,14 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
     // MARK: - Songs
 
-    /// Songs (Year sort) at the default text size: Sort and Filter share the field row.
+    /// In portrait at the default text size, Sort and Filter share the field row without labels.
     @MainActor
     func testSongsToolsShareTheFilterFieldRow() throws {
         continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        device.orientation = .portrait
+        defer { device.orientation = originalOrientation }
         let app = try launchSongs(typeSize: nil, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
@@ -106,8 +108,41 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-landscape"
         )
-        XCTAssertGreaterThan(app.buttons[Self.sort.id].frame.width, 60)
-        XCTAssertGreaterThan(app.buttons[Self.filter.id].frame.width, 60)
+        assertWideSongsActionsPaintTitles(in: app)
+    }
+
+    /// A full iPad landscape window fits labelled inline actions without moving Quick Links.
+    @MainActor
+    func testSongsToolsUseLabelsInIPadLandscape() throws {
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires an iPad")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = originalOrientation }
+        let app = try launchSongs(typeSize: UIContentSizeCategory.large.rawValue, duoWindow: nil)
+        defer { app.terminate() }
+        XCTAssertTrue(WindowResize.fill(app), "Songs needs a filled iPad window")
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(window.width, window.height, "Songs is not in iPad landscape: \(window)")
+        try assertToolsApartFromField(
+            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ipad-landscape"
+        )
+        assertWideSongsActionsPaintTitles(in: app)
+    }
+
+    /// The action's AX name is unchanged in icon-only mode; read the painted label instead.
+    @MainActor
+    private func assertWideSongsActionsPaintTitles(in app: XCUIApplication) {
+        for (tool, title) in [(Self.sort, "Sort"), (Self.filter, "Filter")] {
+            let button = app.buttons[tool.id]
+            XCTAssertGreaterThan(button.frame.width, 60)
+            let reading = RecognizedText.recognize(button, label: title, frame: button.frame)
+            XCTAssertTrue(RecognizedText.showsWhole(title, in: reading.text), "\(tool.id) did not paint \(title)")
+        }
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)

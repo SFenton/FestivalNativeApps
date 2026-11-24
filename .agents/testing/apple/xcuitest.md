@@ -59,6 +59,11 @@ changes, native rail compression or rail hit regions.
 - **Drawer motion:** `DrawerMotionJourneyTests/testDrawerSpringSlides` and `testReduceMotionDrawerFadesWithoutSliding` use a fresh plain loopback listener. A Debug-only deferred action lets XCTest begin sampling before the scrim or panel moves; require intermediate frames from both phases, in order.
 - **Suggestions:** `SuggestionsJourneyTests/testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo` and `testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo` use a separate `--large-catalogue` listener via `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL` to check reverse scroll and more than ten categories after mixed-speed scrolls. Use the same hinge opt-in as the split journeys.
 
+For iPad Songs, `PageToolsSearchFieldJourneyTests/testSongsToolsUseLabelsInIPadLandscape`
+uses the large catalogue and a filled landscape window. Check painted Sort and Filter
+labels, their inline 44 pt targets, and a separate Quick Links action. The portrait
+counterpart, `testSongsToolsShareTheFilterFieldRow`, requires named icon buttons.
+
 With the same fixture and opt-in, run
 `PlayerProfileLinksJourneyTests/testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation`
 for the [Full Rankings profile cover](../../design/apple/split-view.md#page-classification).
