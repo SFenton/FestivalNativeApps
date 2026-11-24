@@ -502,7 +502,7 @@ final class UKSongsJourneyTests: XCTestCase {
         func assertInlineActionPresentation(
             _ phase: String, labels: Bool, hingeX: CGFloat? = nil
         ) -> CGRect {
-            let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+            let field = app.searchFields["fst.songs.filter-field"]
             XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
             // The physical Duo's body-SF-symbol button is 46.33 pt wide with insets.
             // Its compact geometry is therefore deliberately above the 45 pt ceiling
@@ -527,11 +527,6 @@ final class UKSongsJourneyTests: XCTestCase {
                     )
                 }
             }
-            let editableWidth = field.frame.width - sort.frame.width - filter.frame.width
-            XCTAssertGreaterThanOrEqual(
-                editableWidth, minimumEditableFieldWidth,
-                "\(phase): actions leave \(editableWidth) pt for editing in \(field.frame)"
-            )
 
             for (id, title) in [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter")] {
                 let button = app.buttons[id]
@@ -544,6 +539,77 @@ final class UKSongsJourneyTests: XCTestCase {
                 }
             }
             return search.frame
+        }
+
+        func typeAndAssertNativeFieldBudget(
+            _ phase: String, hingeX: CGFloat? = nil
+        ) -> CGRect {
+            let field = app.searchFields["fst.songs.filter-field"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            field.tap()
+            field.typeText("Fixture")
+            let clear = app.buttons["fst.songs.filter-clear"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 5), "\(phase): Clear Search missing")
+            XCTAssertEqual(field.value as? String, "Fixture", "\(phase): typed query")
+            XCTAssertEqual(clear.label, "Clear Search")
+            assertTarget(clear, "\(phase) Clear Search")
+
+            let nativeField = field.frame
+            let clearFrame = clear.frame
+            let sort = app.buttons["fst.songs.sort"]
+            let filter = app.buttons["fst.songs.filter"]
+            let editableWidth = nativeField.width - sort.frame.width - filter.frame.width
+            XCTAssertEqual(
+                clearFrame.minX - nativeField.maxX, 8, accuracy: 1,
+                "\(phase): the SearchField AX frame is not the native field before its 8 pt Clear gap: "
+                    + "\(nativeField) / \(clearFrame)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                editableWidth, minimumEditableFieldWidth,
+                "\(phase): actions leave \(editableWidth) pt for editing in native field \(nativeField)"
+            )
+            assertInlineActionsDoNotOverlap(filter, clear)
+
+            let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5), "\(phase): Search rail action missing")
+            XCTAssertLessThanOrEqual(
+                clearFrame.maxX, search.frame.minX + 0.1,
+                "\(phase): Clear Search overlaps the rail: \(clearFrame) / \(search.frame)"
+            )
+            if let hingeX {
+                for element in [field, clear] {
+                    XCTAssertGreaterThanOrEqual(
+                        element.frame.minX, hingeX + requiredHingeClearance,
+                        "\(phase): \(element.label) crosses the hinge gutter \(element.frame), fold=\(hingeX)"
+                    )
+                }
+            }
+            let attachment = XCTAttachment(string:
+                "\(phase): native-field=\(nativeField); clear=\(clearFrame); "
+                    + "sort=\(sort.frame); filter=\(filter.frame); editable=\(editableWidth)"
+            )
+            attachment.name = "physical-duo-songs-\(phase)-field-budget"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            return nativeField
+        }
+
+        func clearTypedField(_ phase: String) {
+            let field = app.searchFields["fst.songs.filter-field"]
+            let clear = app.buttons["fst.songs.filter-clear"]
+            XCTAssertTrue(clear.waitForExistence(timeout: 5), "\(phase): Clear Search missing")
+            clear.tap()
+            XCTAssertTrue(
+                FeedbackJourney.waitUntil(timeout: 5) {
+                    !clear.exists && (field.value as? String).map(\.isEmpty) == true
+                },
+                "\(phase): Clear Search remained after clearing"
+            )
+            XCTAssertTrue(
+                lead.exists && trail.exists && lead.label.hasPrefix("Fixture Orbit")
+                    && trail.label.contains("Score 1,234,567"),
+                "\(phase): clearing the retaining query lost the ordinary pair"
+            )
         }
 
         func reflow(
@@ -573,44 +639,39 @@ final class UKSongsJourneyTests: XCTestCase {
         let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
             + app.buttons["fst.songs.filter"].frame.width
         let minimumLabelledFieldWidth = minimumEditableFieldWidth + labelledActionWidth
+        let budget = XCTAttachment(string:
+            "flat: sort=\(app.buttons["fst.songs.sort"].frame.width); "
+                + "filter=\(app.buttons["fst.songs.filter"].frame.width); "
+                + "editable-minimum=\(minimumEditableFieldWidth); "
+                + "labelled-field-minimum=\(minimumLabelledFieldWidth)"
+        )
+        budget.name = "physical-duo-songs-flat-label-budget"
+        budget.lifetime = .keepAlways
+        add(budget)
         let initialLeadLabel = lead.label
         let initialTrailLabel = trail.label
 
         try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
-        let bookField = app.descendants(matching: .any)["fst.songs.filter-field"]
         let bookHinge = window.frame.midX
-        let bookLabelsFit = bookField.frame.width >= minimumLabelledFieldWidth
+        let bookField = typeAndAssertNativeFieldBudget("book-typing", hingeX: bookHinge)
+        let bookLabelsFit = bookField.width >= minimumLabelledFieldWidth
+        assertInlineActionPresentation("book-typing", labels: bookLabelsFit, hingeX: bookHinge)
+        clearTypedField("book-typing")
         assertInlineActionPresentation("book", labels: bookLabelsFit, hingeX: bookHinge)
 
         try reflow(to: .pi, phase: "flat-restored")
-        let restoredField = app.descendants(matching: .any)["fst.songs.filter-field"]
-        XCTAssertTrue(
-            restoredField.frame.width >= minimumLabelledFieldWidth,
-            "flat-restored: the measured flat labels no longer fit in \(restoredField.frame)"
-        )
         assertInlineActionPresentation("flat-restored", labels: true)
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
 
-        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
-        field.tap()
-        field.typeText("Pulse")
-        let clear = app.buttons["fst.songs.filter-clear"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 5), "The Duo field did not expose Clear Search")
-        XCTAssertEqual(clear.label, "Clear Search")
-        assertTarget(clear, "Clear Search")
+        _ = typeAndAssertNativeFieldBudget("flat-restored-typing")
         let rail = assertInlineActionPresentation("flat-restored-typing", labels: true)
-        assertInlineActionsDoNotOverlap(app.buttons["fst.songs.filter"], clear)
         XCTAssertLessThanOrEqual(
-            clear.frame.maxX, rail.minX + 0.1,
-            "Clear Search overlaps the rail: \(clear.frame) / \(rail)"
+            app.buttons["fst.songs.filter-clear"].frame.maxX, rail.minX + 0.1,
+            "Clear Search overlaps the rail: \(app.buttons["fst.songs.filter-clear"].frame) / \(rail)"
         )
-        clear.tap()
-        XCTAssertTrue(
-            FeedbackJourney.waitUntil(timeout: 5) { !clear.exists },
-            "Clear Search remained after clearing"
-        )
+        clearTypedField("flat-restored-typing")
         assertInlineActionPresentation("flat-restored-cleared", labels: true)
     }
 
