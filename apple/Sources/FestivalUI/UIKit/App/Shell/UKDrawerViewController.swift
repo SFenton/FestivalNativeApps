@@ -10,10 +10,12 @@ import UIKit
 /// Liquid Glass: the UIKit counterpart of ``FestivalDrawer``.
 ///
 /// Added over the window by the shell. A full-window touch shield stays in front of the
-/// page until the UIKit spring has settled. The panel and scrim animate on compositor
-/// properties (`transform` and `alpha`), and Reduce Motion uses a short fade in place.
-/// Dismisses on a shield tap, a leading swipe, the close button, the VoiceOver escape
-/// gesture and, in the flyout, the hardware Escape key.
+/// page until UIKit has settled every stage. The scrim fades first on open and last on
+/// close; the intervening panel stage is a native spring on `transform`, or an `alpha`
+/// fade under Reduce Motion. Both stages are compositor-driven, and reversing one
+/// continues from its current presentation value. Dismisses on a shield tap, a leading
+/// swipe, the close button, the VoiceOver escape gesture and, in the flyout, the
+/// hardware Escape key.
 @MainActor
 final class UKDrawerViewController: UIViewController {
     // MARK: Inputs
@@ -54,9 +56,12 @@ final class UKDrawerViewController: UIViewController {
     // MARK: State
 
     private var isPresented = false
-    private var isSettling = false
     private var transition: UIViewPropertyAnimator?
-    private var transitionOpens: Bool?
+    private var transitionPhase: UKDrawerMotion.Phase?
+    private var transitionEndpointOpen = false
+    private var scrimOpen = false
+    private var panelOpen = false
+    private var desiredOpen = false
     private var transitionAnnouncesOpening = false
     private var dragOffset: CGFloat = 0
     private var placement: DrawerPlacement?
@@ -479,8 +484,35 @@ final class UKDrawerViewController: UIViewController {
 
     private func animateDrag(to value: CGFloat) {
         guard dragOffset != value else { return }
-        dragOffset = value
-        animate(to: true, announcesOpening: false)
+        transition?.stopAnimation(true)
+        transition = nil
+        transitionPhase = nil
+        let token = UUID()
+        transitionToken = token
+        let animator = UIViewPropertyAnimator(duration: DrawerMotion.panelDuration, dampingRatio: 1)
+        animator.addAnimations { [weak self] in
+            guard let self else { return }
+            dragOffset = value
+            panel.transform = .identity
+            panel.alpha = 1
+            scrim.alpha = DrawerMotion.scrimOpacity
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self, self.transitionToken == token else { return }
+            self.transition = nil
+            self.transitionPhase = nil
+            let open = self.transitionEndpointOpen
+            if open {
+                self.dragOffset = 0
+                self.scrimOpen = true
+                self.panelOpen = true
+            }
+            self.beginNextPhase(towardOpen: self.desiredOpen)
+        }
+        transition = animator
+        transitionEndpointOpen = true
+        desiredOpen = true
+        animator.startAnimation()
     }
 
     // MARK: Motion
@@ -489,11 +521,13 @@ final class UKDrawerViewController: UIViewController {
     func skipToOpen() {
         transition?.stopAnimation(true)
         transition = nil
-        transitionOpens = nil
+        transitionPhase = nil
         transitionAnnouncesOpening = false
         isPresented = true
-        isSettling = false
         dragOffset = 0
+        desiredOpen = true
+        scrimOpen = true
+        panelOpen = true
         shield.isHidden = false
         panel.isHidden = false
         panel.isUserInteractionEnabled = true
@@ -502,7 +536,7 @@ final class UKDrawerViewController: UIViewController {
         scrim.alpha = DrawerMotion.scrimOpacity
     }
 
-    /// Runs the native open spring, or the Reduce Motion fade.
+    /// Runs the R16 scrim fade followed by the native panel spring/fade.
     func animateIn() {
         animate(to: true, announcesOpening: true)
     }
@@ -514,17 +548,17 @@ final class UKDrawerViewController: UIViewController {
     func reopen() {
         guard !isPresented else { return }
         isPresented = true
-        isSettling = false
+        desiredOpen = true
         panel.isUserInteractionEnabled = true
         content.accessibilityViewIsModal = true
         view.accessibilityElementsHidden = false
         animate(to: true, announcesOpening: true)
     }
 
-    /// Runs the native close spring and reports ``onDismissed`` after settlement.
+    /// Runs the native panel spring/fade followed by the scrim fade.
     func animateOut() {
         isPresented = false
-        isSettling = true
+        desiredOpen = false
         panel.isUserInteractionEnabled = false
         content.accessibilityViewIsModal = false
         view.accessibilityElementsHidden = true
@@ -534,7 +568,6 @@ final class UKDrawerViewController: UIViewController {
     /// Retargets or reverses the active compositor animation so close→open keeps its
     /// current presentation value instead of restarting from the hidden frame.
     private func animate(to open: Bool, announcesOpening: Bool) {
-        let wasPresented = isPresented
         if open {
             isPresented = true
             panel.isUserInteractionEnabled = true
@@ -543,69 +576,114 @@ final class UKDrawerViewController: UIViewController {
             shield.isHidden = false
             panel.isHidden = false
         }
-        if let transition, transition.isRunning, transitionOpens == !open {
+        desiredOpen = open
+        transitionAnnouncesOpening = open && announcesOpening
+        if let transition, transitionPhase != nil {
+            let effectiveEndpointOpen = transition.isReversed
+                ? !transitionEndpointOpen
+                : transitionEndpointOpen
+            guard effectiveEndpointOpen != open else { return }
             transition.pauseAnimation()
             transition.isReversed.toggle()
-            transitionOpens = open
-            transitionAnnouncesOpening = open && announcesOpening
             transition.continueAnimation(withTimingParameters: nil, durationFactor: 1)
             return
         }
-        isSettling = !open
         view.layoutIfNeeded()
-        if open, transition == nil, !wasPresented {
-            if slides {
-                panel.transform = CGAffineTransform(translationX: hiddenDistance * slideDirection, y: 0)
-                panel.alpha = 1
-            } else {
-                panel.transform = .identity
-                panel.alpha = 0
-            }
-            scrim.alpha = 0
+        beginNextPhase(towardOpen: open)
+    }
+
+    /// Advances the next owner-approved R16 stage: scrim then panel on open; panel
+    /// then scrim on close. Reversing the active animator preserves its current value.
+    private func beginNextPhase(towardOpen open: Bool) {
+        guard transition == nil else { return }
+        guard let phase = UKDrawerMotion.nextPhase(
+            towardOpen: open, scrimOpen: scrimOpen, panelOpen: panelOpen
+        ) else {
+            finishTransition(open: open)
+            return
         }
         let token = UUID()
         transitionToken = token
-        let duration = (slides ? UKDrawerMotion.springDuration : UKDrawerMotion.fadeDuration) * DrawerMotion.timeScale
-        let animator = UIViewPropertyAnimator(duration: duration, dampingRatio: slides ? 1 : 0.999)
+        let duration = (phase == .scrim ? DrawerMotion.scrimDuration : DrawerMotion.panelDuration)
+            * DrawerMotion.timeScale
+        let animator: UIViewPropertyAnimator
+        if phase == .scrim {
+            animator = UIViewPropertyAnimator(duration: duration, curve: .easeInOut)
+        } else if slides {
+            animator = UIViewPropertyAnimator(duration: duration, dampingRatio: 1)
+        } else {
+            animator = UIViewPropertyAnimator(duration: duration, curve: .easeOut)
+        }
         animator.scrubsLinearly = true
         animator.addAnimations { [weak self] in
             guard let self else { return }
-            if open {
-                scrim.alpha = DrawerMotion.scrimOpacity
-                panel.transform = .identity
-                panel.alpha = 1
-                dragOffset = 0
-            } else {
-                scrim.alpha = 0
+            switch phase {
+            case .scrim:
+                scrim.alpha = open ? DrawerMotion.scrimOpacity : 0
+            case .panel:
                 if slides {
-                    panel.transform = CGAffineTransform(translationX: hiddenDistance * slideDirection, y: 0)
+                    panel.transform = open
+                        ? .identity
+                        : CGAffineTransform(translationX: hiddenDistance * slideDirection, y: 0)
+                    panel.alpha = 1
                 } else {
-                    panel.alpha = 0
+                    panel.transform = .identity
+                    panel.alpha = open ? 1 : 0
                 }
+                dragOffset = 0
             }
         }
         animator.addCompletion { [weak self] _ in
             guard let self, self.transitionToken == token else { return }
+            let endpointOpen = self.transition?.isReversed == true
+                ? !self.transitionEndpointOpen
+                : self.transitionEndpointOpen
             self.transition = nil
-            self.transitionOpens = nil
-            self.isSettling = false
-            if self.isPresented {
-                self.dragOffset = 0
-                if self.transitionAnnouncesOpening {
-                    UIAccessibility.post(notification: .screenChanged, argument: self.titleLabel)
-                }
-            } else {
-                self.shield.isHidden = true
-                self.panel.isHidden = true
-                self.panel.transform = .identity
-                self.panel.alpha = 1
-                self.onDismissed()
+            self.transitionPhase = nil
+            switch phase {
+            case .scrim:
+                self.scrimOpen = endpointOpen
+                self.scrim.alpha = endpointOpen ? DrawerMotion.scrimOpacity : 0
+            case .panel:
+                self.panelOpen = endpointOpen
+                self.applyPanelEndpoint(open: endpointOpen)
             }
+            self.beginNextPhase(towardOpen: self.desiredOpen)
         }
         transition = animator
-        transitionOpens = open
-        transitionAnnouncesOpening = open && announcesOpening
+        transitionPhase = phase
+        transitionEndpointOpen = open
         animator.startAnimation()
+    }
+
+    private func finishTransition(open: Bool) {
+        guard open == desiredOpen else {
+            beginNextPhase(towardOpen: desiredOpen)
+            return
+        }
+        if open {
+            dragOffset = 0
+            if transitionAnnouncesOpening {
+                UIAccessibility.post(notification: .screenChanged, argument: titleLabel)
+            }
+            transitionAnnouncesOpening = false
+        } else {
+            shield.isHidden = true
+            panel.isHidden = true
+            panel.transform = .identity
+            panel.alpha = 1
+            onDismissed()
+        }
+    }
+
+    private func applyPanelEndpoint(open: Bool) {
+        panel.transform = open
+            ? .identity
+            : (slides
+                ? CGAffineTransform(translationX: hiddenDistance * slideDirection, y: 0)
+                : .identity)
+        panel.alpha = slides || open ? 1 : 0
+        dragOffset = 0
     }
 
     private var transitionToken = UUID()
@@ -662,9 +740,26 @@ extension UKDrawerViewController: UIGestureRecognizerDelegate {
 /// Pure input and timing rules for the drawer's native compositor transition.
 @MainActor
 enum UKDrawerMotion {
-    static let springDuration: TimeInterval = 0.3
-    static let fadeDuration: TimeInterval = 0.2
     static let predictionInterval: CGFloat = 0.2
+
+    enum Phase: Equatable {
+        case scrim
+        case panel
+    }
+
+    /// The next R16 stage for a desired endpoint.
+    static func nextPhase(
+        towardOpen: Bool, scrimOpen: Bool, panelOpen: Bool
+    ) -> Phase? {
+        if towardOpen {
+            if !scrimOpen { return .scrim }
+            if !panelOpen { return .panel }
+        } else {
+            if panelOpen { return .panel }
+            if scrimOpen { return .scrim }
+        }
+        return nil
+    }
 
     static func closingOffset(translation: CGFloat, direction: CGFloat, width: CGFloat) -> CGFloat {
         let distance = min(max(translation * direction, 0), width)

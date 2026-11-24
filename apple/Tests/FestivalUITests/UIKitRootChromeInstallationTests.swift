@@ -132,6 +132,42 @@ struct UIKitRootChromeInstallationTests {
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {
+    @Test("R16 runs scrim then panel on open, and panel then scrim on close")
+    func stagesFollowOwnerApprovedOrder() {
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: true, scrimOpen: false, panelOpen: false
+        ) == .scrim)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: true, scrimOpen: true, panelOpen: false
+        ) == .panel)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: true, scrimOpen: true, panelOpen: true
+        ) == nil)
+
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: false, scrimOpen: true, panelOpen: true
+        ) == .panel)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: false, scrimOpen: true, panelOpen: false
+        ) == .scrim)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: false, scrimOpen: false, panelOpen: false
+        ) == nil)
+    }
+
+    @Test("Reversal resumes the remaining stage in the same ordered choreography")
+    func reversalUsesOnlyTheCurrentStageThenContinues() {
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: false, scrimOpen: false, panelOpen: false
+        ) == nil)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: true, scrimOpen: true, panelOpen: false
+        ) == .panel)
+        #expect(UKDrawerMotion.nextPhase(
+            towardOpen: false, scrimOpen: true, panelOpen: false
+        ) == .scrim)
+    }
+
     @Test("Drawer dismissal follows leading-edge direction in LTR and RTL")
     func dismissalUsesLayoutDirection() {
         let width: CGFloat = 340

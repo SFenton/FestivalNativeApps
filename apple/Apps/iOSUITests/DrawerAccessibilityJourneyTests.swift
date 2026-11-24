@@ -399,12 +399,12 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         try assertClosingHandsThePageBack(duoWindow: "folded")
     }
 
-    /// The drawer's slow-motion factor in the closing journeys: its 0.3 s spring takes 12 s,
+    /// The drawer's slow-motion factor in the closing journeys: its 0.4 s sequence takes 16 s,
     /// so every check after Close lands mid-sequence even on a slow runner.
     private static let closingSlowMotion = 40.0
 
-    /// ``UKDrawerMotion/springDuration``, in seconds at normal speed.
-    private static let drawerSequence = 0.3
+    /// ``DrawerMotion/totalDuration``, in seconds at normal speed.
+    private static let drawerSequence = 0.4
 
     /// Open the drawer, close it, and check the page is back while the close still runs;
     /// then reopen it mid-close.

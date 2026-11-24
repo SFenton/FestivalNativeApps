@@ -2,9 +2,9 @@ import UIKit
 import XCTest
 
 /// The rendered open and close sequence of the navigation drawer (issue #362,
-/// `page-tools-and-nav-chrome` R16 owner-approved variant): opening and closing use one
-/// UIKit-driven spring, with the whole-window scrim fading while the panel slides. Reduce
-/// Motion cross-fades the panel in place.
+/// `page-tools-and-nav-chrome` R16 owner-approved variant): opening first fades the
+/// whole-window scrim, then slides the panel; closing reverses those stages. Reduce Motion
+/// preserves the order with fades and never moves the panel.
 ///
 /// The app runs the real sequence through the real root (the full-window touch shield
 /// remains mounted until the transition settles) in slow motion
@@ -27,15 +27,15 @@ final class DrawerMotionJourneyTests: XCTestCase {
     /// Loopback fixture service.
     private static let fixtureURL = "http://127.0.0.1:18362"
 
-    /// Slow-motion factor: the 0.3 s spring takes 6 s.
+    /// Slow-motion factor: the 0.4 s sequence takes 8 s.
     private static let slowMotion = 20.0
 
     /// Reduce Motion's panel fade eases out (most of it in its first fifth), so it runs
     /// slower still to catch part-faded frames.
     private static let reduceMotionSlowMotion = 40.0
 
-    /// ``UKDrawerMotion/springDuration``, in seconds at normal speed.
-    private static let sequence = 0.3
+    /// ``DrawerMotion/totalDuration``, in seconds at normal speed.
+    private static let sequence = 0.4
 
     /// Window points below the top kept out of the measured regions (the status bar).
     static let statusBarClearance: CGFloat = 64
@@ -60,14 +60,14 @@ final class DrawerMotionJourneyTests: XCTestCase {
         MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .pad }
     }
 
-    /// The native spring fades the scrim while it slides the panel. Runs on the
-    /// simulator's own shell: iPhone tab bar, iPhone Duo pose, or the iPad flyout.
+    /// Opening dims first and then slides; closing slides first and then fades. Runs
+    /// on the simulator's own shell: iPhone tab bar, iPhone Duo pose, or iPad flyout.
     @MainActor
     func testDrawerSpringSlides() throws {
         try runJourney(environment: [:], reduceMotion: false)
     }
 
-    /// Reduce Motion (the in-app setting): the panel and scrim fade without a slide.
+    /// Reduce Motion preserves the same two-stage order with fades and no slide.
     @MainActor
     func testReduceMotionDrawerFadesWithoutSliding() throws {
         try runJourney(environment: [:], reduceMotion: true)
@@ -197,10 +197,16 @@ final class DrawerMotionJourneyTests: XCTestCase {
 
     // MARK: - Assertions
 
-    /// Opening: the scrim fades evenly while the spring brings the panel on screen.
+    /// Opening: the scrim fades in place while the panel is away, then the panel moves.
     private func assertOpening(_ readings: [Reading], geometry: Geometry, slides: Bool, shell: String) {
         XCTAssertGreaterThanOrEqual(readings.count, 6, "\(shell): too few opening samples")
-        let fading = readings.filter { isFading($0, geometry) }
+        for reading in readings where reading.panelVisible {
+            XCTAssertLessThan(
+                reading.scrim, geometry.fullScrim + Self.fullScrimTolerance,
+                "\(shell) opening: the panel showed before the scrim was fully dark (\(reading))"
+            )
+        }
+        let fading = readings.filter { isFading($0, geometry) && $0.panelGone }
         XCTAssertFalse(fading.isEmpty, "\(shell) opening: no frame with the scrim fading and the panel away")
         for reading in fading {
             // In place: every part of the window darkens together (a scrim moving with
@@ -214,20 +220,23 @@ final class DrawerMotionJourneyTests: XCTestCase {
         }
     }
 
-    /// Closing: the panel and scrim settle together while the full-window shield remains.
+    /// Closing: the panel leaves under the full scrim, then the scrim fades.
     private func assertClosing(_ readings: [Reading], geometry: Geometry, slides: Bool, shell: String) {
         XCTAssertGreaterThanOrEqual(readings.count, 6, "\(shell): too few closing samples")
+        for reading in readings where reading.panelVisible {
+            XCTAssertLessThan(
+                reading.scrim, geometry.fullScrim + Self.fullScrimTolerance,
+                "\(shell) closing: the scrim faded before the panel left (\(reading))"
+            )
+        }
         let leaving = readings.filter { reading in
             reading.panelVisible && (reading.panel.min() ?? 1) < 0.8
         }
-        XCTAssertFalse(leaving.isEmpty, "\(shell) closing: no frame with the panel leaving")
-        let fading = readings.filter { isFading($0, geometry) }
-        XCTAssertFalse(fading.isEmpty, "\(shell) closing: no frame with the scrim fading")
-        if slides {
-            XCTAssertTrue(
-                fading.contains(where: \.panelVisible),
-                "\(shell) closing: the fade did not accompany the panel's spring"
-            )
+        XCTAssertFalse(leaving.isEmpty, "\(shell) closing: no frame with the panel leaving under the full scrim")
+        let fading = readings.filter { isFading($0, geometry) && $0.panelGone }
+        XCTAssertFalse(fading.isEmpty, "\(shell) closing: no frame with the scrim fading after the panel left")
+        if let leftAt = leaving.last?.time, let fadedAt = fading.first?.time {
+            XCTAssertLessThan(leftAt, fadedAt, "\(shell) closing: the scrim faded before the panel left")
         }
         assertPanelMotion(readings, slides: slides, shell: "\(shell) closing")
     }
