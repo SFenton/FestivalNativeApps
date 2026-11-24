@@ -161,7 +161,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let rail = initialTabFrames.reduce(initialTabFrames[0]) { $0.union($1) }
         XCTAssertLessThan(rail.width, rail.height, "The named tab children form a vertical rail")
         XCTAssertEqual(initialTabs[0].frame.midX, initialTabs[1].frame.midX, accuracy: 1)
-        XCTAssertLessThan(initialTabs[0].frame.maxY, initialTabs[1].frame.minY)
+        // UIKit can extend adjacent tabs' AX bounds into the gap between their icons.
+        XCTAssertLessThan(initialTabs[0].frame.midY, initialTabs[1].frame.midY)
 
         let year = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
         openQuickLinks(in: app, entry: year)
