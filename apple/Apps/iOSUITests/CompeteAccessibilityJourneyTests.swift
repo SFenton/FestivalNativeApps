@@ -187,38 +187,72 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         let leaderboardIDs = ["03", "Solo_Guitar", "Solo_Bass"]
         let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
 
-        func cards(_ app: XCUIApplication) -> [XCUIElement] {
-            leaderboardIDs.map { app.descendants(matching: .any)["fst.compete.leaderboard-card.\($0)"].firstMatch }
+        func cards(_ prefix: String, in app: XCUIApplication) -> [XCUIElement] {
+            leaderboardIDs.map { app.descendants(matching: .any)["\(prefix)\($0)"].firstMatch }
         }
 
         func assertColumns(_ app: XCUIApplication, expected: Int, phase: String) throws {
-            let boardCards = cards(app)
-            let boards = rivalHeadings.map { app.staticTexts[$0].firstMatch }
+            let boardCards = cards("fst.compete.leaderboard-card.", in: app)
+            let rivalCards = cards("fst.compete.rival-card.", in: app)
+            let rivalHeadingLabels = rivalHeadings.map { app.staticTexts[$0].firstMatch }
             XCTAssertTrue(boardCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
-                          "\(phase): Compete cards loaded")
-            XCTAssertTrue(boards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
-                          "\(phase): Rivals cards loaded")
+                          "\(phase): Leaderboard card containers loaded: \(boardCards.map(\.frame))")
+            XCTAssertTrue(rivalCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                          "\(phase): Rival card containers loaded: \(rivalCards.map(\.frame))")
+            XCTAssertTrue(rivalHeadingLabels.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                          "\(phase): Rival headings loaded")
             let leaderboardHeading = app.staticTexts["Leaderboards"].firstMatch
             let rivalsHeading = app.staticTexts["Rivals"].firstMatch
             let boardFrames = boardCards.map(\.frame)
-            let rivalFrames = boards.map(\.frame)
-            XCTAssertLessThanOrEqual(leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min() ?? 0)
+            let rivalFrames = rivalCards.map(\.frame)
+            let frameTolerance: CGFloat = 1
+            XCTAssertGreaterThan(leaderboardHeading.frame.width, 0, "\(phase): Leaderboards heading is measurable")
+            XCTAssertGreaterThan(rivalsHeading.frame.width, 0, "\(phase): Rivals heading is measurable")
             XCTAssertLessThanOrEqual(
-                rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min() ?? 0,
+                leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min()! + frameTolerance,
+                "\(phase): Leaderboards heading spans the row above its cards"
+            )
+            XCTAssertLessThanOrEqual(
+                rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min()! + frameTolerance,
                 "\(phase): Rivals heading spans the row above its cards"
             )
+            XCTAssertGreaterThanOrEqual(
+                rivalsHeading.frame.minY + frameTolerance, boardFrames.map(\.maxY).max()!,
+                "\(phase): Rivals starts below the full Leaderboards group: "
+                    + "boards=\(boardFrames), Rivals heading=\(rivalsHeading.frame)"
+            )
             if expected == 2 {
-                XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: 1)
+                XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: frameTolerance,
+                               "\(phase): first Leaderboards row is paired: \(boardFrames)")
                 XCTAssertLessThan(boardFrames[0].maxX, boardFrames[1].minX)
-                XCTAssertGreaterThan(boardFrames[2].minY, boardFrames[0].minY)
-                XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: 1)
+                XCTAssertGreaterThanOrEqual(
+                    boardFrames[2].minY, max(boardFrames[0].maxY, boardFrames[1].maxY) - frameTolerance,
+                    "\(phase): third Leaderboards card starts after the paired row"
+                )
+                XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: frameTolerance,
+                               "\(phase): first Rivals row is paired: \(rivalFrames)")
                 XCTAssertLessThan(rivalFrames[0].maxX, rivalFrames[1].minX)
-                XCTAssertGreaterThan(rivalFrames[2].minY, rivalFrames[0].minY)
+                XCTAssertGreaterThanOrEqual(
+                    rivalFrames[2].minY, max(rivalFrames[0].maxY, rivalFrames[1].maxY) - frameTolerance,
+                    "\(phase): third Rivals card starts after the paired row"
+                )
             } else {
-                XCTAssertGreaterThan(boardFrames[1].minY, boardFrames[0].minY)
-                XCTAssertGreaterThan(boardFrames[2].minY, boardFrames[1].minY)
-                XCTAssertGreaterThan(rivalFrames[1].minY, rivalFrames[0].minY)
-                XCTAssertGreaterThan(rivalFrames[2].minY, rivalFrames[1].minY)
+                XCTAssertGreaterThanOrEqual(
+                    boardFrames[1].minY, boardFrames[0].maxY - frameTolerance,
+                    "\(phase): second Leaderboards card follows the first: \(boardFrames)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    boardFrames[2].minY, boardFrames[1].maxY - frameTolerance,
+                    "\(phase): third Leaderboards card follows the second: \(boardFrames)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    rivalFrames[1].minY, rivalFrames[0].maxY - frameTolerance,
+                    "\(phase): second Rivals card follows the first: \(rivalFrames)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    rivalFrames[2].minY, rivalFrames[1].maxY - frameTolerance,
+                    "\(phase): third Rivals card follows the second: \(rivalFrames)"
+                )
             }
         }
 

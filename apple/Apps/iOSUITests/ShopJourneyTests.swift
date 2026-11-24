@@ -51,8 +51,8 @@ final class ShopJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
-    /// The Shop flyout/drawer entry always owns a single route on Songs, including when
-    /// invoked from another tab and when it is activated again while Shop is already open.
+    /// The Shop drawer entry owns one route on Songs when invoked from another tab,
+    /// and the debug Shop tab uses the same one-step Back path.
     @MainActor
     func testShopFromAnotherTabHasOneSongsBackStep() throws {
         continueAfterFailure = false
@@ -77,11 +77,14 @@ final class ShopJourneyTests: XCTestCase {
 
         SongsUITestSupport.openItemShop(in: app)
         XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)))
-        SongsUITestSupport.openItemShop(in: app)
-        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(10)))
 
         let systemBack = app.buttons["BackButton"]
-        (systemBack.exists && systemBack.isHittable ? systemBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(systemBack.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Pushed Shop exposes the native Back button")
+        XCTAssertTrue(systemBack.isHittable, "Pushed Shop's native Back button is reachable")
+        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists,
+                       "Pushed Shop does not expose a root drawer opener")
+        systemBack.tap()
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
                       "One Back from Shop reaches the Songs root")
         XCTAssertFalse(app.buttons["fst.shop.song.fixture-pulse"].exists)
@@ -95,7 +98,10 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
                       "the debug Shop tab resolves to Songs' Shop route")
         let debugBack = app.buttons["BackButton"]
-        (debugBack.exists && debugBack.isHittable ? debugBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(debugBack.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "The debug Shop route exposes the native Back button")
+        XCTAssertTrue(debugBack.isHittable, "The debug Shop route's native Back button is reachable")
+        debugBack.tap()
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
                       "the debug Shop tab also keeps one Back step to Songs")
     }

@@ -153,7 +153,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
                     scope: scope, state: state, emptyMessage: "No rivals found for \(scope.label) yet.", context: context,
                     viewAllSelectsDetail: true, retry: { [weak self] in self?.retry() }
                 ) {
-                    card.accessibilityContainerType = .semanticGroup
+                    card.ukContain(identifier: "fst.compete.rival-card.\(scope.id)")
                     cards.append(card)
                     UKFadeIn.fadeIn(card, staggerIndex: header + 1 + offset)
                 }

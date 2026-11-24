@@ -256,10 +256,19 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 && abs(window.frame.height - 466) < 1
         }, "Expected the rotated physical cover, got \(window.frame) at \(hinge.angle) rad")
 
+        let filterField = app.descendants(matching: .any)["fst.songs.filter-field"]
+        XCTAssertTrue(filterField.waitForExistence(timeout: FestivalApp.budget(15)),
+                      "The named Songs filter field did not load on the cover")
+        XCTAssertTrue(filterField.isHittable, "The Songs filter field is not reachable on the cover")
+        filterField.tap()
+        filterField.typeText("Fixture Pulse")
+
         let song = app.buttons["fst.songs.row.fixture-pulse"]
-        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(25)),
-                      "The fixture song did not load on Songs")
-        XCTAssertTrue(song.isHittable, "The fixture song is not reachable on the cover")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(25)) {
+            song.exists && song.isHittable
+        }, "The searched Fixture Pulse row did not become hittable")
+        XCTAssertTrue(song.label.hasPrefix("Fixture Pulse"),
+                      "The searched row names Fixture Pulse: '\(song.label)'")
         song.tap()
         XCTAssertTrue(app.descendants(matching: .any)["fst.song-detail.hero-title"]
             .waitForExistence(timeout: FestivalApp.budget(20)),
