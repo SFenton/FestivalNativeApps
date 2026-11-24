@@ -19,6 +19,25 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     private static let origin = "http://127.0.0.1:18363"
     /// Every fixture title of `fixture-pulse` (plain and `--long-titles`) starts so.
     private static let titlePrefix = "Fixture Pulse"
+    private static let splitAnimationTraceID = "fst.debug.split-animation-trace"
+
+    private struct PresentedPaneFrames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct PresentedPaneSample {
+        let elapsedMilliseconds: Int
+        let frames: PresentedPaneFrames
+    }
+
+    private struct SplitAnimationTrace {
+        let generation: Int
+        let state: String
+        let target: PresentedPaneFrames?
+        let samples: [PresentedPaneSample]
+        let raw: String
+    }
 
     @MainActor
     func testSongDetailTitleWaitsForTheHeader() throws {
@@ -279,11 +298,15 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
         let originalAngle = hinge.angle
         let originalOrientation = device.orientation
-        let app = FestivalApp.makeApp([
+        var launchEnvironment = [
             "FST_API_BASE_URL": origin,
             "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
-        ])
+        ]
+        #if FST_UIKIT_PORT
+        launchEnvironment["FST_DEBUG_SPLIT_ANIMATION_TRACE"] = "1"
+        #endif
+        let app = FestivalApp.makeApp(launchEnvironment)
         if largestStandardText {
             app.launchArguments += [
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraExtraExtraLarge.rawValue,
@@ -322,6 +345,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(open.exists && open.isHittable, "No hittable Duos leaderboard action")
         XCTAssertTrue(open.label.localizedCaseInsensitiveContains("Duos"), open.label)
         XCTAssertGreaterThanOrEqual(open.frame.height, 43.5)
+        #if FST_UIKIT_PORT
+        let openingTraceGeneration = try splitTraceGeneration(in: app)
+        #endif
         open.tap()
 
         let titleID = "fst.song-band-leaderboard.board-title"
@@ -334,6 +360,10 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(opened, "Duos must open in a trailing pane, not push a full page")
         XCTAssertTrue(loaded, "The fixture's first Duos row did not load")
         let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+        #if FST_UIKIT_PORT
+        let openingTrace = try waitForSplitTrace(in: app, after: openingTraceGeneration, phase: "open")
+        assertSplitAnimation(openingTrace, settledPane: pane, phase: "open")
+        #endif
         XCTAssertEqual(titles.count, 1)
         XCTAssertTrue(title.label.hasPrefix("Duos"), title.label)
         XCTAssertTrue(pane.contains(title.frame), "The title is outside the trailing pane")
@@ -393,10 +423,12 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             recordDuosSplit(in: app, hinge: hinge, phase: "flat-focused")
             func moveHinge(
                 to angle: CGFloat, phase: String, paneMatches: @escaping (CGRect, CGRect) -> Bool
-            ) -> XCUIScreenshot {
-                let before = try? XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+            ) throws -> XCUIScreenshot {
+                let before = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+                #if FST_UIKIT_PORT
+                let traceGeneration = try splitTraceGeneration(in: app)
+                #endif
                 hinge.angle = angle
-                let samples = SplitBandUITestSupport.samplePaneTransition(app)
                 let settled = FeedbackJourney.waitUntil(timeout: 15) {
                     guard abs(hinge.angle - angle) < 0.05 else { return false }
                     let bounds = window.frame
@@ -406,20 +438,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 }
                 let screenshot = recordDuosSplit(in: app, hinge: hinge, phase: phase)
                 XCTAssertTrue(settled, "\(phase): unexpected split at angle \(hinge.angle), window \(window.frame)")
-                let trace = samples.map {
-                    String(format: "%.0fms: minX %.2f, width %.2f", $0.elapsed * 1000, $0.frame.minX, $0.frame.width)
-                }.joined(separator: "\n")
-                let traceAttachment = XCTAttachment(string: trace)
-                traceAttachment.name = "split-reflow-\(phase)"
-                traceAttachment.lifetime = .keepAlways
-                add(traceAttachment)
-                if let before, samples.last != nil,
-                   let after = SplitBandUITestSupport.trailingPane(app), abs(after.minX - before.minX) > 1 {
-                    XCTAssertTrue(
-                        samples.contains { abs($0.frame.minX - before.minX) > 1 && abs($0.frame.minX - after.minX) > 1 },
-                        "\(phase): pane jumped from \(before.minX) to \(after.minX) without an intermediate frame\n\(trace)"
-                    )
-                }
+                let after = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+                #if FST_UIKIT_PORT
+                let trace = try waitForSplitTrace(in: app, after: traceGeneration, phase: phase)
+                assertSplitAnimation(trace, from: before, settledPane: after, phase: phase)
+                #endif
                 return screenshot
             }
 
@@ -438,7 +461,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 abs(frame.minX - window.midX) < 30 && frame.minX > pane.minX + 30
             }
 
-            _ = moveHinge(to: .pi / 2, phase: "book", paneMatches: isBookPane)
+            _ = try moveHinge(to: .pi / 2, phase: "book", paneMatches: isBookPane)
             try checkHighlightedRow(phase: "book")
             if largestStandardText {
                 try assertPaintedBandScore(in: band, phase: "book")
@@ -456,7 +479,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             let paneIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == SplitBandUITestSupport.paneID })
             XCTAssertLessThan(selectionIndex, paneIndex, "The selected Song Detail action reads before its board")
 
-            let flatReturn = moveHinge(to: .pi, phase: "flat-return") { frame, _ in abs(frame.minX - pane.minX) < 1 }
+            let flatReturn = try moveHinge(to: .pi, phase: "flat-return") {
+                frame, _ in abs(frame.minX - pane.minX) < 1
+            }
             if !largestStandardText {
                 let bitmap = try XCTUnwrap(flatReturn.image.cgImage)
                 let lines = RecognizedText.lines(in: flatReturn, orientation: bitmap.width < bitmap.height ? .right : .up)
@@ -479,7 +504,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 }
                 XCTAssertTrue(titleClearsChrome(), "The user must be able to scroll away from the last row")
             }
-            _ = moveHinge(to: .pi / 2, phase: "book-before-close", paneMatches: isBookPane)
+            _ = try moveHinge(to: .pi / 2, phase: "book-before-close", paneMatches: isBookPane)
             if largestStandardText {
                 XCTAssertTrue(titleClearsChrome(), "Book reflow must not jump back to the last row")
                 assertPagerStaysCenteredInPane()
@@ -551,6 +576,141 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         hierarchy.lifetime = .keepAlways
         add(hierarchy)
         return screenshot
+    }
+
+    /// The trace probe must exist before a pane action. A missing Debug hook is a test
+    /// failure, not an opportunity to fall back to accessibility-model frames.
+    @MainActor
+    private func splitTraceProbe(in app: XCUIApplication) throws -> XCUIElement {
+        let probe = app.descendants(matching: .any)[Self.splitAnimationTraceID].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "The opt-in pane presentation probe is absent")
+        return try XCTUnwrap(probe.exists ? probe : nil)
+    }
+
+    /// Reads the latest trace generation before an action so a stale settled trace cannot
+    /// satisfy the action that follows.
+    @MainActor
+    private func splitTraceGeneration(in app: XCUIApplication) throws -> Int {
+        let probe = try splitTraceProbe(in: app)
+        let trace = try XCTUnwrap(Self.parseSplitTrace(probe.value as? String))
+        return trace.generation
+    }
+
+    /// Waits for the canonical animated reshape to publish a new, terminal presentation trace.
+    @MainActor
+    private func waitForSplitTrace(
+        in app: XCUIApplication, after generation: Int, phase: String
+    ) throws -> SplitAnimationTrace {
+        let probe = try splitTraceProbe(in: app)
+        var result: SplitAnimationTrace?
+        let settled = FeedbackJourney.waitUntil(timeout: 15) {
+            guard let trace = Self.parseSplitTrace(probe.value as? String),
+                  trace.generation > generation, trace.state != "running" else { return false }
+            result = trace
+            return true
+        }
+        let raw = probe.value as? String ?? "missing"
+        let attachment = XCTAttachment(string: raw)
+        attachment.name = "split-presentation-\(phase)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(settled, "\(phase): no terminal presentation trace after generation \(generation): \(raw)")
+        return try XCTUnwrap(result, "\(phase): split presentation trace did not parse: \(raw)")
+    }
+
+    /// Requires real in-between compositor frames and the exact settled model target.
+    @MainActor
+    private func assertSplitAnimation(
+        _ trace: SplitAnimationTrace,
+        from previousPane: CGRect? = nil,
+        settledPane: CGRect,
+        phase: String
+    ) {
+        XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
+        guard let target = trace.target,
+              let first = trace.samples.first,
+              let last = trace.samples.last else {
+            XCTFail("\(phase): trace has no complete target or presented frames: \(trace.raw)")
+            return
+        }
+        XCTAssertEqual(last.frames, target, "\(phase): the final presentation did not settle exactly")
+        assertFrame(target.trailing, equals: settledPane,
+                    "\(phase): compositor target differs from the settled pane")
+        XCTAssertNotEqual(first.frames, target, "\(phase): pane movement had no presented start")
+        if let previousPane {
+            assertFrame(first.frames.trailing, equals: previousPane,
+                        "\(phase): presentation did not start at the previous settled pane")
+        }
+
+        let middle = trace.samples.dropFirst().dropLast().map(\.frames)
+        let leadingIntermediate = middle.filter {
+            $0.leading != first.frames.leading && $0.leading != target.leading
+        }
+        let trailingIntermediate = middle.filter {
+            $0.trailing != first.frames.trailing && $0.trailing != target.trailing
+        }
+        XCTAssertGreaterThanOrEqual(
+            leadingIntermediate.count, 2,
+            "\(phase): leading layer has no distinct in-between presented frames: \(trace.raw)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            trailingIntermediate.count, 2,
+            "\(phase): trailing layer has no distinct in-between presented frames: \(trace.raw)"
+        )
+    }
+
+    /// Assert each coordinate exactly within the probe's six-decimal encoding precision.
+    @MainActor
+    private func assertFrame(
+        _ actual: CGRect, equals expected: CGRect, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 0.001, message, file: file, line: line)
+    }
+
+    /// Parse the probe's bounded, line-free value without relying on localized XCTest frames.
+    private static func parseSplitTrace(_ raw: String?) -> SplitAnimationTrace? {
+        guard let raw else { return nil }
+        let fields = Dictionary(uniqueKeysWithValues: raw.split(
+            separator: ";", omittingEmptySubsequences: true
+        ).compactMap { field -> (String, String)? in
+            let pair = field.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2 else { return nil }
+            return (String(pair[0]), String(pair[1]))
+        })
+        guard fields["format"] == "split-presentation-v1",
+              let generation = Int(fields["generation"] ?? ""),
+              let state = fields["state"] else { return nil }
+        let target = parsePresentedFrames(fields["target"])
+        let samples = (fields["samples"] ?? "").split(separator: "|").compactMap { value -> PresentedPaneSample? in
+            let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard sample.count == 2, let elapsed = Int(sample[0]),
+                  let frames = parsePresentedFrames(String(sample[1])) else { return nil }
+            return PresentedPaneSample(elapsedMilliseconds: elapsed, frames: frames)
+        }
+        return SplitAnimationTrace(
+            generation: generation, state: state, target: target, samples: samples, raw: raw
+        )
+    }
+
+    /// Parse one leading/trailing pair of compositor frames.
+    private static func parsePresentedFrames(_ raw: String?) -> PresentedPaneFrames? {
+        guard let raw, raw != "none" else { return nil }
+        let frames = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard frames.count == 2,
+              let leading = parsePresentedFrame(String(frames[0])),
+              let trailing = parsePresentedFrame(String(frames[1])) else { return nil }
+        return PresentedPaneFrames(leading: leading, trailing: trailing)
+    }
+
+    /// Parse `minX,minY,width,height` from one trace frame.
+    private static func parsePresentedFrame(_ raw: String) -> CGRect? {
+        let values = raw.split(separator: ",", omittingEmptySubsequences: false).compactMap(Double.init)
+        guard values.count == 4 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
     #endif
 

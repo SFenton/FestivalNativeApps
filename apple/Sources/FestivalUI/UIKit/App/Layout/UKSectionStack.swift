@@ -55,6 +55,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var sharedPageTopEdge: UKPageTopScrollEdge?
     private var animatingPaneChange = false
     private var paneAnimationGeneration = 0
+    #if DEBUG
+    private var paneAnimationTrace: UKSplitAnimationTraceView?
+    #endif
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
     var onSplitOpenChanged: ((Bool) -> Void)?
     private var reportedOpen = false
@@ -93,6 +96,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
         }
+        #if DEBUG
+        if let trace = UKSplitAnimationTraceView.makeIfEnabled() {
+            paneAnimationTrace = trace
+            trace.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            view.addSubview(trace)
+        }
+        #endif
     }
 
     // MARK: Path
@@ -367,6 +377,15 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             apply()
             return
         }
+        #if DEBUG
+        if let trailingLayer = trailing?.view.layer {
+            paneAnimationTrace?.begin(
+                generation: generation,
+                leading: leading.view.layer,
+                trailing: trailingLayer
+            )
+        }
+        #endif
         animatingPaneChange = true
         UIView.animate(
             withDuration: 0.3, delay: 0,
@@ -374,6 +393,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             animations: apply
         ) { [weak self] _ in
             guard let self, self.paneAnimationGeneration == generation else { return }
+            #if DEBUG
+            self.paneAnimationTrace?.finish(generation: generation)
+            #endif
             self.animatingPaneChange = false
             self.applyPageSafeAreas()
             self.view.setNeedsLayout()
@@ -521,6 +543,142 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         if let next = OnDemandSplitPolicy.pathAfterListBack(path, section: section) { reshape(path: next, animated: true) }
     }
 }
+
+// MARK: - Debug pane presentation trace
+
+#if DEBUG
+/// One-pixel, opt-in Debug probe for ``UKSectionStack``'s real pane presentation
+/// (`FST_DEBUG_SPLIT_ANIMATION_TRACE=1`). It records only compositor presentation
+/// frames and stops at the animation completion or a bounded timeout.
+@MainActor
+private final class UKSplitAnimationTraceView: UIView {
+    /// Creates the trace element only when the Debug launch explicitly asks for it.
+    static func makeIfEnabled() -> UKSplitAnimationTraceView? {
+        ProcessInfo.processInfo.environment["FST_DEBUG_SPLIT_ANIMATION_TRACE"] == "1"
+            ? UKSplitAnimationTraceView()
+            : nil
+    }
+
+    private struct Frames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct Sample {
+        let elapsed: CFTimeInterval
+        let frames: Frames
+    }
+
+    private let ticker = FrameTicker()
+    private weak var leadingLayer: CALayer?
+    private weak var trailingLayer: CALayer?
+    private var activeGeneration: Int?
+    private var generation = 0
+    private var startedAt: CFTimeInterval = 0
+    private var finishing = false
+    private var samples: [Sample] = []
+    private var target: Frames?
+    private let maximumSamples = 120
+    private let maximumDuration: CFTimeInterval = 2
+
+    private init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        alpha = 0.02
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.debug.split-animation-trace"
+        accessibilityLabel = "Split animation trace"
+        accessibilityValue = value(state: "idle", target: nil, samples: [])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Starts a bounded trace before the canonical pane animation sets its model frames.
+    ///
+    /// - Parameters:
+    ///   - generation: The pane animation generation this trace belongs to.
+    ///   - leading: The real leading navigation controller's layer.
+    ///   - trailing: The real trailing navigation controller's layer.
+    func begin(generation: Int, leading: CALayer, trailing: CALayer) {
+        ticker.stop()
+        activeGeneration = generation
+        self.generation = generation
+        leadingLayer = leading
+        trailingLayer = trailing
+        target = nil
+        samples = []
+        startedAt = CACurrentMediaTime()
+        finishing = false
+        accessibilityValue = value(state: "running", target: nil, samples: [])
+        record(CACurrentMediaTime())
+        ticker.start { [weak self] timestamp in self?.tick(timestamp, generation: generation) }
+    }
+
+    /// Records the canonical animation's model destination after its animation block runs.
+    ///
+    /// - Parameter generation: The pane animation generation this destination belongs to.
+    func finish(generation: Int) {
+        guard activeGeneration == generation, let leadingLayer, let trailingLayer else { return }
+        target = Frames(leading: leadingLayer.frame, trailing: trailingLayer.frame)
+        record(CACurrentMediaTime())
+        finishing = true
+        publishIfSettled()
+    }
+
+    private func tick(_ timestamp: CFTimeInterval, generation: Int) {
+        guard activeGeneration == generation else { return }
+        record(timestamp)
+        if publishIfSettled() { return }
+        if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
+            ticker.stop()
+            activeGeneration = nil
+            accessibilityValue = value(state: "timed-out", target: target, samples: samples)
+        }
+    }
+
+    private func record(_ timestamp: CFTimeInterval) {
+        guard let leading = leadingLayer?.presentation()?.frame,
+              let trailing = trailingLayer?.presentation()?.frame else { return }
+        let frames = Frames(leading: leading, trailing: trailing)
+        guard frames != samples.last?.frames else { return }
+        samples.append(Sample(elapsed: max(0, timestamp - startedAt), frames: frames))
+    }
+
+    @discardableResult
+    private func publishIfSettled() -> Bool {
+        guard finishing, samples.last?.frames == target else { return false }
+        ticker.stop()
+        activeGeneration = nil
+        accessibilityValue = value(state: "settled", target: target, samples: samples)
+        return true
+    }
+
+    private func value(state: String, target: Frames?, samples: [Sample]) -> String {
+        let targetValue = target.map(encode) ?? "none"
+        let sampleValue = samples.map {
+            "\(Int(($0.elapsed * 1_000).rounded()))@\(encode($0.frames))"
+        }.joined(separator: "|")
+        return [
+            "format=split-presentation-v1",
+            "generation=\(generation)",
+            "state=\(state)",
+            "target=\(targetValue)",
+            "samples=\(sampleValue)",
+        ].joined(separator: ";")
+    }
+
+    private func encode(_ frames: Frames) -> String {
+        "\(encode(frames.leading))/\(encode(frames.trailing))"
+    }
+
+    private func encode(_ frame: CGRect) -> String {
+        [frame.minX, frame.minY, frame.width, frame.height]
+            .map { String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0)) }
+            .joined(separator: ",")
+    }
+}
+#endif
 
 // MARK: - Placeholder
 
