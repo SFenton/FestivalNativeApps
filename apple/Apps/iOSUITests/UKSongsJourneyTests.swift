@@ -463,23 +463,55 @@ final class UKSongsJourneyTests: XCTestCase {
             }, "\(phase): hinge \(hinge.angle), window \(window.frame), rows \(lead.exists)/\(trail.exists)")
         }
 
+        func ordinaryPair(
+            hingeX: CGFloat?, expectedLead: String? = nil, expectedTrail: String? = nil
+        ) -> Bool {
+            guard lead.exists, trail.exists, panels.count == 0 else { return false }
+            let leadFrame = lead.frame
+            let trailFrame = trail.frame
+            guard abs(leadFrame.minY - trailFrame.minY) <= 2, trailFrame.minX > leadFrame.maxX,
+                  lead.label.hasPrefix("Fixture Orbit"),
+                  trail.label.contains("Score 1,234,567"),
+                  trail.label.contains("Full combo, accuracy 97 percent") else { return false }
+            if let expectedLead, lead.label != expectedLead { return false }
+            if let expectedTrail, trail.label != expectedTrail { return false }
+            let gapMidpoint = (leadFrame.maxX + trailFrame.minX) / 2
+            if let hingeX {
+                return leadFrame.maxX <= hingeX - requiredHingeClearance
+                    && trailFrame.minX >= hingeX + requiredHingeClearance
+                    && abs(gapMidpoint - hingeX) <= 1
+            }
+            let pairMidpoint = (leadFrame.minX + trailFrame.maxX) / 2
+            return abs(gapMidpoint - pairMidpoint) <= 1
+        }
+
+        func attachPairFailure(_ phase: String, hingeX: CGFloat?) {
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.name = "physical-duo-songs-\(phase)-failure-framebuffer"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            let snapshot = XCTAttachment(string: app.debugDescription)
+            snapshot.name = "physical-duo-songs-\(phase)-failure-snapshot"
+            snapshot.lifetime = .keepAlways
+            add(snapshot)
+            let diagnostics = XCTAttachment(string:
+                "angle=\(hinge.angle); window=\(window.frame); hinge=\(String(describing: hingeX)); "
+                    + "lead=\(lead.exists) \(lead.frame) '\(lead.label)'; "
+                    + "trail=\(trail.exists) \(trail.frame) '\(trail.label)'; "
+                    + "panels=\(panels.count); keyboard=\(app.keyboards.count); "
+                    + "field='\((app.searchFields["fst.songs.filter-field"].value as? String) ?? "missing")'; "
+                    + "clear=\(app.buttons["fst.songs.filter-clear"].exists)"
+            )
+            diagnostics.name = "physical-duo-songs-\(phase)-failure-diagnostics"
+            diagnostics.lifetime = .keepAlways
+            add(diagnostics)
+        }
+
         func assertPair(_ phase: String, hingeX: CGFloat? = nil) {
             let settled = FeedbackJourney.waitUntil(timeout: 15) {
-                guard lead.exists, trail.exists, panels.count == 0 else { return false }
-                let leadFrame = lead.frame
-                let trailFrame = trail.frame
-                guard abs(leadFrame.minY - trailFrame.minY) <= 2, trailFrame.minX > leadFrame.maxX,
-                      trail.label.contains("Score 1,234,567"),
-                      trail.label.contains("Full combo, accuracy 97 percent") else { return false }
-                let gapMidpoint = (leadFrame.maxX + trailFrame.minX) / 2
-                if let hingeX {
-                    return leadFrame.maxX <= hingeX - requiredHingeClearance
-                        && trailFrame.minX >= hingeX + requiredHingeClearance
-                        && abs(gapMidpoint - hingeX) <= 1
-                }
-                let pairMidpoint = (leadFrame.minX + trailFrame.maxX) / 2
-                return abs(gapMidpoint - pairMidpoint) <= 1
+                ordinaryPair(hingeX: hingeX)
             }
+            if !settled { attachPairFailure(phase, hingeX: hingeX) }
             XCTAssertTrue(
                 settled,
                 "\(phase): cards \(lead.frame) / \(trail.frame), hinge \(String(describing: hingeX))"
@@ -605,23 +637,28 @@ final class UKSongsJourneyTests: XCTestCase {
             return nativeField
         }
 
-        func clearTypedField(_ phase: String) {
+        func clearTypedField(_ phase: String, hingeX: CGFloat? = nil) {
             let field = app.searchFields["fst.songs.filter-field"]
             let clear = app.buttons["fst.songs.filter-clear"]
             XCTAssertTrue(clear.waitForExistence(timeout: 5), "\(phase): Clear Search missing")
+            let expectedLead = lead.label
+            let expectedTrail = trail.label
             clear.tap()
+            // UIKit settles the 250 ms search diff through the reload gate after Clear
+            // disappears. Wait for the resulting card state, not the transient AX gap.
+            let restored = FeedbackJourney.waitUntil(timeout: 5) {
+                let value = (field.value as? String) ?? ""
+                return !clear.exists && (value.isEmpty || value == "Filter Songs")
+                    && ordinaryPair(
+                        hingeX: hingeX, expectedLead: expectedLead, expectedTrail: expectedTrail
+                    )
+            }
+            if !restored { attachPairFailure("\(phase)-cleared", hingeX: hingeX) }
             XCTAssertTrue(
-                FeedbackJourney.waitUntil(timeout: 5) {
-                    let value = (field.value as? String) ?? ""
-                    return !clear.exists && (value.isEmpty || value == "Filter Songs")
-                },
-                "\(phase): Clear Search remained after clearing"
+                restored,
+                "\(phase): cleared search did not settle to the same ordinary pair"
             )
-            XCTAssertTrue(
-                lead.exists && trail.exists && lead.label.hasPrefix("Fixture Orbit")
-                    && trail.label.contains("Score 1,234,567"),
-                "\(phase): clearing the retaining query lost the ordinary pair"
-            )
+            assertPair("\(phase)-cleared", hingeX: hingeX)
         }
 
         func reflow(
@@ -669,7 +706,7 @@ final class UKSongsJourneyTests: XCTestCase {
         assertInlineActionPresentation(
             "book-typing", labels: bookField.width >= minimumLabelledFieldWidth, hingeX: bookHinge
         )
-        clearTypedField("book-typing")
+        clearTypedField("book-typing", hingeX: bookHinge)
         // The cleared AX frame covers the capsule. The native field keeps its
         // measured leading edge and ends 12 pt inside the capsule without Clear.
         let bookCapsule = app.searchFields["fst.songs.filter-field"].frame
