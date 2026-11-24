@@ -396,16 +396,21 @@ extension UKSongsViewController {
 
     func sectionBarNeedsUpdate() { updateScrollChrome() }
 
-    /// Rows wholly under the section bar leave the accessibility tree (scroll-edge R7);
-    /// `nil` restores every row.
+    /// Updates visible Songs rows through their one pinned-heading mask owner.
     ///
-    /// - Parameter barBottom: The bar's bottom in content coordinates.
-    func hideCutRows(barBottom: CGFloat?) {
-        for cell in collectionView.visibleCells {
-            cell.accessibilityElementsHidden = barBottom.map { cell.frame.maxY <= $0 && cell is UKSongRowCell } ?? false
-            if barBottom == nil, let row = cell as? UKSongRowCell {
-                row.updateSectionFade(frame: cell.frame, edge: nil, visibleTop: 0, scrollOffset: 0)
-            }
+    /// - Parameters:
+    ///   - cells: Cells currently visible in the collection view.
+    ///   - edge: The pinned heading's bottom in content coordinates, or nil to clear the mask.
+    ///   - visibleTop: The collection view's visible top in content coordinates.
+    ///   - scrollOffset: Distance scrolled from the resting top.
+    static func updateRowSectionFades(
+        in cells: [UICollectionViewCell], edge: CGFloat?, visibleTop: CGFloat, scrollOffset: CGFloat
+    ) {
+        for cell in cells {
+            guard let row = cell as? UKSongRowCell else { continue }
+            row.updateSectionFade(
+                frame: cell.frame, edge: edge, visibleTop: visibleTop, scrollOffset: scrollOffset
+            )
         }
     }
 
@@ -414,14 +419,18 @@ extension UKSongsViewController {
         quickLinks?.scrollViewDidScroll()
         guard presented.isList, groups != nil else {
             updatePinnedHeading(section: nil)
-            hideCutRows(barBottom: nil)
+            Self.updateRowSectionFades(
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+            )
             return
         }
         let inset = collectionView.adjustedContentInset.top
         let scrolled = collectionView.contentOffset.y + inset > 1
         guard scrolled else {
             updatePinnedHeading(section: nil)
-            hideCutRows(barBottom: nil)
+            Self.updateRowSectionFades(
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+            )
             return
         }
         let visibleTop = collectionView.contentOffset.y + inset
@@ -432,18 +441,16 @@ extension UKSongsViewController {
             .max { $0.indexPath.section < $1.indexPath.section }
         guard let pinned else {
             updatePinnedHeading(section: nil)
-            hideCutRows(barBottom: nil)
+            Self.updateRowSectionFades(
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+            )
             return
         }
         updatePinnedHeading(section: pinned.indexPath.section)
         let edge = pinned.frame.maxY
-        for cell in collectionView.visibleCells {
-            guard let song = cell as? UKSongRowCell else { continue }
-            song.updateSectionFade(
-                frame: cell.frame, edge: edge, visibleTop: visibleTop, scrollOffset: visibleTop
-            )
-        }
-        hideCutRows(barBottom: edge)
+        Self.updateRowSectionFades(
+            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop, scrollOffset: visibleTop
+        )
     }
 
     /// Marks only the boundary supplementary currently at the pin line as the

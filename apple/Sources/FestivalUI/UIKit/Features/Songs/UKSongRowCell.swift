@@ -175,6 +175,7 @@ final class UKSongRowCell: UICollectionViewCell {
         linkButton.contentHorizontalAlignment = .leading
         linkButton.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
         isAccessibilityElement = false
+        accessibilityElementsHidden = false
         voiceOver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.rebuildAccessibility() } }
@@ -219,7 +220,7 @@ final class UKSongRowCell: UICollectionViewCell {
         shopLink = nil
         rowIdentifierOverride = nil
         rowOpens = true
-        edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+        updateSectionFade(frame: .zero, edge: nil, visibleTop: 0, scrollOffset: 0)
     }
 
     private func configureShopLink() {
@@ -261,6 +262,7 @@ final class UKSongRowCell: UICollectionViewCell {
     func updateSectionFade(frame: CGRect, edge: CGFloat?, visibleTop: CGFloat, scrollOffset: CGFloat) {
         guard let edge else {
             edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+            accessibilityElementsHidden = false
             return
         }
         edgeFade.updateRow(top: frame.minY, edge: edge, scrollOffset: scrollOffset)
