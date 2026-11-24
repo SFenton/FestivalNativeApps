@@ -90,7 +90,7 @@ final class IPadShellAccessibilityTests: XCTestCase {
         return !element.exists
     }
 
-    /// Tap the trailing pane's Close: in the iPhone Duo vertical bar it can overflow into
+    /// Tap the trailing pane's Back: in the iPhone Duo vertical bar it can overflow into
     /// the system "More" menu when the pane's page has many bar items.
     @MainActor
     private func closeSplit(_ app: XCUIApplication) {
@@ -102,10 +102,10 @@ final class IPadShellAccessibilityTests: XCTestCase {
         let more = app.buttons.matching(NSPredicate(format: "label IN %@", ["More", "Show More"])).firstMatch
         if more.waitForExistence(timeout: 3) {
             more.tap()
-            let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Close'")).firstMatch
+            let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Back'")).firstMatch
             if item.waitForExistence(timeout: 3) { item.tap(); return }
         }
-        XCTFail("the trailing pane's Close is neither in the bar nor its overflow menu")
+        XCTFail("the trailing pane's Back is neither in the bar nor its overflow menu")
     }
 
     /// Identifiers in depth-first accessibility order.

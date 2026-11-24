@@ -52,6 +52,8 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var placeholder: UIViewController?
     private var applyingPath = false
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var animatingPaneChange = false
+    private var paneAnimationGeneration = 0
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
     var onSplitOpenChanged: ((Bool) -> Void)?
     private var reportedOpen = false
@@ -214,6 +216,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         let content = OnDemandSplitPolicy.trailingContent(cut: candidate, allowsSplit: split)
         let hadTrailingPane = trailing != nil
         let wasCovered = cut?.cover == .overSplit
+        let previousGeometry = geometry
         let leadingRoutes: [AppRoute]
         let trailingRoutes: [AppRoute]
         if split, let candidate {
@@ -270,7 +273,14 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         setTrailingController(pane)
         if let page = leading.topViewController { installLeadingChrome(on: page, navigation: leading) }
         if let pane, let page = pane.topViewController { installTrailingChrome(on: page, navigation: pane) }
-        applyFrames(animated: animated && (hadTrailingPane != (pane != nil) || wasCovered != (cut?.cover == .overSplit)))
+        applyFrames(
+            animated: animated && (
+                hadTrailingPane != (pane != nil)
+                || wasCovered != (cut?.cover == .overSplit)
+                || previousGeometry != geometry
+            ),
+            enteringPane: !hadTrailingPane && pane != nil
+        )
         let open = isDetailOpen
         if open != reportedOpen {
             reportedOpen = open
@@ -279,7 +289,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         host.stackDidChangePath(self)
     }
 
-    private func applyFrames(animated: Bool) {
+    private func applyFrames(animated: Bool, enteringPane: Bool = false) {
         let panes = geometry.map {
             FentonSplitGeometry(leadingWidth: $0.leadingWidth, bandWidth: $0.dividerWidth,
                                 trailingWidth: $0.trailingWidth, isHinge: $0.isHinge)
@@ -291,30 +301,50 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             if close?.tintColor != tint { close?.tintColor = tint }
         }
         let drawsLine = geometry.map { OnDemandSplitPolicy.drawsDividerLine($0, increasedContrast: contrast) } ?? false
-        let animate: ((@escaping () -> Void) -> Void)? = animated ? { apply in self.animatePaneChange(apply) } : nil
+        if enteringPane, trailing?.view.alpha != 0 { trailing?.view.alpha = 0 }
+        let animate: ((@escaping () -> Void) -> Void)? = animated ? { apply in
+            self.animatePaneChange {
+                apply()
+                self.trailing?.view.alpha = 1
+                self.applyPageSafeAreas()
+                self.leading.view.layoutIfNeeded()
+                self.trailing?.view.layoutIfNeeded()
+            }
+        } : nil
         layoutPanes(
             geometry: panes, coversLeading: cut?.cover == .overSplit,
             dividerColor: drawsLine ? UIColor.white.withAlphaComponent(0.16) : nil,
             animate: animate
         )
+        if !animated, enteringPane { trailing?.view.alpha = 1 }
     }
 
     private func animatePaneChange(_ apply: @escaping () -> Void) {
+        paneAnimationGeneration += 1
+        let generation = paneAnimationGeneration
         let reduce = UIAccessibility.isReduceMotionEnabled || UKSettings.bool("fst.accessibility.reduceMotion", default: false)
         if reduce {
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseInOut], animations: apply)
-        } else {
-            UIView.animate(
-                withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0,
-                options: [], animations: apply
-            )
+            animatingPaneChange = false
+            apply()
+            return
+        }
+        animatingPaneChange = true
+        UIView.animate(
+            withDuration: 0.3, delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: apply
+        ) { [weak self] _ in
+            guard let self, self.paneAnimationGeneration == generation else { return }
+            self.animatingPaneChange = false
+            self.applyPageSafeAreas()
+            self.view.setNeedsLayout()
         }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !applyWindowShape() { applyFrames(animated: false) }
-        applyPageSafeAreas()
+        if !applyWindowShape(), !animatingPaneChange { applyFrames(animated: false) }
+        if !animatingPaneChange { applyPageSafeAreas() }
     }
 
     /// Removes the window rail inset that UIKit passes to pages at the divider.
@@ -364,19 +394,10 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             return false
         }
         appliedWindowState = next
-        guard appliedWindowGeometry != shape else { return false }
+        let previous = appliedWindowGeometry
+        guard previous != shape else { return false }
         appliedWindowGeometry = shape
-        if let geometry, let shape, geometry.isHinge != shape.isHinge, let trailing, cut?.cover != .overSplit {
-            // The hinge's UIKit transaction can animate pane bounds after AX has published the new frame.
-            UIView.performWithoutAnimation {
-                reshape(animated: false)
-                applyPageSafeAreas()
-                leading.view.layoutIfNeeded()
-                trailing.view.layoutIfNeeded()
-            }
-        } else {
-            reshape(animated: false)
-        }
+        reshape(animated: previous != nil && shape != nil && cut?.cover != .overSplit)
         return true
     }
 
@@ -407,16 +428,18 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         host.stackDidChangePath(self)
     }
 
-    /// The split's Close button on the open item's root.
+    /// The split's Back button on the open item's root.
     private func installTrailingChrome(on controller: UIViewController, navigation: UINavigationController) {
         guard controller === navigation.viewControllers.first, controller.ukRoute != nil else { return }
         guard controller.navigationItem.leftBarButtonItem?.accessibilityIdentifier != "fst.split.close" else { return }
-        let close = UIBarButtonItem(image: UIImage(systemName: "xmark"), style: .plain, target: self, action: #selector(closePressed))
-        close.accessibilityLabel = "Close"
-        close.accessibilityIdentifier = "fst.split.close"
-        close.title = "Close"
-        close.largeContentSizeImage = nil
-        controller.navigationItem.leftBarButtonItem = close
+        let image = UIImage(systemName: "chevron.backward")
+        let action = UIAction(title: "Back", image: image) { [weak self] _ in self?.closePressed() }
+        let back = UIBarButtonItem(image: image, primaryAction: action)
+        back.menuRepresentation = action
+        back.accessibilityLabel = "Back"
+        back.accessibilityIdentifier = "fst.split.close"
+        back.largeContentSizeImage = nil
+        controller.navigationItem.leftBarButtonItem = back
         controller.navigationItem.leftItemsSupplementBackButton = false
     }
 

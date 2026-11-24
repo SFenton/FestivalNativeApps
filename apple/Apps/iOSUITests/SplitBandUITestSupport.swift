@@ -1,27 +1,27 @@
 import UIKit
 import XCTest
 
-// MARK: - Split band and Close on device
+// MARK: - Split band and root Back on device
 
-/// Device checks for the on-demand split's band and its trailing pane's Close (#344,
+/// Device checks for the on-demand split's band and its trailing pane's root Back (#344,
 /// backfilled by #480; split-panes R1–R2), shared by the iPad bundle's
 /// `IPadShellAccessibilityTests` and the iPhone bundle's
 /// `DuoSplitBandAccessibilityJourneyTests` so iPad and iPhone Duo prove the same rules.
 ///
 /// - The band gives VoiceOver nothing: no splitter, and the band node (XCUITest lists
 ///   SwiftUI views hidden with `accessibilityHidden`) is an unlabelled plain view.
-/// - Close keeps a 44 × 44 pt hit region (HIG Buttons: "the hit region is at least 44x44
+/// - Root Back keeps a 44 × 44 pt hit region (HIG Buttons: "the hit region is at least 44x44
 ///   pt"; `.agents/testing/strategy.md`): XCUITest reports a system bar button's glass
 ///   (36 pt on iPadOS 26.5), not UIKit's hit region, so each tap lands off-centre inside a
 ///   44 pt square and must close the pane, as `NavButtonHitRegionJourneyTests` proves for
 ///   the shell's bar buttons. When the bar overflows, the system More button gets the same
-///   taps and its menu must offer a named Close that closes the pane.
+///   taps and its menu must offer a named Back that closes the pane.
 enum SplitBandUITestSupport {
     /// The band between the panes (`OnDemandSplitLayout`'s `SplitDivider`).
     static let bandID = "fst.split.divider"
     /// The trailing pane's container.
     static let paneID = "fst.split.trailing"
-    /// The trailing pane's Close.
+    /// The trailing pane's root Back (`fst.split.close` remains the stable automation ID).
     static let closeID = "fst.split.close"
 
     /// Offsets from a button's centre, all inside a 44 × 44 pt square
@@ -63,7 +63,7 @@ enum SplitBandUITestSupport {
             XCTFail("reopen: row \(rowID) \(frame) did not settle on screen after Close", file: file, line: line)
             return false
         }
-        // A coordinate tap at the snapshot's frame, as Close's near misses are tapped: no
+        // A coordinate tap at the snapshot's frame, as root Back's near misses are tapped: no
         // further live query to stall on the starved runner (#703).
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
         guard waitForPane(app, open: true), trailingPane(app) != nil else {
@@ -110,13 +110,13 @@ enum SplitBandUITestSupport {
         return CGRect(x: bar.minX, y: window.minY, width: window.maxX - bar.minX, height: window.height)
     }
 
-    /// Wait for the trailing pane's Close button to be on screen in the bar, read from
+    /// Wait for the trailing pane's root Back button to be on screen in the bar, read from
     /// retried snapshots rather than a live `waitForExistence` and `isHittable` (#703).
     ///
     /// - Parameters:
     ///   - app: The app.
     ///   - timeout: Budget on a physical Mac (``FestivalApp/budget(_:inVirtualMachine:)``).
-    /// - Returns: Close's node once its frame is on screen, or nil when it is not in the bar
+    /// - Returns: Back's node once its frame is on screen, or nil when it is not in the bar
     ///   (it overflowed into More) or every snapshot failed.
     @MainActor
     static func waitForClose(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElementSnapshot? {
@@ -153,6 +153,29 @@ enum SplitBandUITestSupport {
         return open ? last != nil : trailingPane(app) == nil
     }
 
+    /// Samples the installed pane's frame while a pose/layout transition runs.
+    ///
+    /// - Parameters:
+    ///   - app: The running app.
+    ///   - duration: Sampling window.
+    ///   - interval: Minimum delay between XCUITest snapshots.
+    /// - Returns: Time-stamped pane frames, omitting duplicate frames.
+    @MainActor
+    static func samplePaneTransition(
+        _ app: XCUIApplication, duration: TimeInterval = 0.8, interval: TimeInterval = 0.025
+    ) -> [(elapsed: TimeInterval, frame: CGRect)] {
+        let start = Date.now
+        let deadline = start.addingTimeInterval(duration)
+        var samples: [(elapsed: TimeInterval, frame: CGRect)] = []
+        repeat {
+            if let frame = trailingPane(app), frame != samples.last?.frame {
+                samples.append((Date.now.timeIntervalSince(start), frame))
+            }
+            Thread.sleep(forTimeInterval: interval)
+        } while Date.now < deadline
+        return samples
+    }
+
     /// The band gives VoiceOver nothing to announce: no splitter anywhere, and the band,
     /// if XCUITest lists it, is an unlabelled plain node.
     ///
@@ -173,7 +196,7 @@ enum SplitBandUITestSupport {
         }
     }
 
-    /// The overflow button of the trailing pane's bar, when Close is not in the bar.
+    /// The overflow button of the trailing pane's bar, when root Back is not in the bar.
     @MainActor
     static func overflowButton(_ app: XCUIApplication, pane: CGRect) -> XCUIElement? {
         let candidates = app.buttons.matching(NSPredicate(format: "label IN %@", overflowLabels))
@@ -186,12 +209,12 @@ enum SplitBandUITestSupport {
         return nil
     }
 
-    /// Close's (or, when the bar overflows, the More button's) 44 pt hit region and name,
+    /// Root Back's (or, when the bar overflows, the More button's) 44 pt hit region and name,
     /// on an open split.
     ///
-    /// In the bar, Close must be named "Close" and every near-miss tap must close the pane;
+    /// In the bar, Back must be named "Back" and every near-miss tap must close the pane;
     /// `reopen` opens the same item again between taps. In the overflow menu, every
-    /// near-miss tap on More must open a menu whose named Close item is at least 44 pt
+    /// near-miss tap on More must open a menu whose named Back item is at least 44 pt
     /// tall; the last one is chosen and must close the pane. Ends with the pane closed.
     ///
     /// - Parameters:
@@ -199,7 +222,7 @@ enum SplitBandUITestSupport {
     ///   - context: Failure message prefix.
     ///   - reopen: Opens the same item again (``reopen(_:row:file:line:)``); returns whether
     ///     the pane opened, failing with its reason when not.
-    /// - Returns: Whether Close was in the bar (false: it overflowed into More).
+    /// - Returns: Whether Back was in the bar (false: it overflowed into More).
     @MainActor
     @discardableResult
     static func assertCloseHitRegion(
@@ -212,9 +235,9 @@ enum SplitBandUITestSupport {
         }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         if var close = waitForClose(app, timeout: 3) {
-            XCTAssertEqual(close.label, "Close", "\(context): Close is named", file: file, line: line)
+            XCTAssertEqual(close.label, "Back", "\(context): the pane root is named Back", file: file, line: line)
             XCTAssertTrue(pane.contains(CGPoint(x: close.frame.midX, y: close.frame.midY)),
-                          "\(context): Close \(close.frame) is in the trailing pane \(pane)", file: file, line: line)
+                          "\(context): Back \(close.frame) is in the trailing pane \(pane)", file: file, line: line)
             for (index, offset) in nearMisses.enumerated() {
                 let frame = close.frame
                 if UIDevice.current.userInterfaceIdiom == .phone {
@@ -225,21 +248,21 @@ enum SplitBandUITestSupport {
                     origin.withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
                 }
                 guard waitForPane(app, open: false, timeout: 5) else {
-                    XCTFail("\(context): Close \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt "
+                    XCTFail("\(context): Back \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt "
                             + "from its centre inside the 44 pt target", file: file, line: line)
                     return true
                 }
                 if index < nearMisses.count - 1 {
                     guard reopen() else { return true }
                     guard waitForClose(app, timeout: 5) != nil else {
-                        XCTFail("\(context): the reopened pane has no Close", file: file, line: line)
+                        XCTFail("\(context): the reopened pane has no Back", file: file, line: line)
                         return true
                     }
-                    // A tap during the slide-in can land on the moving bar; read Close once
+                    // A tap during the slide-in can land on the moving bar; read Back once
                     // the bar has settled.
                     RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
                     guard let settled = waitForClose(app, timeout: 5) else {
-                        XCTFail("\(context): the reopened pane's Close is not on screen", file: file, line: line)
+                        XCTFail("\(context): the reopened pane's Back is not on screen", file: file, line: line)
                         return true
                     }
                     close = settled
@@ -248,20 +271,20 @@ enum SplitBandUITestSupport {
             return true
         }
         guard let more = overflowButton(app, pane: pane) else {
-            XCTFail("\(context): the trailing pane's Close is neither in its bar nor in its More menu",
+            XCTFail("\(context): the trailing pane's Back is neither in its bar nor in its More menu",
                     file: file, line: line)
             return false
         }
-        let item = app.buttons.matching(NSPredicate(format: "label == 'Close'")).firstMatch
+        let item = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
         for offset in nearMisses {
             let frame = more.frame
             origin.withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
             guard item.waitForExistence(timeout: FestivalApp.budget(3)) else {
                 XCTFail("\(context): More \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt "
-                        + "from its centre, or its menu has no Close", file: file, line: line)
+                        + "from its centre, or its menu has no Back", file: file, line: line)
                 return false
             }
-            XCTAssertGreaterThanOrEqual(item.frame.height, 44, "\(context): the Close menu item \(item.frame)",
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44, "\(context): the Back menu item \(item.frame)",
                                         file: file, line: line)
             if offset != nearMisses.last {
                 // Dismiss the menu without choosing (a tap on the dimmed leading pane).
@@ -272,7 +295,7 @@ enum SplitBandUITestSupport {
             }
         }
         item.tap()
-        XCTAssertTrue(waitForPane(app, open: false), "\(context): More › Close closes the pane", file: file, line: line)
+        XCTAssertTrue(waitForPane(app, open: false), "\(context): More › Back closes the pane", file: file, line: line)
         return false
     }
 }

@@ -1037,7 +1037,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(showIcons.isHittable)
         XCTAssertEqual(pane.frame.minX - showIcons.frame.maxX, 33, accuracy: 3,
                        "The Settings row ends at its card margin, not an inherited rail inset")
-        XCTAssertEqual(close.label, "Close")
+        XCTAssertEqual(close.label, "Back")
         XCTAssertGreaterThan(try bluePixels(in: close), 20, "split Close uses the app accent")
         let profile = app.buttons.matching(identifier: "fst.shell.profile")
         let notifications = app.buttons.matching(identifier: "fst.shell.notifications")

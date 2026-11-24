@@ -344,7 +344,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         let close = app.buttons.matching(identifier: SplitBandUITestSupport.closeID)
         XCTAssertEqual(close.count, 1)
         XCTAssertTrue(close.firstMatch.isHittable)
-        XCTAssertEqual(close.firstMatch.label, "Close")
+        XCTAssertEqual(close.firstMatch.label, "Back")
         XCTAssertTrue(pane.contains(CGPoint(x: close.firstMatch.frame.midX, y: close.firstMatch.frame.midY)))
         #if FST_UIKIT_PORT
         let bandSize = app.buttons.matching(identifier: "fst.song-band-leaderboard.band-type-menu")
@@ -396,7 +396,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             func moveHinge(
                 to angle: CGFloat, phase: String, paneMatches: @escaping (CGRect, CGRect) -> Bool
             ) -> XCUIScreenshot {
+                let before = try? XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
                 hinge.angle = angle
+                let samples = SplitBandUITestSupport.samplePaneTransition(app)
                 let settled = FeedbackJourney.waitUntil(timeout: 15) {
                     guard abs(hinge.angle - angle) < 0.05 else { return false }
                     let bounds = window.frame
@@ -406,6 +408,20 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 }
                 let screenshot = recordDuosSplit(in: app, hinge: hinge, phase: phase)
                 XCTAssertTrue(settled, "\(phase): unexpected split at angle \(hinge.angle), window \(window.frame)")
+                let trace = samples.map {
+                    String(format: "%.0fms: minX %.2f, width %.2f", $0.elapsed * 1000, $0.frame.minX, $0.frame.width)
+                }.joined(separator: "\n")
+                let traceAttachment = XCTAttachment(string: trace)
+                traceAttachment.name = "split-reflow-\(phase)"
+                traceAttachment.lifetime = .keepAlways
+                add(traceAttachment)
+                if let before, samples.last != nil,
+                   let after = SplitBandUITestSupport.trailingPane(app), abs(after.minX - before.minX) > 1 {
+                    XCTAssertTrue(
+                        samples.contains { abs($0.frame.minX - before.minX) > 1 && abs($0.frame.minX - after.minX) > 1 },
+                        "\(phase): pane jumped from \(before.minX) to \(after.minX) without an intermediate frame\n\(trace)"
+                    )
+                }
                 return screenshot
             }
 

@@ -310,7 +310,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         XCTAssertEqual(restoredRow.frame.minX, originalRowFrame.minX, accuracy: 1)
         XCTAssertEqual(restoredRow.frame.minY, originalRowFrame.minY, accuracy: 1)
         XCTAssertTrue(close.isHittable)
-        XCTAssertEqual(close.label, "Close")
+        XCTAssertEqual(close.label, "Back")
         close.tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
