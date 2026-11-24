@@ -6,7 +6,9 @@ import UIKit
 // MARK: - Chrome actions
 
 extension UKRootViewController: UKChromeActions {
-    func chromeOpenDrawer() { openDrawer() }
+    func chromeOpenDrawer() {
+        performDrawerUIAction { [weak self] in self?.openDrawer() }
+    }
     func chromeOpenNotifications() { presentNotifications(revealsRouteWithDismissal: !floatsPageTools) }
     func chromePressProfile() { pressProfileButton() }
     var chromeSession: FestivalSession { session }
@@ -231,6 +233,23 @@ extension UKRootViewController {
 
     // MARK: Drawer
 
+    /// Lets XCTest return from a native drawer action before an opt-in rendered
+    /// journey starts the first animator; normal launches run the action immediately.
+    private func performDrawerUIAction(_ action: @escaping () -> Void) {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_DELAY"],
+           let delay = Double(raw), delay.isFinite, delay > 0 {
+            let nanoseconds = UInt64(min(delay, 2) * 1_000_000_000)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                action()
+            }
+            return
+        }
+        #endif
+        action()
+    }
+
     /// Opens the drawer (iPhone) or flyout (iPad regular width, Duo).
     ///
     /// - Parameter animated: Whether the open sequence runs.
@@ -253,7 +272,9 @@ extension UKRootViewController {
             closesOnEscape: flyout || layout.pose != .standard,
             footerScrolls: flyout || layout.pose != .standard, slides: !reduce,
             onIntent: { [weak self] intent in self?.handleDrawer(intent) },
-            onClose: { [weak self] in self?.dismissDrawer() },
+            onClose: { [weak self] in
+                self?.performDrawerUIAction { [weak self] in self?.dismissDrawer() }
+            },
             onReopen: { [weak self] in self?.openDrawer() },
             onDismissed: { [weak self] in self?.drawerDismissed() }
         )

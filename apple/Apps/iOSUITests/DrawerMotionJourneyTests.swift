@@ -39,6 +39,9 @@ final class DrawerMotionJourneyTests: XCTestCase {
     /// ``DrawerMotion/totalDuration``, in seconds at normal speed.
     private static let sequence = 0.4
 
+    /// Gap after the native tap returns, before the Debug launch starts the action.
+    private static let actionStartDelay = 0.5
+
     /// Window points below the top kept out of the measured regions (the status bar).
     static let statusBarClearance: CGFloat = 64
 
@@ -131,12 +134,18 @@ final class DrawerMotionJourneyTests: XCTestCase {
         try XCTSkipUnless(origin.scheme == "http" && origin.host == "127.0.0.1" && origin.port != nil,
                           "The drawer journey requires a loopback fixture")
         try XCTSkipUnless(fixtureReachable(at: origin), "Start the fixture from this revision at \(origin)")
+        XCTAssertTrue(releaseShopFixture(at: origin), "The drawer fixture could not leave a stale Shop hold")
         let slowMotion = reduceMotion ? Self.reduceMotionSlowMotion : Self.slowMotion
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": Self.fixtureURL,
             "FST_DEBUG_ANONYMOUS": "1",
             "FST_DEBUG_TAB": "songs",
+            "FST_DEBUG_FLAT_BACKDROP": "1",
             "FST_DEBUG_DRAWER_SLOWMO": String(slowMotion),
+            "FST_FIXTURE_SCENARIO": "demo",
+            "FST_UI_TEST_DRAWER_ACTION_DELAY": String(Self.actionStartDelay),
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
         ].merging(environment) { _, extra in extra })
         app.launchArguments += ["-fst.accessibility.reduceMotion", reduceMotion ? "YES" : "NO"]
         app.launch()
@@ -356,7 +365,7 @@ final class DrawerMotionJourneyTests: XCTestCase {
     @MainActor
     private func samples(of app: XCUIApplication, width: CGFloat, slowMotion: Double) -> [Sample] {
         let start = Date()
-        let end = Self.sequence * slowMotion + 1
+        let end = Self.actionStartDelay + Self.sequence * slowMotion + 1
         var samples: [Sample] = []
         while Date().timeIntervalSince(start) < end {
             let time = Date().timeIntervalSince(start)
@@ -377,6 +386,25 @@ final class DrawerMotionJourneyTests: XCTestCase {
         let features = origin.appending(path: "api/features")
         URLSession.shared.dataTask(with: features) { _, response, _ in
             if (response as? HTTPURLResponse)?.statusCode == 200 { probe.fulfill() }
+        }.resume()
+        return XCTWaiter().wait(for: [probe], timeout: 5) == .completed
+    }
+
+    /// Return the owned loopback fixture to its plain Shop state before the journey.
+    private func releaseShopFixture(at origin: URL) -> Bool {
+        var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)
+        components?.path = "/__fixture__/hold-shop"
+        components?.queryItems = [URLQueryItem(name: "phase", value: "release")]
+        guard let url = components?.url else { return false }
+        let probe = expectation(description: "release fixture Shop hold")
+        URLSession.shared.dataTask(with: url) { data, response, _ in
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let data,
+                  let payload = try? JSONDecoder().decode([String: String].self, from: data),
+                  payload["phase"] == "release" else {
+                return
+            }
+            probe.fulfill()
         }.resume()
         return XCTWaiter().wait(for: [probe], timeout: 5) == .completed
     }
