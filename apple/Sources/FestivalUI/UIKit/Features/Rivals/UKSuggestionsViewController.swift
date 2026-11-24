@@ -280,6 +280,7 @@ final class UKSuggestionsViewController:
         let gate = UKReloadGate(
             key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions", spinnerIdentifier: "fst.suggestions.loading"
         )
+        gate.onReveal = { [weak self] in self?.view.setNeedsLayout() }
         self.gate = gate
         showFill(gate, edgeToEdge: true)
         collection.backgroundColor = .clear
@@ -298,7 +299,6 @@ final class UKSuggestionsViewController:
         collection.frame = holder.bounds
         collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         holder.addSubview(collection)
-        setContentScrollView(collection)
         collection.refreshControl = {
             let control = UIRefreshControl()
             control.tintColor = BrandUIColors.textPrimary
@@ -354,7 +354,10 @@ final class UKSuggestionsViewController:
                 showsCollection = true
             }
         }
-        collection.isHidden = !showsCollection
+        if collection.isHidden == showsCollection {
+            collection.isHidden = !showsCollection
+            view.setNeedsLayout()
+        }
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {

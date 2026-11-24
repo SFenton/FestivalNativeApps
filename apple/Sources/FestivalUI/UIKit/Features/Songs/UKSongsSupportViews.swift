@@ -12,12 +12,6 @@ enum UKSongsSectionBar {
         header.pinToVisibleBounds = true
         header.zIndex = 100
     }
-
-    /// Pinned header height at the current text size.
-    static func height() -> CGFloat {
-        ceil(UKFont.font(.subheadline, weight: .bold).lineHeight)
-            + UKSongsSectionHeaderView.topPadding + UKSongsSectionHeaderView.bottomPadding
-    }
 }
 
 /// A section's native pinned title (`SongsInlineSectionTitle`): the collection pins this

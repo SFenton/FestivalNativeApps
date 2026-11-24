@@ -412,7 +412,7 @@ extension UKSongsViewController {
     /// Updates the native pinned heading, row fades, Quick Links and the rail position.
     func updateScrollChrome() {
         quickLinks?.scrollViewDidScroll()
-        guard presented.isList, let groups else {
+        guard presented.isList, groups != nil else {
             updatePinnedHeading(section: nil)
             hideCutRows(barBottom: nil)
             return
@@ -425,26 +425,18 @@ extension UKSongsViewController {
             return
         }
         let visibleTop = collectionView.contentOffset.y + inset
-        let ids = dataSource.snapshot().sectionIdentifiers
-        var tops: [CGFloat] = []
-        var order: [Int] = []
-        for (index, id) in ids.enumerated() {
-            guard case .group = id,
-                  let attributes = collectionView.layoutAttributesForSupplementaryElement(
-                      ofKind: UKSongsSectionHeaderView.kind, at: IndexPath(item: 0, section: index)
-                  ) else { continue }
-            tops.append(attributes.frame.minY)
-            order.append(index)
-        }
-        guard let current = tops.lastIndex(where: { $0 <= visibleTop + 0.5 }), groups.indices.contains(current) else {
+        let kind = UKSongsSectionHeaderView.kind
+        let pinned = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
+            .compactMap { collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0) }
+            .filter { $0.frame.minY <= visibleTop + 0.5 && $0.frame.maxY > visibleTop }
+            .max { $0.indexPath.section < $1.indexPath.section }
+        guard let pinned else {
             updatePinnedHeading(section: nil)
             hideCutRows(barBottom: nil)
             return
         }
-        let section = order[current]
-        let barHeight = UKSongsSectionBar.height()
-        updatePinnedHeading(section: section)
-        let edge = visibleTop + barHeight
+        updatePinnedHeading(section: pinned.indexPath.section)
+        let edge = pinned.frame.maxY
         for cell in collectionView.visibleCells {
             guard let song = cell as? UKSongRowCell else { continue }
             song.updateSectionFade(

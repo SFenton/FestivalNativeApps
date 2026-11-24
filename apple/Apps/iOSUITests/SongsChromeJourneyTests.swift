@@ -1580,11 +1580,19 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         func jump(to letter: String) throws {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
+            #if FST_UIKIT_PORT
+            let target = sectionBar
+            waitUntil("Did not pin \(letter) above its rows") {
+                target.exists && target.label == letter
+            }
+            XCTAssertFalse(title(letter).exists, "The pinned supplementary is the only \(letter) heading")
+            #else
             let target = title(letter)
             waitUntil("Did not land on \(letter): bar \(sectionBar.label) \(sectionBar.frame), title \(target.frame)") {
                 sectionBar.exists && sectionBar.label == letter && target.exists
                     && abs(target.frame.minY - sectionBar.frame.minY) <= 1
             }
+            #endif
             // Grown with the text, below the top chrome (the #286 symptom), and read once.
             XCTAssertGreaterThanOrEqual(sectionBar.frame.height, 40, "\(letter) bar not grown: \(sectionBar.frame)")
             XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
@@ -1984,6 +1992,20 @@ final class SongsChromeJourneyTests: XCTestCase {
         func check(_ step: String) {
             Thread.sleep(forTimeInterval: 1)
             let line = pinLine()
+            #if FST_UIKIT_PORT
+            let pinned = bar.exists
+            let heading = pinned ? bar : first
+            XCTAssertTrue(heading.exists, "\(step): no first section heading")
+            XCTAssertEqual(heading.label, firstLabel)
+            XCTAssertTrue(try isHeading(heading), "\(step): the section title lost its heading role")
+            XCTAssertGreaterThanOrEqual(heading.frame.minY, line - 1.5, "\(step): title under navigation")
+            if pinned {
+                pinnedSamples += 1
+                XCTAssertFalse(first.exists, "\(step): duplicate in-list copy")
+                XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
+                XCTAssertEqual(heading.frame.minY, line, accuracy: 1.5, "\(step): title missed the pin line")
+            }
+            #else
             let row = first.frame.minY
             let expected = max(row, line + textInset)
             let barTop: CGFloat? = bar.exists ? bar.frame.minY : nil
@@ -2009,6 +2031,7 @@ final class SongsChromeJourneyTests: XCTestCase {
                 XCTAssertEqual(bar.label, firstLabel, "\(step): the bar names another section")
                 XCTAssertGreaterThanOrEqual(bar.frame.minY, line, "\(step): the bar is under the navigation bar")
             }
+            #endif
         }
 
         // Down from the top: ending inside the collapse, at its end and just past it.
