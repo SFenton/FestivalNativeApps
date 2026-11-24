@@ -69,10 +69,32 @@ final class UKSongDetailJourneyTests: XCTestCase {
     // MARK: - Journeys
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
-    /// The held first load exposes one native 48 pt indicator centred in the actual
-    /// page region between the unfolded Duo's navigation bar and trailing system rail.
+    /// The unfolded Duo keeps its held first load inside the physical inner page region.
     @MainActor
     func testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion() async throws {
+        try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+            angle: .pi, size: CGSize(width: 951, height: 669), phase: "inner-landscape"
+        )
+    }
+
+    /// The folded Duo keeps its held first load inside the physical cover page region.
+    @MainActor
+    func testFirstLoadSpinnerUsesPhysicalFoldedDuoPageRegion() async throws {
+        try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+            angle: 0, size: CGSize(width: 466, height: 678), phase: "cover"
+        )
+    }
+
+    /// Checks one held first load against the named page chrome on a physical Duo display.
+    ///
+    /// - Parameters:
+    ///   - angle: Physical hinge angle in radians.
+    ///   - size: Expected live window in points.
+    ///   - phase: Result-bundle attachment label.
+    @MainActor
+    private func assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+        angle: CGFloat, size: CGSize, phase: String
+    ) async throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
             environment["FST_DUO_SPLIT_TEST"] == "1"
@@ -102,14 +124,14 @@ final class UKSongDetailJourneyTests: XCTestCase {
         }
 
         device.orientation = .portrait
-        hinge.angle = .pi
+        hinge.angle = angle
         app.launch()
         let window = app.windows.firstMatch
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
-            abs(hinge.angle - .pi) < 0.05
-                && abs(window.frame.width - 951) < 1
-                && abs(window.frame.height - 669) < 1
-        }, "Expected the physical 951x669 inner landscape window, got \(window.frame) at \(hinge.angle) rad")
+            abs(hinge.angle - angle) < 0.05
+                && abs(window.frame.width - size.width) < 1
+                && abs(window.frame.height - size.height) < 1
+        }, "Expected the physical \(size.width)x\(size.height) window, got \(window.frame) at \(hinge.angle) rad")
 
         let loading = app.activityIndicators.matching(identifier: "fst.song-detail.loading")
         let spinner = loading.firstMatch
@@ -117,6 +139,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertEqual(loading.count, 1, "Song Detail exposes one busy indicator")
         let snapshot = try spinner.snapshot()
         XCTAssertEqual(snapshot.elementType, .activityIndicator)
+        XCTAssertEqual(snapshot.label, "Loading Fixture Pulse")
         XCTAssertEqual(snapshot.frame.width, 48, accuracy: 1)
         XCTAssertEqual(snapshot.frame.height, 48, accuracy: 1)
 
@@ -133,20 +156,29 @@ final class UKSongDetailJourneyTests: XCTestCase {
             height: min(rail.frame.maxY, window.frame.maxY) - bar.frame.maxY
         )
         XCTAssertFalse(usable.isEmpty, "The native chrome did not yield a usable page region")
+        XCTAssertTrue(usable.contains(snapshot.frame), "The busy indicator leaves the usable page region")
         XCTAssertEqual(snapshot.frame.midX, usable.midX, accuracy: 1)
         XCTAssertEqual(snapshot.frame.midY, usable.midY, accuracy: 1)
         let geometry = XCTAttachment(string:
-            "window \(window.frame); navigation \(bar.frame); rail \(rail.frame); "
+            "\(phase): angle \(hinge.angle); window \(window.frame); navigation \(bar.frame); rail \(rail.frame); "
                 + "usable \(usable); spinner \(snapshot.frame)"
         )
-        geometry.name = "song-detail-first-load-inner-landscape-geometry"
+        geometry.name = "song-detail-first-load-\(phase)-geometry"
         geometry.lifetime = .keepAlways
         add(geometry)
+        let held = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        held.name = "song-detail-first-load-\(phase)-held"
+        held.lifetime = .keepAlways
+        add(held)
 
         try await Self.setShopHold("release")
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
         XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
+        let released = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        released.name = "song-detail-first-load-\(phase)-released"
+        released.lifetime = .keepAlways
+        add(released)
     }
     #endif
 

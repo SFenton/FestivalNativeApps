@@ -317,6 +317,119 @@ final class UKSongsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "wide-songs-band-folded-inline")
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Physical flat, book and restored-flat endpoints keep the selected band in ordinary paired cards.
+    ///
+    /// Settled accessibility frames prove reflow and clearance, not compositor animation.
+    @MainActor
+    func testPhysicalDuoWideSongsKeepSelectedBandInOrdinaryTwoCardRows() throws {
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let fixture = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(
+            fixture.scheme == "http" && fixture.host == "127.0.0.1" && fixture.port != nil,
+            "The physical Songs journey requires an owned loopback fixture"
+        )
+        continueAfterFailure = false
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = wideBandApp(size: UIContentSizeCategory.large.rawValue, pose: nil)
+        XCTAssertNil(app.launchEnvironment["FST_DEBUG_DUO_WINDOW"])
+        XCTAssertNil(app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"])
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+
+        let window = app.windows.firstMatch
+        let lead = app.buttons["fst.songs.row.fixture-orbit"]
+        let trail = app.buttons["fst.songs.row.fixture-pulse"]
+        let panels = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.profile-panel.")
+        )
+        let inner = CGSize(width: 951, height: 669)
+        let requiredHingeClearance: CGFloat = 11
+
+        func waitForDisplay(_ phase: String, angle: CGFloat) {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                abs(hinge.angle - angle) < 0.05
+                    && abs(window.frame.width - inner.width) < 1
+                    && abs(window.frame.height - inner.height) < 1
+                    && lead.exists && trail.exists
+            }, "\(phase): hinge \(hinge.angle), window \(window.frame), rows \(lead.exists)/\(trail.exists)")
+        }
+
+        func assertPair(_ phase: String, hingeX: CGFloat? = nil) {
+            let settled = FeedbackJourney.waitUntil(timeout: 15) {
+                guard lead.exists, trail.exists, panels.count == 0 else { return false }
+                let leadFrame = lead.frame
+                let trailFrame = trail.frame
+                guard abs(leadFrame.minY - trailFrame.minY) <= 2, trailFrame.minX > leadFrame.maxX,
+                      trail.label.contains("Score 1,234,567"),
+                      trail.label.contains("Full combo, accuracy 97 percent") else { return false }
+                let gapMidpoint = (leadFrame.maxX + trailFrame.minX) / 2
+                if let hingeX {
+                    return leadFrame.maxX <= hingeX - requiredHingeClearance
+                        && trailFrame.minX >= hingeX + requiredHingeClearance
+                        && abs(gapMidpoint - hingeX) <= 1
+                }
+                let pairMidpoint = (leadFrame.minX + trailFrame.maxX) / 2
+                return abs(gapMidpoint - pairMidpoint) <= 1
+            }
+            XCTAssertTrue(
+                settled,
+                "\(phase): cards \(lead.frame) / \(trail.frame), hinge \(String(describing: hingeX))"
+            )
+            XCTAssertTrue(trail.label.contains("Score 1,234,567"), "\(phase): inline score missing")
+            XCTAssertEqual(panels.count, 0, "\(phase): wide score panel appeared")
+            assertTarget(lead, "\(phase) Fixture Orbit")
+            assertTarget(trail, "\(phase) Fixture Pulse")
+            let geometry = XCTAttachment(string:
+                "\(phase): angle=\(hinge.angle); window=\(window.frame); "
+                    + "lead=\(lead.frame); trail=\(trail.frame); labels=\(lead.label) | \(trail.label)"
+            )
+            geometry.name = "physical-duo-songs-\(phase)-geometry"
+            geometry.lifetime = .keepAlways
+            add(geometry)
+            let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            capture.name = "physical-duo-songs-\(phase)-inner-framebuffer"
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        waitForDisplay("flat", angle: .pi)
+        assertPair("flat")
+        let initialLeadLabel = lead.label
+        let initialTrailLabel = trail.label
+
+        hinge.angle = .pi / 2
+        waitForDisplay("book", angle: .pi / 2)
+        assertPair("book", hingeX: window.frame.midX)
+
+        hinge.angle = .pi
+        waitForDisplay("flat-restored", angle: .pi)
+        assertPair("flat-restored")
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
+        XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
+    }
+    #endif
+
     /// Standard iPad landscape keeps the selected band's wide score card; the Duo
     /// exception does not remove the registered profile-panel behavior elsewhere.
     @MainActor
@@ -425,11 +538,13 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func wideBandApp(size: String, pose: String) -> XCUIApplication {
+    private func wideBandApp(size: String, pose: String?) -> XCUIApplication {
         let app = fixtureApp(size: size)
         app.launchEnvironment["FST_DEBUG_BAND"] = "Band_Duets/fixture-player-1:fixture-player-2/Fixture Band"
-        app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
-        app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = pose
+        if let pose {
+            app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = pose
+        }
         app.launchArguments += [
             "-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES",
             "-fst.accessibility.reduceMotion", "YES", "-fst.settings.metadataScore", "YES",
