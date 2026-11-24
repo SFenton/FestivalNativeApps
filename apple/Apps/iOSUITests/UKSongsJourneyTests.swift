@@ -601,7 +601,8 @@ final class UKSongsJourneyTests: XCTestCase {
             clear.tap()
             XCTAssertTrue(
                 FeedbackJourney.waitUntil(timeout: 5) {
-                    !clear.exists && (field.value as? String).map(\.isEmpty) == true
+                    let value = (field.value as? String) ?? ""
+                    return !clear.exists && (value.isEmpty || value == "Filter Songs")
                 },
                 "\(phase): Clear Search remained after clearing"
             )
@@ -654,10 +655,17 @@ final class UKSongsJourneyTests: XCTestCase {
         try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
         let bookHinge = window.frame.midX
         let bookField = typeAndAssertNativeFieldBudget("book-typing", hingeX: bookHinge)
-        let bookLabelsFit = bookField.width >= minimumLabelledFieldWidth
-        assertInlineActionPresentation("book-typing", labels: bookLabelsFit, hingeX: bookHinge)
+        assertInlineActionPresentation(
+            "book-typing", labels: bookField.width >= minimumLabelledFieldWidth, hingeX: bookHinge
+        )
         clearTypedField("book-typing")
-        assertInlineActionPresentation("book", labels: bookLabelsFit, hingeX: bookHinge)
+        // The cleared AX frame covers the capsule. The native field keeps its
+        // measured leading edge and ends 12 pt inside the capsule without Clear.
+        let bookCapsule = app.searchFields["fst.songs.filter-field"].frame
+        let emptyBookFieldWidth = bookCapsule.maxX - 12 - bookField.minX
+        assertInlineActionPresentation(
+            "book", labels: emptyBookFieldWidth >= minimumLabelledFieldWidth, hingeX: bookHinge
+        )
 
         try reflow(to: .pi, phase: "flat-restored")
         assertInlineActionPresentation("flat-restored", labels: true)
