@@ -90,7 +90,8 @@ private final class UKSuggestionsListHolder: UIScrollView {
 ///
 /// The Duo dual-source Item Shop pane (``SuggestionsCarouselPane``) is shelved with
 /// ``DualSourcePolicy``, so only the page itself is drawn.
-final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectionViewDelegate, UKPageMenuProviding {
+final class UKSuggestionsViewController:
+    UKRivalsPageViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UKPageMenuProviding {
     private enum Section: Hashable { case cards, footer }
     private enum Item: Hashable {
         case category(String)
@@ -112,8 +113,12 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
     private var renderedCategories: [String: SuggestionCategory] = [:]
     private var renderedInstruments: Set<Instrument> = []
     private var fadeIndexes: [String: Int] = [:]
-    private var faded: Set<String> = []
-    private var settledGeneration: Int?
+    private var entered: Set<String> = []
+    private var settledGenerations: Set<Int> = []
+    private var entranceScopes: [Int: FestivalFadeInScope] = [:]
+    private var entranceTasks: [UICollectionViewCell: Task<Void, Never>] = [:]
+    private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+    private var continuationClaims = SuggestionsPaginationPolicy.Claims()
     private var loadedAccountId: String?
     private var toolSignature: [Bool] = []
     private var handledPublication: Int?
@@ -162,6 +167,7 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         UKRefreshCommands.shared.unregister(self)
+        stopBatchEntrances()
     }
 
     // MARK: Tools
@@ -202,8 +208,7 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
         if loadedAccountId != accountId {
             loadedAccountId = accountId
             viewModel.invalidate()
-            cards = [:]
-            faded = []
+            resetRenderedMix()
         }
         if accountId != nil {
             runTask { [weak self] in
@@ -278,6 +283,7 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
         showFill(gate, edgeToEdge: true)
         collection.backgroundColor = .clear
         collection.delegate = self
+        collection.prefetchDataSource = self
         collection.alwaysBounceVertical = true
         collection.translatesAutoresizingMaskIntoConstraints = false
         // The list reads as a ScrollView named `fst.suggestions.list` (the SwiftUI element type); a
@@ -316,8 +322,7 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
 
     private func refresh() async {
         viewModel.startNewMix()
-        cards = [:]
-        faded = []
+        resetRenderedMix()
         await viewModel.ensureLoaded(session: session)
     }
 
@@ -352,8 +357,11 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
         guard showsCollection, let dataSource else { return }
         let generation = viewModel.batchGeneration
         fadeIndexes = FadeStagger.batchIndexes(
-            order: visibleList.map(\.id), batch: viewModel.latestBatchIds, settled: settledGeneration == generation
+            order: visibleList.map(\.id), batch: viewModel.latestBatchIds, settled: settledGenerations.contains(generation)
         )
+        if !settledGenerations.contains(generation), entranceScopes[generation] == nil {
+            beginBatchEntrance(generation: generation, count: fadeIndexes.count)
+        }
         let instruments = visibleInstruments
         let instrumentsChanged = renderedInstruments != instruments
         if instrumentsChanged { cards.removeAll() }
@@ -371,12 +379,6 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
         snapshot.appendItems([.footer], toSection: .footer)
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
-        if settledGeneration != generation {
-            let count = viewModel.latestBatchIds.count
-            runTask { [weak self] in
-                await FadeStagger.settle(afterRevealing: count) { self?.settledGeneration = generation }
-            }
-        }
     }
 
     private func overlay(_ view: UIView) {
@@ -402,9 +404,7 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
             case .footer:
                 let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionFooterCell.reuse, for: indexPath) as! UKSuggestionFooterCell
                 cell.configure(hasMore: self.viewModel.hasMore, isLoadingMore: self.viewModel.isLoadingMore) { [weak self] in
-                    self?.viewModel.startNewMix()
-                    self?.cards = [:]
-                    self?.faded = []
+                    Task { @MainActor in await self?.refresh() }
                 }
                 return cell
             }
@@ -444,14 +444,125 @@ final class UKSuggestionsViewController: UKRivalsPageViewController, UICollectio
     // MARK: Delegate
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        enterSuggestion(cell, at: indexPath)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath
+    ) {
+        finishSuggestionEntrance(cell)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        let index = indexPaths
+            .filter { $0.section == 0 }
+            .map(\.item)
+            .max()
+        guard let index,
+              SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: index, itemCount: visibleList.count)
+        else { return }
+        requestContinuation()
+    }
+
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collection else {
+            super.scrollViewDidScroll(scrollView)
+            return
+        }
+        entranceScopes.values.forEach { $0.noteContentOffset(scrollView.contentOffset.y) }
+        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+        let remaining = scrollView.contentSize.height - visibleBottom
+        guard SuggestionsPaginationPolicy.shouldContinue(
+            remainingHeight: remaining, viewportHeight: scrollView.bounds.height
+        ) else { return }
+        requestContinuation()
+    }
+
+    // MARK: Entrances
+
+    /// Re-arms one fade window for exactly the cards in a newly generated batch.
+    private func beginBatchEntrance(generation: Int, count: Int) {
+        let scope = FestivalFadeInScope()
+        entranceScopes[generation] = scope
+        scope.noteContentOffset(collection.contentOffset.y)
+        for cell in collection.visibleCells {
+            guard let indexPath = collection.indexPath(for: cell) else { continue }
+            enterSuggestion(cell, at: indexPath)
+        }
+        entranceSettleTasks[generation] = Task { @MainActor [weak self] in
+            await FadeStagger.settle(afterRevealing: count) {
+                guard let self else { return }
+                self.settledGenerations.insert(generation)
+                self.entranceScopes.removeValue(forKey: generation)?.close()
+                self.entranceSettleTasks[generation] = nil
+            }
+        }
+    }
+
+    /// Fades a newly appended card once, while a reused old card appears immediately.
+    private func enterSuggestion(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
         guard indexPath.section == 0, visibleList.indices.contains(indexPath.item) else { return }
         let category = visibleList[indexPath.item]
-        if let index = fadeIndexes[category.id], !faded.contains(category.id) {
-            faded.insert(category.id)
-            UKFadeIn.fadeIn(cell.contentView, staggerIndex: index)
+        guard let index = fadeIndexes[category.id], entered.insert(category.id).inserted else { return }
+        guard let scope = entranceScopes[viewModel.batchGeneration],
+              let task = UKFadeIn.scopedEntrance(cell.contentView, index: index, scope: scope)
+        else { return }
+        entranceTasks[cell] = task
+    }
+
+    /// Finishes a reused cell so scrolling away never leaves it transparent on return.
+    private func finishSuggestionEntrance(_ cell: UICollectionViewCell) {
+        guard let task = entranceTasks.removeValue(forKey: cell) else { return }
+        task.cancel()
+        cell.contentView.layer.removeAllAnimations()
+        cell.contentView.alpha = 1
+        cell.contentView.transform = .identity
+    }
+
+    /// Ends active batch entrances before the page leaves or a fresh mix replaces them.
+    private func stopBatchEntrances() {
+        entranceSettleTasks.values.forEach { $0.cancel() }
+        entranceSettleTasks.removeAll()
+        settledGenerations.formUnion(entranceScopes.keys)
+        entranceScopes.values.forEach { $0.close() }
+        entranceScopes.removeAll()
+        for cell in Array(entranceTasks.keys) { finishSuggestionEntrance(cell) }
+    }
+
+    /// Clears UI-owned reuse and continuation state after a mix or account change.
+    private func resetRenderedMix() {
+        stopBatchEntrances()
+        cards = [:]
+        entered = []
+        settledGenerations = []
+        continuationClaims.reset()
+    }
+
+    // MARK: Local pagination
+
+    /// Generates the next category batch once for the current list boundary.
+    private func requestContinuation() {
+        let token = SuggestionsPaginationPolicy.Token(
+            mixGeneration: viewModel.mixGeneration,
+            batchGeneration: viewModel.batchGeneration,
+            filter: viewModel.filter,
+            visibleInstruments: visibleInstruments
+        )
+        guard continuationClaims.claim(
+            token, canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+        ) else { return }
+        runTask { [weak self] in
+            guard let self else { return }
+            let current = SuggestionsPaginationPolicy.Token(
+                mixGeneration: self.viewModel.mixGeneration,
+                batchGeneration: self.viewModel.batchGeneration,
+                filter: self.viewModel.filter,
+                visibleInstruments: self.visibleInstruments
+            )
+            guard current == token else { return }
+            await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
         }
-        guard category.id == visibleList.suffix(3).first?.id else { return }
-        runTask { [weak self] in await self?.viewModel.loadMore() }
     }
 }
 #endif

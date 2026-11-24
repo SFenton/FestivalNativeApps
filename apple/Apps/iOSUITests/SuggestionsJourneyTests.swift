@@ -377,9 +377,9 @@ final class SuggestionsJourneyTests: XCTestCase {
         }
         let list = settled
         let startNewMix = app.buttons["fst.suggestions.start-new-mix"]
-        for _ in 0..<10 {
+        for index in 0..<16 {
             if startNewMix.exists { break }
-            list.swipeUp()
+            list.swipeUp(velocity: index.isMultiple(of: 2) ? .slow : .fast)
         }
         // One more drag lifts the footer clear of the tab bar.
         if startNewMix.exists && !startNewMix.isHittable { list.swipeUp() }
@@ -388,11 +388,16 @@ final class SuggestionsJourneyTests: XCTestCase {
             XCTAssertTrue(startNewMix.isHittable)
             startNewMix.tap()
             // A new mix regenerates behind the page spinner before the list returns.
-            XCTAssertTrue(awaitSuggestionsSettled(in: app).exists)
+            let restarted = awaitSuggestionsSettled(in: app)
+            XCTAssertEqual(restarted.identifier, "fst.suggestions.list")
+            let regenerated = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+                .firstMatch
+            XCTAssertTrue(regenerated.waitForExistence(timeout: 10), "The replacement mix never drew a category")
             record(app, name: "suggestions-mix-restarted")
         } else {
             throw XCTSkip(
-                "Fixture mix never exhausted within ten swipes; too few categories to "
+                "Fixture mix never exhausted within sixteen mixed-speed swipes; too few categories to "
                     + "observe incremental loading with the default fixture"
             )
         }

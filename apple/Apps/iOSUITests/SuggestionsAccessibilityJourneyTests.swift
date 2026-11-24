@@ -197,6 +197,7 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         // Target: 44×44 pt with one pixel of tolerance, fully on screen and hittable.
         let frame = row.frame
         let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(frame.height, 63, "\(name): Suggestions card-row vertical inset \(frame)")
         XCTAssertTrue(row.isHittable, "\(name): not hittable \(frame)")
         XCTAssertGreaterThanOrEqual(frame.width, 43.6, "\(name): target width \(frame)")
         XCTAssertGreaterThanOrEqual(frame.height, 43.6, "\(name): target height \(frame)")

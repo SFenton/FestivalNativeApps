@@ -13,6 +13,80 @@ enum SuggestionsLoadState: Equatable {
     case failed(ServiceIssue)
 }
 
+/// Render-independent continuation rules shared by Suggestions' native list consumers.
+///
+/// Generating a continuation is local work, not a service page read. The token keeps a
+/// scheduled continuation attached to the mix, batch and filter that produced it, while
+/// the claim ledger prevents scroll/prefetch callbacks from requesting the same boundary
+/// more than once.
+enum SuggestionsPaginationPolicy {
+    /// Farthest a touch list prepares ahead of the viewport: three quarters of a viewport,
+    /// bounded so a tall tablet cannot precompute an unnecessarily large number of cards.
+    static let maximumViewportLead: CGFloat = 600
+    static let minimumViewportLead: CGFloat = 240
+    static let trailingCardCount = 3
+
+    /// The content lead to request before a slow or fast scroll reaches the current end.
+    ///
+    /// - Parameter viewportHeight: Height of the visible collection viewport.
+    /// - Returns: Bounded advance distance in points.
+    static func viewportLead(for viewportHeight: CGFloat) -> CGFloat {
+        min(max(viewportHeight * 0.75, minimumViewportLead), maximumViewportLead)
+    }
+
+    /// Whether the collection should generate its next local batch.
+    ///
+    /// - Parameters:
+    ///   - remainingHeight: Content remaining below the visible viewport.
+    ///   - viewportHeight: Height of the visible collection viewport.
+    /// - Returns: True once the bounded lead reaches the current end.
+    static func shouldContinue(remainingHeight: CGFloat, viewportHeight: CGFloat) -> Bool {
+        remainingHeight <= viewportLead(for: viewportHeight)
+    }
+
+    /// Whether UICollectionView's speculative prefetch reached a continuation boundary.
+    ///
+    /// - Parameters:
+    ///   - prefetchedIndex: Largest card index UIKit asked to prepare.
+    ///   - itemCount: Number of currently rendered cards.
+    /// - Returns: True when the prefetch intersects the trailing-card lead.
+    static func shouldContinue(prefetchedIndex: Int, itemCount: Int) -> Bool {
+        guard itemCount > 0 else { return false }
+        return prefetchedIndex >= max(0, itemCount - trailingCardCount)
+    }
+
+    /// Identity of one scheduled local continuation request.
+    struct Token: Equatable, Sendable {
+        let mixGeneration: Int
+        let batchGeneration: Int
+        let filter: SuggestionFilterSettings
+        let visibleInstruments: Set<Instrument>
+    }
+
+    /// Claims each generated boundary once; a new batch, filter, chart set or mix creates
+    /// a new token, while repeated prefetch and scroll callbacks do not.
+    struct Claims {
+        private(set) var latest: Token?
+
+        /// Claims a token if no identical request has already been scheduled.
+        ///
+        /// - Parameters:
+        ///   - token: Current list boundary.
+        ///   - canContinue: Whether more categories are currently available.
+        /// - Returns: True for the one request that should run.
+        mutating func claim(_ token: Token, canContinue: Bool) -> Bool {
+            guard canContinue, latest != token else { return false }
+            latest = token
+            return true
+        }
+
+        /// Forgets the previous boundary for a rebuilt list.
+        mutating func reset() {
+            latest = nil
+        }
+    }
+}
+
 /// Owns one `SuggestionGenerator` for the current (selected player, catalogue publication)
 /// pair, the incrementally-loaded category list, and the persisted filter draft.
 ///
@@ -33,6 +107,8 @@ final class SuggestionsViewModel {
     private(set) var hasMore = true
     /// Counts generated pages; each new page fades in once (issue #30).
     private(set) var batchGeneration = 0
+    /// Advances whenever the generator's emitted mix can be replaced.
+    private(set) var mixGeneration = 0
     /// IDs of the newest generated page: the only categories that may fade in.
     @ObservationIgnored
     private(set) var latestBatchIds: Set<String> = []
@@ -121,6 +197,8 @@ final class SuggestionsViewModel {
                 generator = nil
                 sourceIdentity = nil
                 categories = []
+                latestBatchIds = []
+                mixGeneration += 1
                 candidatesPaused = true
                 loadState = .loaded
                 return
@@ -131,6 +209,13 @@ final class SuggestionsViewModel {
             )
             if identity != sourceIdentity {
                 sourceIdentity = identity
+                mixGeneration += 1
+                let requestedMixGeneration = mixGeneration
+                generator = nil
+                categories = []
+                latestBatchIds = []
+                hasMore = true
+                loadState = .loading
                 let season = SuggestionSeason.effective(
                     currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
                 )
@@ -142,9 +227,8 @@ final class SuggestionsViewModel {
                 if let rivalsAll = await rivalsAll(session: session, accountId: player.accountId) {
                     engine.setRivalData(RivalDataIndex.build(from: rivalsAll))
                 }
+                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
                 generator = engine
-                categories = []
-                hasMore = true
             }
             if categories.isEmpty {
                 await loadMore()
@@ -159,7 +243,15 @@ final class SuggestionsViewModel {
 
     /// Generate and append one more page of categories.
     func loadMore() async {
-        guard let generator, hasMore, !isLoadingMore else { return }
+        await loadMore(expectedMixGeneration: mixGeneration)
+    }
+
+    /// Generate one more page only if the mix that requested it is still current.
+    ///
+    /// - Parameter expectedMixGeneration: Mix generation captured by the native
+    ///   prefetch or viewport callback.
+    func loadMore(expectedMixGeneration: Int) async {
+        guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
         let next = generator.getNext(Self.pageSize)
@@ -175,6 +267,8 @@ final class SuggestionsViewModel {
 
     /// Discard emitted-category history and start over with the same source ("Start New Mix").
     func startNewMix() {
+        mixGeneration += 1
+        latestBatchIds = []
         guard let generator else { return }
         generator.resetForEndless()
         categories = []
@@ -183,9 +277,11 @@ final class SuggestionsViewModel {
 
     /// Force a full reload on the next `ensureLoaded` (e.g. after a profile change).
     func invalidate() {
+        mixGeneration += 1
         generator = nil
         sourceIdentity = nil
         categories = []
+        latestBatchIds = []
         hasMore = true
         loadState = .idle
     }

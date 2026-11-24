@@ -171,6 +171,7 @@ final class UKSuggestionSongRowView: UIControl {
     private let currentSeason: Int?
     private let visibleInstruments: Set<Instrument>
     private let presentation: Presentation
+    private let contentInsets: NSDirectionalEdgeInsets
     private var content: UIView?
     /// Called when pressed.
     var onSelect: (() -> Void)?
@@ -185,9 +186,11 @@ final class UKSuggestionSongRowView: UIControl {
     ///   - currentSeason: Effective current season, highlighted on season pills.
     ///   - visibleInstruments: Settings-visible charts for the status chips.
     ///   - presentation: A live row, or an inert guide illustration with gated art.
+    ///   - contentInsets: Card seam padding around the row's content.
     init(
         item: SuggestionSongItem, session: FestivalSession, categoryKey: String, categoryInstrument: Instrument?,
-        currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live
+        currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live,
+        contentInsets: NSDirectionalEdgeInsets = .zero
     ) {
         self.item = item
         self.session = session
@@ -196,6 +199,7 @@ final class UKSuggestionSongRowView: UIControl {
         self.currentSeason = currentSeason
         self.visibleInstruments = visibleInstruments
         self.presentation = presentation
+        self.contentInsets = contentInsets
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -251,7 +255,12 @@ final class UKSuggestionSongRowView: UIControl {
         root.isUserInteractionEnabled = false
         root.translatesAutoresizingMaskIntoConstraints = false
         addSubview(root)
-        root.ukPin(to: self)
+        NSLayoutConstraint.activate([
+            root.leadingAnchor.constraint(equalTo: leadingAnchor, constant: contentInsets.leading),
+            root.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -contentInsets.trailing),
+            root.topAnchor.constraint(equalTo: topAnchor, constant: contentInsets.top),
+            root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -contentInsets.bottom),
+        ])
         content = root
         ukFlattenAccessibility()
         if !presentation.isGuide {
@@ -416,6 +425,10 @@ final class UKSuggestionSongRowView: UIControl {
 /// the title, description and (for a single-instrument category) its instrument icon above
 /// the card, the song rows flat inside it.
 final class UKSuggestionCardView: UIView {
+    /// Vertical breathing room between a Suggestions row and its material card edge.
+    static let rowVerticalInset: CGFloat = 10
+    private static let rowHorizontalInset: CGFloat = 16
+
     /// Creates the card.
     ///
     /// - Parameters:
@@ -462,11 +475,15 @@ final class UKSuggestionCardView: UIView {
             top.leadingAnchor.constraint(equalTo: topHolder.leadingAnchor, constant: 4), top.trailingAnchor.constraint(equalTo: topHolder.trailingAnchor, constant: -4),
             top.topAnchor.constraint(equalTo: topHolder.topAnchor), top.bottomAnchor.constraint(equalTo: topHolder.bottomAnchor),
         ])
-        let group = UKGroupSectionView()
+        let group = UKGroupSectionView(rows: .flush(separatorInset: FestivalGroupRows.padded.separatorInset))
         group.setRows(category.songs.map { item in
             let row = UKSuggestionSongRowView(
                 item: item, session: session, categoryKey: category.key, categoryInstrument: categoryInstrument,
-                currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation
+                currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation,
+                contentInsets: NSDirectionalEdgeInsets(
+                    top: Self.rowVerticalInset, leading: Self.rowHorizontalInset,
+                    bottom: Self.rowVerticalInset, trailing: Self.rowHorizontalInset
+                )
             )
             if let onSelect { row.onSelect = { onSelect(item.song) } }
             return row

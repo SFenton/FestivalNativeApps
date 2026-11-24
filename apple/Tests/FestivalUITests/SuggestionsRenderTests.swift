@@ -302,4 +302,78 @@ private func suggestionsScreenImage(
     _ = try nativeHostedPNG(image, filename: "suggestions-settled.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
     #expect(image.width > 0 && image.height > 0)
 }
+
+// MARK: - Local pagination
+
+@MainActor
+@Suite(.serialized)
+struct SuggestionsPaginationPolicyTests {
+    /// Slow and fast touch scrolls share one bounded viewport lead on phones, iPad and Duo.
+    @Test func continuationLeadIsBounded() {
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 200) == 240)
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 400) == 300)
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 1_200) == 600)
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 301, viewportHeight: 400))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 300, viewportHeight: 400))
+    }
+
+    /// Native prefetch reaches the same three-card boundary as the old `willDisplay` rule.
+    @Test func prefetchHonoursBatchBoundary() {
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 6, itemCount: 10))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 7, itemCount: 10))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 0, itemCount: 1))
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 0, itemCount: 0))
+    }
+
+    /// Repeated scroll/prefetch callbacks do not duplicate a batch. A new batch, filter or
+    /// mix gets a fresh request; no provider observation alone changes the token.
+    @Test func continuationClaimsRejectDuplicatesAndStaleGenerations() {
+        let filter = SuggestionFilterSettings.defaults()
+        let first = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 1, filter: filter, visibleInstruments: [.lead]
+        )
+        var claims = SuggestionsPaginationPolicy.Claims()
+        let firstClaim = claims.claim(first, canContinue: true)
+        #expect(firstClaim)
+        let duplicate = claims.claim(first, canContinue: true)
+        #expect(!duplicate)
+        let unavailable = claims.claim(first, canContinue: false)
+        #expect(!unavailable)
+
+        let nextBatch = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 2, filter: filter, visibleInstruments: [.lead]
+        )
+        let batchClaim = claims.claim(nextBatch, canContinue: true)
+        #expect(batchClaim)
+
+        var changedFilter = filter
+        changedFilter.setInstrumentEnabled(.bass, enabled: false)
+        let filtered = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
+        )
+        let filterClaim = claims.claim(filtered, canContinue: true)
+        #expect(filterClaim)
+
+        let refreshed = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 2, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
+        )
+        let refreshClaim = claims.claim(refreshed, canContinue: true)
+        #expect(refreshClaim)
+        claims.reset()
+        let resetClaim = claims.claim(first, canContinue: true)
+        #expect(resetClaim)
+    }
+
+    /// Refresh and account invalidation cannot let an older scheduled continuation into
+    /// the replacement mix.
+    @Test func suggestionViewModelAdvancesMixGeneration() {
+        let model = SuggestionsViewModel(filter: .defaults())
+        let initial = model.mixGeneration
+        model.invalidate()
+        let invalidated = model.mixGeneration
+        #expect(invalidated > initial)
+        model.startNewMix()
+        #expect(model.mixGeneration > invalidated)
+    }
+}
 #endif
