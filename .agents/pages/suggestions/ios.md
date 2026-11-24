@@ -42,6 +42,7 @@ Source: `FortniteFestivalWeb/src/pages/suggestions/SuggestionsPage.tsx`, `.../su
 ## Scroll cost (issue #28)
 
 - UIKit reconfigures existing card cells when filtering changes their content without changing their category IDs. Hidden instruments disappear from the visible and spoken rows immediately; retained categories keep their place.
+- UIKit rows leave vertical clearance above and below artwork, including single rows and the first and last rows of a card. Generate the next categories before the viewport reaches the current end, for both slow scrolling and flings. Do not start a new load entrance when a prefetched card first scrolls into view. Keep the shared top scroll edge on the collection that owns scrolling so rows remain readable when the large header reappears.
 
 - Rows rebuilt by the `LazyVStack` draw already decoded covers in their first frame (`FestivalSession.cachedArtwork(raw:maxPixels:)` read in `ArtworkTile.init`), so they skip the spinner and the second layout pass when the async lookup returns.
 - The cover is decorative: `ArtworkTile` hides itself in every state, so the combined row button reads title, artist · year, stars and instrument only (`PowerSavingAccessibilityTests`, #403).
