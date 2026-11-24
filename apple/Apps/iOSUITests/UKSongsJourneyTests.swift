@@ -302,6 +302,52 @@ final class UKSongsJourneyTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [returnsToFlat], timeout: FestivalApp.budget(8)), .completed)
         assertOrdinaryPair(phase: "flat restored")
+
+        DuoWindowSwitch.post("folded")
+        let folded = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label BEGINSWITH 'folded '"), object: readout
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [folded], timeout: FestivalApp.budget(8)), .completed)
+        let foldedInline = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Score 1,234,567"), object: trail
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [foldedInline], timeout: FestivalApp.budget(8)), .completed)
+        XCTAssertNotEqual(lead.frame.minY, trail.frame.minY, "Folded Duo must return to one column")
+        XCTAssertFalse(children["fst.songs.profile-panel.fixture-pulse.band"].exists)
+        SongsUITestSupport.record(app, name: "wide-songs-band-folded-inline")
+    }
+
+    /// Standard iPad landscape keeps the selected band's wide score card; the Duo
+    /// exception does not remove the registered profile-panel behavior elsewhere.
+    @MainActor
+    func testIPadSongsKeepSelectedBandScorePanel() throws {
+        continueAfterFailure = false
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The score-panel control runs on iPad")
+        #if !FST_UIKIT_PORT
+        throw XCTSkip("This regression lane owns the UIKit renderer")
+        #endif
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = fixtureApp(size: UIContentSizeCategory.large.rawValue)
+        app.launchEnvironment["FST_DEBUG_BAND"] = "Band_Duets/fixture-player-1:fixture-player-2/Fixture Band"
+        app.launchArguments += [
+            "-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES",
+            "-fst.accessibility.reduceMotion", "YES", "-fst.settings.metadataScore", "YES",
+            "-fst.settings.metadataPercentage", "YES", "-fst.settings.metadataPercentile", "NO",
+            "-fst.settings.metadataStars", "NO", "-fst.settings.metadataSeason", "NO",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
+        let card = app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"]
+        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(12)))
+        XCTAssertEqual(card.label, "Fixture Band, Duos band: Score 1,234,567, Full combo, accuracy 97 percent")
+        XCTAssertFalse(song.label.contains("Score 1,234,567"))
+        XCTAssertGreaterThan(card.frame.minX, song.frame.midX)
+        XCTAssertLessThanOrEqual(card.frame.maxX, song.frame.maxX)
+        assertTarget(song, "Fixture Pulse")
+        SongsUITestSupport.record(app, name: "ipad-songs-band-profile-card")
     }
 
     /// Book pose retains a readable two-up list at AX5 without a score-panel strip.
