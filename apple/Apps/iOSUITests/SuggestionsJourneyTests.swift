@@ -12,8 +12,7 @@ import XCTest
 /// the real reachable outcome — `fst.suggestions.list` or `fst.suggestions.no-results`, never
 /// a stuck `fst.suggestions.loading` — rather than assuming a populated mix. See
 /// `.agents/pages/suggestions/ios.md` and PROGRESS.md's Suggestions follow-up note for a
-/// dedicated richer-catalogue fixture that would let a later pass assert specific categories
-/// and drive the incremental-load and Start New Mix states without a skip.
+/// richer `--large-catalogue` fixture used to exercise incremental loading and Start New Mix.
 final class SuggestionsJourneyTests: XCTestCase {
     /// Launch without a previously selected app profile.
     ///
@@ -395,17 +394,23 @@ final class SuggestionsJourneyTests: XCTestCase {
         try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
     }
 
-    /// Prove incremental loading when the fixture mix exceeds one page, otherwise skip
-    /// rather than fail a fixture limitation that a richer catalogue would remove.
+    /// Scroll the populated mix at both speeds and observe more cards than fit in the
+    /// first batch. If the mix ends, verify that it can restart.
     ///
     /// - Throws: A load-more trigger that never fires despite enough rows to need it.
     @MainActor
     func testSuggestionsIncrementalLoadWhenMixIsLargeEnough() throws {
         continueAfterFailure = false
         let app = fixtureApp()
+        let largeCatalogue = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+        if let largeCatalogue { app.launchEnvironment["FST_API_BASE_URL"] = largeCatalogue }
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
         app.launch()
+        defer { app.terminate() }
         let settled = awaitSuggestionsSettled(in: app)
+        if largeCatalogue != nil {
+            XCTAssertEqual(settled.identifier, "fst.suggestions.list", "The large catalogue must populate the mix")
+        }
         guard settled.identifier == "fst.suggestions.list" else {
             throw XCTSkip(
                 "Fixture mix produced no categories for fixture-player-1; a richer "
@@ -413,10 +418,19 @@ final class SuggestionsJourneyTests: XCTestCase {
             )
         }
         let list = settled
+        let categories = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+        var seen = Set(categories.allElementsBoundByIndex.map(\.identifier))
         let startNewMix = app.buttons["fst.suggestions.start-new-mix"]
         for index in 0..<16 {
             if startNewMix.exists { break }
             list.swipeUp(velocity: index.isMultiple(of: 2) ? .slow : .fast)
+            seen.formUnion(categories.allElementsBoundByIndex.map(\.identifier))
+        }
+        if largeCatalogue != nil {
+            XCTAssertGreaterThan(seen.count, 10, "The scroll must expose at least one continuation batch")
+        } else {
+            try XCTSkipUnless(seen.count > 10, "Use --large-catalogue to exercise a continuation batch")
         }
         // One more drag lifts the footer clear of the tab bar.
         if startNewMix.exists && !startNewMix.isHittable { list.swipeUp() }
@@ -427,16 +441,9 @@ final class SuggestionsJourneyTests: XCTestCase {
             // A new mix regenerates behind the page spinner before the list returns.
             let restarted = awaitSuggestionsSettled(in: app)
             XCTAssertEqual(restarted.identifier, "fst.suggestions.list")
-            let regenerated = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
-                .firstMatch
+            let regenerated = categories.firstMatch
             XCTAssertTrue(regenerated.waitForExistence(timeout: 10), "The replacement mix never drew a category")
             record(app, name: "suggestions-mix-restarted")
-        } else {
-            throw XCTSkip(
-                "Fixture mix never exhausted within sixteen mixed-speed swipes; too few categories to "
-                    + "observe incremental loading with the default fixture"
-            )
         }
     }
 

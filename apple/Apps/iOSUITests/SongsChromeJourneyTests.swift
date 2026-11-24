@@ -1985,8 +1985,10 @@ final class SongsChromeJourneyTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(bar.exists, "A section title is pinned at the top")
+        #if !FST_UIKIT_PORT
         // The title text's distance below its row's top, which rests on the pin line.
         let textInset = first.frame.minY - pinLine()
+        #endif
         let firstLabel = first.label
         var pinnedSamples = 0
         func check(_ step: String) {
@@ -1997,7 +1999,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             let heading = pinned ? bar : first
             XCTAssertTrue(heading.exists, "\(step): no first section heading")
             XCTAssertEqual(heading.label, firstLabel)
-            XCTAssertTrue(try isHeading(heading), "\(step): the section title lost its heading role")
+            XCTAssertNotEqual(try isHeading(heading), false, "\(step): the section title lost its heading role")
             XCTAssertGreaterThanOrEqual(heading.frame.minY, line - 1.5, "\(step): title under navigation")
             if pinned {
                 pinnedSamples += 1
