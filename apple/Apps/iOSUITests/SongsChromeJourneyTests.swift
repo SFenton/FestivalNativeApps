@@ -796,10 +796,19 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         let identifier = try XCTUnwrap(candidate, "\(label): no song row clear of the fade")
         let row = app.buttons[identifier]
-        let clear = try PinnedRowProbe(row: row, in: app, visibleBottom: chromeTop)
+        let clear = try PinnedRowProbe(
+            row: row, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+        )
         XCTAssertFalse(clear.label.isEmpty, "\(label): \(identifier) unnamed")
         XCTAssertGreaterThanOrEqual(clear.frame.height, 44, "\(label): \(identifier) is \(clear.frame.height) pt")
         XCTAssertTrue(clear.strays.isEmpty, "\(label): clear row exposes \(clear.strays)")
+        let rowPrefix = "fst.songs.row."
+        let songID = String(identifier.dropFirst(rowPrefix.count))
+        XCTAssertFalse(songID.isEmpty, "\(label): \(identifier) has no song id")
+        XCTAssertTrue(
+            clear.peers.contains { $0.identifier == "fst.songs.instrument-status.\(songID)" },
+            "\(label): selected-player row lost its instrument-status peer: \(clear.peers)"
+        )
 
         // XCUITest frames only the title's glyphs; the bar's band reaches its padding
         // above and below them (`SongsScrollChrome.barTitleTopPadding` 8 pt and
@@ -814,7 +823,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         for (state, offset) in [("in the band", PinnedRowProbe.fade / 4), ("cut", -PinnedRowProbe.fade / 4)] {
             move(row) { bar.frame.maxY + offset }
             let barFrame = bar.frame
-            let masked = try PinnedRowProbe(row: row, in: app, visibleBottom: chromeTop)
+            let masked = try PinnedRowProbe(
+                row: row, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+            )
             XCTContext.runActivity(named: "\(label) \(state): bar \(barFrame), row \(masked.frame)") { _ in }
             XCTAssertLessThan(masked.frame.minY, barFrame.maxY + PinnedRowProbe.fade / 2, "\(label) \(state): row not under the fade")
             XCTAssertGreaterThan(masked.frame.maxY, barFrame.maxY + 8, "\(label) \(state): row hidden under the bar")
@@ -822,6 +833,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(masked.frame.height, clear.frame.height, accuracy: 0.5, "\(label) \(state): mask cut the row's frame")
             XCTAssertEqual(masked.frame.width, clear.frame.width, accuracy: 0.5, "\(label) \(state): mask cut the row's frame")
             XCTAssertEqual(masked.descendants, clear.descendants, "\(label) \(state): mask changed the row's descendants")
+            XCTAssertEqual(masked.peers, clear.peers, "\(label) \(state): mask changed the row's accessibility peers")
             XCTAssertTrue(masked.strays.isEmpty, "\(label) \(state): masked row exposes \(masked.strays)")
             XCTContext.runActivity(named: "Row containers clear \(clear.containers), \(state) \(masked.containers)") { _ in }
             XCTAssertEqual(masked.containers, clear.containers, "\(label) \(state): mask added containers to the row")
@@ -895,7 +907,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         // so the hosted `composedSongsWhollyUnderTheBarAreNoStop` proves the cut row is
         // no stop; here the row partly under the bar stays one named, ≥ 44 pt button read
         // after the bar.
-        let next = try PinnedRowProbe(row: reference, in: app, visibleBottom: chromeTop)
+        let next = try PinnedRowProbe(
+            row: reference, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+        )
         XCTAssertFalse(next.label.isEmpty, "\(label): the row below is unnamed")
         XCTAssertGreaterThanOrEqual(next.frame.height, 44, "\(label): the row below is \(next.frame.height) pt")
         XCTAssertTrue(next.strays.isEmpty, "\(label): the row below exposes \(next.strays)")
@@ -2543,6 +2557,25 @@ private struct ScrollAwayAuditPage {
 /// the Notifications sheet's pinned "New" title (`NotificationsAccessibilityJourneyTests`,
 /// #469).
 struct PinnedRowProbe {
+    /// Which sibling accessibility elements are intentionally owned by the row's view.
+    enum PeerPolicy {
+        /// The caller uses only descendants and independently supplied chrome IDs.
+        case none
+        /// UIKit Songs exposes its combined proxy beside same-song test-addressable proxies.
+        case songsRow
+    }
+
+    /// The semantic identity of an intentional proxy beside the row proxy.
+    struct Peer: Equatable, CustomStringConvertible {
+        let elementType: String
+        let identifier: String
+        let label: String
+
+        var description: String {
+            "\(elementType) '\(identifier)' '\(label)'"
+        }
+    }
+
     /// The pinned title's full fade depth (`ScrollEdgeFade.topDistance`).
     static let fade: CGFloat = 40
 
@@ -2552,9 +2585,11 @@ struct PinnedRowProbe {
     let frame: CGRect
     /// Each descendant of the row button, as type and label, in tree order.
     let descendants: [String]
+    /// Intentional sibling proxies owned by this row, in tree order.
+    let peers: [Peer]
     /// Labelled, identified or typed elements inside the row's frame that are neither the
-    /// row, its descendants, its containers nor known independent chrome: what a card
-    /// rim or mask exposing itself to VoiceOver would add.
+    /// row, its descendants, its intentional sibling proxies, its containers nor known
+    /// independent chrome: what a card rim or mask exposing itself to VoiceOver would add.
     let strays: [String]
     /// Unlabelled `.other` containers drawn over most of the row (UIKit-backed
     /// backgrounds such as the material's effect view), which VoiceOver does not read; a
@@ -2569,11 +2604,13 @@ struct PinnedRowProbe {
     ///   - visibleBottom: Where page chrome (the tab bar and its accessory) starts over a
     ///     row taller than the space above it (AX5): strays below it are the chrome's.
     ///   - separateChrome: Identifiers of independently verified chrome that can overlap the row.
+    ///   - peerPolicy: Intentional row-owned sibling proxies to recognise. The default
+    ///     retains strict descendant-only behavior for every other consumer.
     /// - Throws: A snapshot failure or a row missing from it.
     @MainActor
     init(
         row: XCUIElement, in app: XCUIApplication, visibleBottom: CGFloat = .infinity,
-        separateChrome: Set<String> = []
+        separateChrome: Set<String> = [], peerPolicy: PeerPolicy = .none
     ) throws {
         let identifier = row.identifier
         var flat: [XCUIElementSnapshot] = []
@@ -2608,13 +2645,36 @@ struct PinnedRowProbe {
                 && !separateChrome.contains(element.identifier)
                 && element.elementType != .cell && !element.frame.isEmpty && inside.contains(element.frame)
         }
+        func parent(of child: Int) -> Int? {
+            (0..<child).reversed().first { ends[$0] > child }
+        }
+        let rowParent = parent(of: index)
+        let peerIndices = overlapping.filter { other in
+            guard let rowParent, let peerParent = parent(of: other), rowParent == peerParent else {
+                return false
+            }
+            switch peerPolicy {
+            case .none:
+                return false
+            case .songsRow:
+                return Self.isSongsPeer(flat[other], for: identifier)
+            }
+        }
+        let peerSet = Set(peerIndices)
+        peers = peerIndices.map {
+            Peer(
+                elementType: String(flat[$0].elementType.rawValue),
+                identifier: flat[$0].identifier, label: flat[$0].label
+            )
+        }
         func describe(_ element: XCUIElementSnapshot) -> String {
             "\(element.elementType.rawValue) '\(element.identifier)' '\(element.label)' \(element.frame)"
         }
         let isStructural = { (element: XCUIElementSnapshot) in
             element.elementType == .other && element.label.isEmpty && element.identifier.isEmpty
         }
-        strays = overlapping.map { flat[$0] }.filter { !isStructural($0) && shown.contains($0.frame) }.map(describe)
+        strays = overlapping.filter { !peerSet.contains($0) }.map { flat[$0] }
+            .filter { !isStructural($0) && shown.contains($0.frame) }.map(describe)
         // At least half the row each way: a rim or mask view spans the card, while the
         // scroll indicator shown after a drag (3 pt wide) only overlaps the row's edge.
         let isRowSized = { (element: XCUIElementSnapshot) in
@@ -2624,5 +2684,38 @@ struct PinnedRowProbe {
         containers = overlapping.map { flat[$0] }.filter { isStructural($0) && isRowSized($0) }.map {
             "\($0.elementType.rawValue) " + String(format: "%.1f × %.1f", $0.frame.width, $0.frame.height)
         }
+    }
+
+    /// Whether UIKit Songs intentionally exposes this same-song proxy beside its row button.
+    ///
+    /// - Parameters:
+    ///   - peer: A sibling node inside the row's frame.
+    ///   - rowIdentifier: The row proxy's `fst.songs.row.<song ID>` identifier.
+    /// - Returns: `true` only for identifiers emitted by `UKSongRowCell.rebuildAccessibility`.
+    private static func isSongsPeer(_ peer: XCUIElementSnapshot, for rowIdentifier: String) -> Bool {
+        let rowPrefix = "fst.songs.row."
+        guard rowIdentifier.hasPrefix(rowPrefix) else { return false }
+        let songID = String(rowIdentifier.dropFirst(rowPrefix.count))
+        guard !songID.isEmpty else { return false }
+
+        let identifier = peer.identifier
+        if [
+            "fst.songs.instrument-status.\(songID)",
+            "fst.songs.profile-paused-row.\(songID)",
+            "fst.songs.profile-summary.\(songID)",
+            "fst.songs.band-summary.\(songID)",
+            "fst.songs.shop-bag.\(songID)",
+            "fst.songs.shop-badge.\(songID)",
+            "fst.songs.invalid-score.\(songID)",
+            "fst.songs.difficulty-meter",
+        ].contains(identifier) {
+            return true
+        }
+        if identifier.hasPrefix("fst.songs.metadata."),
+           identifier.hasSuffix(".\(songID)") {
+            return true
+        }
+        let panelPrefix = "fst.songs.profile-panel.\(songID)."
+        return identifier.hasPrefix(panelPrefix) && identifier.count > panelPrefix.count
     }
 }
