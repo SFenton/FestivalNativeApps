@@ -102,7 +102,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(zip(refreshed[1].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
 
-    @Test("Forwarded split tools leave the leading item and install once at the display edge")
+    @Test("Forwarded split tools keep root Back and Drawer on the Duo rail")
     func forwardedSplitToolsHaveOneOwner() throws {
         let leading = UIViewController()
         let displayEdge = UIViewController()
@@ -128,21 +128,20 @@ struct UIKitRootChromeInstallationTests {
         #expect(leading.navigationItem.trailingItemGroups.isEmpty)
         #expect((leading.navigationItem.rightBarButtonItems ?? []).isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
-        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
-        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.first?.accessibilityIdentifier ==
-                "fst.shell.drawer.open")
+        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.trailingItemGroups.count == 2)
         #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
-                ["fst.song-detail.paths", "fst.quick-links.open"])
+                ["fst.shell.drawer.open", "fst.song-detail.paths", "fst.quick-links.open"])
         #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
 
-        let drawer = try #require(displayEdge.navigationItem.leadingItemGroups.first)
         let pinned = pageItem(identifier: "fst.detail.pinned", label: "Pinned")
         UKRootChrome.installLeadingRailItems([pinned], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.last === drawer)
+        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
+        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.first === pinned)
         UKRootChrome.installLeadingRailItems([], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.first === drawer)
+        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
+        #expect(displayEdge.navigationItem.leftBarButtonItem === back)
 
         let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last)
         let detailLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
@@ -152,6 +151,8 @@ struct UIKitRootChromeInstallationTests {
             on: displayEdge, actions: actions, drawer: false, pageItems: [paths, detailLinks], forwardsPageItems: true
         )
         #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last === installedQuickLinks)
+        #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.song-detail.paths", "fst.quick-links.open"])
         #expect(installedQuickLinks.menu?.title == "Detail sections")
         #expect(quickLinks.menu?.title == "List sections")
         #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)

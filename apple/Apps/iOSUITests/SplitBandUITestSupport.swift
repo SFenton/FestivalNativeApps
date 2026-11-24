@@ -17,6 +17,12 @@ import XCTest
 ///   the shell's bar buttons. When the bar overflows, the system More button gets the same
 ///   taps and its menu must offer a named Back that closes the pane.
 enum SplitBandUITestSupport {
+    /// The semantic name and hit geometry of the trailing pane's root Back.
+    struct RootBackLocation {
+        let label: String
+        let frame: CGRect
+    }
+
     /// The band between the panes (`OnDemandSplitLayout`'s `SplitDivider`).
     static let bandID = "fst.split.divider"
     /// The trailing pane's container.
@@ -119,18 +125,23 @@ enum SplitBandUITestSupport {
     /// - Returns: Back's node once its frame is on screen, or nil when it is not in the bar
     ///   (it overflowed into More) or every snapshot failed.
     @MainActor
-    static func waitForRootBack(_ app: XCUIApplication, timeout: TimeInterval) -> XCUIElementSnapshot? {
+    static func waitForRootBack(_ app: XCUIApplication, timeout: TimeInterval) -> RootBackLocation? {
         func rootBack(_ root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
             FestivalApp.nodes(in: root) {
                 $0.identifier == rootBackID && $0.elementType == .button && !$0.frame.isEmpty
                     && root.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
             }.first
         }
-        guard let root = try? FestivalApp.snapshot(
+        if let root = try? FestivalApp.snapshot(
             of: app, within: FestivalApp.budget(timeout), until: { rootBack($0) != nil }
-        )
-        else { return nil }
-        return rootBack(root)
+        ), let node = rootBack(root) {
+            return RootBackLocation(label: node.label, frame: node.frame)
+        }
+        let live = app.buttons.matching(identifier: rootBackID).firstMatch
+        guard live.waitForExistence(timeout: 1), live.isHittable else { return nil }
+        let frame = live.frame
+        guard !frame.isEmpty else { return nil }
+        return RootBackLocation(label: live.label, frame: frame)
     }
 
     /// Wait until the trailing pane is open (and stops sliding in) or closed.
@@ -201,7 +212,10 @@ enum SplitBandUITestSupport {
     /// The overflow button of the trailing pane's bar, when root Back is not in the bar.
     @MainActor
     static func overflowButton(_ app: XCUIApplication, pane: CGRect) -> XCUIElement? {
-        let candidates = app.buttons.matching(NSPredicate(format: "label IN %@", overflowLabels))
+        let candidates = app.buttons.matching(NSPredicate(
+            format: "label IN %@ OR identifier == %@",
+            overflowLabels, "BottomOverflowBarButtonItem"
+        ))
         for index in 0..<candidates.count {
             let button = candidates.element(boundBy: index)
             if button.exists, button.isHittable, pane.contains(CGPoint(x: button.frame.midX, y: button.frame.midY)) {

@@ -1177,13 +1177,15 @@ final class UKSettingsJourneyTests: XCTestCase {
         in app: XCUIApplication,
         window: CGRect
     ) throws {
-        let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
-        XCTAssertTrue(rootBack.firstMatch.waitForExistence(timeout: 20), "Licenses opens beside Settings")
-        XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
         let pane = element(app, "fst.split.trailing")
-        XCTAssertTrue(pane.exists)
+        XCTAssertTrue(pane.waitForExistence(timeout: 10), "Licenses opens in the trailing pane")
         let note = app.staticTexts["fst.licenses.empty"]
-        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "Licenses content opens beside Settings")
+        XCTAssertTrue(app.buttons["fst.settings.licenses"].isSelected, "Licenses keeps its list selection")
+        let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
+        XCTAssertTrue(rootBack.firstMatch.waitForExistence(timeout: 20),
+                      "Licenses detail owns native trailing Back")
+        XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
         let reading = RecognizedText.recognize(note, label: note.label, frame: note.frame)
         XCTAssertTrue(RecognizedText.showsWhole(note.label, in: reading.text), "The entire note must fit in the detail pane")
         let showIcons = app.switches["fst.settings.show-instrument-icons"]
@@ -1197,6 +1199,16 @@ final class UKSettingsJourneyTests: XCTestCase {
             x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY
         )), "root Back belongs to the trailing pane's chrome")
         XCTAssertGreaterThan(try bluePixels(in: rootBack.firstMatch), 20, "split Back uses the app accent")
+        let drawer = app.buttons["fst.shell.drawer.open"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 10), "the split keeps the drawer action")
+        XCTAssertTrue(drawer.isHittable)
+        XCTAssertNotEqual(drawer.frame, rootBack.firstMatch.frame, "split Back and Drawer stay separate actions")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCTAssertLessThan(
+                rootBack.firstMatch.frame.midY, drawer.frame.midY,
+                "native primary navigation leads the Duo rail"
+            )
+        }
         let displayEdgeBefore = assertDisplayEdgeChrome(
             in: app, edgeMinX: pane.frame.minX, selectedAccount: true
         )

@@ -228,21 +228,32 @@ enum UKRootChrome {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
             }
         }
-        if !drawer || !drawerSupplementsBack {
+        let drawerInPageGroup = drawer && drawerSupplementsBack && vertical
+        if !drawer || !drawerSupplementsBack || drawerInPageGroup {
             removeSupplementalDrawer(from: item, installation: installation)
         }
+        var supplementalDrawer: UIBarButtonItem?
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
             if drawerSupplementsBack {
-                if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
-                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
-                sync([button], in: installation.drawerGroup)
-                installation.drawerGroup.menuRepresentation = button.menuRepresentation
-                var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
-                groups.append(installation.drawerGroup)
-                if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
-                item.leftItemsSupplementBackButton = true
+                if vertical {
+                    // A custom split Back is not the navigation controller's system
+                    // Back. A leading item group can therefore replace it in the
+                    // Duo rail; keep Back as the leading item and put the root
+                    // drawer in the independent page-action group instead.
+                    if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+                    supplementalDrawer = button
+                } else {
+                    if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
+                    if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+                    sync([button], in: installation.drawerGroup)
+                    installation.drawerGroup.menuRepresentation = button.menuRepresentation
+                    var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
+                    groups.append(installation.drawerGroup)
+                    if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
+                    item.leftItemsSupplementBackButton = true
+                }
             } else if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
                 // UIKit reserves the leading slot before considering trailing priorities.
@@ -259,7 +270,8 @@ enum UKRootChrome {
         } else {
             clearDrawer(from: item, installation: installation)
         }
-        let page = installation.reconcile(pageItems, scope: forwardsPageItems ? "split" : "page")
+        let page = (supplementalDrawer.map { [$0] } ?? [])
+            + installation.reconcile(pageItems, scope: forwardsPageItems ? "split" : "page")
         for pageItem in page {
             applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
