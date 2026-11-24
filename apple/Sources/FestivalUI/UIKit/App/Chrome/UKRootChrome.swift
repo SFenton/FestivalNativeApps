@@ -207,11 +207,14 @@ enum UKRootChrome {
     ///   - controller: The page (a section root, or any page that shows the account group).
     ///   - actions: The shell.
     ///   - drawer: Whether the page also gets the hamburger button (section roots).
+    ///   - drawerSupplementsBack: Whether the drawer is a native leading group beside the
+    ///     display-edge item's existing Back rather than replacing it.
     ///   - pageItems: The page's own trailing actions, listed before the account group.
     ///   - showsAccount: Whether this bar owns the window's account group.
     ///   - showsNotifications: Whether that group includes the bell.
     static func install(
-        on controller: UIViewController, actions: any UKChromeActions, drawer: Bool, pageItems: [UIBarButtonItem] = [],
+        on controller: UIViewController, actions: any UKChromeActions, drawer: Bool,
+        drawerSupplementsBack: Bool = false, pageItems: [UIBarButtonItem] = [],
         showsAccount: Bool = true, showsNotifications: Bool = true
     ) {
         let item = controller.navigationItem
@@ -226,8 +229,17 @@ enum UKRootChrome {
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
+            if drawerSupplementsBack {
+                if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
+                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+                sync([button], in: installation.drawerGroup)
+                installation.drawerGroup.menuRepresentation = button.menuRepresentation
+                var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
+                groups.append(installation.drawerGroup)
+                if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
+                item.leftItemsSupplementBackButton = true
             // UIKit reserves the leading slot before considering trailing priorities.
-            if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
+            } else if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
                 item.leftBarButtonItem = nil
                 sync([button], in: installation.drawerGroup)
@@ -272,6 +284,37 @@ enum UKRootChrome {
             if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
                 item.rightBarButtonItems = trailing
             }
+        }
+    }
+
+    /// Removes shell-owned groups from a page while a split forwards its chrome to the
+    /// display-edge navigation item. Route-local Back, title and pinned leading actions stay.
+    ///
+    /// - Parameter controller: The page that must no longer duplicate window chrome.
+    static func clear(on controller: UIViewController) {
+        let item = controller.navigationItem
+        guard let installation = objc_getAssociatedObject(
+            item, &chromeInstallationKey
+        ) as? UKRootChromeInstallation else {
+            return
+        }
+        if item.leftBarButtonItem === installation.drawer {
+            item.leftBarButtonItem = nil
+        }
+        if sameObjects(item.centerItemGroups, [installation.drawerGroup]) {
+            item.centerItemGroups = []
+        }
+        if item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) {
+            item.leadingItemGroups.removeAll { $0 === installation.drawerGroup }
+            if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
+        }
+        if item.trailingItemGroups.contains(where: {
+            $0 === installation.pageGroup || $0 === installation.accountGroup
+        }) {
+            item.trailingItemGroups = []
+        }
+        if (item.rightBarButtonItems ?? []).contains(where: installation.owns) {
+            item.rightBarButtonItems = []
         }
     }
 
@@ -379,6 +422,15 @@ private final class UKRootChromeInstallation {
         }
         if scope == "leading" { leadingItems = retained } else { pageItems = retained }
         return result
+    }
+
+    /// Whether an item is retained by this shell installation.
+    ///
+    /// - Parameter item: The possible shell-owned item.
+    /// - Returns: True for page, account, drawer or separating items installed here.
+    func owns(_ item: UIBarButtonItem) -> Bool {
+        if item === drawer || item === bell || item === profile || item === fixedSpace { return true }
+        return pageItems.values.contains { $0 === item }
     }
 
     private func stableKey(for item: UIBarButtonItem, scope: String, index: Int) -> String {

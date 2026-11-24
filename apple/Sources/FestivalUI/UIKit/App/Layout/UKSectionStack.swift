@@ -52,6 +52,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var placeholder: UIViewController?
     private var applyingPath = false
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var sharedPageTopEdge: UKPageTopScrollEdge?
     private var animatingPaneChange = false
     private var paneAnimationGeneration = 0
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
@@ -85,6 +86,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        sharedPageTopEdge = UKPageTopScrollEdge.shared(in: view) { [weak self] in
+            self?.sharedHeaderFrame ?? .zero
+        }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.view.setNeedsLayout() }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
@@ -175,8 +179,43 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Whether the trailing pane shows an open item.
     var isDetailOpen: Bool { openDetailRoute != nil }
 
-    /// The leading pane owns window-level controls until a profile covers it.
-    var showsAccountInTrailingPane: Bool { cut?.cover == .overSplit }
+    /// The one native navigation item that can own the system display-edge rail.
+    var chromeOwner: UIViewController? {
+        if geometry != nil, let page = trailing?.topViewController { return page }
+        return leading.topViewController
+    }
+
+    /// The visible pages whose contextual tools belong in the shared page-action group.
+    var chromePages: [UIViewController] {
+        if cut?.cover == .overSplit {
+            return trailing?.topViewController.map { [$0] } ?? []
+        }
+        var pages = leading.topViewController.map { [$0] } ?? []
+        if geometry != nil, let page = trailing?.topViewController { pages.append(page) }
+        return pages
+    }
+
+    /// The page that owns window-level drawer and notification policy in the current shape.
+    var chromeWindowPage: UIViewController? {
+        cut?.cover == .overSplit ? trailing?.topViewController : leading.topViewController
+    }
+
+    /// Whether the root section's drawer, rather than a pushed page's Back, belongs on
+    /// the shared chrome.
+    var chromeShowsDrawer: Bool {
+        cut?.cover != .overSplit && chromeWindowPage === root
+    }
+
+    /// An open detail already owns native Back, so the root drawer joins it as a
+    /// supplemental leading system group on the display-edge item.
+    var chromeDrawerSupplementsBack: Bool {
+        chromeShowsDrawer && cut?.selection != nil && geometry != nil
+    }
+
+    /// A real side-by-side split uses one edge scrim behind both pane headers.
+    var usesSharedPageTopEdge: Bool {
+        geometry != nil && trailing != nil && cut?.cover != .overSplit
+    }
 
     // MARK: Shape
 
@@ -345,6 +384,20 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         super.viewDidLayoutSubviews()
         if !applyWindowShape(), !animatingPaneChange { applyFrames(animated: false) }
         if !animatingPaneChange { applyPageSafeAreas() }
+        sharedPageTopEdge?.setSharedVisible(usesSharedPageTopEdge)
+        sharedPageTopEdge?.layout()
+    }
+
+    /// The shared header's free display span, excluding the native vertical rail.
+    private var sharedHeaderFrame: CGRect {
+        guard let span = host.stackLayout.uikitFreeSpan(rightToLeft: rightToLeft) else { return view.bounds }
+        let windowFrame = view.convert(view.bounds, to: nil)
+        let lower = max(view.bounds.minX, span.lowerBound - windowFrame.minX)
+        let upper = min(view.bounds.maxX, span.upperBound - windowFrame.minX)
+        return CGRect(
+            x: lower, y: view.bounds.minY,
+            width: max(0, upper - lower), height: view.bounds.height
+        )
     }
 
     /// Removes the window rail inset that UIKit passes to pages at the divider.

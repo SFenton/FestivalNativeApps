@@ -102,6 +102,40 @@ struct UIKitRootChromeInstallationTests {
         #expect(zip(refreshed[1].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
 
+    @Test("Forwarded split tools leave the leading item and install once at the display edge")
+    func forwardedSplitToolsHaveOneOwner() {
+        let leading = UIViewController()
+        let displayEdge = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        let paths = pageItem(identifier: "fst.song-detail.paths", label: "Paths")
+        let quickLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        let back = UIBarButtonItem(
+            image: UIImage(systemName: "chevron.backward"), style: .plain, target: nil, action: nil
+        )
+        back.accessibilityIdentifier = "fst.split.close"
+        displayEdge.navigationItem.leftBarButtonItem = back
+
+        UKRootChrome.install(on: leading, actions: actions, drawer: true, pageItems: [paths, quickLinks])
+        UKRootChrome.clear(on: leading)
+        UKRootChrome.install(
+            on: displayEdge, actions: actions, drawer: true, drawerSupplementsBack: true,
+            pageItems: [paths, quickLinks]
+        )
+
+        #expect(leading.navigationItem.leftBarButtonItem == nil)
+        #expect(leading.navigationItem.trailingItemGroups.isEmpty)
+        #expect((leading.navigationItem.rightBarButtonItems ?? []).isEmpty)
+        #expect(displayEdge.navigationItem.leftBarButtonItem === back)
+        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
+        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.first?.accessibilityIdentifier ==
+                "fst.shell.drawer.open")
+        #expect(displayEdge.navigationItem.trailingItemGroups.count == 2)
+        #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.song-detail.paths", "fst.quick-links.open"])
+        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.notifications", "fst.shell.profile"])
+    }
+
     @Test("Pinned page actions occupy their own leading group at standard priority")
     func pinnedActionsUseLeadingGroup() {
         let controller = UIViewController()

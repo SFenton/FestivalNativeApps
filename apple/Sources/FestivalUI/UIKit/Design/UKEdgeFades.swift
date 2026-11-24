@@ -11,6 +11,8 @@ final class UKPageTopScrollEdge {
     private var settingsObserver: UKAccessibilityObserver?
     private let scrim = UIView()
     private let gradient = CAGradientLayer()
+    private let sharedFrame: (() -> CGRect)?
+    private let shared: Bool
 
     /// Attaches the style to a page's scroller behind the navigation bar.
     ///
@@ -18,6 +20,8 @@ final class UKPageTopScrollEdge {
     ///   - scrollView: The page's scroll view.
     ///   - host: The full page view, including the area behind floating chrome.
     init(scrollView: UIScrollView, in host: UIView) {
+        sharedFrame = nil
+        shared = false
         scrim.isUserInteractionEnabled = false
         scrim.accessibilityElementsHidden = true
         gradient.colors = [
@@ -37,17 +41,60 @@ final class UKPageTopScrollEdge {
         }
     }
 
+    /// A single top-edge scrim shared by the panes of one split host.
+    ///
+    /// - Parameters:
+    ///   - host: The split host.
+    ///   - frame: The usable header span in the host's coordinates.
+    static func shared(in host: UIView, frame: @escaping () -> CGRect) -> UKPageTopScrollEdge {
+        let edge = UKPageTopScrollEdge(in: host, frame: frame)
+        host.sendSubviewToBack(edge.scrim)
+        return edge
+    }
+
+    private init(in host: UIView, frame: @escaping () -> CGRect) {
+        sharedFrame = frame
+        shared = true
+        scrim.isUserInteractionEnabled = false
+        scrim.accessibilityElementsHidden = true
+        gradient.colors = [
+            UIColor.black.withAlphaComponent(TopEdgeScrim.maximumOpacity).cgColor,
+            UIColor.black.withAlphaComponent(0).cgColor,
+        ]
+        scrim.layer.addSublayer(gradient)
+        host.addSubview(scrim)
+    }
+
     /// Keeps the scrim across the page, including its horizontal safe areas.
     func layout() {
         guard let host = scrim.superview else { return }
+        if !shared {
+            var responder: UIResponder? = host
+            while let current = responder {
+                if let controller = current as? UIViewController {
+                    scrim.isHidden = controller.ukSectionStack?.usesSharedPageTopEdge == true
+                    break
+                }
+                responder = current.next
+            }
+        }
+        let bounds = sharedFrame?() ?? host.bounds
         let height = TopEdgeScrim.height(topInset: host.safeAreaInsets.top.rounded())
-        let frame = CGRect(origin: host.bounds.origin, size: CGSize(width: host.bounds.width, height: height))
+        let frame = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: height)
         guard scrim.frame != frame else { return }
         scrim.frame = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = scrim.bounds
         CATransaction.commit()
+    }
+
+    /// Shows or hides the split's shared top edge.
+    ///
+    /// - Parameter visible: Whether two panes currently share the header.
+    func setSharedVisible(_ visible: Bool) {
+        guard shared else { return }
+        scrim.isHidden = !visible
     }
 
     @available(iOS 26.0, *)

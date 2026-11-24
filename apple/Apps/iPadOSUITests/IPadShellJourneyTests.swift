@@ -343,6 +343,14 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(trailing.waitForExistence(timeout: 10), "the band board opens in the trailing half")
         XCTAssertEqual(trailing.frame.minX, app.windows.firstMatch.frame.midX, accuracy: 2, "split at the midpoint")
         XCTAssertTrue(element(app, "fst.song-detail.intensity").exists, "the song page stays beside it")
+        for identifier in ["fst.song-detail.paths", "fst.quick-links.open"] {
+            let tools = app.buttons.matching(identifier: identifier)
+            XCTAssertEqual(tools.count, 1, "\(identifier) has no pane-local duplicate")
+            XCTAssertGreaterThanOrEqual(
+                tools.firstMatch.frame.minX, trailing.frame.minX - 1,
+                "\(identifier) forwards from Song Detail to the display-edge item"
+            )
+        }
         // Beside its song the board is titled by its band size, never a second song header.
         let title = element(app, "fst.song-band-leaderboard.board-title")
         XCTAssertTrue(title.waitForExistence(timeout: 15))

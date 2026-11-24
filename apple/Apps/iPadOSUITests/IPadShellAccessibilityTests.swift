@@ -350,6 +350,21 @@ final class IPadShellAccessibilityTests: XCTestCase {
             }
             XCTAssertEqual(paneFrame.minX, window.midX, accuracy: 30, "\(page.name): trailing half")
             SplitBandUITestSupport.assertBandIsSilent(nodes, page.name)
+            for identifier in [
+                "fst.shell.profile",
+                "fst.shell.notifications",
+                "fst.quick-links.open",
+                "fst.song-detail.paths",
+            ] {
+                let query = app.buttons.matching(identifier: identifier)
+                guard query.count > 0 else { continue }
+                XCTAssertEqual(query.count, 1, "\(page.name): \(identifier) has one native item")
+                let control = query.firstMatch
+                XCTAssertGreaterThanOrEqual(
+                    control.frame.minX, paneFrame.minX - 1,
+                    "\(page.name): \(identifier) belongs to the display-edge navigation item"
+                )
+            }
 
             // Focus: the trailing pane's top heading.
             let focus = waitForTrace(app) { $0.hasPrefix("heading: ") }

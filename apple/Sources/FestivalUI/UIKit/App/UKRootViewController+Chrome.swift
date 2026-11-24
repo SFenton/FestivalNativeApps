@@ -52,6 +52,53 @@ extension UKRootViewController {
         UKRootChrome.installLeadingRailItems(items, on: page)
     }
 
+    /// The one deduplicated action group for every page currently visible in a stack.
+    private func chromeItems(for stack: UKSectionStack) -> [UIBarButtonItem] {
+        var identifiers: Set<String> = []
+        var items: [UIBarButtonItem] = []
+        for page in stack.chromePages {
+            for (index, item) in barTools(of: page).enumerated() {
+                let key: String
+                if let identifier = item.accessibilityIdentifier, !identifier.isEmpty {
+                    key = "accessibility:\(identifier)"
+                } else if #available(iOS 26.0, *), let identifier = item.identifier {
+                    key = "system:\(identifier)"
+                } else {
+                    key = "object:\(ObjectIdentifier(item)):\(index)"
+                }
+                if identifiers.insert(key).inserted { items.append(item) }
+            }
+        }
+        return items
+    }
+
+    /// Installs one window-chrome plan for a section stack. During a side-by-side split,
+    /// the trailing page is the native display-edge owner; the placeholder can own Settings.
+    private func refreshChrome(for stack: UKSectionStack) {
+        guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
+        for page in stack.chromePages where page !== owner {
+            UKRootChrome.clear(on: page)
+        }
+        let provider = windowPage as? UKPageToolsProviding
+        UKRootChrome.install(
+            on: owner, actions: self, drawer: stack.chromeShowsDrawer,
+            drawerSupplementsBack: stack.chromeDrawerSupplementsBack,
+            pageItems: chromeItems(for: stack),
+            showsNotifications: provider?.ukShowsNotifications ?? true
+        )
+        chromeControllers.add(owner)
+    }
+
+    /// The stack that contains a controller, including before a child has entered the
+    /// UIKit parent hierarchy.
+    private func stack(containing controller: UIViewController) -> UKSectionStack? {
+        if let stack = controller.ukSectionStack { return stack }
+        return stacks.values.first { stack in
+            stack.leading.viewControllers.contains(where: { $0 === controller })
+                || stack.trailing?.viewControllers.contains(where: { $0 === controller }) == true
+        }
+    }
+
     /// Floats the front page's tools above the tab bar, or clears the row.
     func updateFloatingTools() {
         guard isViewLoaded else { return }
@@ -113,34 +160,42 @@ extension UKRootViewController {
     ///
     /// - Parameter controller: The section root screen.
     func installRootChrome(on controller: UIViewController) {
+        chromeControllers.add(controller)
+        if let stack = stack(containing: controller) {
+            refreshChrome(for: stack)
+            return
+        }
         let provider = controller as? UKPageToolsProviding
         UKRootChrome.install(
             on: controller, actions: self, drawer: true,
             pageItems: barTools(of: controller),
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
-        chromeControllers.add(controller)
     }
 
     /// The account group (and the page's tools) on a pushed page.
     ///
     /// - Parameter controller: The page.
     func installAccountChrome(on controller: UIViewController) {
+        chromeControllers.add(controller)
+        if let stack = stack(containing: controller) {
+            refreshChrome(for: stack)
+            return
+        }
         let provider = controller as? UKPageToolsProviding
-        let showsAccount = controller.ukSplitPane != .trailing || controller.ukSectionStack?.showsAccountInTrailingPane == true
         UKRootChrome.install(
             on: controller, actions: self, drawer: false,
             pageItems: barTools(of: controller),
-            showsAccount: showsAccount,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
         objc_setAssociatedObject(controller, &accountOnlyKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        chromeControllers.add(controller)
     }
 
     /// Rebuilds every installed bar (a profile change, a fold, a new unread count).
     func refreshChrome() {
+        for stack in stacks.values where stack.isViewLoaded { refreshChrome(for: stack) }
         for controller in chromeControllers.allObjects {
+            guard stack(containing: controller) == nil else { continue }
             if objc_getAssociatedObject(controller, &accountOnlyKey) as? Bool == true {
                 installAccountChrome(on: controller)
             } else if controller === searchController, !tabsSearchAsTab {

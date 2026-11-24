@@ -1009,7 +1009,8 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     // MARK: - Privacy Policy and Licenses
 
-    /// Settings retains the single leading account group while Licenses has its own Back.
+    /// The shared display-edge item owns account and page controls while each pane keeps
+    /// its local title and Back.
     @MainActor
     func testSplitLicensesKeepsAccountControlsInSettings() throws {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
@@ -1046,12 +1047,26 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertGreaterThan(try bluePixels(in: rootBack.firstMatch), 20, "split Back uses the app accent")
         let profile = app.buttons.matching(identifier: "fst.shell.profile")
         let notifications = app.buttons.matching(identifier: "fst.shell.notifications")
+        let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
         XCTAssertEqual(profile.count, 1)
         XCTAssertEqual(notifications.count, 1)
+        XCTAssertEqual(quickLinks.count, 1)
         XCTAssertEqual(profile.firstMatch.label, "Profile: Fixture Player 1")
-        XCTAssertLessThan(profile.firstMatch.frame.maxX, pane.frame.minX, "Profile remains in leading chrome")
+        XCTAssertGreaterThanOrEqual(
+            profile.firstMatch.frame.minX, pane.frame.minX - 1, "Profile belongs to display-edge chrome"
+        )
+        XCTAssertGreaterThanOrEqual(
+            notifications.firstMatch.frame.minX, pane.frame.minX - 1,
+            "Notifications belongs to display-edge chrome"
+        )
+        XCTAssertGreaterThanOrEqual(
+            quickLinks.firstMatch.frame.minX, pane.frame.minX - 1,
+            "the leading Settings page's Quick Links moved with the display-edge group"
+        )
+        let settingsTitle = app.navigationBars["Settings"].staticTexts["Settings"].firstMatch
+        XCTAssertTrue(settingsTitle.waitForExistence(timeout: 5))
         XCTAssertLessThan(
-            notifications.firstMatch.frame.maxX, pane.frame.minX, "Notifications remains in leading chrome"
+            settingsTitle.frame.maxX, pane.frame.minX, "the Settings title remains in the leading pane"
         )
         rootBack.firstMatch.tap()
         XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
@@ -1077,6 +1092,18 @@ final class UKSettingsJourneyTests: XCTestCase {
                               "Requires a landscape iPad or inner landscape Duo")
             let placeholder = element(app, "fst.settings.placeholder")
             XCTAssertTrue(placeholder.waitForExistence(timeout: 15))
+            let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
+            let profile = app.buttons.matching(identifier: "fst.shell.profile")
+            XCTAssertEqual(quickLinks.count, 1, "the placeholder does not duplicate Settings Quick Links")
+            XCTAssertEqual(profile.count, 1, "the placeholder keeps the one window account group")
+            XCTAssertGreaterThanOrEqual(
+                quickLinks.firstMatch.frame.minX, window.midX - 1,
+                "the default split forwards list Quick Links to the display edge"
+            )
+            XCTAssertGreaterThanOrEqual(
+                profile.firstMatch.frame.minX, window.midX - 1,
+                "the placeholder owns the display-edge account group"
+            )
             let labels = placeholder.staticTexts.allElementsBoundByIndex
             XCTAssertEqual(labels.map(\.label), ["Settings", instruction])
             XCTAssertTrue(placeholder.images.allElementsBoundByIndex.isEmpty)
