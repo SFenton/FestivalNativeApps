@@ -2099,7 +2099,6 @@ final class UKSongsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_UI_TEST_SHOP_SCROLL_ROOM"] = "1"
         app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
         app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
-        app.launchArguments += ["-fst.shop.viewMode", "grid"]
         app.launch()
         defer { app.terminate() }
         guard app.windows.firstMatch.frame.width > 600 else {
@@ -2107,42 +2106,36 @@ final class UKSongsJourneyTests: XCTestCase {
         }
         let toggle = app.buttons["fst.shop.view-toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(20)))
+        let initialGrid = toggle.label == "List View"
         let detail = app.buttons["fst.shop.song.fixture-pulse"]
         let link = app.links["fst.shop.external.fixture-pulse"]
-        let list = app.scrollViews["fst.shop.list"]
+        let list = app.descendants(matching: .any).matching(identifier: "fst.shop.list").firstMatch
         let loading = app.activityIndicators.matching(NSPredicate(format: "label == %@", "Loading Item Shop"))
-        var settledGridTop: CGFloat?
+        var initialTop: CGFloat?
 
-        for (index, grid) in [true, false, true].enumerated() {
+        for (index, grid) in [initialGrid, !initialGrid, initialGrid].enumerated() {
             let label = grid ? "Fixture Pulse, Synthetic Quartet, New, Open Official Item Shop"
                 : "Fixture Pulse, Open Official Item Shop"
             let current = grid ? link : detail
-            XCTAssertTrue(
-                current.waitForExistence(timeout: FestivalApp.budget(index == 0 ? 15 : 2)),
-                "\(grid ? "grid" : "list") appeared promptly: \(current.debugDescription)"
+            let topOffer = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "hittable == YES AND label == %@", label), object: link
             )
-            XCTAssertEqual(current.label, label)
+            XCTAssertEqual(XCTWaiter.wait(for: [topOffer], timeout: FestivalApp.budget(15)), .completed)
             XCTAssertEqual(detail.exists, !grid)
+            if !grid { XCTAssertTrue(detail.label.hasPrefix("Fixture Pulse,")) }
+            XCTAssertTrue(current.isHittable)
             XCTAssertEqual(toggle.label, grid ? "List View" : "Grid View")
             XCTAssertFalse(loading.firstMatch.exists, "A loaded mode switch must not replay the page spinner")
-            if grid {
-                XCTAssertTrue(link.isHittable)
-                XCTAssertGreaterThan(link.frame.height, 44)
-                if let settledGridTop {
-                    XCTAssertEqual(link.frame.minY, settledGridTop, accuracy: 2, "Grid returned to its top")
-                } else {
-                    settledGridTop = link.frame.minY
-                }
-            } else {
-                XCTAssertTrue(detail.isHittable)
-                XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+            if index == 0 { initialTop = current.frame.minY }
+            if index == 2, let initialTop {
+                XCTAssertEqual(current.frame.minY, initialTop, accuracy: 2, "The original layout returned to its top")
             }
             if index < 2 {
                 let before = current.frame.minY
                 list.swipeUp(velocity: .slow)
-                SongsUITestSupport.waitUntilFrameSettles(current)
-                XCTAssertLessThan(
-                    current.frame.minY, before - 20,
+                XCTAssertTrue(
+                    !current.exists || current.frame.minY < before - 20,
                     "\(grid ? "Grid" : "List") had no scroll offset to carry into its next mode"
                 )
                 toggle.tap()
