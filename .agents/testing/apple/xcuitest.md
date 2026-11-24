@@ -45,11 +45,11 @@ open/closed framebuffer and accessibility tree. The two renderers can expose
 the same heading as different XCTest element types: match its identifier and
 spoken name, not its framework-specific element type.
 
-`testDuosBoardSurvivesPhysicalBookPoseAndCloseEdgeTaps` changes the hinge
-without restarting the page. A settled pane position proves reflow, not motion:
-require an intermediate presented frame to claim animation. `FST_DEBUG_DUO_WINDOW`
-tests layout policy only; it cannot verify physical pose changes, native rail
-compression or rail hit regions.
+`testDuosBoardSurvivesPhysicalBookPoseAndCloseEdgeTaps` changes the hinge without
+restarting the page. UIKit's split journeys opt into a bounded Debug trace of
+both panes' presentation layers. Require intermediate frames, not just settled
+positions, to claim motion. `FST_DEBUG_DUO_WINDOW` cannot verify physical pose
+changes, native rail compression or rail hit regions.
 
 - **Song Detail loading:** `UKSongDetailJourneyTests/testFirstLoadSpinnerUsesPhysicalFoldedDuoPageRegion` and `testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion` hold the plain fixture's first load and measure the named 48 pt busy indicator against the usable cover and inner viewports, respectively.
 - **Songs grid:** `UKSongsJourneyTests/testPhysicalDuoWideSongsKeepSelectedBandInOrdinaryTwoCardRows` uses the plain fixture and `TEST_RUNNER_FST_DUO_SONGS_HINGE_TEST=1`. It records the two ordinary rows, inline selected-band score, and the gutter at settled flat, book and restored-flat poses.
