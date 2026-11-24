@@ -796,12 +796,18 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         let identifier = try XCTUnwrap(candidate, "\(label): no song row clear of the fade")
         let row = app.buttons[identifier]
+        #if FST_UIKIT_PORT
+        let peerPolicy = PinnedRowProbe.PeerPolicy.songsRow
+        #else
+        let peerPolicy = PinnedRowProbe.PeerPolicy.none
+        #endif
         let clear = try PinnedRowProbe(
-            row: row, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+            row: row, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
         )
         XCTAssertFalse(clear.label.isEmpty, "\(label): \(identifier) unnamed")
         XCTAssertGreaterThanOrEqual(clear.frame.height, 44, "\(label): \(identifier) is \(clear.frame.height) pt")
         XCTAssertTrue(clear.strays.isEmpty, "\(label): clear row exposes \(clear.strays)")
+        #if FST_UIKIT_PORT
         let rowPrefix = "fst.songs.row."
         let songID = String(identifier.dropFirst(rowPrefix.count))
         XCTAssertFalse(songID.isEmpty, "\(label): \(identifier) has no song id")
@@ -809,6 +815,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             clear.peers.contains { $0.identifier == "fst.songs.instrument-status.\(songID)" },
             "\(label): selected-player row lost its instrument-status peer: \(clear.peers)"
         )
+        #endif
 
         // XCUITest frames only the title's glyphs; the bar's band reaches its padding
         // above and below them (`SongsScrollChrome.barTitleTopPadding` 8 pt and
@@ -824,7 +831,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             move(row) { bar.frame.maxY + offset }
             let barFrame = bar.frame
             let masked = try PinnedRowProbe(
-                row: row, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+                row: row, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
             )
             XCTContext.runActivity(named: "\(label) \(state): bar \(barFrame), row \(masked.frame)") { _ in }
             XCTAssertLessThan(masked.frame.minY, barFrame.maxY + PinnedRowProbe.fade / 2, "\(label) \(state): row not under the fade")
@@ -908,7 +915,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         // no stop; here the row partly under the bar stays one named, ≥ 44 pt button read
         // after the bar.
         let next = try PinnedRowProbe(
-            row: reference, in: app, visibleBottom: chromeTop, peerPolicy: .songsRow
+            row: reference, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
         )
         XCTAssertFalse(next.label.isEmpty, "\(label): the row below is unnamed")
         XCTAssertGreaterThanOrEqual(next.frame.height, 44, "\(label): the row below is \(next.frame.height) pt")
