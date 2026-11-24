@@ -143,29 +143,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertEqual(snapshot.frame.width, 48, accuracy: 1)
         XCTAssertEqual(snapshot.frame.height, 48, accuracy: 1)
 
-        let bar = app.navigationBars.firstMatch
-        let rail = app.tabBars.firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        XCTAssertTrue(rail.waitForExistence(timeout: 5))
-        XCTAssertLessThan(rail.frame.width, rail.frame.height, "Expected the Duo's native vertical tab rail")
-        XCTAssertEqual(rail.frame.maxX, window.frame.maxX, accuracy: 1)
-        let usable = CGRect(
-            x: bar.frame.minX,
-            y: bar.frame.maxY,
-            width: rail.frame.minX - bar.frame.minX,
-            height: min(rail.frame.maxY, window.frame.maxY) - bar.frame.maxY
-        )
-        XCTAssertFalse(usable.isEmpty, "The native chrome did not yield a usable page region")
-        XCTAssertTrue(usable.contains(snapshot.frame), "The busy indicator leaves the usable page region")
-        XCTAssertEqual(snapshot.frame.midX, usable.midX, accuracy: 1)
-        XCTAssertEqual(snapshot.frame.midY, usable.midY, accuracy: 1)
-        let geometry = XCTAttachment(string:
-            "\(phase): angle \(hinge.angle); window \(window.frame); navigation \(bar.frame); rail \(rail.frame); "
-                + "usable \(usable); spinner \(snapshot.frame)"
-        )
-        geometry.name = "song-detail-first-load-\(phase)-geometry"
-        geometry.lifetime = .keepAlways
-        add(geometry)
+        let heldSpinnerFrame = snapshot.frame
         let held = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         held.name = "song-detail-first-load-\(phase)-held"
         held.lifetime = .keepAlways
@@ -175,6 +153,20 @@ final class UKSongDetailJourneyTests: XCTestCase {
         let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
         XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
+        let content = app.scrollViews.matching(identifier: "fst.song-detail.scroll").firstMatch
+        XCTAssertTrue(content.waitForExistence(timeout: 5), "Song Detail did not expose its page region")
+        let viewport = content.frame
+        XCTAssertFalse(viewport.isEmpty, "The loaded page did not yield a usable page region")
+        XCTAssertTrue(viewport.contains(heldSpinnerFrame), "The busy indicator leaves the page viewport")
+        XCTAssertEqual(heldSpinnerFrame.midX, viewport.midX, accuracy: 1)
+        XCTAssertEqual(heldSpinnerFrame.midY, viewport.midY, accuracy: 1)
+        let geometry = XCTAttachment(string:
+            "\(phase): angle \(hinge.angle); window \(window.frame); viewport \(viewport); "
+                + "held-spinner \(heldSpinnerFrame)"
+        )
+        geometry.name = "song-detail-first-load-\(phase)-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
         let released = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         released.name = "song-detail-first-load-\(phase)-released"
         released.lifetime = .keepAlways

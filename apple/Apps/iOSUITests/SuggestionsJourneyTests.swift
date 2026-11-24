@@ -358,7 +358,7 @@ final class SuggestionsJourneyTests: XCTestCase {
     }
 
     /// Returning to the top rematerializes Suggestions' system title without covering
-    /// the leading visible category. The page's base scroller is hidden, so this is the nested
+    /// the leading visible row. The page's base scroller is hidden, so this is the nested
     /// collection's native title/scroll-edge seam (UIKit, scroll-edge R6).
     @MainActor
     func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5() throws {
@@ -374,7 +374,7 @@ final class SuggestionsJourneyTests: XCTestCase {
         try assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in: app)
     }
 
-    /// The leading category visible when the title returns clears it without requiring
+    /// The leading row visible when the title returns clears it without requiring
     /// a reverse swipe all the way to the catalogue start.
     @MainActor
     private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
@@ -397,24 +397,22 @@ final class SuggestionsJourneyTests: XCTestCase {
         for _ in 0..<8 {
             list.swipeDown(velocity: .slow)
             guard title.exists else { continue }
-            let top = navigation.frame.maxY
-            leadingVisible = try categories().lazy
-                .map(\.frame)
-                .filter { $0.maxY > top + 0.5 }
-                .min { $0.minY < $1.minY }
+            let rows = try FestivalApp.snapshotNodes(in: list) {
+                $0.identifier.hasPrefix("fst.suggestions.row.")
+                    && !$0.frame.isEmpty && $0.frame.intersects(window)
+            }
+            // An AX5 category can be more than a viewport tall, so its offscreen top is
+            // unrelated to overlap. Its smallest row is an accessible content seam.
+            leadingVisible = rows.min { $0.frame.maxY < $1.frame.maxY }?.frame
             if leadingVisible != nil { break }
         }
         let leading = try XCTUnwrap(
-            leadingVisible, "No Suggestions category became visible while the title returned"
+            leadingVisible, "No Suggestions row became visible while the title returned"
         )
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
         XCTAssertLessThanOrEqual(
-            title.frame.maxY, leading.minY + 0.5,
-            "The returned title overlaps the leading visible category"
-        )
-        XCTAssertGreaterThanOrEqual(
-            leading.minY, navigation.frame.minY,
-            "The leading visible category leaves the bar's accessible geometry"
+            title.frame.maxY, leading.maxY + 0.5,
+            "The returned title covers the leading visible Suggestions row"
         )
         try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
     }

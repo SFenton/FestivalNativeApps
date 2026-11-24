@@ -125,19 +125,47 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
         defer { app.terminate() }
         XCTAssertEqual(app.windows.firstMatch.frame.size, CGSize(width: 466, height: 678))
-        let rail = app.tabBars.firstMatch
-        XCTAssertTrue(rail.waitForExistence(timeout: FestivalApp.budget(10)))
-        let railFrame = rail.frame
-        XCTAssertLessThan(railFrame.width, railFrame.height)
         let notifications = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
         XCTAssertTrue(notifications.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(notifications.isHittable && profile.isHittable)
+        func railTabs(_ state: String) throws -> [XCUIElement] {
+            var tabs: [XCUIElement] = []
+            for title in ["Songs", "Suggestions"] {
+                let matches = ShellUITestSupport.tabButtons(title, in: app)
+                XCTAssertEqual(matches.count, 1, "\(state): \(title) tab count \(matches.count)")
+                let tab = try XCTUnwrap(matches.first, "\(state): missing \(title) tab")
+                XCTAssertTrue(tab.exists, "\(state): \(title) tab disappeared")
+                tabs.append(tab)
+            }
+            XCTAssertTrue(tabs[0].isSelected, "\(state): Songs is no longer selected")
+            XCTAssertFalse(tabs[1].isSelected, "\(state): Suggestions became selected")
+            return tabs
+        }
+        func assertShellSurvives(_ state: String, accountsHittable: Bool) throws {
+            _ = try railTabs(state)
+            XCTAssertTrue(
+                notifications.exists && profile.exists,
+                "\(state): the account group disappeared"
+            )
+            if accountsHittable {
+                XCTAssertTrue(
+                    notifications.isHittable && profile.isHittable,
+                    "\(state): the account group is not reachable"
+                )
+            }
+        }
+        let initialTabs = try railTabs("before Quick Links")
+        let initialTabFrames = initialTabs.map(\.frame)
+        let rail = initialTabFrames.reduce(initialTabFrames[0]) { $0.union($1) }
+        XCTAssertLessThan(rail.width, rail.height, "The named tab children form a vertical rail")
+        XCTAssertEqual(initialTabs[0].frame.midX, initialTabs[1].frame.midX, accuracy: 1)
+        XCTAssertLessThan(initialTabs[0].frame.maxY, initialTabs[1].frame.minY)
+
         let year = FestivalApp.quickLinkRow("year:2001", label: "2001", in: app)
         openQuickLinks(in: app, entry: year)
-        XCTAssertTrue(rail.exists, "The native rail disappeared under Quick Links")
-        XCTAssertTrue(notifications.exists && profile.exists, "The account group disappeared under Quick Links")
+        try assertShellSurvives("while Quick Links is open", accountsHittable: false)
         year.tap()
         XCTAssertTrue(year.waitForNonExistence(timeout: FestivalApp.budget(10)))
 
@@ -147,10 +175,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(landing.waitForExistence(timeout: FestivalApp.budget(10)),
                       "Quick Links did not land the 2001 section")
-        XCTAssertTrue(notifications.isHittable && profile.isHittable,
-                      "The account group did not survive the active-section refresh")
-        XCTAssertEqual(rail.frame, railFrame, "The menu changed the underlying rail geometry")
+        try assertShellSurvives("after the active-section refresh", accountsHittable: true)
+        for (before, after) in zip(initialTabFrames, try railTabs("after the active-section refresh").map(\.frame)) {
+            XCTAssertEqual(after, before, "The menu changed the underlying rail geometry")
+        }
         openQuickLinks(in: app, entry: year)
+        try assertShellSurvives("while reopened Quick Links is open", accountsHittable: false)
         XCTAssertTrue(year.isSelected, "The reopened Quick Links menu lost the active section")
     }
     #endif
