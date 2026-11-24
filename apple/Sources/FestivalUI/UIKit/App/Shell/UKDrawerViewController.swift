@@ -158,7 +158,7 @@ final class UKDrawerViewController: UIViewController {
         focusAnchor.isAccessibilityElement = false
         content.addSubview(focusAnchor)
         reload()
-        applyClosedRestingState()
+        applyPanelEndpoint(open: false)
     }
 
     private func applyCorners(to target: UIView) {
@@ -194,12 +194,11 @@ final class UKDrawerViewController: UIViewController {
         content.frame = glass.contentView.bounds
         layoutContent(resolved)
         if transition == nil {
-            if isPresented {
-                panel.transform = .identity
-                panel.alpha = 1
-                scrim.alpha = DrawerMotion.scrimOpacity
+            if dragOffset != 0 {
+                applyDrag()
             } else {
-                applyClosedRestingState()
+                applyPanelEndpoint(open: panelOpen)
+                scrim.alpha = scrimOpen ? DrawerMotion.scrimOpacity : 0
             }
         }
     }
@@ -633,11 +632,9 @@ final class UKDrawerViewController: UIViewController {
                 dragOffset = 0
             }
         }
-        animator.addCompletion { [weak self] _ in
+        animator.addCompletion { [weak self] position in
             guard let self, self.transitionToken == token else { return }
-            let endpointOpen = self.transition?.isReversed == true
-                ? !self.transitionEndpointOpen
-                : self.transitionEndpointOpen
+            let endpointOpen = position == .end ? open : !open
             self.transition = nil
             self.transitionPhase = nil
             switch phase {
@@ -696,14 +693,6 @@ final class UKDrawerViewController: UIViewController {
         let padding = placement?.panelPadding
         let edgeInset = slideDirection > 0 ? (padding?.trailing ?? 0) : (padding?.leading ?? 0)
         return edgeInset + panel.bounds.width + DrawerMotion.shadowClearance
-    }
-
-    private func applyClosedRestingState() {
-        panel.transform = slides
-            ? CGAffineTransform(translationX: hiddenDistance * slideDirection, y: 0)
-            : .identity
-        panel.alpha = slides ? 1 : 0
-        scrim.alpha = 0
     }
 
     private func applyDrag() {

@@ -24,8 +24,10 @@ import XCTest
 /// The folded Duo run also covers the unfolded window (`FST_DEBUG_DUO_WINDOW`) through
 /// ``testDuoUnfoldedDrawerSpringSlides()``. Skips without the fixture service.
 final class DrawerMotionJourneyTests: XCTestCase {
-    /// Loopback fixture service.
-    private static let fixtureURL = "http://127.0.0.1:18362"
+    /// Loopback fixture service; set `TEST_RUNNER_FST_FIXTURE_URL` to use an owned port.
+    private static var fixtureURL: String {
+        ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:18362"
+    }
 
     /// Slow-motion factor: the 0.4 s sequence takes 8 s.
     private static let slowMotion = 20.0
@@ -125,7 +127,10 @@ final class DrawerMotionJourneyTests: XCTestCase {
     ///   - requiresVerticalBar: Skip unless the window shows the Duo's vertical bar.
     @MainActor
     private func runJourney(environment: [String: String], reduceMotion: Bool, requiresVerticalBar: Bool = false) throws {
-        try XCTSkipUnless(fixtureReachable(), "Start `mock_service.py --port 18362` from this revision")
+        let origin = try XCTUnwrap(URL(string: Self.fixtureURL))
+        try XCTSkipUnless(origin.scheme == "http" && origin.host == "127.0.0.1" && origin.port != nil,
+                          "The drawer journey requires a loopback fixture")
+        try XCTSkipUnless(fixtureReachable(at: origin), "Start the fixture from this revision at \(origin)")
         let slowMotion = reduceMotion ? Self.reduceMotionSlowMotion : Self.slowMotion
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": Self.fixtureURL,
@@ -367,9 +372,10 @@ final class DrawerMotionJourneyTests: XCTestCase {
     // MARK: - Helpers
 
     /// Whether the fixture service answers.
-    private func fixtureReachable() -> Bool {
+    private func fixtureReachable(at origin: URL) -> Bool {
         let probe = expectation(description: "fixture probe")
-        URLSession.shared.dataTask(with: URL(string: "\(Self.fixtureURL)/api/features")!) { _, response, _ in
+        let features = origin.appending(path: "api/features")
+        URLSession.shared.dataTask(with: features) { _, response, _ in
             if (response as? HTTPURLResponse)?.statusCode == 200 { probe.fulfill() }
         }.resume()
         return XCTWaiter().wait(for: [probe], timeout: 5) == .completed

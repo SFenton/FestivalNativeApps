@@ -132,6 +132,34 @@ struct UIKitRootChromeInstallationTests {
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {
+    @Test("An opening layout pass cannot reveal the panel before the scrim", arguments: [true, false])
+    func initialLayoutPreservesClosedPanel(slides: Bool) throws {
+        let actions = TestUKChromeActions(layout: .standardPhone)
+        let drawer = UKDrawerViewController(
+            session: actions.chromeSession, layout: { actions.chromeLayout }, visibleSections: [.songs],
+            hideShop: false, selected: .songs, topRoute: nil, showsSearch: false, searchActive: false,
+            closesOnEscape: false, footerScrolls: false, slides: slides,
+            onIntent: { _ in }, onClose: {}, onReopen: {}, onDismissed: {}
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = drawer
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func containsDrawerContent(_ view: UIView) -> Bool {
+            view.accessibilityIdentifier == "fst.shell.drawer" || view.subviews.contains(where: containsDrawerContent)
+        }
+        let panel = try #require(drawer.view.subviews.first(where: containsDrawerContent))
+
+        drawer.view.setNeedsLayout()
+        drawer.animateIn()
+
+        if slides {
+            #expect(drawer.view.convert(panel.bounds, from: panel).maxX <= drawer.view.bounds.minX)
+        } else {
+            #expect(panel.alpha == 0)
+        }
+    }
+
     @Test("R16 runs scrim then panel on open, and panel then scrim on close")
     func stagesFollowOwnerApprovedOrder() {
         #expect(UKDrawerMotion.nextPhase(
