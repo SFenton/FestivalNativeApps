@@ -460,17 +460,19 @@ final class UKDrawerViewController: UIViewController {
                 translation: translation.x, direction: direction, width: width
             )
             applyDrag()
-        case .ended, .cancelled:
+        case .ended:
             let velocity = gesture.velocity(in: view).x
             let predicted = translation.x + velocity * UKDrawerMotion.predictionInterval
             if UKDrawerMotion.dismisses(
                 translation: translation.x, predicted: predicted,
                 direction: direction, width: width
             ) {
-                animateOut()
+                onClose()
             } else {
                 animateDrag(to: 0)
             }
+        case .cancelled:
+            animateDrag(to: 0)
         default: break
         }
     }

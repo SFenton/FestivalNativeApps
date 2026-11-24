@@ -219,7 +219,7 @@ extension UKRootViewController {
     /// Closes the drawer without choosing a destination (Close, scrim, Escape, VoiceOver
     /// escape): focus returns to the button that opened it.
     func dismissDrawer() {
-        guard let panel = drawer else { return }
+        guard let panel = drawer, !panel.isClosing else { return }
         panel.animateOut()
         shellState.drawerPresented = false
         tabs.view.accessibilityElementsHidden = false

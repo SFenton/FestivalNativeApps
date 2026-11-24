@@ -219,7 +219,9 @@ enum UKRootChrome {
         let chrome = actions.chromeLayout.sectionChrome
         let vertical = chrome.isVerticalBar
         if #available(iOS 27.1, *) {
-            item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
+            if item.verticalBarCompressionBehavior != (vertical ? .prefersBarItems : .automatic) {
+                item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
+            }
         }
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
@@ -230,7 +232,9 @@ enum UKRootChrome {
                 item.leftBarButtonItem = nil
                 sync([button], in: installation.drawerGroup)
                 installation.drawerGroup.menuRepresentation = button.menuRepresentation
-                assignIfChanged([installation.drawerGroup], to: &item.centerItemGroups)
+                if !sameObjects(item.centerItemGroups, [installation.drawerGroup]) {
+                    item.centerItemGroups = [installation.drawerGroup]
+                }
             } else {
                 if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
                 if item.leftBarButtonItem !== button { item.leftBarButtonItem = button }
@@ -253,7 +257,7 @@ enum UKRootChrome {
             if !page.isEmpty { groups.append(installation.pageGroup) }
             if !account.isEmpty { groups.append(installation.accountGroup) }
             if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
-            assignIfChanged(groups, to: &item.trailingItemGroups)
+            if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
         } else {
             if !item.trailingItemGroups.isEmpty { item.trailingItemGroups = [] }
             // Bar order leading→trailing is [page tools][space][bell][profile]; UIKit's
@@ -285,10 +289,12 @@ enum UKRootChrome {
         for pinned in stable {
             applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
         }
-        item.leftItemsSupplementBackButton = !stable.isEmpty
+        if item.leftItemsSupplementBackButton != !stable.isEmpty {
+            item.leftItemsSupplementBackButton = !stable.isEmpty
+        }
         sync(stable, in: installation.leadingGroup)
         let groups = stable.isEmpty ? [] : [installation.leadingGroup]
-        assignIfChanged(groups, to: &item.leadingItemGroups)
+        if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
     }
 
     /// Assigns the public 26+ transition identifier without changing a page's chosen
@@ -303,15 +309,8 @@ enum UKRootChrome {
         group.barButtonItems = items
     }
 
-    private static func sameObjects(_ lhs: [UIBarButtonItem], _ rhs: [UIBarButtonItem]) -> Bool {
+    private static func sameObjects<T: AnyObject>(_ lhs: [T], _ rhs: [T]) -> Bool {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0 === $1 }
-    }
-
-    private static func assignIfChanged<T: AnyObject>(
-        _ values: [T], to property: inout [T]
-    ) {
-        guard values.count != property.count || !zip(values, property).allSatisfy({ $0 === $1 }) else { return }
-        property = values
     }
 
     /// The one retained installation state for a navigation item.
