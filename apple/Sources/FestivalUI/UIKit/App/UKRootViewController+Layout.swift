@@ -142,7 +142,9 @@ extension UKRootViewController {
         presentation = applied
         if shellState.presentation != applied { shellState.presentation = applied }
         let hideShop = UKSettings.bool("fst.settings.hideShop", default: false)
-        let next = applied.sections(profile: profileKind, hideShop: hideShop)
+        // Item Shop is a Songs subpage on every UIKit size, including the regular iPad
+        // flyout. Mac keeps its own sidebar destination through ShellPresentation.
+        let next = applied.sections(profile: profileKind, hideShop: hideShop).filter { $0 != .shop }
         let flyout = applied.navigation == .flyout
         guard next != sections || tabsHidden != flyout || tabsSearchAsTab != !flyout else {
             return

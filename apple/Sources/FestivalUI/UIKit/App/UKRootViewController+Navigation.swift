@@ -70,10 +70,14 @@ extension UKRootViewController {
             searchActive = false
         case let .select(section):
             searchActive = false
-            selectSection(section)
+            if section == .shop {
+                openRoute(.shop)
+            } else {
+                selectSection(section)
+            }
         case let .push(route):
             searchActive = false
-            stacks[selected]?.push(route)
+            openRoute(route)
         }
         shellState.searchActive = searchActive
         shellState.selectedSection = selected
@@ -171,8 +175,7 @@ extension UKRootViewController {
 
 extension UKRootViewController: UKNavigating {
     func push(_ route: AppRoute) {
-        if searchActive { searchActive = false; syncTabSelection() }
-        stacks[selected]?.push(route)
+        openRoute(route)
     }
 
     func pop() { stacks[selected]?.pop() }
@@ -180,7 +183,11 @@ extension UKRootViewController: UKNavigating {
     func replaceTop(with route: AppRoute) { stacks[selected]?.replaceTop(with: route) }
 
     func select(_ section: FestivalSection) {
-        perform(RootTabTransition.choose(.section(section), selected: selected, searchActive: searchActive))
+        if section == .shop {
+            openRoute(.shop)
+        } else {
+            perform(RootTabTransition.choose(.section(section), selected: selected, searchActive: searchActive))
+        }
     }
 
     func openDrawer() { openDrawer(animated: true) }
@@ -238,6 +245,41 @@ extension UKRootViewController: UKNavigating {
         }
         shellState.drawerPresented = shellState.drawerPresented
         top.present(navigation, animated: true)
+    }
+
+    /// Opens a route through its owning UIKit stack.
+    ///
+    /// Item Shop is the one route with a root section in the shared Apple model but no
+    /// UIKit root: every entry, including the regular-width flyout and debug launch,
+    /// resolves to Songs' `[.shop]` path. Re-activating that destination replaces the
+    /// existing Shop trail, so Back reaches Songs after one pop; other tabs keep their
+    /// paths.
+    ///
+    /// - Parameter route: The route to show.
+    func openRoute(_ route: AppRoute) {
+        if searchActive {
+            searchActive = false
+            syncTabSelection()
+        }
+        guard route == .shop else {
+            stacks[selected]?.push(route)
+            return
+        }
+        let hidden = UKSettings.bool("fst.settings.hideShop", default: false)
+        if selected != .songs {
+            selectSection(.songs)
+        }
+        guard let songs = stackFor(.songs) else { return }
+        songs.setPath(hidden ? [] : [.shop], animated: true)
+        if hidden, let page = songs.root as? UKSongsViewController {
+            page.showNavigationNotice(ShopScreen.hiddenNavigationNotice)
+        }
+        shellState.searchActive = false
+        shellState.selectedSection = selected
+        syncTabSelection()
+        updateFloatingTools()
+        updateEdgeSwipe()
+        drawerReload()
     }
 }
 

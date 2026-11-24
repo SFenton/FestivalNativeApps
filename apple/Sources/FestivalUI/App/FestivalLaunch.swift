@@ -81,11 +81,20 @@ struct FestivalLaunch {
         // once it has.
         let profile: FestivalProfileKind =
             session.selectedPlayer == nil && !keepsProfileRoutes ? .none : .player
+        let hideShop = UserDefaults.standard.bool(forKey: "fst.settings.hideShop")
+        #if os(iOS)
+        // UIKit owns Item Shop as one Songs subpage, never as an iPad root or on the tab
+        // that happened to request it.
+        if initialSection == .shop || initialRoute == .shop {
+            initialSection = .songs
+            initialRoute = hideShop ? nil : (initialRoute ?? .shop)
+        }
+        #endif
         let visible = ShellPresentation.resolve(
             layout: .standardPhone, usesSidebarShell: supportsSidebar
         ).sections(
             profile: profile,
-            hideShop: UserDefaults.standard.bool(forKey: "fst.settings.hideShop")
+            hideShop: hideShop
         )
         let resolved = FestivalTabPolicy.resolve(initialSection, in: visible)
         // A section the phone tab bar dropped for the Search tab opens as the drawer

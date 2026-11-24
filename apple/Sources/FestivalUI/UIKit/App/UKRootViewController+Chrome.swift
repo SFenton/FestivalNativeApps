@@ -264,11 +264,15 @@ extension UKRootViewController {
         switch intent {
         case let .push(route):
             if searchActive { perform(.closeSearch) }
-            stacks[selected]?.push(route)
+            openRoute(route)
         case let .select(section):
             if searchActive { perform(.closeSearch) }
-            if selected != section { selectSection(section); syncAfterSelect() }
-            stacks[section]?.popToRoot(animated: false)
+            if section == .shop {
+                openRoute(.shop)
+            } else {
+                if selected != section { selectSection(section); syncAfterSelect() }
+                stacks[section]?.popToRoot(animated: false)
+            }
         case .chooseProfile:
             presentProfile()
         case .deselectProfile:

@@ -50,6 +50,43 @@ final class ShopJourneyTests: XCTestCase {
         try checkHidingOpenShopNotice(textSize: .large)
     }
 
+    #if FST_UIKIT_PORT
+    /// The Shop flyout/drawer entry always owns a single route on Songs, including when
+    /// invoked from another tab and when it is activated again while Shop is already open.
+    @MainActor
+    func testShopFromAnotherTabHasOneSongsBackStep() throws {
+        continueAfterFailure = false
+        let app = SongsUITestSupport.fixtureApp()
+        app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
+        app.launch()
+        defer { app.terminate() }
+
+        SongsUITestSupport.openItemShop(in: app)
+        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)))
+        SongsUITestSupport.openItemShop(in: app)
+        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(10)))
+
+        let systemBack = app.buttons["BackButton"]
+        (systemBack.exists && systemBack.isHittable ? systemBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "One Back from Shop reaches the Songs root")
+        XCTAssertFalse(app.buttons["fst.shop.song.fixture-pulse"].exists)
+        let drawer = app.buttons["fst.shell.drawer.open"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(drawer.isHittable)
+
+        app.terminate()
+        app.launchEnvironment["FST_DEBUG_TAB"] = "shop"
+        app.launch()
+        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "the debug Shop tab resolves to Songs' Shop route")
+        let debugBack = app.buttons["BackButton"]
+        (debugBack.exists && debugBack.isHittable ? debugBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "the debug Shop tab also keeps one Back step to Songs")
+    }
+    #endif
+
     /// The book Settings title toggles only the Shop drawer entry and preserves the highlight choice.
     @MainActor
     func testBookSettingsHideAndRestoreShopInDrawer() throws {
@@ -208,9 +245,10 @@ final class ShopJourneyTests: XCTestCase {
         SongsUITestSupport.setSwitch(hidden, to: "0")
 
         app.terminate()
-        app.launchEnvironment["FST_DEBUG_TAB"] = "songs"
-        app.launchEnvironment["FST_DEBUG_ROUTE"] = "shop"
+        app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = nil
         app.launch()
+        SongsUITestSupport.openItemShop(in: app)
         let offer = app.buttons["fst.shop.song.fixture-pulse"]
         XCTAssertTrue(offer.waitForExistence(timeout: FestivalApp.budget(15)))
         let settings = try XCTUnwrap(ShellUITestSupport.tabButtons("Settings", in: app).first(where: \.isHittable))
