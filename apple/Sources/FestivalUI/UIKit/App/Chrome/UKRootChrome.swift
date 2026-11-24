@@ -207,8 +207,9 @@ enum UKRootChrome {
     ///   - controller: The page (a section root, or any page that shows the account group).
     ///   - actions: The shell.
     ///   - drawer: Whether the page also gets the hamburger button (section roots).
-    ///   - drawerSupplementsBack: Whether the drawer is a native leading group beside the
-    ///     display-edge item's existing Back rather than replacing it.
+    ///   - drawerSupplementsBack: Whether the drawer must preserve the display-edge
+    ///     item's Back. It joins page actions on the vertical rail and leads beside
+    ///     Back on a horizontal bar.
     ///   - pageItems: The page's own trailing actions, listed before the account group.
     ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
