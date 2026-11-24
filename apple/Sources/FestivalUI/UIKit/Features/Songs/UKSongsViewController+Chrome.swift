@@ -468,7 +468,7 @@ extension UKSongsViewController {
             quickLinks?.willDisappear()
             let binding = UKQuickLinks(controller: quickLinksController, title: title, sections: sections, activationOffset: 0)
             binding.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-            binding.attach(to: collectionView, rect: { [weak self] id in self?.headerFrame(forQuickLink: id) })
+            binding.attach(to: collectionView, rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) })
             quickLinks = binding
             if isVisible { binding.didAppear() }
             ukPageToolsDidChange()
@@ -477,17 +477,30 @@ extension UKSongsViewController {
         layoutIndex()
     }
 
-    private func headerFrame(forQuickLink id: String) -> CGRect? {
+    private func navigationHeaderFrame(forQuickLink id: String) -> CGRect? {
         guard let groups, let index = groups.firstIndex(where: { $0.quickLink?.id == id }) else { return nil }
-        return headerFrame(forGroup: index)
+        return navigationHeaderFrame(forGroup: index)
     }
 
-    /// A group's header frame in content coordinates.
-    func headerFrame(forGroup index: Int) -> CGRect? {
+    /// A group's unpinned header frame in content coordinates for section navigation.
+    /// Pinning changes the supplementary's viewport-relative frame, never its first row's position.
+    func navigationHeaderFrame(forGroup index: Int) -> CGRect? {
         guard let section = sectionIndex(forGroup: index) else { return nil }
-        return collectionView.layoutAttributesForSupplementaryElement(
+        let headerPath = IndexPath(item: 0, section: section)
+        guard let header = collectionView.layoutAttributesForSupplementaryElement(
             ofKind: UKSongsSectionHeaderView.kind, at: IndexPath(item: 0, section: section)
-        )?.frame
+        ), let firstRow = collectionView.layoutAttributesForItem(at: headerPath) else { return nil }
+        let liveHeader = collectionView.supplementaryView(
+            forElementKind: UKSongsSectionHeaderView.kind, at: headerPath
+        )
+        let measuredHeight = liveHeader?.bounds.height ?? 0
+        let height = measuredHeight > 0 ? measuredHeight : header.size.height
+        return CGRect(
+            x: header.frame.minX,
+            y: firstRow.frame.minY - songSectionTopInset - height,
+            width: header.size.width,
+            height: height
+        )
     }
 
     private func sectionIndex(forGroup index: Int) -> Int? {
@@ -524,7 +537,7 @@ extension UKSongsViewController {
         jumpGeneration += 1
         let generation = jumpGeneration
         let move: @MainActor () -> Void = { [weak self] in
-            guard let self, let frame = self.headerFrame(forGroup: index) else { return }
+            guard let self, let frame = self.navigationHeaderFrame(forGroup: index) else { return }
             let minimum = -self.collectionView.adjustedContentInset.top
             let maximum = max(minimum, self.collectionView.contentSize.height - self.collectionView.bounds.height + self.collectionView.adjustedContentInset.bottom)
             let y = min(max(frame.minY - self.collectionView.adjustedContentInset.top, minimum), maximum)

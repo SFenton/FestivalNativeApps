@@ -41,6 +41,9 @@ extension UKSongsViewController {
         NSDirectionalEdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16 + scrubberExtraInset)
     }
 
+    /// The gap between a section's native header and its first row.
+    var songSectionTopInset: CGFloat { songRowInsets.top }
+
     /// Horizontal bounds of the song section inside the collection's safe area and row margins.
     private var songRowFrame: CGRect {
         let insets = songRowInsets

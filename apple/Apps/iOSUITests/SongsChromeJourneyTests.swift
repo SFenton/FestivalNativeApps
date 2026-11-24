@@ -1314,6 +1314,14 @@ final class SongsChromeJourneyTests: XCTestCase {
         func tap(_ letter: String) {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
         }
+        func firstRow(for letter: String) throws -> XCUIElementSnapshot {
+            let rows = try FestivalApp.snapshotNodes(in: list()) {
+                $0.identifier.hasPrefix("fst.songs.row.")
+                    && $0.label.hasPrefix(letter)
+                    && $0.frame.minY >= sectionBar.frame.maxY - 1
+            }
+            return try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "No \(letter) row below the section bar")
+        }
         func waitUntil(_ what: String, _ condition: @escaping () -> Bool) {
             let settled = XCTNSPredicateExpectation(
                 predicate: NSPredicate { _, _ in condition() }, object: nil
@@ -1362,6 +1370,30 @@ final class SongsChromeJourneyTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)))
             XCTAssertEqual(sectionBar.label, name, "Small scroll left P")
             XCTAssertEqual(sectionBar.frame.minY, pinned, accuracy: 1, "Bar title moved")
+
+            // P remains pinned across a full row, but selecting P again must return to its
+            // nominal first row. A pinned supplementary frame makes this a no-op.
+            let landedFirst = try firstRow(for: "P")
+            var moved = landedFirst.identifier
+            for _ in 0..<4 where moved == landedFirst.identifier {
+                start.press(
+                    forDuration: 0.05,
+                    thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                    withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+                )
+                moved = (try? firstRow(for: "P"))?.identifier ?? moved
+                XCTAssertEqual(sectionBar.label, "P", "The same-section test crossed into another letter")
+            }
+            XCTAssertNotEqual(moved, landedFirst.identifier, "The scroll did not move within P")
+            tap("P")
+            waitUntil("P reselect did not restore its first row") {
+                (try? firstRow(for: "P"))?.identifier == landedFirst.identifier
+            }
+            let restored = try firstRow(for: "P")
+            XCTAssertLessThanOrEqual(
+                restored.frame.minY - sectionBar.frame.maxY, 8,
+                "P did not land at its nominal header: \(restored.frame), bar \(sectionBar.frame)"
+            )
         }
         tap("V")
         assertLanded(on: "V")
@@ -1578,7 +1610,15 @@ final class SongsChromeJourneyTests: XCTestCase {
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: FestivalApp.budget(8)), .completed, what())
         }
-        func jump(to letter: String) throws {
+        func firstRow(for letter: String, below top: CGFloat) throws -> XCUIElementSnapshot {
+            let rows = try FestivalApp.snapshotNodes(in: list) {
+                $0.identifier.hasPrefix("fst.songs.row.")
+                    && $0.label.hasPrefix(letter)
+                    && $0.frame.minY >= top - 1
+            }
+            return try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "\(letter): no row below its title")
+        }
+        func jump(to letter: String) throws -> XCUIElementSnapshot {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
             #if FST_UIKIT_PORT
             let target = sectionBar
@@ -1604,11 +1644,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(target.label, letter)
             // Its first row follows at once, named, full size and in view.
             let titleBottom = target.frame.maxY
+            let first = try firstRow(for: letter, below: titleBottom)
             let window = app.windows.firstMatch.frame
-            let rows = try FestivalApp.snapshotNodes(in: list) {
-                $0.identifier.hasPrefix("fst.songs.row.") && $0.frame.minY >= titleBottom - 1
-            }
-            let first = try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "\(letter): no row below its title")
             XCTAssertLessThanOrEqual(first.frame.minY - titleBottom, 8, "\(letter) first row \(first.frame) far from its title")
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertGreaterThanOrEqual(first.frame.height, 44, "\(letter) first row \(first.frame)")
@@ -1616,12 +1653,31 @@ final class SongsChromeJourneyTests: XCTestCase {
             waitUntil("Index value \(String(describing: rail.value)), not \(letter)") {
                 rail.value as? String == letter
             }
+            return first
         }
 
         let mid = try XCTUnwrap(shown("MNOPQRST"), "The index shows none of M–T")
-        try jump(to: mid)
-        try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
-        try jump(to: try XCTUnwrap(shown("UVW"), "The index shows none of U–W"))
+        let landedFirst = try jump(to: mid)
+        #if FST_UIKIT_PORT
+        var moved = landedFirst.identifier
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
+        for _ in 0..<4 where moved == landedFirst.identifier {
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+            )
+            moved = (try? firstRow(for: mid, below: sectionBar.frame.maxY))?.identifier ?? moved
+            XCTAssertEqual(sectionBar.label, mid, "The AX5 same-section test crossed into another letter")
+        }
+        XCTAssertNotEqual(moved, landedFirst.identifier, "The AX5 scroll did not move within \(mid)")
+        rail.staticTexts.matching(NSPredicate(format: "label == %@", mid)).firstMatch.tap()
+        waitUntil("AX5 \(mid) reselect did not restore its first row") {
+            (try? firstRow(for: mid, below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
+        }
+        #endif
+        _ = try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
+        _ = try jump(to: try XCTUnwrap(shown("UVW"), "The index shows none of U–W"))
         SongsUITestSupport.record(app, name: "songs-section-jump-ax5\(duoWindow.map { "-duo-\($0)" } ?? "")")
 
         // The system audit on the landed section titles, the bar and the rows (the rail's
