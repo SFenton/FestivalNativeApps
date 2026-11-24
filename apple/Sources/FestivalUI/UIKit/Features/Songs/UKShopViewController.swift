@@ -646,16 +646,19 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         if abs(collectionView.contentInset.bottom - bottom) > 0.5 {
             collectionView.contentInset.bottom = bottom
         }
-        let minimum = -collectionView.adjustedContentInset.top
+        let inset = collectionView.adjustedContentInset.top
+        let minimum = -inset
         let maximum = max(
             minimum,
             collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom
         )
-        let offset = collectionView.contentOffset.y - minimum
+        let rawOffset = collectionView.contentOffset.y
+        let offset = rawOffset - minimum
+        let range = maximum - minimum
         collectionView.accessibilityValue = String(
-            format: "offset=%.1f;max=%.1f;range=%.1f;mode=%@",
-            offset, maximum - minimum, maximum - minimum, viewMode.rawValue
+            format: "inset=%.1f;rawOffset=%.1f;offset=%.1f;max=%.1f;range=%.1f;mode=%@",
+            inset, rawOffset, offset, range, range, viewMode.rawValue
         )
         #endif
     }

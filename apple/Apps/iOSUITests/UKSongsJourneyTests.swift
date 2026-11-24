@@ -30,6 +30,15 @@ final class UKSongsJourneyTests: XCTestCase {
         let raw: String
     }
 
+    private struct ShopScrollMetrics {
+        let mode: String
+        let inset: CGFloat
+        let rawOffset: CGFloat
+        let offset: CGFloat
+        let range: CGFloat
+        let maximum: CGFloat
+    }
+
     @MainActor
     private func fixtureApp(profile: Bool = false, size: String? = nil, route: String? = nil) -> XCUIApplication {
         var env = [
@@ -2698,9 +2707,8 @@ final class UKSongsJourneyTests: XCTestCase {
         let link = app.links["fst.shop.external.fixture-pulse"]
         let list = app.descendants(matching: .any).matching(identifier: "fst.shop.list").firstMatch
         let loading = app.activityIndicators.matching(NSPredicate(format: "label == %@", "Loading Item Shop"))
-        var initialTop: CGFloat?
 
-        func scrollMetrics() throws -> (mode: String, offset: CGFloat, range: CGFloat, maximum: CGFloat) {
+        func scrollMetrics() throws -> ShopScrollMetrics {
             let raw = try XCTUnwrap(
                 list.value as? String,
                 "The Shop scroll probe is missing: \(list.debugDescription)"
@@ -2715,12 +2723,54 @@ final class UKSongsJourneyTests: XCTestCase {
                     mode = String(pair[1])
                 }
             }
-            return (
-                try XCTUnwrap(mode, "Missing mode in \(raw)"),
-                CGFloat(try XCTUnwrap(fields["offset"], "Missing offset in \(raw)")),
-                CGFloat(try XCTUnwrap(fields["range"], "Missing range in \(raw)")),
-                CGFloat(try XCTUnwrap(fields["max"], "Missing max in \(raw)"))
+            return ShopScrollMetrics(
+                mode: try XCTUnwrap(mode, "Missing mode in \(raw)"),
+                inset: CGFloat(try XCTUnwrap(fields["inset"], "Missing inset in \(raw)")),
+                rawOffset: CGFloat(try XCTUnwrap(fields["rawOffset"], "Missing raw offset in \(raw)")),
+                offset: CGFloat(try XCTUnwrap(fields["offset"], "Missing offset in \(raw)")),
+                range: CGFloat(try XCTUnwrap(fields["range"], "Missing range in \(raw)")),
+                maximum: CGFloat(try XCTUnwrap(fields["max"], "Missing max in \(raw)"))
             )
+        }
+
+        func attachGeometry(
+            _ stage: String, metrics: ShopScrollMetrics, offer: XCUIElement, grid: Bool
+        ) throws -> (usableTop: CGFloat, chromeBottom: CGFloat) {
+            let window = app.windows.firstMatch.frame
+            let navigation = app.navigationBars.firstMatch.frame
+            let chromeBottom = try FestivalApp.navigationBarContentBottom(in: app)
+            let offerFrame = offer.frame
+            let usableTop = list.frame.minY + metrics.inset
+            let stageName = "shop-layout-\(stage)"
+            XCTContext.runActivity(named: stageName) { activity in
+                let geometry = XCTAttachment(string: """
+                stage=\(stage)
+                expectedMode=\(grid ? "grid" : "list")
+                mode=\(metrics.mode)
+                adjustedInset=\(metrics.inset)
+                realizedOffset=\(metrics.rawOffset)
+                offsetFromAdjustedTop=\(metrics.offset)
+                maximumOffset=\(metrics.maximum)
+                scrollRange=\(metrics.range)
+                window=\(window)
+                list=\(list.frame)
+                navigation=\(navigation)
+                navigationDrawnBottom=\(chromeBottom)
+                usableTop=\(usableTop)
+                firstOfferID=\(offer.identifier)
+                firstOfferLabel=\(offer.label)
+                firstOfferFrame=\(offerFrame)
+                firstOfferSpaceUnderChrome=\(offerFrame.minY - max(usableTop, chromeBottom))
+                """)
+                geometry.name = "\(stageName)-geometry"
+                geometry.lifetime = .keepAlways
+                activity.add(geometry)
+                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                screenshot.name = "\(stageName)-screenshot"
+                screenshot.lifetime = .keepAlways
+                activity.add(screenshot)
+            }
+            return (usableTop, chromeBottom)
         }
 
         for (index, grid) in [initialGrid, !initialGrid, initialGrid].enumerated() {
@@ -2731,35 +2781,62 @@ final class UKSongsJourneyTests: XCTestCase {
                 predicate: NSPredicate(format: "hittable == YES AND label == %@", label), object: link
             )
             XCTAssertEqual(XCTWaiter.wait(for: [topOffer], timeout: FestivalApp.budget(15)), .completed)
+            let modeName = grid ? "grid" : "list"
+            let settledTop = FeedbackJourney.waitUntil {
+                guard let metrics = try? scrollMetrics() else { return false }
+                return metrics.mode == modeName
+                    && abs(metrics.offset) <= 1 && metrics.range > 200
+            }
+            let reset = try scrollMetrics()
+            let origin = try attachGeometry(
+                String(format: "%02d-%@-top", index + 1, modeName),
+                metrics: reset, offer: current, grid: grid
+            )
+            let frame = current.frame
+            let painted = RecognizedText.recognize(current, label: "Fixture Pulse", frame: frame)
+            XCTAssertTrue(settledTop, "\(grid ? "Grid" : "List") did not settle at its top")
             XCTAssertEqual(detail.exists, !grid)
             if !grid { XCTAssertTrue(detail.label.hasPrefix("Fixture Pulse,")) }
             XCTAssertTrue(current.isHittable)
             XCTAssertEqual(toggle.label, grid ? "List View" : "Grid View")
             XCTAssertFalse(loading.firstMatch.exists, "A loaded mode switch must not replay the page spinner")
             XCTAssertGreaterThanOrEqual(link.frame.height, 44)
-            XCTAssertTrue(FeedbackJourney.waitUntil {
-                guard let metrics = try? scrollMetrics() else { return false }
-                return metrics.mode == (grid ? "grid" : "list")
-                    && abs(metrics.offset) <= 1 && metrics.range > 200
-            }, "\(grid ? "Grid" : "List") did not settle at its top")
-            let reset = try scrollMetrics()
-            XCTAssertEqual(reset.mode, grid ? "grid" : "list")
+            XCTAssertEqual(reset.mode, modeName)
             XCTAssertLessThanOrEqual(
                 abs(reset.offset), 1,
                 "\(grid ? "Grid" : "List") did not reset to its top: \(reset)"
             )
             XCTAssertGreaterThan(reset.range, 200, "\(grid ? "Grid" : "List") has no useful scroll range: \(reset)")
-            if index == 0 { initialTop = current.frame.minY }
-            if index == 2, let initialTop {
-                XCTAssertEqual(current.frame.minY, initialTop, accuracy: 2, "The original layout returned to its top")
-            }
+            let expectedSectionInset: CGFloat = grid ? 12 : 8
+            XCTAssertEqual(
+                frame.minY - origin.usableTop, expectedSectionInset, accuracy: 2,
+                "\(grid ? "Grid" : "List") is not at the current adjusted top"
+            )
+            XCTAssertGreaterThanOrEqual(
+                frame.minY, origin.chromeBottom - 1,
+                "\(grid ? "Grid" : "List") first offer lies under the navigation chrome"
+            )
+            XCTAssertTrue(
+                RecognizedText.showsWhole("Fixture Pulse", in: painted.text),
+                "\(modeName) first offer did not paint readably: \(String(describing: painted.text))"
+            )
             if index < 2 {
-                let before = current.frame.minY
+                let before = frame.minY
                 list.swipeUp(velocity: .slow)
-                XCTAssertTrue(FeedbackJourney.waitUntil {
+                let acquiredOffset = FeedbackJourney.waitUntil {
                     guard let metrics = try? scrollMetrics() else { return false }
                     return metrics.offset > 20 && metrics.offset <= metrics.maximum + 1
-                }, "\(grid ? "Grid" : "List") did not acquire an actual nonzero scroll offset")
+                }
+                let scrolled = try scrollMetrics()
+                _ = try attachGeometry(
+                    String(format: "%02d-%@-scrolled", index + 1, modeName),
+                    metrics: scrolled, offer: current, grid: grid
+                )
+                XCTAssertTrue(acquiredOffset, "\(grid ? "Grid" : "List") did not acquire an actual nonzero scroll offset")
+                XCTAssertLessThanOrEqual(
+                    scrolled.offset, scrolled.maximum + 1,
+                    "\(grid ? "Grid" : "List") exceeded its useful scroll range: \(scrolled)"
+                )
                 XCTAssertTrue(
                     !current.exists || current.frame.minY < before - 20,
                     "\(grid ? "Grid" : "List") had no scroll offset to carry into its next mode"
