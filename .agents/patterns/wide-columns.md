@@ -132,7 +132,7 @@ Status per page: **adopts** (follows R1–R5), **exempt** (a layout the rule doe
 
 | Debt | Breaks | Plan |
 |---|---|---|
-| Leaderboards, Player Profile, Suggestions, Compete use two columns at any regular width | R1 (two columns in iPad and Duo portrait) | Adopt `WideColumns` per page in follow-up issues, as #353 did for the full leaderboards and #355 does for Settings. |
+| Leaderboards, Player Profile, Suggestions and SwiftUI Compete use two columns at any regular width | R1 (two columns in iPad and Duo portrait) | Adopt `WideColumns` per page, as the full leaderboards did in #353, Settings did in #355 and UIKit Compete does in R9. |
 | Android has no wide-columns policy for pages other than Songs; Windows only for Profile/Statistics and Suggestions | R1–R5 | Android Songs adopted it (#581); Item Shop list, Search results and full leaderboards adopt the same `WideColumns`/`rememberWideColumns` in their own issues. Windows adopted `WideColumns` for Profile/Statistics and Suggestions (#653); Leaderboards, full rankings, Search, Player Bands, Rivals, Compete, Songs and the Shop list adopt it in their own issues. |
 | Android `SongDetailRouteScreen(embedded = true)` and `SongRow(selected = true)` have no caller since Songs stopped splitting (#581) | — | Remove the embedded detail mode and the selected-row tint once no other split needs them. |
 
