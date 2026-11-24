@@ -25,6 +25,8 @@ None. The web pages are a single column, including the search modal (`FortniteFe
 
 UIKit's `UKBoardView` gives the cells and their group estimated heights and sizes each cell to its column, not to the width of the group. In book pose it takes both column widths and the gutter from `HingeColumns`. A change to the active fold invalidates layout, not the displayed page. See [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Reserved-regions) for the recommendation to divide even grids around the reserved region.
 
+9. **R9. Compete stacks dashboard sections (owner decision, 2026-11-24; UIKit).** Each heading spans the page and precedes its own cards. All Leaderboards cards precede the Rivals heading and cards, in one column or two row-major columns per R1–R4. Quick Links and VoiceOver follow that order. This follows the order in `FortniteFestivalWeb/src/pages/compete/CompetePage.tsx` and the [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout) recommendation to preserve a clear visual hierarchy. **Supersedes:** placing the two entire sections beside each other.
+
 ## Agent decision (#350, 2026-10-08): a flowing grid under full-width headings
 
 Question: what does two-column Search look like? Posted on the issue.
