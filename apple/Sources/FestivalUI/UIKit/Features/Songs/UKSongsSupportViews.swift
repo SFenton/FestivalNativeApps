@@ -161,9 +161,13 @@ final class UKSongsFilterActions: UIView {
         filter.accessibilityValue = filterValue
         filter.isHidden = !canFilter
         invalidateIntrinsicContentSize()
-        rightViewReserve.invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
-        sizeToFit()
+        if overlayHost != nil {
+            rightViewReserve.invalidateIntrinsicContentSize()
+            rightViewReserve.sizeToFit()
+        } else {
+            sizeToFit()
+        }
         field?.setNeedsLayout()
     }
 
@@ -214,14 +218,9 @@ final class UKSongsFilterActions: UIView {
         maintainPresentation()
     }
 
-    override func didMoveToSuperview() {
-        super.didMoveToSuperview()
-        maintainPresentation()
-    }
-
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        maintainPresentation()
+        if window != nil { maintainPresentation() }
     }
 
     private func detachOverlay() {
@@ -233,11 +232,12 @@ final class UKSongsFilterActions: UIView {
     private func maintainPresentation() {
         guard let field else { return }
         if let overlayHost {
-            if superview !== overlayHost { overlayHost.addSubview(self) }
-            overlayHost.bringSubviewToFront(self)
+            guard superview === overlayHost else { return }
+            if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
             let reserveChanged = field.rightView !== rightViewReserve
                 || field.rightViewMode != .always
             if reserveChanged {
+                rightViewReserve.sizeToFit()
                 field.rightView = rightViewReserve
                 field.rightViewMode = .always
                 field.setNeedsLayout()

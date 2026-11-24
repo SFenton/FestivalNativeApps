@@ -130,7 +130,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertGreaterThan(window.width, window.height, "Songs is not in iPad landscape: \(window)")
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ipad-landscape"
+            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-ipad-landscape"
         )
         assertWideSongsActionsPaintTitles(in: app)
         assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: true)
@@ -156,6 +156,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         field.tap()
         field.typeText("Flare")
         XCTAssertEqual(field.value as? String, "Flare", "Filter Songs lost its query")
+        let paintedQuery = RecognizedText.recognize(field, label: "Flare", frame: field.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Flare", in: paintedQuery.text), "Filter Songs covered its query")
 
         let clear: XCUIElement
         if systemClear {
@@ -178,7 +180,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
         clear.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(5)) {
-            (field.value as? String ?? "").isEmpty
+            let value = field.value as? String ?? ""
+            return !clear.exists && (value.isEmpty || value == field.placeholderValue)
         }, "Clear Search did not empty Filter Songs")
     }
 
@@ -873,7 +876,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             // bar extends its hit region to 44 pt, so the `.hitRegion` audit below proves
             // it (same as Choose Profile, `NavButtonHitRegionJourneyTests`); the
             // floating tools' own circles are 44 pt elements.
-            let minimum: CGFloat = inBar ? 36 : 44
+            let minimum: CGFloat = inBar && tool.id == Self.quickLinks.id ? 36 : 44
             XCTAssertGreaterThanOrEqual(node.frame.width, minimum, "\(tool.id) \(node.frame)", file: file, line: line)
             XCTAssertGreaterThanOrEqual(node.frame.height, minimum, "\(tool.id) \(node.frame)", file: file, line: line)
             indices.append(index)
@@ -919,6 +922,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 let frame = entries[index].node.frame
                 #if FST_UIKIT_PORT
                 if tool.id == Self.sort.id || tool.id == Self.filter.id {
+                    XCTAssertLessThan(fieldIndex, index, "\(tool.id) reads before Filter Songs",
+                                      file: file, line: line)
                     XCTAssertTrue(
                         frame.intersects(fieldNode.frame),
                         "\(tool.id) \(frame) is not in the Filter Songs row \(fieldNode.frame)",
