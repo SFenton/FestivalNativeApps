@@ -57,6 +57,7 @@ final class ShopJourneyTests: XCTestCase {
     func testShopFromAnotherTabHasOneSongsBackStep() throws {
         continueAfterFailure = false
         let app = SongsUITestSupport.fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
         app.launch()
         defer { app.terminate() }

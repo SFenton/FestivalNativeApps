@@ -562,6 +562,7 @@ final class SongDetailJourneyTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = SongsUITestSupport.fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launch()
         defer { app.terminate() }
         let song = app.buttons["fst.songs.row.fixture-pulse"]
