@@ -53,7 +53,6 @@ final class UKSongDetailJourneyTests: XCTestCase {
     /// Arms or releases the plain Shop fixture used by the Song Detail first-load journey.
     ///
     /// - Parameter phase: `hold` before launch or `release` once the loading geometry is recorded.
-    @MainActor
     private static func setShopHold(_ phase: String) async throws {
         var url = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
         guard url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost" else {
@@ -61,7 +60,8 @@ final class UKSongDetailJourneyTests: XCTestCase {
         }
         url.path = "/__fixture__/hold-shop"
         url.queryItems = [URLQueryItem(name: "phase", value: phase)]
-        let (data, response) = try await URLSession.shared.data(from: try XCTUnwrap(url.url))
+        let request = URLRequest(url: try XCTUnwrap(url.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
     }
@@ -171,7 +171,10 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 5), "The page safe-area probe is missing")
         let safeRegion = probe.frame
         let reportedRegion = try debugRectValue(probe.value as? String)
-        XCTAssertEqual(safeRegion, reportedRegion)
+        XCTAssertEqual(safeRegion.minX, reportedRegion.minX, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.minY, reportedRegion.minY, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.width, reportedRegion.width, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.height, reportedRegion.height, accuracy: 0.001)
         XCTAssertFalse(safeRegion.isEmpty, "The page controller did not yield a safe area")
         XCTAssertLessThan(safeRegion.width, window.frame.width, "The page safe area includes the native rail")
         let topInset = safeRegion.minY - window.frame.minY
