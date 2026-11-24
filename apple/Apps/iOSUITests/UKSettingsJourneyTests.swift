@@ -40,6 +40,153 @@ final class UKSettingsJourneyTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// Settled frames owned by the Settings display-edge group.
+    private struct DisplayEdgeSnapshot {
+        let rail: CGRect
+        let controls: [String: CGRect]
+    }
+
+    /// Assert that the Settings page controls belong to the shared display edge.
+    ///
+    /// - Parameters:
+    ///   - app: The running Settings app.
+    ///   - edgeMinX: The leading edge of display-owned chrome.
+    ///   - selectedAccount: Whether Notifications and a named Profile are expected.
+    /// - Returns: Frames used to verify that navigation leaves the chrome unchanged.
+    @MainActor
+    private func assertDisplayEdgeChrome(
+        in app: XCUIApplication,
+        edgeMinX: CGFloat,
+        selectedAccount: Bool
+    ) -> DisplayEdgeSnapshot {
+        let rail = app.tabBars.firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 10), "The display-edge rail is missing")
+        let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
+        let profile = app.buttons.matching(identifier: "fst.shell.profile")
+        XCTAssertTrue(quickLinks.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(profile.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(quickLinks.count, 1, "Quick Links must not be duplicated")
+        XCTAssertEqual(profile.count, 1, "the split keeps one window account group")
+        XCTAssertTrue(quickLinks.firstMatch.isHittable)
+        XCTAssertTrue(profile.firstMatch.isHittable)
+        XCTAssertGreaterThanOrEqual(
+            quickLinks.firstMatch.frame.minX, edgeMinX - 1,
+            "Quick Links belongs to display-edge chrome"
+        )
+        XCTAssertGreaterThanOrEqual(
+            profile.firstMatch.frame.minX, edgeMinX - 1,
+            "Profile belongs to display-edge chrome"
+        )
+
+        var controls = [
+            "quick-links": quickLinks.firstMatch.frame,
+            "profile": profile.firstMatch.frame,
+        ]
+        if selectedAccount {
+            let notifications = app.buttons.matching(identifier: "fst.shell.notifications")
+            XCTAssertTrue(notifications.firstMatch.waitForExistence(timeout: 10))
+            XCTAssertEqual(notifications.count, 1, "the selected account keeps one Notifications button")
+            XCTAssertEqual(profile.firstMatch.label, "Profile: Fixture Player 1")
+            XCTAssertTrue(notifications.firstMatch.isHittable)
+            XCTAssertGreaterThanOrEqual(
+                notifications.firstMatch.frame.minX, edgeMinX - 1,
+                "Notifications belongs to display-edge chrome"
+            )
+            controls["notifications"] = notifications.firstMatch.frame
+        }
+        return DisplayEdgeSnapshot(rail: rail.frame, controls: controls)
+    }
+
+    /// Assert the wide Settings placeholder's accessibility content and rendered text.
+    ///
+    /// - Parameters:
+    ///   - app: The running Settings app.
+    ///   - window: The live app window.
+    ///   - selectedAccount: Whether the selected-account controls are expected.
+    /// - Returns: The rendered instruction's line height.
+    @MainActor
+    private func assertSettingsPlaceholder(
+        in app: XCUIApplication,
+        window: CGRect,
+        selectedAccount: Bool
+    ) throws -> CGFloat {
+        let instruction = "Select a setting to see more options here"
+        let placeholder = element(app, "fst.settings.placeholder")
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 15))
+        _ = assertDisplayEdgeChrome(
+            in: app, edgeMinX: window.midX, selectedAccount: selectedAccount
+        )
+        let labels = placeholder.staticTexts.allElementsBoundByIndex
+        XCTAssertEqual(labels.map(\.label), ["Settings", instruction])
+        XCTAssertTrue(placeholder.images.allElementsBoundByIndex.isEmpty)
+        XCTAssertTrue(placeholder.buttons.allElementsBoundByIndex.isEmpty)
+        XCTAssertFalse(app.buttons["fst.split.close"].exists)
+        let heading = placeholder.staticTexts["Settings"]
+        let subtitle = placeholder.staticTexts[instruction]
+        XCTAssertTrue(heading.isHittable)
+        XCTAssertTrue(subtitle.isHittable)
+        XCTAssertLessThan(heading.frame.maxY, subtitle.frame.minY)
+        let reading = RecognizedText.recognize(subtitle, label: instruction, frame: subtitle.frame)
+        XCTAssertTrue(RecognizedText.showsWhole(instruction, in: reading.text))
+        let inkHeight = try XCTUnwrap(RecognizedText.recognizeLine("Select", in: subtitle).lineHeight)
+        let image = try XCTUnwrap(subtitle.screenshot().image.cgImage)
+        let contrast = try SongsUITestSupport.measuredTextContrast(in: SongsUITestSupport.bitmapPixels(image))
+        XCTAssertGreaterThan(contrast.brightPixels, 100, "The subtitle crop must contain text")
+        XCTAssertGreaterThanOrEqual(contrast.ratio, 4.5, "The rendered subtitle must stay legible")
+        return inkHeight
+    }
+
+    /// Exercise the existing default and AX5 placeholder assertions in one wide split.
+    ///
+    /// - Parameters:
+    ///   - environment: Launch overrides for the Settings app.
+    ///   - selectedAccount: Whether the selected-account controls are expected.
+    ///   - recordingPrefix: Prefix for the standard screenshot attachments.
+    ///   - window: Resolves the live window after each launch.
+    ///   - capture: Optional physical-device capture after placeholder assertions.
+    ///   - exercise: Optional routing check before each launch is terminated.
+    @MainActor
+    private func assertWideSettingsPlaceholderScalesAndReadsInOrder(
+        environment: [String: String] = ["FST_UI_TEST_RESET_VISUALS": "1"],
+        selectedAccount: Bool = false,
+        recordingPrefix: String = "settings-split-placeholder",
+        window: (XCUIApplication) throws -> CGRect,
+        capture: ((XCUIApplication, String) -> Void)? = nil,
+        exercise: ((XCUIApplication, CGRect, String) throws -> Void)? = nil
+    ) throws {
+        var defaultInkHeight: CGFloat = 0
+        for largeText in [false, true] {
+            let app = launch(environment, largeText: largeText)
+            defer { app.terminate() }
+            let frame = try window(app)
+            let inkHeight = try assertSettingsPlaceholder(
+                in: app, window: frame, selectedAccount: selectedAccount
+            )
+            if largeText {
+                XCTAssertGreaterThan(inkHeight, defaultInkHeight * RecognizedText.minimumGrowth)
+            } else {
+                defaultInkHeight = inkHeight
+            }
+            let phase = largeText ? "ax5" : "large"
+            SongsUITestSupport.record(app, name: "\(recordingPrefix)-\(phase)")
+            capture?(app, phase)
+            try exercise?(app, frame, phase)
+        }
+    }
+
+    /// Whether two accessibility frames are unchanged within point tolerance.
+    ///
+    /// - Parameters:
+    ///   - lhs: The first frame.
+    ///   - rhs: The second frame.
+    /// - Returns: `true` when every edge agrees within one point.
+    private static func sameFrame(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) < 1
+            && abs(lhs.minY - rhs.minY) < 1
+            && abs(lhs.width - rhs.width) < 1
+            && abs(lhs.height - rhs.height) < 1
+    }
+
     // MARK: - Settings page
 
     /// Settings uses the shared title scrim without adding a focus stop or covering its first switch.
@@ -1025,6 +1172,19 @@ final class UKSettingsJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width >= 720 && window.width > window.height,
                           "Requires a landscape iPad or unfolded landscape Duo")
+        try assertSplitLicensesKeepsAccountControlsInSettings(in: app, window: window)
+    }
+
+    /// Reuse the Licenses routing assertions for a wide Settings split.
+    ///
+    /// - Parameters:
+    ///   - app: The running Settings app with Licenses open.
+    ///   - window: The live app window.
+    @MainActor
+    private func assertSplitLicensesKeepsAccountControlsInSettings(
+        in app: XCUIApplication,
+        window: CGRect
+    ) throws {
         let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
         XCTAssertTrue(rootBack.firstMatch.waitForExistence(timeout: 20), "Licenses opens beside Settings")
         XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
@@ -1045,23 +1205,8 @@ final class UKSettingsJourneyTests: XCTestCase {
             x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY
         )), "root Back belongs to the trailing pane's chrome")
         XCTAssertGreaterThan(try bluePixels(in: rootBack.firstMatch), 20, "split Back uses the app accent")
-        let profile = app.buttons.matching(identifier: "fst.shell.profile")
-        let notifications = app.buttons.matching(identifier: "fst.shell.notifications")
-        let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
-        XCTAssertEqual(profile.count, 1)
-        XCTAssertEqual(notifications.count, 1)
-        XCTAssertEqual(quickLinks.count, 1)
-        XCTAssertEqual(profile.firstMatch.label, "Profile: Fixture Player 1")
-        XCTAssertGreaterThanOrEqual(
-            profile.firstMatch.frame.minX, pane.frame.minX - 1, "Profile belongs to display-edge chrome"
-        )
-        XCTAssertGreaterThanOrEqual(
-            notifications.firstMatch.frame.minX, pane.frame.minX - 1,
-            "Notifications belongs to display-edge chrome"
-        )
-        XCTAssertGreaterThanOrEqual(
-            quickLinks.firstMatch.frame.minX, pane.frame.minX - 1,
-            "the leading Settings page's Quick Links moved with the display-edge group"
+        let displayEdgeBefore = assertDisplayEdgeChrome(
+            in: app, edgeMinX: pane.frame.minX, selectedAccount: true
         )
         let settingsTitle = app.navigationBars["Settings"].staticTexts["Settings"].firstMatch
         XCTAssertTrue(settingsTitle.waitForExistence(timeout: 5))
@@ -1072,7 +1217,19 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
         XCTAssertFalse(rootBack.firstMatch.exists)
         XCTAssertFalse(note.exists)
-        XCTAssertEqual(profile.count, 1)
+        let displayEdgeAfter = assertDisplayEdgeChrome(
+            in: app, edgeMinX: window.midX, selectedAccount: true
+        )
+        XCTAssertTrue(Self.sameFrame(displayEdgeBefore.rail, displayEdgeAfter.rail),
+                      "Back changed the display-edge rail: \(displayEdgeBefore.rail) -> \(displayEdgeAfter.rail)")
+        XCTAssertEqual(displayEdgeBefore.controls.keys.sorted(), displayEdgeAfter.controls.keys.sorted())
+        for (identifier, before) in displayEdgeBefore.controls {
+            let after = try XCTUnwrap(displayEdgeAfter.controls[identifier])
+            XCTAssertTrue(
+                Self.sameFrame(before, after),
+                "Back moved \(identifier): \(before) -> \(after)"
+            )
+        }
     }
 
     #if FST_UIKIT_PORT
@@ -1082,52 +1239,117 @@ final class UKSettingsJourneyTests: XCTestCase {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         defer { if isPad { XCUIDevice.shared.orientation = .portrait } }
-        let instruction = "Select a setting to see more options here"
-        var defaultInkHeight: CGFloat = 0
-        for largeText in [false, true] {
-            let app = launch(["FST_UI_TEST_RESET_VISUALS": "1"], largeText: largeText)
-            defer { app.terminate() }
+        try assertWideSettingsPlaceholderScalesAndReadsInOrder(window: { app in
             let window = app.windows.firstMatch.frame
-            try XCTSkipUnless(window.width >= 720 && window.width > window.height,
-                              "Requires a landscape iPad or inner landscape Duo")
-            let placeholder = element(app, "fst.settings.placeholder")
-            XCTAssertTrue(placeholder.waitForExistence(timeout: 15))
-            let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
-            let profile = app.buttons.matching(identifier: "fst.shell.profile")
-            XCTAssertEqual(quickLinks.count, 1, "the placeholder does not duplicate Settings Quick Links")
-            XCTAssertEqual(profile.count, 1, "the placeholder keeps the one window account group")
-            XCTAssertGreaterThanOrEqual(
-                quickLinks.firstMatch.frame.minX, window.midX - 1,
-                "the default split forwards list Quick Links to the display edge"
+            try XCTSkipUnless(
+                window.width >= 720 && window.width > window.height,
+                "Requires a landscape iPad or inner landscape Duo"
             )
-            XCTAssertGreaterThanOrEqual(
-                profile.firstMatch.frame.minX, window.midX - 1,
-                "the placeholder owns the display-edge account group"
-            )
-            let labels = placeholder.staticTexts.allElementsBoundByIndex
-            XCTAssertEqual(labels.map(\.label), ["Settings", instruction])
-            XCTAssertTrue(placeholder.images.allElementsBoundByIndex.isEmpty)
-            XCTAssertTrue(placeholder.buttons.allElementsBoundByIndex.isEmpty)
-            XCTAssertFalse(app.buttons["fst.split.close"].exists)
-            let heading = placeholder.staticTexts["Settings"]
-            let subtitle = placeholder.staticTexts[instruction]
-            XCTAssertTrue(heading.isHittable)
-            XCTAssertTrue(subtitle.isHittable)
-            XCTAssertLessThan(heading.frame.maxY, subtitle.frame.minY)
-            let reading = RecognizedText.recognize(subtitle, label: instruction, frame: subtitle.frame)
-            XCTAssertTrue(RecognizedText.showsWhole(instruction, in: reading.text))
-            let inkHeight = try XCTUnwrap(RecognizedText.recognizeLine("Select", in: subtitle).lineHeight)
-            if largeText {
-                XCTAssertGreaterThan(inkHeight, defaultInkHeight * RecognizedText.minimumGrowth)
-            } else {
-                defaultInkHeight = inkHeight
-            }
-            let image = try XCTUnwrap(subtitle.screenshot().image.cgImage)
-            let contrast = try SongsUITestSupport.measuredTextContrast(in: SongsUITestSupport.bitmapPixels(image))
-            XCTAssertGreaterThan(contrast.brightPixels, 100, "The subtitle crop must contain text")
-            XCTAssertGreaterThanOrEqual(contrast.ratio, 4.5, "The rendered subtitle must stay legible")
-            SongsUITestSupport.record(app, name: "settings-split-placeholder-\(largeText ? "ax5" : "large")")
+            return window
+        })
+    }
+    #endif
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The real flat Duo keeps Settings' selected-account rail while the placeholder scales
+    /// and Licenses Back restores it without a debug window.
+    @MainActor
+    func testPhysicalDuoWideSettingsPlaceholderScalesAndRestoresAfterLicensesBack() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let fixture = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(
+            fixture.scheme == "http" && fixture.host == "127.0.0.1" && fixture.port != nil,
+            "The physical Settings journey requires an owned loopback fixture"
+        )
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
         }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        try assertWideSettingsPlaceholderScalesAndReadsInOrder(
+            environment: [
+                "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+                "FST_UI_TEST_CLEAR_PROFILE": "0",
+                "FST_UI_TEST_RESET_VISUALS": "1",
+            ],
+            selectedAccount: true,
+            recordingPrefix: "physical-duo-settings-split-placeholder",
+            window: { app in
+                let window = app.windows.firstMatch
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                    abs(hinge.angle - .pi) < 0.05
+                        && abs(window.frame.width - 951) < 1
+                        && abs(window.frame.height - 669) < 1
+                }, "Expected the live 951x669 inner window, got \(window.frame) at \(hinge.angle) rad")
+                return window.frame
+            },
+            capture: { app, phase in
+                self.recordPhysicalDuoSettings(in: app, hinge: hinge, phase: phase)
+            },
+            exercise: { app, window, phase in
+                guard phase == "large" else { return }
+                let licenses = app.buttons["fst.settings.licenses"]
+                XCTAssertTrue(licenses.waitForExistence(timeout: 10))
+                SongsUITestSupport.reveal(licenses, in: app, scrollingUp: false)
+                XCTAssertTrue(licenses.isHittable)
+                licenses.tap()
+                let showIcons = app.switches["fst.settings.show-instrument-icons"]
+                XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
+                SongsUITestSupport.reveal(showIcons, in: app, scrollingUp: true)
+                try self.assertSplitLicensesKeepsAccountControlsInSettings(
+                    in: app, window: window
+                )
+                self.recordPhysicalDuoSettings(
+                    in: app, hinge: hinge, phase: "\(phase)-licenses-back"
+                )
+            }
+        )
+    }
+
+    /// Capture the physical inner display and accessibility hierarchy for one settled state.
+    ///
+    /// - Parameters:
+    ///   - app: The running Settings app.
+    ///   - hinge: The physical Duo hinge.
+    ///   - phase: Attachment name suffix.
+    @available(iOS 27.3, *)
+    @MainActor
+    private func recordPhysicalDuoSettings(
+        in app: XCUIApplication,
+        hinge: XCUIHinge,
+        phase: String
+    ) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let size = screenshot.image.size
+        XCTAssertEqual(
+            min(size.width, size.height) / max(size.width, size.height),
+            669.0 / 951.0,
+            accuracy: 0.002,
+            "The active panel must be the inner display"
+        )
+        let image = XCTAttachment(screenshot: screenshot)
+        image.name = "physical-duo-settings-\(phase)-inner-framebuffer"
+        image.lifetime = .keepAlways
+        add(image)
+        let hierarchy = XCTAttachment(
+            string: "angle=\(hinge.angle); window=\(app.windows.firstMatch.frame)\n\(app.debugDescription)"
+        )
+        hierarchy.name = "physical-duo-settings-\(phase)-accessibility"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
     }
     #endif
 
