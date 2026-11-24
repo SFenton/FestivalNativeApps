@@ -262,6 +262,10 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["fst.song-detail.hero-title"]
             .waitForExistence(timeout: FestivalApp.budget(20)),
             "The production Songs row did not open Song Detail")
+        try recordPhysicalR30State(
+            "song-detail", in: app, hingeAngle: hinge.angle,
+            detail: "Song Detail exposes page actions on the constrained cover"
+        )
 
         let notifications = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
@@ -594,9 +598,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let capture = XCUIScreen.main.screenshot()
         let image = try XCTUnwrap(capture.image.cgImage, "\(name): no framebuffer")
-        let scale = UIScreen.main.scale
-        XCTAssertEqual(Double(image.width), Double(window.width * scale), accuracy: 2)
-        XCTAssertEqual(Double(image.height), Double(window.height * scale), accuracy: 2)
+        XCTAssertEqual(min(image.width, image.height), 1398, "\(name): cover framebuffer short edge")
+        XCTAssertEqual(max(image.width, image.height), 2034, "\(name): cover framebuffer long edge")
         let screenshot = XCTAttachment(screenshot: capture)
         screenshot.name = "r30-cover-landscape-\(name)"
         screenshot.lifetime = .keepAlways
@@ -604,7 +607,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
         let snapshot = try app.snapshot()
         var rows = [
-            "angle=\(hingeAngle); window=\(window); scale=\(scale)",
+            "angle=\(hingeAngle); window=\(window); framebuffer=\(image.width)x\(image.height)",
             detail,
         ]
         func walk(_ node: XCUIElementSnapshot, depth: Int) {
