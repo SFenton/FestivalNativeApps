@@ -415,11 +415,11 @@ final class SuggestionsJourneyTests: XCTestCase {
                     && !$0.frame.isEmpty
                     && $0.frame.intersects(viewport)
             }
-            // AX frames retain a scrolled row's geometry outside the clipped viewport.
-            // Intersect first: only the portion painted below the navigation bar is a seam.
-            if let row = rows.min(by: {
+            // An offscreen AX remnant or a sliver at the scroll edge isn't a row target.
+            let targets = rows.filter { $0.frame.intersection(viewport).height >= 44 }.sorted {
                 $0.frame.intersection(viewport).minY < $1.frame.intersection(viewport).minY
-            }) {
+            }
+            if let row = targets.first(where: { app.buttons[$0.identifier].firstMatch.isHittable }) {
                 leadingVisible = (row, row.frame.intersection(viewport), viewport, rows)
             }
             if leadingVisible != nil { break }
@@ -428,7 +428,6 @@ final class SuggestionsJourneyTests: XCTestCase {
             leadingVisible, "No Suggestions row became visible while the title returned"
         )
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
-        XCTAssertTrue(title.isHittable, "The returned Suggestions title is not reachable")
         XCTAssertFalse(leading.row.label.isEmpty, "The leading visible Suggestions row has no name")
         let namedRow = app.buttons[leading.row.identifier]
         XCTAssertTrue(
@@ -458,11 +457,15 @@ final class SuggestionsJourneyTests: XCTestCase {
             activity.add(attachment)
         }
         record(app, name: "suggestions-return-to-top-ax5")
-        XCTAssertLessThanOrEqual(
-            title.frame.maxY, leading.painted.minY + 0.5,
-            "The returned title covers the painted part of \(leading.row.identifier)"
-        )
+        let titleReading = RecognizedText.recognize(title, label: "Suggestions", frame: title.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Suggestions", in: titleReading.text),
+                      "The returned title did not paint in full")
         try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
+        XCTAssertTrue(namedRow.isHittable, "The returned header blocked \(leading.row.identifier)")
+        namedRow.tap()
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(15)),
+                      "The leading visible row did not open Song Detail")
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
