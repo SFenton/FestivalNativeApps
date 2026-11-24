@@ -93,6 +93,8 @@ for the recommendation to use the effect only behind floating controls.
 
 UIKit: gradient-mask helpers in `UIKit/Design/UKEdgeFades.swift`: `UKModalTopEdgeFade` (sheet header), `UKBottomChromeFade` (footers and pagers) and `UKPinnedHeaderEdgeFade` (pinned titles). Notifications passes a zero modal ramp, hides the system top edge effect, and uses the pinned fade on each cell's content, including its text-aligned separator. Read native headings after compositional layout pins them; keep the gradient continuous across cells and expose no row wholly covered by the title. The helpers use the shared `ScrollEdgeFade`, `ModalTopEdgeFade` and `PinnedHeaderEdgeFade` statics and the hard edge under Reduce Transparency / Increase Contrast.
 
+UIKit Songs uses `PinnedHeaderEdgeFade.hiddenInCut` as the only authority for hiding rows under the pinned heading. It allows 0.5 pt for layout rounding and leaves entirely offscreen rows to the system's scrolling accessibility. Clear the row's cut state when the heading unpins or the cell is reused.
+
 ## Guards (`tools/pattern_guard.py`)
 
 - `scroll-edge/apple-mask`: `.mask` in Apple sources outside `Design/`, the shell drawer and first-run demos needs an approved entry.
