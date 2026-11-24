@@ -487,9 +487,20 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 let bitmap = try XCTUnwrap(flatReturn.image.cgImage)
                 let lines = RecognizedText.lines(in: flatReturn, orientation: bitmap.width < bitmap.height ? .right : .up)
                     .map(\.text)
-                for name in ["Band 26 Member A", "Band 26 Member B", "Fixture Player 1 + Band 29 Member B"] {
-                    XCTAssertTrue(lines.contains(name), "Flat layout clips '\(name)' after accessibility has settled: \(lines)")
+                for name in ["Band 26 Member A", "Band 26 Member B"] {
+                    XCTAssertTrue(
+                        lines.contains(name),
+                        "Flat layout clips '\(name)' after accessibility has settled: \(lines)"
+                    )
                 }
+                let combined = "Fixture Player 1 + Band 29 Member B"
+                let roster = RecognizedText.recognize(
+                    selectedFooter, label: combined, frame: selectedFooter.frame
+                ).text
+                XCTAssertTrue(
+                    RecognizedText.showsWhole(combined, in: roster),
+                    "The selected band's footer clips '\(combined)' after accessibility has settled: \(roster ?? "nil")"
+                )
             }
             try checkHighlightedRow(phase: "flat-return")
             func titleClearsChrome() -> Bool {

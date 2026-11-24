@@ -1291,14 +1291,50 @@ final class UKSettingsJourneyTests: XCTestCase {
             },
             exercise: { app, window, phase in
                 guard phase == "large" else { return }
+                @MainActor
+                func revealInSettingsScroll(
+                    _ target: XCUIElement,
+                    type: XCUIElement.ElementType,
+                    scrollingUp: Bool
+                ) {
+                    let identifier = target.identifier
+                    let ancestors = app.scrollViews.containing(
+                        type, identifier: identifier
+                    )
+                    XCTAssertEqual(
+                        ancestors.count, 1,
+                        "\(identifier) must have one Settings scroll ancestor"
+                    )
+                    let settingsScroll = ancestors.firstMatch
+                    for direction in [scrollingUp, !scrollingUp] {
+                        for _ in 0..<8 {
+                            if target.isHittable && settingsScroll.frame.contains(target.frame) {
+                                return
+                            }
+                            if direction {
+                                settingsScroll.swipeUp()
+                            } else {
+                                settingsScroll.swipeDown()
+                            }
+                        }
+                    }
+                    let targetFrame = target.frame
+                    let scrollFrame = settingsScroll.frame
+                    let reachable = target.isHittable && scrollFrame.contains(targetFrame)
+                    XCTAssertTrue(
+                        reachable,
+                        "\(identifier) is not reachable in its Settings scroll view: "
+                            + "\(targetFrame) within \(scrollFrame)"
+                    )
+                }
                 let licenses = app.buttons["fst.settings.licenses"]
                 XCTAssertTrue(licenses.waitForExistence(timeout: 10))
-                SongsUITestSupport.reveal(licenses, in: app, scrollingUp: false)
+                revealInSettingsScroll(licenses, type: .button, scrollingUp: false)
                 XCTAssertTrue(licenses.isHittable)
                 licenses.tap()
                 let showIcons = app.switches["fst.settings.show-instrument-icons"]
                 XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
-                SongsUITestSupport.reveal(showIcons, in: app, scrollingUp: true)
+                revealInSettingsScroll(showIcons, type: .switch, scrollingUp: true)
                 try self.assertSplitLicensesKeepsAccountControlsInSettings(
                     in: app, window: window
                 )
