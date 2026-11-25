@@ -44,6 +44,8 @@ Use real cover and inner display bounds, not a debug width signal. Cover folded 
 - The Leaderboards overview is missing the `UKPageTopScrollEdge` registration present in Full Rankings and Song Detail. That registration is page-local; the effect and accessibility policy are shared.
 - `UKBackgroundView` already applies a rail-only tint. The existing flat-inner screenshot assertion proves it darkens artwork, not that it matches the main viewing area or follows the split. Do not count it as D14 acceptance.
 - Songs already uses native clear and prominent glass buttons in book pose; the other presentations still put plain actions inside the search field. Extend the existing action control, preserving native text editing/Clear, measured field fit, and the book hinge gap.
+- The current scroll probe selects the largest visible scroll view and counts requested movement before UIKit clamps it. D07/D18 need the actual scroll-view ID and offset travel. Use a synthetic selected profile for Compete and no selected profile for the Leaderboards root: on Duo, a selected player makes a launch requesting the Leaderboards tab resolve to Compete. Record the split and trailing scroller's real bounds for both entrances.
+- Full Rankings' per-scroll title lookup is disabled on the existing Duo vertical bar. It can't explain D18 in that pose; measure the baseline before treating that lookup or the Profile Quick Links updates as the cause of a physical-device hitch.
 
 ## Web reference
 
