@@ -77,6 +77,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     private var lastSelectedID: String??
     private var lastLayoutKey = ""
     private var lastGateKey: String?
+    private var pageTopScrollEdge: UKPageTopScrollEdge?
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -163,6 +164,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             guard let self, let card = cards[id], card.window != nil else { return nil }
             return card.convert(card.bounds, to: scroll)
         }, element: { [weak self] id in self?.cards[id] })
+        setContentScrollView(scroll, for: .top)
+        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scroll, in: view)
         quickLinks.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
         // The bar button's spoken value follows the active section.
         observations.observe { [weak self] in
@@ -205,10 +208,13 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let key = "\(Int(scroll.bounds.width))|\(traitCollection.preferredContentSizeCategory.rawValue)"
-        if key != lastLayoutKey {
-            lastLayoutKey = key
-            renderCards()
+        pageTopScrollEdge?.layout()
+        if scroll.bounds.width > 0 {
+            let key = "\(columnsCount)|\(ukSplitPane == .leading)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+            if key != lastLayoutKey {
+                lastLayoutKey = key
+                renderCards()
+            }
         }
         quickLinks.scrollViewDidScroll()
     }
@@ -335,7 +341,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     // MARK: Cards
 
     private var columnsCount: Int {
-        LeaderboardsScreen.usesTwoColumns(
+        if ukSplitPane == .leading { return 1 }
+        return LeaderboardsScreen.usesTwoColumns(
             widthClass: ukLayout.widthClass, contentWidth: scroll.bounds.width,
             minimumCardWidth: UKFont.scaled(Self.minimumCardWidth, relativeTo: .body, traits: traitCollection)
         ) ? 2 : 1

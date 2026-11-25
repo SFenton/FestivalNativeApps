@@ -1,4 +1,7 @@
 import XCTest
+#if FST_UIKIT_PORT
+import UIKit
+#endif
 
 /// Leaderboards overview, full rankings, band rankings and the Quick Links menu,
 /// fixture-backed against `tools/mock_service.py`'s `/api/rankings/*` routes.
@@ -16,6 +19,114 @@ final class LeaderboardsJourneyTests: XCTestCase {
             "FST_DEBUG_TAB": "leaderboards",
         ])
     }
+
+#if FST_UIKIT_PORT
+    /// A wide standalone overview uses two cards across, becomes one readable leading
+    /// column while Instrument Rankings is open, and restores the original rule on
+    /// Close without changing the View All selection or Quick Links.
+    @MainActor
+    func testWideOverviewReflowsForRankingsSplitAndRestores() throws {
+        continueAfterFailure = false
+        var environment = [
+            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+        ]
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad {
+            environment["FST_DEBUG_ROUTE"] = "leaderboards"
+        } else {
+            environment["FST_DEBUG_TAB"] = "leaderboards"
+            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            environment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
+        }
+        let app = FestivalApp.makeApp(environment)
+        app.launch()
+        defer { if app.state == .runningForeground { app.terminate() } }
+        if isPad {
+            XCTAssertTrue(WindowResize.fill(app), "Leaderboards needs a filled iPad window")
+        }
+        XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: FestivalApp.budget(20)))
+
+        let cardIDs = [
+            "fst.leaderboards.card.Solo_Guitar",
+            "fst.leaderboards.card.Solo_Bass",
+            "fst.leaderboards.card.Solo_Drums",
+        ]
+        func cards() -> [XCUIElement] {
+            cardIDs.map { app.descendants(matching: .any)[$0].firstMatch }
+        }
+        func waitForColumns(_ count: Int, phase: String) -> [CGRect] {
+            let rendered = cards()
+            XCTAssertTrue(
+                FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                    guard rendered.allSatisfy({ $0.exists && !$0.frame.isEmpty }) else { return false }
+                    let frames = rendered.map(\.frame)
+                    if count == 2 {
+                        return abs(frames[0].minY - frames[1].minY) <= 1
+                            && frames[0].maxX < frames[1].minX
+                    }
+                    return abs(frames[0].minX - frames[1].minX) <= 1
+                        && frames[1].minY >= frames[0].maxY - 1
+                        && frames[2].minY >= frames[1].maxY - 1
+                },
+                "\(phase): cards did not settle in \(count) column(s): \(rendered.map(\.frame))"
+            )
+            return rendered.map(\.frame)
+        }
+        func assertReadingOrder(_ phase: String) {
+            guard let snapshot = try? app.snapshot() else {
+                XCTFail("\(phase): no accessibility snapshot")
+                return
+            }
+            let wanted = Set(cardIDs)
+            var seen: Set<String> = []
+            let order = FestivalApp.nodes(in: snapshot) {
+                wanted.contains($0.identifier) && seen.insert($0.identifier).inserted
+            }.map(\.identifier)
+            XCTAssertEqual(order, cardIDs, "\(phase): Leaderboards cards keep row-major accessibility order")
+        }
+
+        _ = waitForColumns(2, phase: "full width")
+        assertReadingOrder("full width")
+        let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(viewAll.waitForExistence(timeout: FestivalApp.budget(15)))
+        SongsUITestSupport.reveal(viewAll, in: app, scrollingUp: true)
+        let quickLinks = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(quickLinks.waitForExistence(timeout: FestivalApp.budget(10)))
+        let quickLinkSection = quickLinks.value as? String
+
+        viewAll.tap()
+        let pane = SplitBandUITestSupport.element(app, SplitBandUITestSupport.paneID)
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        XCTAssertTrue(pane.exists)
+        _ = waitForColumns(1, phase: "rankings split")
+        assertReadingOrder("rankings split")
+        XCTAssertTrue(viewAll.isHittable, "the selected overview stays mounted in the leading pane")
+        XCTAssertTrue(viewAll.isSelected, "View All remains the selected split route")
+        XCTAssertEqual(quickLinks.value as? String, quickLinkSection, "Quick Links keeps the active overview section")
+
+        var auditIssues: [String] = []
+        try app.performAccessibilityAudit(for: [.dynamicType, .textClipped, .hitRegion]) { issue in
+            guard let element = issue.element,
+                  element.identifier.hasPrefix("fst.leaderboards.")
+                    || element.identifier.hasPrefix("fst.rankings.row.") else {
+                return true
+            }
+            auditIssues.append("\(element.identifier) '\(element.label)': \(issue.compactDescription)")
+            return true
+        }
+        XCTAssertEqual(auditIssues, [], "split overview accessibility audit")
+
+        let close = app.buttons[SplitBandUITestSupport.rootBackID]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(10)))
+        close.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+        _ = waitForColumns(2, phase: "split closed")
+        assertReadingOrder("split closed")
+        XCTAssertFalse(viewAll.isSelected, "closing clears only the split selection")
+        XCTAssertEqual(quickLinks.value as? String, quickLinkSection, "Quick Links survives close")
+    }
+#endif
 
     /// A rankings row navigates to the player's profile (`fixture-player-1`, seeded
     /// by `mock_service.py`'s rankings roster to overlap `player-demo`).
