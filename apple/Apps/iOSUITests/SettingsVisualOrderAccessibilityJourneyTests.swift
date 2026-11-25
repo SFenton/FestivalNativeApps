@@ -50,15 +50,39 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
     /// and position, keep 44 pt targets, grow and render whole, and pass a scoped audit.
     @MainActor
     func testSongRowVisualOrderIsReadableAtAX5() throws {
+        try assertSongRowVisualOrder()
+    }
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Measures the same rows inside the trailing topic pane on the actual inner display.
+    @MainActor
+    func testPhysicalDuoWideSongRowVisualOrderIsReadableAtAX5() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
+        let originalAngle = hinge.angle
+        defer { hinge.angle = originalAngle }
+        hinge.angle = .pi
+        try assertSongRowVisualOrder(wideWindow: CGSize(width: 951, height: 669))
+    }
+    #endif
+
+    @MainActor
+    private func assertSongRowVisualOrder(wideWindow: CGSize? = nil) throws {
         let standard = launchSettings(size: nil)
         let standardRow = try reveal(row("intensity", in: standard), in: standard)
+        if let wideWindow { try assertTrailingTopic(in: standard, window: wideWindow) }
         let standardHeight = try read(standardRow, drawn: "Song Intensity", "Song Intensity, default size")
         standard.terminate()
 
         let app = launchSettings(size: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue)
+        defer { app.terminate() }
         let toggle = app.switches[Self.switchID]
         XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(15)), "the switch shows")
         let scroll = try settingsScroll(in: app)
+        if let wideWindow { try assertTrailingTopic(in: app, window: wideWindow) }
         let viewport = scroll.frame
         _ = try reveal(toggle, in: app)
         XCTAssertTrue(toggle.label.contains("Enable Independent Song Row Visual Order"), "'\(toggle.label)'")
@@ -83,6 +107,16 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
                 try auditList(in: app)
             }
         }
+    }
+
+    @MainActor
+    private func assertTrailingTopic(in app: XCUIApplication, window size: CGSize) throws {
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(window.size, size)
+        let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+        let viewport = try settingsScroll(in: app).frame
+        XCTAssertGreaterThanOrEqual(viewport.minX, pane.minX - 1)
+        XCTAssertLessThanOrEqual(viewport.maxX, pane.maxX + 1)
     }
 
     // MARK: - Launch and reveal
