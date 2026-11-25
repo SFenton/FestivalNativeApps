@@ -3877,6 +3877,10 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsValueRow.swift",
             "symbol": "SettingsValueRowLayout"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsControls.swift",
+            "symbol": "UKSettingsValueRow"
           }
         ],
         "android": [

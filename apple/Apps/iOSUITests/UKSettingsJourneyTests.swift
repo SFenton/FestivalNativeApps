@@ -1255,6 +1255,41 @@ final class UKSettingsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
+    /// The status stays on one line when its value stacks on a narrow, large-text page.
+    @MainActor
+    func testUpdatingServiceStatePaintsOneLineAtAX5() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FST_SERVICE_INFO_DISCOVERY_TEST"] == "1",
+                          "Opt in with TEST_RUNNER_FST_SERVICE_INFO_DISCOVERY_TEST=1 and the discovery fixture")
+        let app = launch(["FST_DEBUG_ROUTE": "settingsTopic:serviceInfo"], largeText: true)
+        let window = app.windows.firstMatch
+        let viewport = window.frame
+        try XCTSkipUnless(viewport.width < 600, "Use a narrow Settings page or the physical Duo cover")
+        let state = element(app, "fst.settings.service-info.state")
+        let phase = element(app, "fst.settings.service-info.phase")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            state.exists && state.value as? String == "Updating" && phase.exists
+        }, "Run against mock_service.py --service-info-discovery")
+
+        // At AX5 the top of the state row can be visible while its value is still below the screen.
+        let target = viewport.midY + viewport.height * 0.15
+        for _ in 0..<8 {
+            let remaining = target - phase.frame.minY
+            if abs(remaining) < 24 { break }
+            let limit = viewport.height * 0.35
+            dragSettings(in: window, by: max(-limit, min(limit, remaining)))
+        }
+        XCTAssertEqual(phase.frame.minY, target, accuracy: 50, "Scroll the end of the state row into view")
+        XCTAssertEqual(state.elementType, .staticText)
+        XCTAssertTrue(state.label.hasPrefix("Leaderboard Service State, "))
+        XCTAssertLessThanOrEqual(state.frame.maxY, phase.frame.minY)
+        SongsUITestSupport.record(app, name: "settings-service-updating-ax5")
+        let updating = try XCTUnwrap(
+            RecognizedText.lines(in: state.screenshot(), matching: ["Updating"]).first,
+            "Updating should paint as one complete word, not wrap beside its spinner"
+        )
+        XCTAssertEqual(updating.frame.minX, 0, accuracy: 6, "The value stacks at the leading edge at AX5 on a narrow pane")
+    }
+
     /// The trailing Settings placeholder reads its heading and complete instruction, not its icon.
     @MainActor
     func testWideSettingsPlaceholderScalesAndReadsInOrder() throws {
