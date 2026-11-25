@@ -11,7 +11,7 @@ import XCTest
 ///   Instrument and View menus show only their icon, Difficulty fills the rest of the row,
 ///   and the title stays "Paths". At accessibility text sizes the stacked menus name
 ///   their values again.
-/// - The unfolded Duo keeps icon + name selectors and the plain title.
+/// - The unfolded Duo keeps icon + name selectors and gives the viewer the shared song heading.
 ///
 /// VoiceOver reads "Instrument, <name>" and "View, <mode>" everywhere.
 ///
@@ -40,7 +40,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
 
     /// Folded: icon-only selector, "Paths · Lead" → "Paths · Bass" on a switch, the
     /// accessible "Instrument, <name>" kept. Unfolding restores the named selector and the
-    /// plain title; folding again brings the variant back.
+    /// shared song heading; folding again brings the compact title back.
     @MainActor
     func testFoldedSelectorShowsIconOnlyAndTitleNamesInstrument() throws {
         continueAfterFailure = false
@@ -79,8 +79,8 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
 
         for window in ["unfolded-landscape", "unfolded-portrait"] {
             DuoWindowSwitch.post(window)
-            XCTAssertTrue(title("Paths", in: app).waitForExistence(timeout: 10),
-                          "\(window) kept a named title: \(titles(in: app))")
+            XCTAssertTrue(menu("fst.paths.title", in: app).waitForExistence(timeout: 10),
+                          "\(window) did not install the shared song heading: \(titles(in: app))")
             XCTAssertFalse(title("Paths · Bass", in: app).exists)
             assertAccessible("Bass", instrument)
             let named = try contentWidth(of: instrument, name: "\(window)-bass")
@@ -229,6 +229,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertLessThan(image.frame.midX, text.frame.midX)
         assertPathsImageFits(image, in: viewport, phase: "flat")
         assertEqualFlatSelectorWidths(in: app)
+        assertSongPathsTitle(in: app, phase: "flat")
         try recordPhysicalPaths("flat", in: app, angle: hinge.angle)
 
         hinge.angle = .pi / 2
@@ -241,6 +242,9 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(viewport.frame.maxX, window.frame.midX + 1)
         XCTAssertGreaterThanOrEqual(text.frame.minX, window.frame.midX - 1)
         assertPathsImageFits(image, in: viewport, phase: "book")
+        assertSongPathsTitle(in: app, phase: "book")
+        XCTAssertLessThan(menu("fst.paths.title", in: app).frame.maxX, window.frame.midX,
+                          "The shared song heading must stay on the leading side of the book hinge")
 
         hinge.angle = 0
         waitForDisplay(cover, hinge: hinge, angle: 0, window: window)
@@ -249,6 +253,8 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Folding dismissed the viewer")
         XCTAssertFalse(text.exists)
+        XCTAssertTrue(title("Paths · Lead", in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(menu("fst.paths.title", in: app).exists, "The cover keeps its compact task title")
         assertPathsImageFits(image, in: viewport, phase: "cover")
         try recordPhysicalPaths("cover", in: app, angle: hinge.angle)
 
@@ -261,7 +267,22 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(close.isHittable, "Unfolding dismissed the viewer")
         assertPathsImageFits(image, in: viewport, phase: "flat return")
         assertEqualFlatSelectorWidths(in: app)
+        assertSongPathsTitle(in: app, phase: "flat return")
         try recordPhysicalPaths("flat-return", in: app, angle: hinge.angle)
+    }
+
+    /// The shared title is one spoken heading and both its lines are actually painted.
+    @MainActor
+    private func assertSongPathsTitle(in app: XCUIApplication, phase: String) {
+        let headings = app.descendants(matching: .any).matching(identifier: "fst.paths.title")
+        let heading = headings.firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10), "Missing Paths heading in \(phase)")
+        XCTAssertEqual(headings.count, 1)
+        XCTAssertEqual(heading.label, "Fixture Pulse, Synthetic Quartet · 2026 · Paths")
+        let paint = RecognizedText.lines(in: heading.screenshot()).map(\.text).joined(separator: " ")
+        XCTAssertTrue(RecognizedText.showsWhole("Fixture Pulse", in: paint), "\(phase): \(paint)")
+        XCTAssertTrue(RecognizedText.showsWhole("Synthetic Quartet 2026 Paths", in: paint), "\(phase): \(paint)")
+        XCTAssertTrue(app.buttons["fst.paths.close"].isHittable, "The expanded title must not displace Close")
     }
 
     /// A fitted image occupies its live pane width, even when the fixture PNG is narrower.

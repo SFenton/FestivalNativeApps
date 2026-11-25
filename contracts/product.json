@@ -90,7 +90,7 @@
       "id": "chopt-paths",
       "status": "pending",
       "source": "FortniteFestivalWeb/src/pages/songinfo/components/path/PathsModal.tsx:110",
-      "states": ["image-loading", "image-loaded", "text-loading", "text-loaded", "missing", "offline", "instrument-switch", "difficulty-switch", "warning", "zoomed", "column-reorder", "large-text"],
+      "states": ["image-loading", "image-loaded", "text-loading", "text-loaded", "missing", "offline", "instrument-switch", "difficulty-switch", "warning", "zoomed", "column-reorder", "large-text", "duo-inner-song-title"],
       "testId": "fst.song-detail.paths",
       "spec": ".agents/controls/chopt-paths/spec.md"
     },
@@ -310,6 +310,7 @@
     "fst.songs.profile-paused-row.*": "profile-selection",
     "fst.song-detail.intensity": "song-detail",
     "fst.song-detail.paths": "chopt-paths",
+    "fst.paths.title": "chopt-paths",
     "fst.paths.instrument": "chopt-paths",
     "fst.paths.difficulty": "chopt-paths",
     "fst.paths.display": "chopt-paths",

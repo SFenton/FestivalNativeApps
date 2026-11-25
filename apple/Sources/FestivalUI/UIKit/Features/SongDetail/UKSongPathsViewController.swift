@@ -248,7 +248,11 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         refresh()
     }
 
-    @objc private func contentSizeChanged() { rebuildSelector(); rebuildPanes() }
+    @objc private func contentSizeChanged() {
+        updateTitle(for: layout, rebuild: true)
+        rebuildSelector()
+        rebuildPanes()
+    }
 
     // MARK: Request keys
 
@@ -274,7 +278,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         if modeChanged || layoutChanged {
             rebuildSelector()
         }
-        navigationItem.title = SongPathsSheet.title(for: instrument, pose: layout.pose)
+        updateTitle(for: layout)
         for display in PathDisplayMode.allCases {
             let newKey = key(for: display)
             guard requestKeys[display] != newKey else { continue }
@@ -282,6 +286,28 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             tasks[display]?.cancel()
             tasks[display] = Task { [weak self] in await self?.loadPath(display) }
         }
+    }
+
+    /// Give the full-window viewer song context without changing the folded sheet's
+    /// instrument title. UIKit measures the shared title against its live bar actions.
+    private func updateTitle(for layout: DeviceLayout, rebuild: Bool = false) {
+        let pose = SongPathsPolicy.titlePose(for: layout)
+        let task = SongPathsSheet.title(for: instrument, pose: pose)
+        navigationItem.title = task
+        if #available(iOS 27.2, *) {
+            navigationItem.titleAlignment = pose == .partiallyFolded ? .leading : .automatic
+        } else {
+            navigationItem.style = pose == .partiallyFolded ? .editor : .navigator
+        }
+        guard pose == .unfolded || pose == .partiallyFolded else {
+            navigationItem.titleView = nil
+            return
+        }
+        guard rebuild || navigationItem.titleView == nil else { return }
+        navigationItem.titleView = UKSongBarTitleView(
+            song: song, session: context.session, caption: UKSongBarTitleView.detailCaption(for: song),
+            captionSuffix: task, identifier: "fst.paths.title"
+        )
     }
 
     private func pane(_ display: PathDisplayMode) -> UKPathPane { display == .image ? imagePane : textPane }

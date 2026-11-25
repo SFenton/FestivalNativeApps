@@ -90,8 +90,12 @@ final class UKSongBarTitleView: UIView {
     ///   - session: Owner of the artwork caches.
     ///   - caption: Optional second line (instrument name, entry total).
     ///   - captionInstrument: Icon before the caption.
+    ///   - captionSuffix: Task name that stays readable when the caption runs out of room.
     ///   - identifier: Accessibility identifier.
-    init(song: Song, session: FestivalSession, caption: String? = nil, captionInstrument: Instrument? = nil, identifier: String? = nil) {
+    init(
+        song: Song, session: FestivalSession, caption: String? = nil, captionInstrument: Instrument? = nil,
+        captionSuffix: String? = nil, identifier: String? = nil
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let art = UKArtworkTileView(size: 28)
@@ -109,16 +113,24 @@ final class UKSongBarTitleView: UIView {
         let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.alignment = .fill
-        if let caption {
+        if caption != nil || captionSuffix != nil {
             let line = UIStackView()
             line.spacing = 4
             line.alignment = .center
             if let captionInstrument {
                 line.addArrangedSubview(UKInstrumentIconView(captionInstrument, size: 14 * captionFont.pointSize / 12, hidesFromAccessibility: true))
             }
-            let captionLabel = UKLabel(caption, style: .caption1, lines: 1)
-            captionLabel.font = captionFont
-            line.addArrangedSubview(captionLabel)
+            if let caption {
+                let captionLabel = UKLabel(caption, style: .caption1, lines: 1)
+                captionLabel.font = captionFont
+                line.addArrangedSubview(captionLabel)
+            }
+            if let captionSuffix {
+                let suffix = UKLabel(caption == nil ? captionSuffix : "· \(captionSuffix)", style: .caption1, lines: 1)
+                suffix.font = captionFont
+                suffix.setContentCompressionResistancePriority(.required, for: .horizontal)
+                line.addArrangedSubview(suffix)
+            }
             column.addArrangedSubview(line)
         }
         let row = UIStackView(arrangedSubviews: [art, column])
@@ -130,7 +142,8 @@ final class UKSongBarTitleView: UIView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        let identity = [song.title, caption].compactMap { $0 }.joined(separator: ", ")
+        let captionText = [caption, captionSuffix].compactMap { $0 }.joined(separator: " · ")
+        let identity = captionText.isEmpty ? song.title : "\(song.title), \(captionText)"
         isAccessibilityElement = true
         accessibilityTraits = .header
         accessibilityLabel = identity
