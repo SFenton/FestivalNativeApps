@@ -722,7 +722,7 @@ extension UKSongsViewController {
         let labels = canLabelFilterActions
         systemFilterActions.install(in: searchController.searchBar)
         updateFilterActions(
-            systemFilterActions, in: searchController.searchBar.searchTextField, preferLabels: labels,
+            systemFilterActions, preferLabels: labels,
             canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
             sortActive: sortCustomized, filterActive: filterActive
         )
@@ -731,7 +731,7 @@ extension UKSongsViewController {
                 beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
             )
             updateFilterActions(
-                bottomFilterActions, in: bottomField.field, preferLabels: labels,
+                bottomFilterActions, preferLabels: labels,
                 canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
                 sortActive: sortCustomized, filterActive: filterActive,
                 bookWidth: bottomField.bookActionWidth, companionField: bottomField
@@ -740,27 +740,24 @@ extension UKSongsViewController {
     }
 
     private func updateFilterActions(
-        _ actions: UKSongsFilterActions, in field: UITextField, preferLabels: Bool,
+        _ actions: UKSongsFilterActions, preferLabels: Bool,
         canFilter: Bool, sortValue: String, filterValue: String,
         sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil,
         companionField: UKBottomSearchField? = nil
     ) {
-        actions.update(
-            showLabels: preferLabels, canFilter: canFilter, sortValue: sortValue,
-            filterValue: filterValue, sortActive: sortActive, filterActive: filterActive
-        )
-        companionField?.trailingActionWidth = actions.intrinsicContentSize.width
-        actions.superview?.layoutIfNeeded()
-        let labelsFit = bookWidth.map { actions.intrinsicContentSize.width <= $0 } ?? actions.labelsFit(in: field)
-        if preferLabels, !labelsFit {
-            actions.update(
-                showLabels: false,
-                canFilter: canFilter, sortValue: sortValue, filterValue: filterValue,
-                sortActive: sortActive, filterActive: filterActive
-            )
-            companionField?.trailingActionWidth = actions.intrinsicContentSize.width
-            actions.superview?.layoutIfNeeded()
+        var showLabels = false
+        if preferLabels {
+            let width = actions.labelledWidth(canFilter: canFilter)
+            if let bookWidth {
+                showLabels = width <= bookWidth
+            } else {
+                let editable = companionField?.editableWidth(reserving: width) ?? actions.systemEditableWidth(reserving: width)
+                showLabels = editable >= UKSongsFilterActions.minimumFieldWidth
+            }
         }
+        actions.update(showLabels: showLabels, canFilter: canFilter, sortValue: sortValue,
+                       filterValue: filterValue, sortActive: sortActive, filterActive: filterActive)
+        companionField?.trailingActionWidth = actions.intrinsicContentSize.width
         actions.refreshPresentation()
     }
 

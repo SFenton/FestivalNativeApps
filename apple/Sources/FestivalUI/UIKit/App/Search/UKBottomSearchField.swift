@@ -212,6 +212,19 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         refreshPlacement(keyboardActive: keyboardActive)
     }
 
+    /// Projects the editable width for a companion action group without laying out the page.
+    func editableWidth(reserving actions: CGFloat) -> CGFloat {
+        guard let view = host?.viewIfLoaded, let window = view.window, let layout = layoutProvider?(),
+              bounds.width > 0, field.bounds.width > 0 else { return 0 }
+        let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
+        let padding = BottomSearchFieldPlacement.actionPadding(
+            container: container, hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
+            actionWidth: actions, layoutDirection: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                ? .rightToLeft : .leftToRight
+        )
+        return max(0, container.width - padding.leading - padding.trailing - (bounds.width - field.bounds.width))
+    }
+
     private func refreshPlacement(keyboardActive: Bool) {
         guard let host, let layout = layoutProvider?() else { return }
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)

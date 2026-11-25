@@ -147,6 +147,8 @@ final class UKSongsFilterActions: UIView {
     private var systemPresentation = false
     private var sortActive = false
     private var filterActive = false
+    private var labelledSortWidth: CGFloat?
+    private var labelledFilterWidth: CGFloat?
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
@@ -285,10 +287,10 @@ final class UKSongsFilterActions: UIView {
                 heightAnchor.constraint(equalToConstant: Self.target),
             ]
             NSLayoutConstraint.activate(overlayConstraints)
+            refreshAppearance()
         } else if superview !== searchBar {
             searchBar.addSubview(self)
         }
-        refreshAppearance()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -296,40 +298,80 @@ final class UKSongsFilterActions: UIView {
         showLabels: Bool, canFilter: Bool, sortValue: String, filterValue: String,
         sortActive: Bool, filterActive: Bool
     ) {
+        let sortTitle = showLabels ? "Sort" : nil
+        let filterTitle = showLabels ? "Filter" : nil
+        let sortChanged = self.sortActive != sortActive || sort.configuration?.title != sortTitle
+        let filterChanged = self.filterActive != filterActive || filter.configuration?.title != filterTitle
+        let visibilityChanged = filter.isHidden == canFilter
+        if self.sortActive != sortActive { labelledSortWidth = nil }
+        if self.filterActive != filterActive { labelledFilterWidth = nil }
         self.sortActive = sortActive
         self.filterActive = filterActive
-        apply(sort, title: showLabels ? "Sort" : nil, active: sortActive)
-        apply(filter, title: showLabels ? "Filter" : nil, active: filterActive)
-        sort.accessibilityValue = sortValue
-        filter.accessibilityValue = filterValue
-        filter.isHidden = !canFilter
+        if sortChanged { apply(sort, title: sortTitle, active: sortActive) }
+        if filterChanged { apply(filter, title: filterTitle, active: filterActive) }
+        if sort.accessibilityValue != sortValue { sort.accessibilityValue = sortValue }
+        if filter.accessibilityValue != filterValue { filter.accessibilityValue = filterValue }
+        if visibilityChanged { filter.isHidden = !canFilter }
+        guard sortChanged || filterChanged || visibilityChanged else { return }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
-        layoutIfNeeded()
         field?.setNeedsLayout()
     }
 
-    /// Whether the field has the required editable width with labels and, for a managed
-    /// search field, UIKit's trailing Clear Search target.
-    func labelsFit(in field: UITextField) -> Bool {
-        let clearWidth = systemPresentation ? GlobalSearchField.clearTarget : 0
-        return field.bounds.width - clearWidth >= Self.minimumFieldWidth
+    /// Measures labelled actions without installing them or changing the active layout.
+    func labelledWidth(canFilter: Bool) -> CGFloat {
+        let sortWidth = labelledSortWidth ?? measureLabel("Sort", for: sort)
+        labelledSortWidth = sortWidth
+        guard canFilter else { return sortWidth }
+        let filterWidth = labelledFilterWidth ?? measureLabel("Filter", for: filter)
+        labelledFilterWidth = filterWidth
+        return sortWidth + Self.spacing + filterWidth
+    }
+
+    private func measureLabel(_ title: String, for button: UIButton) -> CGFloat {
+        var width = Self.target
+        traitCollection.performAsCurrent {
+            let sizingButton = UIButton(configuration: configuration(for: button, title: title, active: button.isSelected))
+            width = max(width, sizingButton.intrinsicContentSize.width)
+        }
+        return width
+    }
+
+    /// Projects space left by labelled actions in the real native search bar.
+    func systemEditableWidth(reserving actions: CGFloat) -> CGFloat {
+        guard let searchBar, let field, let container = field.superview, field.bounds.width > 0 else { return 0 }
+        let safe = searchBar.convert(searchBar.safeAreaLayoutGuide.layoutFrame, to: container)
+        let span = searchBar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? field.frame.maxX - safe.minX : safe.maxX - field.frame.minX
+        return max(0, span - actions - 2 * Self.spacing - GlobalSearchField.clearTarget)
     }
 
     /// Restores the attachment UIKit may have relaid out after navigation-bar placement.
     func refreshPresentation() {
         maintainPresentation()
-        setNeedsLayout()
         fitSystemField()
     }
 
     private func refreshAppearance() {
+        labelledSortWidth = nil
+        labelledFilterWidth = nil
         apply(sort, title: sort.configuration?.title, active: sortActive)
         apply(filter, title: filter.configuration?.title, active: filterActive)
         invalidateIntrinsicContentSize()
     }
 
     private func apply(_ button: UIButton, title: String?, active: Bool) {
+        button.configuration = configuration(for: button, title: title, active: active)
+        button.isSelected = active
+        if active {
+            button.accessibilityTraits.insert(.selected)
+        } else {
+            button.accessibilityTraits.subtract(.selected)
+        }
+        (button === sort ? sortSelectedMark : filterSelectedMark).isHidden = !active
+    }
+
+    private func configuration(for button: UIButton, title: String?, active: Bool) -> UIButton.Configuration {
         let previous = button.configuration
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *), UKAccessibility.glassSurface(traitCollection) == .glass {
@@ -349,20 +391,15 @@ final class UKSongsFilterActions: UIView {
         configuration.imagePadding = title == nil ? 0 : 6
         let inset: CGFloat = title == nil ? 0 : 8
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
-        button.configuration = configuration
-        button.isSelected = active
-        if active {
-            button.accessibilityTraits.insert(.selected)
-        } else {
-            button.accessibilityTraits.subtract(.selected)
-        }
-        (button === sort ? sortSelectedMark : filterSelectedMark).isHidden = !active
+        return configuration
     }
 
     /// Keep icon-only actions inside their 44 pt slots at accessibility sizes.
     ///
     /// Text and native text-field editing keep their own Dynamic Type sizing.
     private func refreshSymbolSizes() {
+        labelledSortWidth = nil
+        labelledFilterWidth = nil
         let fixedWidth = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         for width in accessibilityIconWidths { width.isActive = fixedWidth }
         for button in [sort, filter] {
@@ -423,11 +460,17 @@ final class UKSongsFilterActions: UIView {
 
     /// Keep the real `UISearchTextField` native, but end its frame before the action gap.
     private func fitSystemField() {
-        guard systemPresentation, let field, let fieldContainer = field.superview else { return }
+        guard systemPresentation, !bounds.isEmpty, let field, let fieldContainer = field.superview else { return }
         let actionFrame = convert(bounds, to: fieldContainer)
-        let width = actionFrame.minX - Self.spacing - field.frame.minX
-        guard width > 0, abs(field.frame.width - width) > 0.5 else { return }
-        field.frame.size.width = width
+        var frame = field.frame
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            frame.origin.x = actionFrame.maxX + Self.spacing
+            frame.size.width = field.frame.maxX - frame.minX
+        } else {
+            frame.size.width = actionFrame.minX - Self.spacing - frame.minX
+        }
+        guard frame.width > 0, abs(field.frame.width - frame.width) > 0.5 else { return }
+        field.frame = frame
         field.setNeedsLayout()
     }
 }
