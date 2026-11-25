@@ -1,6 +1,7 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
+import FentonAppleCore
 import UIKit
 
 // MARK: - Width-dependent views
@@ -207,8 +208,12 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     private let rows = UIStackView()
     private var cells: [UIView] = []
     private var plan: Plan?
+    private var plannedLayout: DeviceLayout?
+    private var reflowOrigins: [ObjectIdentifier: CGPoint] = [:]
+    private var motionObserver: UKAccessibilityObserver?
     private var width: CGFloat = 0
     private var active: [NSLayoutConstraint] = []
+    private static let reflowKey = "festival.hinge-reflow"
 
     /// Creates a grid.
     ///
@@ -239,6 +244,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     ///
     /// - Parameter newCells: The views, in reading order.
     func setCells(_ newCells: [UIView]) {
+        stopReflow()
         cells = newCells
         replan(force: true)
     }
@@ -255,20 +261,25 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         super.layoutSubviews()
         // A fold only shows once the grid has a frame in the window.
         if bounds.width > 0, abs(bounds.width - width) < 1 { replan(force: false) }
+        playReflow()
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { replan(force: false) }
+        if window != nil {
+            replan(force: false)
+        } else {
+            stopReflow()
+        }
     }
 
-    private func hingeBand(minimumSide: CGFloat) -> HingeBand? {
+    private func hingeBand(in layout: DeviceLayout, minimumSide: CGFloat) -> HingeBand? {
         guard bounds.width > 0, abs(bounds.width - width) < 1 else { return nil }
-        guard let band = UKHinge.band(in: self, layout: layoutProvider(), gutter: spacing, minimumSide: minimumSide) else { return nil }
+        guard let band = UKHinge.band(in: self, layout: layout, gutter: spacing, minimumSide: minimumSide) else { return nil }
         return abs(band.width - width) < 1 ? band : nil
     }
 
-    private func makePlan(width: CGFloat) -> Plan {
+    private func makePlan(width: CGFloat, layout: DeviceLayout) -> Plan {
         guard width > 0 else { return Plan(offsets: [0], widths: [0]) }
         let count: Int
         let band: HingeBand?
@@ -276,15 +287,14 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         switch columns {
         case let .fixed(fixed):
             count = max(1, fixed)
-            band = count >= 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(max(1, count / 2))
         case .regularWidthPair:
-            count = layoutProvider().widthClass == .regular ? 2 : 1
-            band = count == 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            count = layout.widthClass == .regular ? 2 : 1
+            band = count == 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(1)
         case .readablePair:
-            let layout = layoutProvider()
-            let fold = hingeBand(minimumSide: 0)
+            let fold = hingeBand(in: layout, minimumSide: 0)
             let single: Plan
             if let fold, fold.trailingWidth > fold.leadingWidth {
                 single = Plan(offsets: [fold.leadingWidth + fold.gap], widths: [fold.trailingWidth])
@@ -308,11 +318,11 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             count = StatGridColumns.count(
                 forWidth: Double(width), minimumTileWidth: minimumTile, spacing: Double(spacing), minimumColumns: minimumColumns
             )
-            band = hingeBand(minimumSide: max(CGFloat(minimumTile), HingeColumns.minimumSide))
+            band = hingeBand(in: layout, minimumSide: max(CGFloat(minimumTile), HingeColumns.minimumSide))
             perSide = .fit(minimum: CGFloat(minimumTile))
         case let .adaptive(minimum):
             count = HingeColumns.fitCount(width: width, minimum: minimum, spacing: spacing)
-            band = count >= 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .fit(minimum: minimum)
         }
         if let band {
@@ -324,10 +334,65 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     }
 
     private func replan(force: Bool) {
-        let next = makePlan(width: width)
+        let layout = layoutProvider()
+        let next = makePlan(width: width, layout: layout)
         guard force || next != plan else { return }
+        if !force, let previous = plannedLayout, previous.size == layout.size,
+           reflowOrigins.isEmpty, !UKAccessibility.reduceMotion,
+           let window, let presentedWindow = window.layer.presentation() {
+            let hingeChanged = previous.splitHinge != layout.splitHinge
+            for cell in cells {
+                guard hingeChanged || cell.layer.animation(forKey: Self.reflowKey) != nil,
+                      let presented = cell.layer.presentation(),
+                      cell.alpha == 1, presented.opacity >= 0.99 else { continue }
+                let frame = presented.convert(presented.bounds, to: presentedWindow)
+                if !frame.isEmpty, presentedWindow.bounds.intersects(frame) {
+                    reflowOrigins[ObjectIdentifier(cell)] = frame.origin
+                }
+            }
+            if !reflowOrigins.isEmpty { setNeedsLayout() }
+        }
+        plannedLayout = layout
         plan = next
         rebuild(next)
+    }
+
+    /// Glides surviving cards from their painted origins while their contents use the final fit.
+    private func playReflow() {
+        guard !reflowOrigins.isEmpty else { return }
+        let origins = reflowOrigins
+        reflowOrigins.removeAll()
+        guard !UKAccessibility.reduceMotion, let window, let plan else { return }
+        rows.layoutIfNeeded()
+        if motionObserver == nil {
+            motionObserver = UKAccessibilityObserver { [weak self] in
+                if UKAccessibility.reduceMotion { self?.stopReflow() }
+            }
+        }
+        for (index, cell) in cells.enumerated() {
+            guard let row = cell.superview, let start = origins[ObjectIdentifier(cell)],
+                  !cell.bounds.isEmpty, cell.transform.isIdentity else { continue }
+            let origin = row.convert(start, from: window)
+            // The new leading constraint can precede the new frame during this layout pass.
+            let targetX = plan.offsets[index % plan.offsets.count]
+            let offset = CGPoint(x: origin.x - targetX, y: origin.y - cell.frame.minY)
+            cell.layer.removeAnimation(forKey: Self.reflowKey)
+            guard abs(offset.x) > 0.5 || abs(offset.y) > 0.5 else { continue }
+            // An additive position does not scale the chart's text or change its fitted bounds.
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.isAdditive = true
+            animation.fromValue = NSValue(cgPoint: offset)
+            animation.toValue = NSValue(cgPoint: .zero)
+            animation.duration = FentonMotion().standard.duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cell.layer.add(animation, forKey: Self.reflowKey)
+        }
+    }
+
+    /// Stops the glide at the final layout without changing unrelated animations.
+    private func stopReflow() {
+        reflowOrigins.removeAll()
+        cells.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
     }
 
     private func rebuild(_ plan: Plan) {

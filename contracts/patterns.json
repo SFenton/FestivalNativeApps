@@ -2749,6 +2749,10 @@
           {
             "path": "apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift",
             "symbol": "DualSourceLayout"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
+            "symbol": "UKProfileColumnGrid"
           }
         ],
         "android": [

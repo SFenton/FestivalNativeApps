@@ -125,6 +125,19 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
     /// pose. Back restores the original book split; Close clears only the board selection.
     @MainActor
     func testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation() throws {
+        try assertDuoProfileReflow(reduceMotion: false)
+    }
+
+    /// The same hinge and Back journey with animation disabled still preserves the content.
+    @MainActor
+    func testDuoProfileKeepsCoveredRankingsUnderReduceMotion() throws {
+        try assertDuoProfileReflow(reduceMotion: true)
+    }
+
+    /// Runs the physical pose and accessibility checks in the requested motion mode.
+    /// - Parameter reduceMotion: Whether to start with in-app Reduce Motion enabled.
+    @MainActor
+    private func assertDuoProfileReflow(reduceMotion: Bool) throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
             && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
@@ -144,7 +157,10 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "leaderboards",
         ])
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.accessibility.reduceMotion", reduceMotion ? "YES" : "NO",
+        ]
         defer {
             app.terminate()
             device.orientation = originalOrientation
@@ -292,6 +308,10 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         checkProfile("inner-portrait", angle: .pi, size: CGSize(width: 669, height: 951))
         device.orientation = .portrait
         checkProfile("inner-landscape-flat", angle: .pi, size: landscape)
+        hinge.angle = .pi / 2
+        checkProfile("book-after-flat", angle: .pi / 2, size: landscape)
+        hinge.angle = .pi
+        checkProfile("flat-after-book", angle: .pi, size: landscape)
         hinge.angle = .pi / 2
         checkProfile("book-return", angle: .pi / 2, size: landscape)
 
