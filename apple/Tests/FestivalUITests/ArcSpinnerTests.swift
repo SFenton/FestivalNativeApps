@@ -83,6 +83,7 @@ import UIKit
 // MARK: - UIKit spinner motion
 
 @MainActor
+@Suite(.serialized)
 struct UIKitArcSpinnerTests {
     /// Adding another spinner while the first is running must not restart the rotation phase.
     @Test func staggeredSpinnersUseTheSameWallClockPhase() async throws {
@@ -172,6 +173,131 @@ struct UIKitArcSpinnerTests {
         let expected = LoadingRegionPolicy.region(viewport: expectedViewport, usable: usable, fold: nil)
         #expect(abs(actual.midX - (expectedViewport.minX + expected.midX)) < 1)
         #expect(abs(actual.midY - (expectedViewport.minY + expected.midY)) < 1)
+    }
+
+    /// Full Rankings bounds the loading gate above retained chrome, then returns it to
+    /// the full page. Both the folded cover and a split trailing pane centre in one guide.
+    @Test func boardSpinnerUsesTheUsablePageAndChromeRegionOnce() throws {
+        let cases: [(name: String, size: CGSize, top: CGFloat, bottom: CGFloat)] = [
+            ("folded Duo", CGSize(width: 382, height: 678), 82, 34),
+            ("split trailing", CGSize(width: 517, height: 669), 82, 21),
+        ]
+        for test in cases {
+            let frame = CGRect(origin: .zero, size: test.size)
+            let window = UIWindow(frame: frame)
+            let controller = UIViewController()
+            controller.view.frame = frame
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: test.top, left: 0, bottom: test.bottom, right: 0)
+            let board = UKBoardView(
+                gateKey: "rankings", isLoading: true, spinnerLabel: "Loading rankings",
+                spinnerIdentifier: "fst.loading-test.rankings", retainsFrame: false, shell: nil
+            )
+            board.translatesAutoresizingMaskIntoConstraints = false
+            let chrome = UIView()
+            chrome.translatesAutoresizingMaskIntoConstraints = false
+            chrome.heightAnchor.constraint(equalToConstant: 62).isActive = true
+            board.chrome.addArrangedSubview(chrome)
+            controller.view.addSubview(board)
+            NSLayoutConstraint.activate([
+                board.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
+                board.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
+                board.topAnchor.constraint(equalTo: controller.view.topAnchor),
+                board.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor),
+            ])
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            controller.view.layoutIfNeeded()
+            board.layoutIfNeeded()
+            board.reserveChromeForLoading()
+            controller.view.layoutIfNeeded()
+
+            let indicator = try #require(Self.indicators(in: board.gate).first, test.name)
+            let actual = indicator.convert(indicator.bounds, to: window)
+            let safe = board.convert(board.safeAreaLayoutGuide.layoutFrame, to: window)
+            let chromeTop = board.chrome.convert(board.chrome.bounds, to: window).minY
+            let result = CGRect(
+                x: safe.minX, y: safe.minY, width: safe.width,
+                height: max(0, min(safe.maxY, chromeTop) - safe.minY)
+            )
+            #expect(abs(board.gate.convert(board.gate.bounds, to: window).maxY - chromeTop) < 1,
+                    "\(test.name): the loading gate stops at retained chrome")
+            #expect(abs(board.collectionView.contentInset.bottom - board.chrome.bounds.height) < 1,
+                    "\(test.name): the result scroller reserves chrome once for content")
+            #expect(abs(actual.midX - result.midX) < 1, "\(test.name): spinner x \(actual) vs \(result)")
+            #expect(abs(actual.midY - result.midY) < 1, "\(test.name): spinner y \(actual) vs \(result)")
+
+            board.chrome.removeArrangedSubview(chrome)
+            chrome.removeFromSuperview()
+            controller.view.layoutIfNeeded()
+            board.layoutIfNeeded()
+            let noChromeActual = indicator.convert(indicator.bounds, to: window)
+            let fullGate = board.gate.convert(board.gate.bounds, to: window)
+            #expect(abs(fullGate.maxY - board.convert(board.bounds, to: window).maxY) < 1,
+                    "\(test.name): instrument reload releases the chrome bound")
+            #expect(abs(noChromeActual.midY - safe.midY) < 1, "\(test.name): no-chrome spinner uses the page guide")
+            window.isHidden = true
+        }
+    }
+
+    /// The board's initial gate reveal performs the same visible-cell entrance as later
+    /// Full Rankings reloads, rather than exposing a fully opaque first result.
+    @Test func boardGateRevealStartsItsContentEntrance() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        let defaults = UserDefaults.standard
+        let oldReduceMotion = defaults.object(forKey: "fst.accessibility.reduceMotion")
+        UKFadeIn.isEnabled = true
+        defaults.set(false, forKey: "fst.accessibility.reduceMotion")
+        defer {
+            UKFadeIn.isEnabled = oldFades
+            if let oldReduceMotion {
+                defaults.set(oldReduceMotion, forKey: "fst.accessibility.reduceMotion")
+            } else {
+                defaults.removeObject(forKey: "fst.accessibility.reduceMotion")
+            }
+        }
+
+        let frame = CGRect(x: 0, y: 0, width: 382, height: 678)
+        let window = UIWindow(frame: frame)
+        let controller = UIViewController()
+        controller.view.frame = frame
+        controller.additionalSafeAreaInsets = UIEdgeInsets(top: 82, left: 0, bottom: 34, right: 0)
+        let board = UKBoardView(
+            gateKey: "rankings", isLoading: true, spinnerLabel: "Loading rankings",
+            spinnerIdentifier: nil, retainsFrame: false, shell: nil
+        )
+        board.translatesAutoresizingMaskIntoConstraints = false
+        board.fadeContentOnReveal()
+        let heading = UIView()
+        heading.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        board.setContent(headViews: [("title", heading)], rowItems: [])
+        controller.view.addSubview(board)
+        NSLayoutConstraint.activate([
+            board.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor),
+            board.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor),
+            board.topAnchor.constraint(equalTo: controller.view.topAnchor),
+            board.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor),
+        ])
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        board.layoutIfNeeded()
+        board.gate.update(key: "rankings", isLoading: false)
+
+        var alphas: [CGFloat] = []
+        let clock = ContinuousClock()
+        let start = clock.now
+        while clock.now - start < .seconds(3) {
+            controller.view.layoutIfNeeded()
+            if !board.gate.contentView.isHidden,
+               let cell = board.collectionView.visibleCells.first {
+                alphas.append(cell.alpha)
+            }
+            if let last = alphas.last, last > 0.99, alphas.contains(where: { $0 < 0.1 }) { break }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        defer { window.isHidden = true }
+        #expect(alphas.contains(where: { $0 < 0.1 }), "the revealed board began transparent: \(alphas.prefix(20))")
+        #expect(alphas.last.map { $0 > 0.99 } == true, "the board finished its 400 ms entrance: \(alphas.suffix(20))")
     }
 
     /// A non-scrolling accessibility holder is not the page scroller; its collection is.

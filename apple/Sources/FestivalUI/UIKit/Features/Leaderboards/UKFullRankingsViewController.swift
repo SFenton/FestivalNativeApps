@@ -166,6 +166,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         }
         boardView.onScroll = { [weak self] scroll in self?.scrolled(scroll) }
         boardView.onLayout = { [weak self] in self?.layoutChanged() }
+        boardView.fadeContentOnReveal()
         boardView.rowsInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: UKLeaderboardMetrics.rowGap, trailing: 16)
         boardView.headInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 0, trailing: 16)
         boardView.tailInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: UKLeaderboardMetrics.rowGap, trailing: 16)
@@ -317,8 +318,9 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         loadTask?.cancel()
         let requested = requestKey
         state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
         render()
+        boardView.reserveChromeForLoading()
+        boardView.gate.update(key: requested, isLoading: true)
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {

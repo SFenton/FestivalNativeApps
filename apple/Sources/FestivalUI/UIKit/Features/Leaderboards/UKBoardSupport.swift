@@ -9,11 +9,16 @@ import UIKit
 /// UIKit menus with the SwiftUI pickers' choices, identifiers and spoken values.
 @MainActor
 enum UKBoardMenus {
+    /// Artwork size for the picker itself; it fits inside the system's 44 pt item.
+    static let instrumentPickerIconSide: CGFloat = 24
+    /// Artwork size for a native menu row, with the visible disc matching row symbols.
+    static let instrumentDropdownIconSide: CGFloat = 20
+
     /// An instrument's artwork redrawn at menu size in original colours.
     ///
     /// - Parameter instrument: The instrument.
     /// - Returns: The image, or nil when the asset is missing.
-    static func menuIcon(_ instrument: Instrument, side: CGFloat = 20) -> UIImage? {
+    static func menuIcon(_ instrument: Instrument, side: CGFloat = instrumentPickerIconSide) -> UIImage? {
         guard let image = UKInstrumentIconView.image(for: instrument) else { return nil }
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
         return renderer.image { _ in image.draw(in: CGRect(x: 0, y: 0, width: side, height: side)) }.withRenderingMode(.alwaysOriginal)
@@ -30,7 +35,10 @@ enum UKBoardMenus {
         selected: Instrument, choices: [Instrument], identifier: String, onSelect: @escaping (Instrument) -> Void
     ) -> UIBarButtonItem {
         let actions = choices.map { chart in
-            let action = UIAction(title: chart.label, image: menuIcon(chart, side: 16), state: chart == selected ? .on : .off) { _ in
+            let action = UIAction(
+                title: chart.label, image: menuIcon(chart, side: instrumentDropdownIconSide),
+                state: chart == selected ? .on : .off
+            ) { _ in
                 onSelect(chart)
             }
             action.accessibilityIdentifier = "fst.full-rankings.instrument.\(chart.rawValue)"

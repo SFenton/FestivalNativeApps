@@ -116,9 +116,13 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let instrument = app.buttons["fst.full-rankings.instrument-menu"]
         XCTAssertEqual(instrument.label, "Instrument")
         XCTAssertEqual(instrument.value as? String, "Lead")
+        XCTAssertGreaterThanOrEqual(instrument.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(instrument.frame.height, 43.5)
         instrument.tap()
         let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
         XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(drums.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(drums.frame.height, 43.5)
         drums.tap()
         let drumsTitle = app.staticTexts["Drums Rankings"]
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {

@@ -75,6 +75,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     private var windowLayout: DeviceLayout = .standardPhone
     private var layoutObservation: UKObservation?
     private var restoringHeadOffset = false
+    private var gatePageBottom: NSLayoutConstraint!
+    private var gateChromeTop: NSLayoutConstraint!
+    private var loadingAboveChrome = false
 
     /// Columns of rows; change through ``setColumns(_:)``.
     private(set) var columns = 1
@@ -149,9 +152,12 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         chrome.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chrome)
         let bottom = safeAreaLayoutGuide.bottomAnchor
+        gatePageBottom = gate.bottomAnchor.constraint(equalTo: bottomAnchor)
+        gateChromeTop = gate.bottomAnchor.constraint(equalTo: chrome.topAnchor)
+        gatePageBottom.isActive = true
         NSLayoutConstraint.activate([
             gate.leadingAnchor.constraint(equalTo: leadingAnchor), gate.trailingAnchor.constraint(equalTo: trailingAnchor),
-            gate.topAnchor.constraint(equalTo: topAnchor), gate.bottomAnchor.constraint(equalTo: bottomAnchor),
+            gate.topAnchor.constraint(equalTo: topAnchor),
             listHost.leadingAnchor.constraint(equalTo: gate.contentView.leadingAnchor), listHost.trailingAnchor.constraint(equalTo: gate.contentView.trailingAnchor),
             listHost.topAnchor.constraint(equalTo: gate.contentView.topAnchor), listHost.bottomAnchor.constraint(equalTo: gate.contentView.bottomAnchor),
             collectionView.leadingAnchor.constraint(equalTo: listHost.leadingAnchor), collectionView.trailingAnchor.constraint(equalTo: listHost.trailingAnchor),
@@ -376,6 +382,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             var indicator = list.verticalScrollIndicatorInsets
             indicator.bottom = height
             list.verticalScrollIndicatorInsets = indicator
+            updateGateBottom()
             // A footer can grow on hinge reflow while the last row is already at rest.
             // Keep that row above the fade without moving a board scrolled elsewhere.
             if keepsEnd { restoreEnd() }
@@ -474,6 +481,22 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         fadeInRows()
     }
 
+    /// Fades the collection's visible content on every result revealed by the reload gate.
+    func fadeContentOnReveal() {
+        gate.onReveal = { [weak self] in
+            self?.loadingAboveChrome = false
+            self?.updateGateBottom()
+            self?.layoutIfNeeded()
+            self?.fadeInRows()
+        }
+    }
+
+    /// Reserves retained bottom chrome only while the gate is loading its next result.
+    func reserveChromeForLoading() {
+        loadingAboveChrome = true
+        updateGateBottom()
+    }
+
     /// Fades the visible result in as one card (``View/festivalCardSegmentFadeIn(cardIndex:)``).
     ///
     /// - Parameter retainingHead: Keep the already-visible header still during a reload.
@@ -483,6 +506,16 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             guard !retainingHead || dataSource.sectionIdentifier(for: indexPath.section) != .head,
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
             UKFadeIn.fadeIn(cell, staggerIndex: 0)
+        }
+    }
+
+    private func updateGateBottom() {
+        let aboveChrome = loadingAboveChrome && !chrome.arrangedSubviews.isEmpty
+        if gateChromeTop.isActive != aboveChrome {
+            gatePageBottom.isActive = false
+            gateChromeTop.isActive = false
+            if aboveChrome { gateChromeTop.isActive = true } else { gatePageBottom.isActive = true }
+            setNeedsLayout()
         }
     }
 }
