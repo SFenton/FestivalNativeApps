@@ -902,8 +902,13 @@ class FixtureServer(ThreadingHTTPServer):
         self._shop_ready.set()
         self._empty_band_ready = threading.Event()
         self._empty_band_ready.set()
-        self.full_rankings_ready = threading.Event()
-        self.full_rankings_ready.set()
+        self.full_rankings_ready = {
+            key: threading.Event() for key in (("Solo_Guitar", 1), ("Solo_Guitar", 2), ("Solo_Drums", 1))
+        }
+        for ready in self.full_rankings_ready.values():
+            ready.set()
+        self.song_rivals_ready = threading.Event()
+        self.song_rivals_ready.set()
         self._band_search_frozen = False
         self._path_hold_until = 0.0
         self._path_hold_form: str | None = None
@@ -1512,14 +1517,27 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(200, {"phase": phases[0]})
         elif path == "/__fixture__/hold-full-rankings":
             phases = query.get("phase", [])
-            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+            targets = query.get("target", ["lead"])
+            keys = {"lead": ("Solo_Guitar", 1), "next": ("Solo_Guitar", 2), "drums": ("Solo_Drums", 1)}
+            if (set(query) - {"phase", "target"} or phases not in (["hold"], ["release"])
+                    or len(targets) != 1 or targets[0] not in keys):
                 self._json(400, {"status": "invalid_fixture_query"})
             else:
-                ready = self.fixture.full_rankings_ready
+                ready = self.fixture.full_rankings_ready[keys[targets[0]]]
                 if phases == ["hold"]:
                     ready.clear()
                 else:
                     ready.set()
+                self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/hold-song-rivals":
+            phases = query.get("phase", [])
+            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                if phases == ["hold"]:
+                    self.fixture.song_rivals_ready.clear()
+                else:
+                    self.fixture.song_rivals_ready.set()
                 self._json(200, {"phase": phases[0]})
         elif path == "/__fixture__/band-search-freeze":
             phases = query.get("phase", [])
@@ -2057,11 +2075,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if page < 1 or not 1 <= page_size <= 200:
                 self._json(400, {"status": "invalid_pagination"})
                 return
-            # The overview uses a shorter preview; hold only the initial full Lead board.
-            if instrument == "Solo_Guitar" and page == 1 and page_size == 25:
-                if not self.fixture.full_rankings_ready.wait(timeout=25):
-                    self._json(504, {"status": "fixture_full_rankings_hold_expired"})
-                    return
+            # Shorter overview previews never wait on a full-board hold.
+            ready = self.fixture.full_rankings_ready.get((instrument, page)) if page_size == 25 else None
+            if ready is not None and not ready.wait(timeout=25):
+                self._json(504, {"status": "fixture_full_rankings_hold_expired"})
+                return
             roster = [
                 ("fixture-player-1", "Fixture Player 1"),
                 ("fixture-player-2", "Fixture Player 2"),
@@ -2660,6 +2678,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if query:
                 self._json(400, {"status": "invalid_rivals_query"})
                 return
+            if (account_id, token) == ("fixture-riv", "Solo_Guitar"):
+                if not self.fixture.song_rivals_ready.wait(timeout=25):
+                    self._json(504, {"status": "fixture_song_rivals_hold_expired"})
+                    return
             scenario = _rivals_scenario(account_id)
             if token == "all" and scenario == "frozen":
                 self._json(200, _frozen_rivals_all(account_id))

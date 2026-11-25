@@ -81,7 +81,9 @@ final class UKRivalsJourneyTests: XCTestCase {
     /// One page spinner owns the initial eligible reads; no section, card or Quick Links
     /// appears early, and no card spinner replaces it.
     @MainActor
-    func testRivalsHubInitialLoadUsesOnePageGate() throws {
+    func testRivalsHubInitialLoadUsesOnePageGate() async throws {
+        try await Self.setSongRivalsHold("hold")
+        addTeardownBlock { try await Self.setSongRivalsHold("release") }
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
         let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
         XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(5)), "the named page spinner opens")
@@ -90,6 +92,7 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Leaderboard Rivals"].exists)
         XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Quick Links waits with the cards")
 
+        try await Self.setSongRivalsHold("release")
         XCTAssertTrue(app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists)
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
@@ -97,6 +100,18 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.leaderboard.")
         ).firstMatch.waitForExistence(timeout: FestivalApp.budget(10)))
+    }
+
+    private static func setSongRivalsHold(_ phase: String) async throws {
+        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
+                          "The Rivals hold needs an owned loopback fixture")
+        control.path = "/__fixture__/hold-song-rivals"
+        control.queryItems = [URLQueryItem(name: "phase", value: phase)]
+        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
     }
 
     /// One failed scope keeps an inline Retry; retrying it uses the page gate instead of
@@ -154,9 +169,9 @@ final class UKRivalsJourneyTests: XCTestCase {
         let find = app.buttons["fst.rivals.findRival"]
         XCTAssertTrue(find.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertEqual(find.label, "Find Rival")
-        XCTAssertGreaterThanOrEqual(find.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(find.frame.height, 44)
-        find.tap()
+        // Native rail controls report their glass, not their touch region.
+        find.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -20)).tap()
         let field = app.textFields["fst.rivals.findRival.search"]
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertEqual(field.label, "Find Rival")

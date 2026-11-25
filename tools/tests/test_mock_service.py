@@ -291,6 +291,34 @@ class MockServiceTests(unittest.TestCase):
                 self.assertEqual(read(control + "release"), {"phase": "release"})
             self.assertEqual(pending.result()["entries"], [])
 
+    def test_full_rankings_holds_only_the_addressed_full_page(self):
+        """Next cannot hold a preview or the first page of a different instrument."""
+        next_request = "/api/rankings/Solo_Guitar?page=2&pageSize=25"
+        control = "/__fixture__/hold-full-rankings?target=next&phase="
+        ready = self.server.full_rankings_ready[("Solo_Guitar", 2)]
+        entered = threading.Event()
+        wait_for_release = ready.wait
+
+        def wait(timeout=None):
+            entered.set()
+            return wait_for_release(timeout)
+
+        def read(path):
+            with urlopen(self.base + path, timeout=5) as response:
+                return json.load(response)
+
+        with patch.object(ready, "wait", side_effect=wait), ThreadPoolExecutor() as pool:
+            self.assertEqual(read(control + "hold"), {"phase": "hold"})
+            pending = pool.submit(read, next_request)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(read("/api/rankings/Solo_Guitar?page=2&pageSize=10")["pageSize"], 10)
+                self.assertEqual(read("/api/rankings/Solo_Drums?page=1&pageSize=25")["instrument"], "Solo_Drums")
+                self.assertFalse(pending.done())
+            finally:
+                self.assertEqual(read(control + "release"), {"phase": "release"})
+            self.assertEqual(pending.result()["page"], 2)
+
     def test_outside_viewer_ranks_outside_every_top_five(self):
         """`fixture-riv-ranked` (#370, #493) reads 45th of 60 on instrument and combo boards, never on them."""
         with urlopen(self.base + "/api/rankings/Solo_Guitar/fixture-riv-ranked") as response:

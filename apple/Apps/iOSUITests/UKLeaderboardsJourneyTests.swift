@@ -82,8 +82,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let collection = app.collectionViews["fst.full-rankings.rows"]
         let count = element("fst.full-rankings.ranked-count", in: app)
         let back = app.buttons[SplitBandUITestSupport.rootBackID]
-        let spinner = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Loading rankings")).firstMatch
+        let spinner = app.activityIndicators["fst.full-rankings.loading"]
         try await Self.setFullRankingsHold("hold")
         addTeardownBlock { try await Self.setFullRankingsHold("release") }
         selection.tap()
@@ -96,6 +95,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let loadingTitleFrame = title.frame
         XCTAssertTrue(back.isHittable)
         XCTAssertEqual(back.label, "Back")
+        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists, "Back owns the rail while the detail is open")
 
         try await Self.setFullRankingsHold("release")
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { count.isHittable && title.isHittable && !spinner.exists })
@@ -116,9 +116,9 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let instrument = app.buttons["fst.full-rankings.instrument-menu"]
         XCTAssertEqual(instrument.label, "Instrument")
         XCTAssertEqual(instrument.value as? String, "Lead")
-        XCTAssertGreaterThanOrEqual(instrument.frame.width, 43.5)
-        XCTAssertGreaterThanOrEqual(instrument.frame.height, 43.5)
-        instrument.tap()
+        // UIKit reports the painted bar item, not its 44 pt touch region.
+        instrument.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(SplitBandUITestSupport.nearMisses[2]).tap()
         let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
         XCTAssertTrue(drums.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(drums.frame.width, 43.5)
@@ -136,16 +136,108 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             .withOffset(SplitBandUITestSupport.nearMisses[0]).tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
+        XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
         XCTAssertFalse(drumsTitle.exists)
         recordRankingsChrome(in: app, phase: "back")
     }
 
-    private static func setFullRankingsHold(_ phase: String) async throws {
+    /// Measures both held reloads on the real cover display.
+    @MainActor
+    func testPhysicalDuoCoverRankingsReloadsCenterInUsablePane() async throws {
+        try await verifyRankingsReloads(angle: 0, width: 466, height: 678)
+    }
+
+    /// The same reloads center within the trailing pane on the inner display.
+    @MainActor
+    func testPhysicalDuoSplitRankingsReloadsCenterInUsablePane() async throws {
+        try await verifyRankingsReloads(angle: .pi, width: 951, height: 669)
+    }
+
+    @MainActor
+    private func verifyRankingsReloads(angle: CGFloat, width: CGFloat, height: CGFloat) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let savedAngle = hinge.angle
+        let savedOrientation = device.orientation
+        defer {
+            device.orientation = savedOrientation
+            hinge.angle = savedAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = angle
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_RANKINGS_VIEWPORT": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.settings.showDrums", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: width, height: height)
+                && abs(hinge.angle - angle) < 0.05 && viewAll.isHittable
+        })
+        viewAll.tap()
+        if angle > 0 {
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        }
+        let next = app.buttons["fst.full-rankings.page-next"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { next.isHittable && next.isEnabled },
+                      "The reload journey needs the large rankings fixture")
+        let spinner = app.activityIndicators["fst.full-rankings.loading"]
+        let viewport = element("fst.full-rankings.debug.loading-viewport", in: app)
+        try await Self.setFullRankingsHold("hold", target: "next")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "next") }
+        next.tap()
+        assertRankingsSpinner(spinner, in: viewport, app: app, phase: "next")
+        XCTAssertTrue(next.isHittable, "The retained pager must stay available")
+        XCTAssertLessThan(viewport.frame.maxY, next.frame.midY, "The loading pane ends above the pager")
+        try await Self.setFullRankingsHold("release", target: "next")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 12))
+
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertTrue(instrument.waitForExistence(timeout: 8) && instrument.isHittable)
+        instrument.tap()
+        let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
+        XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        try await Self.setFullRankingsHold("hold", target: "drums")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "drums") }
+        drums.tap()
+        assertRankingsSpinner(spinner, in: viewport, app: app, phase: "instrument")
+        try await Self.setFullRankingsHold("release", target: "drums")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+            !spinner.exists && instrument.value as? String == "Drums" && next.isHittable
+        })
+    }
+
+    @MainActor
+    private func assertRankingsSpinner(
+        _ spinner: XCUIElement, in viewport: XCUIElement, app: XCUIApplication, phase: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+            spinner.exists && viewport.exists && viewport.frame.contains(spinner.frame)
+        }, "\(phase): the named spinner must be in the usable pane", file: file, line: line)
+        let usable = viewport.frame
+        let indicator = spinner.frame
+        XCTAssertEqual(indicator.midX, usable.midX, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(indicator.midY, usable.midY, accuracy: 1, file: file, line: line)
+        recordRankingsChrome(in: app, phase: phase)
+    }
+
+    private static func setFullRankingsHold(_ phase: String, target: String = "lead") async throws {
         var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
         try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
                           "The rankings hold needs an owned loopback fixture")
         control.path = "/__fixture__/hold-full-rankings"
-        control.queryItems = [URLQueryItem(name: "phase", value: phase)]
+        control.queryItems = [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
         let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)

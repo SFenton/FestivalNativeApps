@@ -91,7 +91,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         focusPending = focusSelected
         boardView = UKBoardView(
             gateKey: RequestKey(instrument: instrument, rankBy: .totalscore, page: 1), isLoading: true,
-            spinnerLabel: "Loading rankings", spinnerIdentifier: nil, retainsFrame: false, shell: context.shell
+            spinnerLabel: "Loading rankings", spinnerIdentifier: "fst.full-rankings.loading",
+            retainsFrame: false, shell: context.shell
         )
         super.init(nibName: nil, bundle: nil)
         gateKeyInitialize()
@@ -159,6 +160,11 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         setContentScrollView(boardView.collectionView, for: .top)
         pageTopScrollEdge = UKPageTopScrollEdge(scrollView: boardView.collectionView, in: view)
         boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_DEBUG_RANKINGS_VIEWPORT"] == "1" {
+            installLoadingViewportProbe()
+        }
+        #endif
         updatePinnedTitle()
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
@@ -210,6 +216,26 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         super.viewDidDisappear(animated)
         background.viewDidDisappear()
     }
+
+    #if DEBUG
+    /// Reports the usable pane independently of the spinner that it contains.
+    private func installLoadingViewportProbe() {
+        let probe = UIView()
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityLabel = "Full Rankings loading viewport"
+        probe.accessibilityIdentifier = "fst.full-rankings.debug.loading-viewport"
+        boardView.gate.addSubview(probe)
+        let usable = boardView.gate.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: usable.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: usable.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: usable.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: usable.bottomAnchor),
+        ])
+    }
+    #endif
 
     // MARK: Page tools
 
