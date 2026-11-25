@@ -13,6 +13,7 @@ import Foundation
 /// | `FST_PERF_SECONDS` | Length of the idle run and of each scroll run (default 8) |
 /// | `FST_PERF_SPEED` | Scroll speed in points per second (default 900) |
 /// | `FST_PERF_AXIS=horizontal` | Drive the widest sideways scroller instead of the page |
+/// | `FST_PERF_SCROLL_ID` | Require this visible `UIScrollView` accessibility identifier; never fall back |
 /// | `FST_PERF_NAV=<routes>` | `;`-separated `FST_DEBUG_ROUTE` tokens: measure push and pop of each instead of scrolling |
 /// | `FST_PERF_NAV_CYCLES` | Push/pop cycles per route (default 6: one cold, five warm) |
 struct PerfConfig: Equatable {
@@ -28,6 +29,8 @@ struct PerfConfig: Equatable {
     var speed: Double
     /// Scroll sideways instead of up and down.
     var horizontal: Bool
+    /// Stable accessibility identifier required for the measured scroll view; nil keeps the heuristic.
+    var scrollID: String?
     /// `FST_DEBUG_ROUTE` tokens to push and pop; empty for a scroll run.
     var navRoutes: [String]
     /// Push/pop cycles per route.
@@ -45,6 +48,7 @@ struct PerfConfig: Equatable {
         seconds = environment["FST_PERF_SECONDS"].flatMap(Double.init).map { max($0, 0.5) } ?? 8
         speed = environment["FST_PERF_SPEED"].flatMap(Double.init) ?? 900
         horizontal = environment["FST_PERF_AXIS"] == "horizontal"
+        scrollID = environment["FST_PERF_SCROLL_ID"].flatMap { $0.isEmpty ? nil : $0 }
         navRoutes = (environment["FST_PERF_NAV"] ?? "").split(separator: ";").map { String($0) }
         navCycles = environment["FST_PERF_NAV_CYCLES"].flatMap(Int.init).map { max($0, 1) } ?? 6
     }
@@ -67,6 +71,19 @@ enum PerfLine {
     static func row(name: String, kind: String, summary: String) -> String {
         "\(tag)\t\(name)\t\(kind)\t\(summary.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))\n"
     }
+}
+
+// MARK: - Scroll travel
+
+/// Pure offset arithmetic used by the UIKit scroll mover and its tests.
+enum ScrollTravel {
+    /// The magnitude of a committed content-offset change.
+    ///
+    /// - Parameters:
+    ///   - before: Offset on the driven axis before the request.
+    ///   - after: Offset on the driven axis after `UIScrollView` applied it.
+    /// - Returns: Actual travel in points; a blocked or clipped request contributes zero at the boundary.
+    static func distance(before: Double, after: Double) -> Double { abs(after - before) }
 }
 
 // MARK: - Frame pacing arithmetic

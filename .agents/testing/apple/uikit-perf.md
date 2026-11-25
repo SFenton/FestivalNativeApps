@@ -17,6 +17,34 @@ Per surface, per round, per app (the app order alternates each round so neither 
 
 Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Release` with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG`. The current checkout builds UIKit; the `--swiftui-reference` checkout must have a clean `apple/` tree at `e9d633cd302dbd8bec32f3fd2f13f56b51907f5d`. Each build has its own probe DerivedData; the two apps have the same bundle ID and install sequentially. Without a reference the tool measures UIKit only. A true Release build ignores `FST_DEBUG_*`/`FST_PERF_*`; never ship a probe.
 
+### Named-scroll diagnostics (D07/D18 ad hoc use)
+
+- `FST_PERF_SCROLL_ID=<accessibilityIdentifier>` is an opt-in measurement constraint. The probe selects only a visible `UIScrollView` with that exact identifier; a missing, hidden/ineligible or duplicate identity produces `no scroll view` diagnostics and never falls back to another pane. With no value, the legacy largest-visible heuristic and `FirstContentProbe` remain unchanged.
+- Scroll rows include the selected `target_id`, window-relative `target_x`/`target_y`/`target_w`/`target_h`, `range_x`/`range_y`, and `no_op`. `travelled` sums committed `contentOffset` changes rather than requested deltas, so a clipped or blocked move is a no-op instead of a false baseline.
+- The identifiers and numeric geometry are the complete probe payload. Do not add labels, route content, profile data or service responses to the diagnostics.
+- D07/D18 entries are deliberately ad hoc. Do not add them to `tools/uikit-perf-surfaces.txt` or the default matrix. Keep the fixture service; never add `--live` to this recipe.
+
+Create a temporary surface file with both Full Rankings entrances and the one fixture Profile page:
+
+```text
+# /tmp/fst-d07-d18-surfaces.txt
+[surfaces]
+D18 Full Rankings from Leaderboards|FST_DEBUG_TAB=leaderboards FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
+D18 Full Rankings from Compete|FST_DEBUG_TAB=compete FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
+D07 Player Profile fixture|FST_DEBUG_TAB=songs FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=player:fixture-player-1 FST_PERF_SCROLL_ID=fst.profile.scroll
+```
+
+Run the optimized UIKit build only, against the loopback fixture service on one Duo pose/host:
+
+```bash
+python3 tools/uikit_perf.py \
+  --surfaces /tmp/fst-d07-d18-surfaces.txt \
+  --family duo --apps uikit --rounds 3 \
+  --label d07-d18-baseline
+```
+
+Use the same file, pose, fixture set and command for the fixed checkout. Compare scroll-minus-idle `main p95 ms`, `turns >8 ms`, `main CPU ms`, process CPU and render-server CPU. Before interpreting hitches, require both raw scroll rows to report the expected `target_id`, nonzero `travelled`, `no_op=0`, matching geometry and equivalent range; `n=0`, a wrong target, an ambiguous target or `no_op=1` invalidates that sample. The separate D07/D18 baseline runner owns pairing and evidence; this probe prerequisite does not replace or rerun it.
+
 ### Definitions
 
 | Term | Meaning |

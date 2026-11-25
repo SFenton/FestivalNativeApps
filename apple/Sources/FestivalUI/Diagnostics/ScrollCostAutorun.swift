@@ -45,7 +45,7 @@ public enum ScrollCostAutorun {
             let driver = ScrollCostDriver(config: config)
             for (kind, scrolling) in [("idle", false), ("scroll", true), ("scroll", true)] {
                 let summary = await driver.run(scrolling: scrolling)
-                output.write(name: config.name, kind: kind, summary: summary ?? "no scroll view: " + ScrollCostDriver.describeScrollViews())
+                output.write(name: config.name, kind: kind, summary: summary ?? driver.noScrollSummary())
             }
         } else {
             await NavigationCostRunner.run(config, output: output)

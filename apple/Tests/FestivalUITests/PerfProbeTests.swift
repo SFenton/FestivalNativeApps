@@ -1,5 +1,8 @@
 import Testing
 @testable import FestivalUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// The pure parts of the A/B perf probes (`Diagnostics/`): report math, statistics, configuration and result lines.
 @MainActor
@@ -74,6 +77,7 @@ struct PerfProbeTests {
         let config = PerfConfig(environment: ["FST_PERF_AUTORUN": "9"])
         #expect(config?.settle == 9)
         #expect(config?.seconds == 8 && config?.speed == 900 && config?.horizontal == false)
+        #expect(config?.scrollID == nil)
         #expect(config?.navRoutes == [] && config?.navCycles == 6)
         #expect(config?.file == nil && config?.name == "surface")
     }
@@ -81,14 +85,22 @@ struct PerfProbeTests {
     @Test func configReadsEveryKey() {
         let config = PerfConfig(environment: [
             "FST_PERF_AUTORUN": "12", "FST_PERF_FILE": "/tmp/x.tsv", "FST_PERF_NAME": "Songs", "FST_PERF_SECONDS": "0.1",
-            "FST_PERF_SPEED": "450", "FST_PERF_AXIS": "horizontal", "FST_PERF_NAV": "leaderboards;rivals",
+            "FST_PERF_SPEED": "450", "FST_PERF_AXIS": "horizontal", "FST_PERF_SCROLL_ID": "fst.profile.scroll",
+            "FST_PERF_NAV": "leaderboards;rivals",
             "FST_PERF_NAV_CYCLES": "0",
         ])
         #expect(config?.file == "/tmp/x.tsv" && config?.name == "Songs")
         #expect(config?.seconds == 0.5)  // clamped
         #expect(config?.speed == 450 && config?.horizontal == true)
+        #expect(config?.scrollID == "fst.profile.scroll")
         #expect(config?.navRoutes == ["leaderboards", "rivals"])
         #expect(config?.navCycles == 1)  // clamped
+    }
+
+    @Test func actualScrollTravelExcludesClippedDistance() {
+        #expect(ScrollTravel.distance(before: 50, after: 100) == 50)
+        #expect(ScrollTravel.distance(before: 100, after: 100) == 0)
+        #expect(ScrollTravel.distance(before: 100, after: 75) == 25)
     }
 
     @Test func resultRowsAreOneTabSeparatedLine() {
@@ -96,4 +108,112 @@ struct PerfProbeTests {
         #expect(PerfLine.row(name: "S", kind: "scroll", summary: "bad\tline\nbreak") == "FSTPERF\tS\tscroll\tbad line break\n")
         #expect(PerfLine.done == "FSTPERF_DONE")
     }
+
+    #if os(iOS)
+    @Test func moverCountsOnlyCommittedOffsetTravelOnBothAxes() {
+        let vertical = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        vertical.contentInsetAdjustmentBehavior = .never
+        vertical.contentSize = CGSize(width: 300, height: 300)
+        vertical.contentOffset = CGPoint(x: 0, y: 50)
+        let verticalMover = ScrollCostDriver.Mover(scrollView: vertical, speed: 900)
+        verticalMover.move(by: 100)
+        #expect(verticalMover.travelled == 50)
+        #expect(vertical.contentOffset.y == 100)
+
+        let horizontal = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        horizontal.contentInsetAdjustmentBehavior = .never
+        horizontal.contentSize = CGSize(width: 500, height: 200)
+        horizontal.contentOffset = CGPoint(x: 100, y: 0)
+        let horizontalMover = ScrollCostDriver.Mover(
+            scrollView: horizontal, speed: 900, horizontal: true
+        )
+        horizontalMover.move(by: 150)
+        #expect(horizontalMover.travelled == 100)
+        #expect(horizontal.contentOffset.x == 200)
+    }
+
+    @Test func moverReportsBlockedOffsetAsNoTravel() {
+        let blocked = BlockingPerfScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        blocked.contentInsetAdjustmentBehavior = .never
+        blocked.contentSize = CGSize(width: 300, height: 600)
+        blocked.contentOffset = CGPoint(x: 0, y: 100)
+        let mover = ScrollCostDriver.Mover(scrollView: blocked, speed: 900)
+        mover.move(by: 50)
+        #expect(mover.travelled == 0)
+        #expect(blocked.contentOffset.y == 100)
+    }
+
+    @Test func explicitScrollIDSelectsOnlyItsVisiblePaneAndNeverFallsBack() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 700))
+        let root = UIViewController()
+        root.view.frame = window.bounds
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let leading = qualifyingScroll(frame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        let trailing = qualifyingScroll(frame: CGRect(x: 400, y: 0, width: 400, height: 700))
+        trailing.accessibilityIdentifier = "fst.test.trailing"
+        root.view.addSubview(leading)
+        root.view.addSubview(trailing)
+
+        let strict = ScrollCostDriver.scrollLookup(
+            horizontal: false, accessibilityIdentifier: "fst.test.trailing", in: window
+        )
+        #expect(strict.scrollView === trailing)
+
+        let wrong = ScrollCostDriver.scrollLookup(
+            horizontal: false, accessibilityIdentifier: "fst.test.missing", in: window
+        )
+        #expect(wrong.scrollView == nil)
+        #expect(wrong.diagnostic.contains("reason=id-not-found"))
+
+        trailing.isHidden = true
+        let hidden = ScrollCostDriver.scrollLookup(
+            horizontal: false, accessibilityIdentifier: "fst.test.trailing", in: window
+        )
+        #expect(hidden.scrollView == nil)
+        #expect(hidden.diagnostic.contains("reason=no-qualifying-target"))
+        trailing.isHidden = false
+
+        leading.accessibilityIdentifier = "fst.test.trailing"
+        let ambiguous = ScrollCostDriver.scrollLookup(
+            horizontal: false, accessibilityIdentifier: "fst.test.trailing", in: window
+        )
+        #expect(ambiguous.scrollView == nil)
+        #expect(ambiguous.diagnostic.contains("reason=ambiguous-id"))
+    }
+
+    @Test func unnamedScrollKeepsLargestVisibleHeuristic() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 700))
+        let root = UIViewController()
+        root.view.frame = window.bounds
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let smaller = qualifyingScroll(frame: CGRect(x: 0, y: 0, width: 250, height: 400))
+        let larger = qualifyingScroll(frame: CGRect(x: 250, y: 0, width: 500, height: 700))
+        root.view.addSubview(smaller)
+        root.view.addSubview(larger)
+
+        let lookup = ScrollCostDriver.scrollLookup(
+            horizontal: false, accessibilityIdentifier: nil, in: window
+        )
+        #expect(lookup.scrollView === larger)
+    }
+
+    private func qualifyingScroll(frame: CGRect) -> UIScrollView {
+        let scroll = UIScrollView(frame: frame)
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentSize = CGSize(width: frame.width, height: frame.height + 600)
+        return scroll
+    }
+    #endif
 }
+
+#if os(iOS)
+@MainActor
+private final class BlockingPerfScrollView: UIScrollView {
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {}
+}
+#endif

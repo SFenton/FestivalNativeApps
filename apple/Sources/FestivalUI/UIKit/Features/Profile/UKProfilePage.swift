@@ -59,6 +59,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         super.viewDidLoad()
         view.backgroundColor = .clear
         scrollView.delegate = self
+        scrollView.accessibilityIdentifier = "fst.profile.scroll"
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .clear
         scrollView.contentInsetAdjustmentBehavior = .automatic
