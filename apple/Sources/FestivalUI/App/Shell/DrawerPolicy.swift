@@ -29,10 +29,10 @@ struct DrawerItem: Identifiable, Equatable {
 
 /// Pure drawer contents, ported from the web `Sidebar` (`components/shell/desktop/Sidebar.tsx`).
 enum DrawerMenu {
-    /// The navigation list, in web `Sidebar` order: Songs, Suggestions*, Statistics*,
-    /// Rivals*, Leaderboards, Item Shop (*with a selected player). Bands and Licenses
-    /// are not listed (operator, 2026-09-28): Bands open from search and leaderboard
-    /// links, Licenses from Settings.
+    /// The navigation list follows the web `Sidebar` order. A phone with a selected
+    /// player leaves Statistics to the visible Profile action; the iPad flyout keeps
+    /// the Statistics section. Bands open from search and leaderboard links, and
+    /// Licenses opens from Settings.
     ///
     /// A destination that is a visible tab switches to it; otherwise it is pushed on the
     /// current stack. Item Shop honours Settings › Hide Item Shop; it is pushed, except in
@@ -59,7 +59,9 @@ enum DrawerMenu {
         var items = [destination(.songs, route: nil)]
         if profile != .none {
             items.append(destination(.suggestions, route: .suggestions))
-            items.append(destination(.statistics, route: .statistics))
+            if profile != .player || visibleSections.contains(.statistics) {
+                items.append(destination(.statistics, route: .statistics))
+            }
         }
         if profile == .player {
             items.append(destination(.rivals, route: .rivals))

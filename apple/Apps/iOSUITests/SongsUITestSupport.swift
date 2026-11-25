@@ -641,8 +641,8 @@ enum SongsUITestSupport {
         return tab
     }
 
-    /// Open the Statistics destination from its tab when visible, otherwise from the
-    /// leading drawer (compact phones hide Statistics when the Search tab is present).
+    /// Open the Statistics destination from its tab when visible, otherwise from
+    /// the selected player's Profile button.
     ///
     /// - Parameter app: Foreground app with a selected player.
     @MainActor
@@ -654,10 +654,14 @@ enum SongsUITestSupport {
         }
         let songs = rootControl("Songs", app: app)
         if songs.waitForExistence(timeout: 5), songs.isHittable { songs.tap() }
+        #if FST_UIKIT_PORT
+        ShellUITestSupport.tapToolbarItem("fst.shell.profile", overflowLabels: ["Profile"], in: app)
+        #else
         ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
         let statistics = app.buttons["fst.shell.drawer.statistics"]
         XCTAssertTrue(statistics.waitForExistence(timeout: 10), "Statistics drawer row missing")
         statistics.tap()
+        #endif
     }
 
     /// Whether an accessibility-audit issue is the system search field's placeholder

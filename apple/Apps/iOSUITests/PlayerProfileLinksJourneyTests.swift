@@ -333,12 +333,20 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         tapTile("fst.player.stat.Solo_Drums.songs-played", in: app)
         XCTAssertTrue(element("fst.songs.row.fixture-pulse", in: app).waitForExistence(timeout: 15))
         XCTAssertFalse(element("fst.songs.row.fixture-orbit", in: app).exists, "Drums filter kept an unplayed song")
+        #if FST_UIKIT_PORT
+        let selected = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@",
+            "fst.shell.profile", "Fixture Player 2"
+        )).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 10), "The viewed player was not selected before filtering")
+        #else
         app.buttons["fst.shell.drawer.open"].tap()
         XCTAssertTrue(
             app.buttons["fst.shell.drawer.statistics"].waitForExistence(timeout: 10),
             "The viewed player was not selected before filtering"
         )
         app.buttons["fst.shell.drawer.close"].tap()
+        #endif
     }
 
     // MARK: Selected player: every link

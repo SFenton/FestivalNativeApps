@@ -127,15 +127,14 @@ func selectionKeepsVisibleTabAndPaths(selected: FestivalSection) {
     #expect(items.map(\.intent) == [.select(.songs), .select(.leaderboards), .push(.shop)])
 }
 
-/// Player drawer adds Suggestions, Statistics and Rivals in web order; Leaderboards and
-/// Rivals are not tabs on a compact iPhone (Compete is), so they push.
+/// The phone drawer omits the selected player's duplicate Statistics entry but
+/// adds Suggestions and Rivals in web order. Compete is the tab, so Rivals and
+/// Leaderboards push.
 @Test func playerDrawerBrowse() {
-    let visible = FestivalTabPolicy.sections(profile: .player, regularWidth: false)
+    let visible = FestivalTabPolicy.fittingSearchTab(FestivalTabPolicy.sections(profile: .player, regularWidth: false))
     let items = DrawerMenu.browse(profile: .player, visibleSections: visible, hideShop: false)
-    #expect(items.map(\.id) == ["songs", "suggestions", "statistics", "rivals", "leaderboards", "shop"])
-    #expect(items[3].intent == .push(.rivals))
-    #expect(items[4].intent == .push(.leaderboards))
-    #expect(items[1].intent == .select(.suggestions))
+    #expect(items.map(\.id) == ["songs", "suggestions", "rivals", "leaderboards", "shop"])
+    #expect(items.map(\.intent) == [.select(.songs), .select(.suggestions), .push(.rivals), .push(.leaderboards), .push(.shop)])
 }
 
 /// The highlight names the section root on screen, or the pushed page a row opens.
