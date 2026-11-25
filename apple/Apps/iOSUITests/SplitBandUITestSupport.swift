@@ -123,9 +123,8 @@ enum SplitBandUITestSupport {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// Compete keeps the hub mounted while each View All route opens in its trailing
-    /// stack. All Rivals can then push Rival Detail inside that stack: one Back returns
-    /// to All Rivals and the root Back closes the pane.
+    /// Compete keeps the hub mounted while each View All route opens in its trailing stack.
+    /// One Back from a player profile or Rival Detail restores that board; root Back closes it.
     ///
     /// - Parameters:
     ///   - app: A loaded Compete hub.
@@ -161,6 +160,27 @@ enum SplitBandUITestSupport {
         assertInTrailingPane(rankings)
         XCTAssertTrue(hub.exists, "Compete stays mounted beside Full Rankings")
         XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "Full Rankings has root Back")
+        let originalRankingsFrame = rankings.frame
+        let playerRows = app.buttons.matching(identifier: "fst.rankings.row.fixture-player-1")
+        let rankedPlayer = try XCTUnwrap(playerRows.allElementsBoundByIndex.first {
+            $0.isHittable && trailing.frame.contains($0.frame)
+        }, "Open the ranked player from the trailing board, not the hub's preview")
+        XCTAssertTrue(rankedPlayer.label.contains("Fixture Player 1"))
+        rankedPlayer.tap()
+        let player = element(app, "fst.player.available")
+        XCTAssertTrue(player.waitForExistence(timeout: 15))
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        XCTAssertTrue(rootBack.waitForNonExistence(timeout: 5), "The pushed Profile owns depth Back")
+        let profileBack = try XCTUnwrap(try nestedBack(trailing.frame), "Profile has native depth Back")
+        SongsUITestSupport.record(app, name: "compete-rankings-profile")
+        profileBack.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            !player.exists && rankings.isHittable && rootBack.isHittable
+        }, "Back must restore the same Full Rankings pane, with its own Back still reachable")
+        assertInTrailingPane(rankings)
+        XCTAssertEqual(rankings.frame.minX, originalRankingsFrame.minX, accuracy: 1)
+        XCTAssertEqual(rankings.frame.minY, originalRankingsFrame.minY, accuracy: 1)
+        SongsUITestSupport.record(app, name: "compete-restored-rankings")
         rootBack.tap()
         XCTAssertTrue(waitForPane(app, open: false), "Back closes Full Rankings")
 
