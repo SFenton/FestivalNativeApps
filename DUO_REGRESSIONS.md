@@ -63,6 +63,27 @@ Neither report meets physical Release acceptance yet. Only the isolated probe wa
 
 Opening the Rankings split repeatedly gave p95 presentation intervals of 29.17 ms from Compete and 33.34 ms from Leaderboards. Rapid Songs → Settings → Compete tab switches presented at about 60 fps within their action windows. On the mixed open → fling → close loop, the Rankings scroller became available at about 1.25–1.28 s p95 after open with moving artwork, even on local fixtures; the pane itself appeared earlier. The first flings hit 33.34 ms p95 on both entrances. With still artwork, one mixed fling went 167 ms without an app swap inside its action window, so the seven observed intervals are not evidence of smooth scrolling. Disabling artwork did not bring steady Songs or Compete Rankings to target. Profile met the 120 Hz p95 budget with tolerance, but that doesn't establish a matched retail improvement or 6.94 ms frame-work headroom. These are programmatic scrolls, not finger gestures or a live-backend test. The probe was removed without touching the installed Release.
 
+### Rankings row-cost experiment
+
+The controlled baseline ran 72 alternating fast flings per entrance, three times, with artwork moving, nominal thermal state and Low Power Mode off. This gave 3,954 steady-scroll presentation intervals from Leaderboards and 4,210 from Compete. The over-budget share was 8.37–8.84% and 10.32–10.88%, respectively. Immediate post-open flings are a separate workload: the first scrollable frame can still be part of the reveal.
+
+The baseline row path rebuilt its stack on every configure: 687 times per Leaderboards run and 723 per Compete run. Configuration averaged 3.02–3.14 ms and 3.21–3.22 ms per call, respectively. The marquee controls also built 1,119 and 1,152–1,155 bitmaps per run (all visible marquees, not just ranking names). These counts identify repeated work; they do not attribute the presentation stalls by themselves.
+
+Local candidate `82a3ddf29` (`experiment/duo-rankings-row-cost`) rendered bitmap tracks only for overflowing names and reused unchanged row stacks and column constraints. The table gives **medians of per-run measurements**, original → candidate. Both entrances had three candidate rounds; Leaderboards had four baseline rounds and Compete five, including a baseline using the recorder-launch method needed for the last Compete capture.
+
+| Measure, per 72-fling run | Rankings from Leaderboards | Rankings from Compete |
+|---|---:|---:|
+| Whole-cell configure time (ms/call) | 3.06 → 1.14 | 3.21 → 1.21 |
+| Marquee bitmaps / stack rebuilds | 1,119 / 687 → 216 / 7 | 1,155 / 723 → 252 / 7 |
+| Main-thread CPU (ms/callback) | 3.36 → 2.35 | 3.19 → 2.15 |
+| Over the 120 Hz presentation budget | 8.59% → 8.57% | 10.73% → 13.23% |
+
+All six candidate runs measured **16.67 ms p95**, not the 8.33 ms target. The first fling immediately after opening the board remained at **33.34 ms p95** from both entrances. Recorded steady-scroll hitch time fell, but the share over budget did not consistently improve; it was higher in all three Compete candidate runs. The unchanged controls also drifted, so this is a repeatable CPU saving, not proof that the patch caused a pacing regression or fixed D18. It does not establish 6.94 ms critical-path headroom. Keep the candidate off the integration/release path.
+
+In the first two matched Compete pairs, excluding the first fling of each run, roughly 99% of presentation intervals were within 1 ms of the interval between the corresponding Core Animation *desired presentation times*. The candidate's over-budget share was 13.21% presented versus 12.74% desired; the originals were 10.48% and 10.13%. The steady p95 was 16.67 ms in both arms. Most slow frames were therefore already scheduled at a slower cadence, not arriving a refresh late against an 8.33 ms request. This does not identify *why* Core Animation requested those times or exclude upstream app work. The roughly 1.25 s until rows became scrollable is also not a measured render stall: it includes the loading/reveal choreography, and the trace did not mark the first fully opaque presented frame.
+
+Seven app-hosted UIKit layout/reuse tests passed on Mac Catalyst, including Large → AX5 → Large. On the physical Duo, both the candidate and the unchanged baseline failed the same pager assertion (missing `fst.full-rankings.title`) and reported “Dynamic Type font sizes are partially unsupported” in the AX5 audit. Neither audit identified the element, so the matching description does not establish an identical underlying defect. The two device journeys are not passes. The probe and test runner were removed; the installed retail app's URL remained unchanged.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
