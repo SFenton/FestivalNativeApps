@@ -104,6 +104,89 @@ final class UKSongDetailJourneyTests: XCTestCase {
         )
     }
 
+    /// Rotating a loaded Song Detail page must use the same card and score-row widths as
+    /// starting in portrait, without leaving the page or losing the named score row.
+    @MainActor
+    func testPhysicalDuoSongDetailRowsRefitAfterRotation() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        let fixture = ["FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_DEBUG_STILL_BACKGROUND": "1"]
+        let contentSize = UIContentSizeCategory.large.rawValue
+
+        func measure(_ app: XCUIApplication, size: CGSize, phase: String) throws -> [CGRect] {
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                abs(window.frame.width - size.width) < 1 && abs(window.frame.height - size.height) < 1
+                    && abs(hinge.angle - .pi) < 0.05
+            }, "\(phase): expected the physical \(size) inner display, got \(window.frame) at \(hinge.angle)")
+
+            let elements = app.descendants(matching: .any)
+            let lead = elements["fst.song-detail.card-header.Solo_Guitar"]
+            let bass = elements["fst.song-detail.card-header.Solo_Bass"]
+            let row = app.buttons["fst.song-detail.preview-row.Solo_Guitar.fixture-player-1"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            let scroll = app.scrollViews["fst.song-detail.scroll"]
+            for _ in 0..<2 where !row.isHittable { scroll.swipeUp(velocity: .slow) }
+            SongsUITestSupport.waitUntilFrameSettles(row)
+            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(lead.exists && bass.exists)
+            XCTAssertTrue(lead.label.contains("Lead") && bass.label.contains("Bass"))
+            XCTAssertTrue(row.label.contains("Fixture Player 1"))
+            let expectedOrder = [lead.identifier, row.identifier, bass.identifier]
+            var order: [String] = []
+            func walk(_ node: XCUIElementSnapshot) {
+                if expectedOrder.contains(node.identifier) { order.append(node.identifier) }
+                node.children.forEach(walk)
+            }
+            walk(try app.snapshot())
+            XCTAssertEqual(order, expectedOrder)
+            let frames = [lead.frame, bass.frame, row.frame]
+            let evidence = XCTAttachment(string: "\(phase): window=\(window.frame); lead/bass/score=\(frames)")
+            evidence.name = "song-detail-duo-\(phase)-geometry"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            SongsUITestSupport.record(app, name: "song-detail-duo-\(phase)")
+            return frames
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let rotating = try openSongDetail(fixture, contentSize: contentSize)
+        defer { rotating.terminate() }
+        let landscape = try measure(rotating, size: CGSize(width: 951, height: 669), phase: "landscape")
+        XCTAssertEqual(landscape[0].minY, landscape[1].minY, accuracy: 1)
+        XCTAssertLessThanOrEqual(landscape[0].maxX, landscape[1].minX)
+        device.orientation = .landscapeLeft
+        let portraitSize = CGSize(width: 669, height: 951)
+        let rotated = try measure(rotating, size: portraitSize, phase: "rotated-portrait")
+        rotating.terminate()
+
+        let fresh = try openSongDetail(fixture, contentSize: contentSize)
+        defer { fresh.terminate() }
+        let portrait = try measure(fresh, size: portraitSize, phase: "fresh-portrait")
+        XCTAssertLessThan(portrait[0].maxY, portrait[1].minY, "The two instrument cards must stack in portrait")
+        XCTAssertGreaterThan(portrait[2].width, landscape[2].width)
+        for (rotatedFrame, freshFrame) in zip(rotated, portrait) {
+            XCTAssertEqual(rotatedFrame.minX, freshFrame.minX, accuracy: 1)
+            XCTAssertEqual(rotatedFrame.width, freshFrame.width, accuracy: 1)
+            XCTAssertEqual(rotatedFrame.height, freshFrame.height, accuracy: 1)
+        }
+        XCTAssertLessThan(rotated[0].maxY, rotated[1].minY, "Rotation must stack the same instrument cards")
+    }
+
     /// Checks one held first load against the named page chrome on a physical Duo display.
     ///
     /// - Parameters:

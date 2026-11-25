@@ -65,8 +65,8 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private var historyView: UKSongScoreHistoryView?
     private var cardViews: [Instrument: UKSongScorePreviewView] = [:]
     private var bandViews: [BandType: UKSongBandPreviewView] = [:]
-    private var cardGrid: UKSongDetailCardGridView?
-    private var bandGrid: UKSongDetailCardGridView?
+    private var cardGrid: UKProfileColumnGrid?
+    private var bandGrid: UKProfileColumnGrid?
     private var barTitleView: UKSongBarTitleView?
     private var pageTopScrollEdge: UKPageTopScrollEdge?
     private var needsInitialOffset = true
@@ -167,6 +167,8 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let cardGrid, cardGrid.bounds.width > 0 { cardGrid.prepare(width: cardGrid.bounds.width) }
+        if let bandGrid, bandGrid.bounds.width > 0 { bandGrid.prepare(width: bandGrid.bounds.width) }
         if needsInitialOffset, UKPageScrollViewport.placeAtInitialTop(scrollView) {
             needsInitialOffset = false
         }
@@ -449,13 +451,12 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         historyHolder.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(historyHolder)
         applyHistory()
-        let layout: () -> DeviceLayout = { [weak self] in self?.ukLayout ?? .standardPhone }
         let cards = previewInstruments.map { instrument -> UIView in
             let card = UKSongScorePreviewView(song: song, instrument: instrument, context: context, preloaded: previewPreloads[instrument])
             cardViews[instrument] = card
             return card
         }
-        let grid = UKSongDetailCardGridView(cards: cards, layoutProvider: layout)
+        let grid = makePreviewGrid(cards)
         cardGrid = grid
         contentStack.addArrangedSubview(grid)
         let bands = BandType.allCases.map { bandType -> UIView in
@@ -466,7 +467,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             bandViews[bandType] = view
             return view
         }
-        let bandGrid = UKSongDetailCardGridView(cards: bands, layoutProvider: layout)
+        let bandGrid = makePreviewGrid(bands)
         self.bandGrid = bandGrid
         contentStack.addArrangedSubview(bandGrid)
         if fadesEnabled {
@@ -476,6 +477,19 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             for (index, view) in bands.enumerated() { UKFadeIn.fadeIn(view, staggerIndex: cards.count + index + 3) }
         }
         view.setNeedsLayout()
+    }
+
+    /// Reuses the measured UIKit grid for both preview groups; each card remains
+    /// one accessibility container, read in catalogue order.
+    private func makePreviewGrid(_ cards: [UIView]) -> UKProfileColumnGrid {
+        let grid = UKProfileColumnGrid(
+            columns: .adaptive(minimum: SongDetailCardColumns.minimumWidth),
+            spacing: SongDetailCardColumns.spacing, rowSpacing: SongDetailCardColumns.rowSpacing
+        )
+        grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+        grid.setCells(cards)
+        grid.accessibilityElements = cards
+        return grid
     }
 
     // MARK: Hero
