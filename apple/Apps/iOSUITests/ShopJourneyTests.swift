@@ -105,6 +105,72 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
                       "the debug Shop tab also keeps one Back step to Songs")
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Measure square, readable Shop cards on the same physical Duo through a hinge change and rotation.
+    @MainActor
+    func testPhysicalDuoShopGridKeepsReadableOffersAcrossPoses() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "shop", "FST_DEBUG_FLAT_BACKDROP": "1",
+        ])
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "grid",
+        ]
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        let pulse = app.links["fst.shop.external.fixture-pulse"]
+        let orbit = app.links["fst.shop.external.fixture-orbit"]
+
+        func check(_ pose: String, width: CGFloat, height: CGFloat, angle: CGFloat) {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                window.frame.size == CGSize(width: width, height: height) && abs(hinge.angle - angle) < 0.05
+                    && pulse.isHittable && orbit.isHittable && abs(pulse.frame.minY - orbit.frame.minY) < 1
+            }, "\(pose) did not present both Shop cards in the first row")
+            SongsUITestSupport.record(app, name: "physical-duo-shop-grid-\(pose)")
+            let geometry = XCTAttachment(string: "\(window.frame) Pulse: \(pulse.frame) Orbit: \(orbit.frame)")
+            geometry.name = "physical-duo-shop-grid-\(pose)-geometry"
+            geometry.lifetime = .keepAlways
+            add(geometry)
+            for (tile, title) in [(pulse, "Fixture Pulse"), (orbit, "Fixture Orbit")] {
+                XCTAssertTrue(tile.label.hasPrefix(title))
+                XCTAssertTrue(tile.label.hasSuffix("Open Official Item Shop"))
+                XCTAssertGreaterThanOrEqual(tile.frame.width, 160)
+                XCTAssertEqual(tile.frame.width, tile.frame.height, accuracy: 1)
+                let reading = RecognizedText.recognize(tile, label: title, frame: tile.frame)
+                XCTAssertTrue(RecognizedText.showsWhole(title, in: reading.text), "\(pose): \(reading.text ?? "No paint")")
+                if angle < .pi {
+                    XCTAssertFalse((tile.frame.minX...tile.frame.maxX).contains(window.frame.midX))
+                }
+            }
+            XCTAssertFalse(pulse.frame.intersects(orbit.frame))
+        }
+
+        check("flat", width: 951, height: 669, angle: .pi)
+        hinge.angle = .pi / 2
+        check("book", width: 951, height: 669, angle: .pi / 2)
+        hinge.angle = .pi
+        device.orientation = .landscapeLeft
+        check("portrait", width: 669, height: 951, angle: .pi)
+    }
+    #endif
     #endif
 
     /// The book Settings title toggles only the Shop drawer entry and preserves the highlight choice.
