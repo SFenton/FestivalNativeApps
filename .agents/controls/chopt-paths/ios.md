@@ -17,7 +17,9 @@
   keep the same functionality and state between displays).
   `DuoPathsSelectorJourneyTests.testPathsFollowsPhysicalHingeWithoutReopening`
   checks the live hinge, window and lit panel on a dedicated iOS 27.3 or later
-  Duo simulator (`FST_PATHS_HINGE_TEST=1`).
+  Duo simulator (`FST_PATHS_HINGE_TEST=1`). At 100% UIKit sizes the image
+  to the measured scroll viewport in every pose, preserving its aspect ratio
+  even if this enlarges the source PNG. Zoom is relative to that fitted width.
 - PNG decoded off the UI actor, single frame, ≤4,096 px edge / 24 MP; response-proven PNGs in a 32 MB / 16-entry LRU; each response rejected above 8 MB before caching. Text activation rows derived once on the client actor, not per SwiftUI body pass.
 - `.task(id:)` cancellation plus an exact request-key guard prevents stale paints (Expert→Hard, missing Medium 404, Bass error → Lead recovery covered).
 - Each Paths pane centers one named medium (36 pt) activity indicator during

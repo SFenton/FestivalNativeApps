@@ -79,8 +79,8 @@ private final class UKPathPane: UIView {
 
 // MARK: - Image viewport
 
-/// The zoomable path image: scrolls both ways once zoomed wider than the viewport, centred
-/// horizontally while it fits (`imageScroll`). Pinch changes the zoom, 1x to 3x.
+/// The zoomable path image: fills the viewport at 100% and scrolls both ways when zoomed
+/// wider. Pinch changes the zoom, 1x to 3x.
 private final class UKPathImageScrollView: UIScrollView {
     let imageView = UIImageView()
     private let image: CGImage
@@ -111,15 +111,11 @@ private final class UKPathImageScrollView: UIScrollView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
-        let fit = min(1, bounds.width / CGFloat(image.width))
-        let width = CGFloat(image.width) * fit * zoom
-        let height = CGFloat(image.height) * fit * zoom
-        let contentWidth = max(width, bounds.width)
-        let before = contentSize
-        contentSize = CGSize(width: contentWidth, height: max(height, bounds.height))
-        imageView.frame = CGRect(x: (contentWidth - width) / 2, y: 0, width: width, height: height)
+        let width = bounds.width * zoom
+        let height = width * (CGFloat(image.height) / CGFloat(image.width))
+        contentSize = CGSize(width: width, height: max(height, bounds.height))
+        imageView.frame = CGRect(x: 0, y: 0, width: width, height: height)
         if width <= bounds.width + 0.5, contentOffset.x != 0 { contentOffset.x = 0 }
-        _ = before
     }
 
     private var origin: CGFloat = 1

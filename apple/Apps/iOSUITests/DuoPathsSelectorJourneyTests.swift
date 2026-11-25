@@ -218,14 +218,16 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         _ = openPaths(in: app)
         let view = menu("fst.paths.display", in: app)
         let close = app.buttons["fst.paths.close"]
-        let image = menu("fst.paths.image", in: app)
+        let image = app.images["fst.paths.image"]
         let viewport = menu("fst.paths.image-viewport", in: app)
         let text = menu("fst.paths.text.Solo_Guitar.expert", in: app)
         choose("Side by Side", in: view, app: app)
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertEqual(view.value as? String, "Side by Side")
+        XCTAssertEqual(image.label, "Lead Expert CHOpt path")
         XCTAssertLessThan(image.frame.midX, text.frame.midX)
+        assertPathsImageFits(image, in: viewport, phase: "flat")
         assertEqualFlatSelectorWidths(in: app)
         try recordPhysicalPaths("flat", in: app, angle: hinge.angle)
 
@@ -238,6 +240,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertLessThanOrEqual(viewport.frame.maxX, window.frame.midX + 1)
         XCTAssertGreaterThanOrEqual(text.frame.minX, window.frame.midX - 1)
+        assertPathsImageFits(image, in: viewport, phase: "book")
 
         hinge.angle = 0
         waitForDisplay(cover, hinge: hinge, angle: 0, window: window)
@@ -246,6 +249,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Folding dismissed the viewer")
         XCTAssertFalse(text.exists)
+        assertPathsImageFits(image, in: viewport, phase: "cover")
         try recordPhysicalPaths("cover", in: app, angle: hinge.angle)
 
         hinge.angle = .pi
@@ -255,8 +259,19 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Unfolding dismissed the viewer")
+        assertPathsImageFits(image, in: viewport, phase: "flat return")
         assertEqualFlatSelectorWidths(in: app)
         try recordPhysicalPaths("flat-return", in: app, angle: hinge.angle)
+    }
+
+    /// A fitted image occupies its live pane width, even when the fixture PNG is narrower.
+    @MainActor
+    private func assertPathsImageFits(_ image: XCUIElement, in viewport: XCUIElement, phase: String) {
+        let imageFrame = image.frame
+        let paneFrame = viewport.frame
+        XCTAssertGreaterThan(paneFrame.width, 256, "The \(phase) pane must exceed the fixture's 256 px width")
+        XCTAssertEqual(imageFrame.minX, paneFrame.minX, accuracy: 1, "Leading gap at 100% in \(phase)")
+        XCTAssertEqual(imageFrame.maxX, paneFrame.maxX, accuracy: 1, "Trailing gap at 100% in \(phase)")
     }
 
     /// Each named selector gets an equal, reachable third of the flat inner row.
