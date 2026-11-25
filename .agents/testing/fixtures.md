@@ -77,7 +77,7 @@ Shop density and browser: `--shop-dense` adds a third synthetic offer without ch
 
 Full Rankings hold (dedicated loopback listener): `GET /__fixture__/hold-full-rankings?phase=hold|release&target=lead|next|drums` parks exactly one full board (`pageSize=25`): Lead page 1 (the default), Lead page 2, or Drums page 1. Overview previews are unaffected. Use `--large-rankings` to exercise pagination and scrolling.
 
-Rivals hub hold (dedicated loopback listener): `GET /__fixture__/hold-song-rivals?phase=hold|release` parks only the `fixture-riv` Lead song-rivals list. Other eligible reads may settle while the page spinner stays visible. Both kinds of holds expire with HTTP 504 after 25 s; always release them in teardown.
+Rivals hub hold (dedicated loopback listener): `GET /__fixture__/hold-song-rivals?phase=hold|release&target=initial|retry` parks only the Lead song-rivals list for `fixture-riv` (default, `initial`) or `fixture-riv-503` (`retry`). For Retry, arm the hold after the initial failures settle; `GET /__fixture__/rivals-retry-reads` gives per-scope request counts for `fixture-riv-503` so a journey can verify that unrelated reads did not restart. Holds expire with HTTP 504 after 25 s; always release them in teardown.
 
 Online-only (2026-09-27): the one-shot offline listeners support older journeys; do not add new offline tests. Reuse of a pre-existing 8765 is allowed only if its startup hashes and flags match the frozen inputs; never kill a stale service you did not start. `SongsFilterAccessibilityJourneyTests` reads `TEST_RUNNER_FST_SONGS_FILTER_FIXTURE_PORT=<port>` to use a fresh default listener (`tools/mock_service.py --port <port>`) when 8765 is stale.
 

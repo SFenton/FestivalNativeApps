@@ -907,13 +907,27 @@ class FixtureServer(ThreadingHTTPServer):
         }
         for ready in self.full_rankings_ready.values():
             ready.set()
-        self.song_rivals_ready = threading.Event()
-        self.song_rivals_ready.set()
+        self.song_rivals_ready = {
+            account: threading.Event() for account in ("fixture-riv", "fixture-riv-503")
+        }
+        for ready in self.song_rivals_ready.values():
+            ready.set()
+        self.rivals_retry_reads: dict[str, int] = {}
         self._band_search_frozen = False
         self._path_hold_until = 0.0
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
         super().__init__(address, handler)
+
+    def record_rivals_retry_read(self, scope: str) -> None:
+        """Count one read in the failure fixture, independent of the hold."""
+        with self._lock:
+            self.rivals_retry_reads[scope] = self.rivals_retry_reads.get(scope, 0) + 1
+
+    def get_rivals_retry_reads(self) -> dict[str, int]:
+        """Return a coherent copy of the failure fixture's request counts."""
+        with self._lock:
+            return self.rivals_retry_reads.copy()
 
     def set_notification_phase(self, phase: str) -> None:
         """Release or hold only the synthetic notification retry account."""
@@ -1531,14 +1545,23 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(200, {"phase": phases[0]})
         elif path == "/__fixture__/hold-song-rivals":
             phases = query.get("phase", [])
-            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+            targets = query.get("target", ["initial"])
+            accounts = {"initial": "fixture-riv", "retry": "fixture-riv-503"}
+            if (set(query) - {"phase", "target"} or phases not in (["hold"], ["release"])
+                    or len(targets) != 1 or targets[0] not in accounts):
                 self._json(400, {"status": "invalid_fixture_query"})
             else:
+                ready = self.fixture.song_rivals_ready[accounts[targets[0]]]
                 if phases == ["hold"]:
-                    self.fixture.song_rivals_ready.clear()
+                    ready.clear()
                 else:
-                    self.fixture.song_rivals_ready.set()
+                    ready.set()
                 self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/rivals-retry-reads":
+            if query:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, self.fixture.get_rivals_retry_reads())
         elif path == "/__fixture__/band-search-freeze":
             phases = query.get("phase", [])
             if set(query) != {"phase"} or phases not in (["freeze"], ["recover"]):
@@ -2678,8 +2701,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if query:
                 self._json(400, {"status": "invalid_rivals_query"})
                 return
-            if (account_id, token) == ("fixture-riv", "Solo_Guitar"):
-                if not self.fixture.song_rivals_ready.wait(timeout=25):
+            if account_id == "fixture-riv-503":
+                self.fixture.record_rivals_retry_read(f"song:{token}")
+            if token == "Solo_Guitar" and (ready := self.fixture.song_rivals_ready.get(account_id)):
+                if not ready.wait(timeout=25):
                     self._json(504, {"status": "fixture_song_rivals_hold_expired"})
                     return
             scenario = _rivals_scenario(account_id)
@@ -2722,6 +2747,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if set(query) - {"rankBy"} or len(rank_bys) != 1:
                 self._json(400, {"status": "invalid_rivals_query"})
                 return
+            if account_id == "fixture-riv-503":
+                self.fixture.record_rivals_retry_read(f"leaderboard:{instrument}:{rank_bys[0]}")
             scenario = _rivals_scenario(account_id)
             if scenario == "unavailable":
                 self.send_response(503)

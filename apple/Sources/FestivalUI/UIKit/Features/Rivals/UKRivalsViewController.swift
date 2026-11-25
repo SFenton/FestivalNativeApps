@@ -16,6 +16,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     private let model = UKRivalsHubModel()
     private var gate: UKReloadGate?
     private var key: UKRivalsHubLoadKey?
+    private var loadingObservation: UKObservation?
     private var revealed = false
     private var selectedRankBy: RivalRankMetric = .totalscore
     private var songCardCount = 0
@@ -72,7 +73,12 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     // MARK: Build
 
     override func build() {
+        loadingObservation?.cancel()
+        loadingObservation = nil
         guard session.selectedPlayer != nil else {
+            key = nil
+            gate = nil
+            revealed = false
             showChooseProfile()
             return
         }
@@ -98,12 +104,10 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
             await model.load(key, session: session)
             self?.loadSettled()
         }
-        observations.observe { [weak self] in
-            guard let self, let key = self.key else { return }
-            let loading = model.isLoading(for: key)
-            self.gate?.update(key: key, isLoading: loading)
-            if !loading, self.revealed { self.render() }
-        }
+        loadingObservation = UKObservation(
+            track: { _ = model.isLoading(for: key) },
+            apply: { [weak self] in self?.loadSettled() }
+        )
         if !model.isLoading(for: key) {
             revealPage()
         }

@@ -116,6 +116,11 @@ their own role promotes them. This follows
 [HIG Designing for iPhone Duo — Vertical controls](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Vertical-controls):
 keep native placement, put navigation first, preserve group boundaries and let
 the system handle compression. The horizontal account pill is unchanged.
+Retain each bar-item anchor through value or menu updates. When the list of
+contextual actions changes, publish a replacement native group with the retained
+items: mutating the installed group's items can leave the vertical bar painting
+its old list. Rivals' Quick Links, which appears after the page loads, uses this
+same path as every other contextual action.
 
 Song Detail is the plain-action exception to R15's default rail priority:
 `RootChromeRailItem.songDetailAction` keeps Paths and Item Shop ahead of Quick

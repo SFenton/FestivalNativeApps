@@ -319,6 +319,41 @@ class MockServiceTests(unittest.TestCase):
                 self.assertEqual(read(control + "release"), {"phase": "release"})
             self.assertEqual(pending.result()["page"], 2)
 
+    def test_rivals_retry_hold_parks_only_the_failed_lead_scope(self):
+        """Retry parks one synthetic 503 and counts only the failure fixture's reads."""
+        control = "/__fixture__/hold-song-rivals?target=retry&phase="
+        ready = self.server.song_rivals_ready["fixture-riv-503"]
+        entered = threading.Event()
+        wait_for_release = ready.wait
+
+        def wait(timeout=None):
+            entered.set()
+            return wait_for_release(timeout)
+
+        def read(path):
+            with urlopen(self.base + path, timeout=5) as response:
+                return json.load(response)
+
+        with patch.object(ready, "wait", side_effect=wait), ThreadPoolExecutor() as pool:
+            self.assertEqual(read(control + "hold"), {"phase": "hold"})
+            pending = pool.submit(read, "/api/player/fixture-riv-503/rivals/Solo_Guitar")
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(read("/api/player/fixture-riv/rivals/Solo_Guitar")["combo"], "Solo_Guitar")
+                for path in ("rivals/Solo_Bass", "leaderboard-rivals/Solo_Guitar"):
+                    with self.assertRaises(HTTPError) as error:
+                        read("/api/player/fixture-riv-503/" + path)
+                    self.assertEqual(error.exception.code, 503)
+                self.assertFalse(pending.done())
+                self.assertEqual(read("/__fixture__/rivals-retry-reads"), {
+                    "song:Solo_Guitar": 1, "song:Solo_Bass": 1, "leaderboard:Solo_Guitar:totalscore": 1,
+                })
+            finally:
+                self.assertEqual(read(control + "release"), {"phase": "release"})
+            with self.assertRaises(HTTPError) as error:
+                pending.result()
+            self.assertEqual(error.exception.code, 503)
+
     def test_outside_viewer_ranks_outside_every_top_five(self):
         """`fixture-riv-ranked` (#370, #493) reads 45th of 60 on instrument and combo boards, never on them."""
         with urlopen(self.base + "/api/rankings/Solo_Guitar/fixture-riv-ranked") as response:

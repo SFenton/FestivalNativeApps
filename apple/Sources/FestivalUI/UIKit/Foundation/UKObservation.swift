@@ -12,6 +12,15 @@ final class UKObservation {
         binding = FentonObservation(apply)
     }
 
+    /// Observes only the model inputs; UIKit updates run outside observation tracking.
+    ///
+    /// - Parameters:
+    ///   - track: Reads the inputs that should invalidate the binding.
+    ///   - apply: Updates the views with the current inputs.
+    init(track: @escaping @MainActor () -> Void, apply: @escaping @MainActor () -> Void) {
+        binding = FentonObservation(track: track, apply: apply)
+    }
+
     func cancel() {
         binding.cancel()
     }

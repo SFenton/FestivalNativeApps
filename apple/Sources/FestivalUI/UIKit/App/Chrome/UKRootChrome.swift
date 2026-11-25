@@ -249,7 +249,7 @@ enum UKRootChrome {
             // Every page action has one rail group with a native representative. The
             // account group is independent and its items are the only high-priority ones,
             // so the tab rail and page group may compress without moving Profile away.
-            sync(page, in: installation.pageGroup)
+            installation.updatePageGroup(page)
             sync(account, in: installation.accountGroup)
             var groups: [UIBarButtonItemGroup] = []
             if !account.isEmpty { groups.append(installation.accountGroup) }
@@ -361,7 +361,7 @@ private final class UKRootChromeInstallation {
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let fixedSpace: UIBarButtonItem
     let pageRepresentative: UIBarButtonItem
-    let pageGroup: UIBarButtonItemGroup
+    private(set) var pageGroup: UIBarButtonItemGroup
     let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     let leadingGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     let drawerGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
@@ -383,10 +383,27 @@ private final class UKRootChromeInstallation {
         if #available(iOS 27.0, *) { representative.visibilityPriority = .standard }
         if #available(iOS 27.1, *) { representative.axisBehavior = .verticalPreferred }
         pageRepresentative = representative
-        pageGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: representative)
+        pageGroup = Self.makePageGroup([], representative: representative)
+    }
+
+    /// Publishes a new member list without replacing the retained bar items. The
+    /// vertical bar can keep rendering the old list after an in-place group edit.
+    ///
+    /// - Parameter items: Contextual actions in their displayed order.
+    func updatePageGroup(_ items: [UIBarButtonItem]) {
+        let current = pageGroup.barButtonItems
+        guard current.count != items.count || !zip(current, items).allSatisfy({ $0 === $1 }) else { return }
+        pageGroup = Self.makePageGroup(items, representative: pageRepresentative)
+    }
+
+    private static func makePageGroup(
+        _ items: [UIBarButtonItem], representative: UIBarButtonItem
+    ) -> UIBarButtonItemGroup {
+        let group = UIBarButtonItemGroup(barButtonItems: items, representativeItem: representative)
         // UIKit adds always-available groups to overflow even when their items are visible.
         // Account and navigation actions use priority, not overflow duplication.
-        pageGroup.alwaysAvailable = true
+        group.alwaysAvailable = true
+        return group
     }
 
     /// Retains bar items by stable identifier. Split anchors never borrow a page's own

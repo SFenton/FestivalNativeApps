@@ -102,46 +102,70 @@ final class UKRivalsJourneyTests: XCTestCase {
         ).firstMatch.waitForExistence(timeout: FestivalApp.budget(10)))
     }
 
-    private static func setSongRivalsHold(_ phase: String) async throws {
+    private static func fixtureEndpoint(_ path: String, query: [URLQueryItem] = []) throws -> URL {
         var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
         try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
                           "The Rivals hold needs an owned loopback fixture")
-        control.path = "/__fixture__/hold-song-rivals"
-        control.queryItems = [URLQueryItem(name: "phase", value: phase)]
-        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
+        control.path = path
+        control.queryItems = query.isEmpty ? nil : query
+        return try XCTUnwrap(control.url)
+    }
+
+    private static func fixtureResponse<Value: Decodable>(
+        _ type: Value.Type, path: String, query: [URLQueryItem] = []
+    ) async throws -> Value {
+        let request = URLRequest(url: try fixtureEndpoint(path, query: query), timeoutInterval: 5)
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private static func setSongRivalsHold(_ phase: String, target: String = "initial") async throws {
+        let result = try await fixtureResponse(
+            [String: String].self, path: "/__fixture__/hold-song-rivals",
+            query: [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
+        )
+        XCTAssertEqual(result["phase"], phase)
     }
 
     /// One failed scope keeps an inline Retry; retrying it uses the page gate instead of
     /// putting a spinner inside the card.
     @MainActor
-    func testRivalsHubFailureRetryStaysScopedBehindThePageGate() throws {
+    func testRivalsHubFailureRetryStaysScopedBehindThePageGate() async throws {
+        let countsPath = "/__fixture__/rivals-retry-reads"
+        let initial = try await Self.fixtureResponse([String: Int].self, path: countsPath)
         let app = launch([
             "FST_DEBUG_ROUTE": "rivals",
             "FST_DEBUG_PROFILE": "fixture-riv-503:Fixture Riv",
         ])
-        let retry = app.buttons["fst.service-status.retry"].firstMatch
+        let card = app.descendants(matching: .any)["fst.rivals.song-card.Solo_Guitar"]
+        let retry = card.buttons["fst.service-status.retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertGreaterThanOrEqual(
             app.descendants(matching: .any).matching(identifier: "fst.service-status.inline").count, 2
         )
+        var expected = try await Self.fixtureResponse([String: Int].self, path: countsPath)
+        XCTAssertEqual(expected["song:Solo_Guitar", default: 0], initial["song:Solo_Guitar", default: 0] + 1)
+        expected["song:Solo_Guitar", default: 0] += 1
+        try await Self.setSongRivalsHold("hold", target: "retry")
+        addTeardownBlock { try await Self.setSongRivalsHold("release", target: "retry") }
         retry.tap()
+        let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
         XCTAssertTrue(
-            app.descendants(matching: .any)["fst.rivals.loading"]
-                .waitForExistence(timeout: FestivalApp.budget(5)),
+            spinner.waitForExistence(timeout: FestivalApp.budget(5)),
             "scoped Retry uses the canonical page gate"
         )
+        XCTAssertEqual(app.activityIndicators.count, 1)
+        XCTAssertFalse(retry.isHittable, "the failed card is not interactive behind the spinner")
+        try await Self.setSongRivalsHold("release", target: "retry")
         XCTAssertTrue(
             retry.waitForExistence(timeout: FestivalApp.budget(20)),
             "the same failure returns as an inline card error"
         )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["fst.rivals.loading"]
-                .waitForNonExistence(timeout: FestivalApp.budget(10))
-        )
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         XCTAssertEqual(app.activityIndicators.count, 0, "the failed cards still have no local spinners")
+        let actual = try await Self.fixtureResponse([String: Int].self, path: countsPath)
+        XCTAssertEqual(actual, expected, "Retry must not reissue Combo, Bass or Leaderboard reads")
     }
 
     /// The two section headings define Quick Links order after the gate reveals.
@@ -158,6 +182,16 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(leaderboard.exists)
         XCTAssertLessThan(song.frame.minY, leaderboard.frame.minY)
+        let scroll = app.scrollViews.firstMatch
+        let leaderHeading = scroll.staticTexts["Leaderboard Rivals"]
+        XCTAssertLessThan(scroll.staticTexts["Song Rivals"].frame.minY, leaderHeading.frame.minY)
+        let headingBeforeJump = leaderHeading.frame.minY
+        leaderboard.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            let frame = leaderHeading.frame
+            return headingBeforeJump - frame.minY > 44
+                && frame.minY >= scroll.frame.minY && frame.maxY <= scroll.frame.maxY
+        }, "Quick Links did not bring the Leaderboard Rivals heading into view")
     }
 
     // MARK: - Find Rival
@@ -175,8 +209,8 @@ final class UKRivalsJourneyTests: XCTestCase {
         let field = app.textFields["fst.rivals.findRival.search"]
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertEqual(field.label, "Find Rival")
-        let close = app.navigationBars.buttons["fst.rivals.findRival.close"]
-        XCTAssertTrue(close.exists, "Close is a navigation-bar button")
+        let close = app.buttons["fst.rivals.findRival.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(10)), "Close remains a system bar button")
         XCTAssertEqual(close.label, "Close")
         XCTAssertTrue(app.staticTexts["Enter at least two characters to search for a rival."].exists)
     }
