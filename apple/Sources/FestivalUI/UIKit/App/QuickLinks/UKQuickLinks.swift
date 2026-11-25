@@ -35,6 +35,7 @@ final class UKQuickLinks {
     private weak var scrollView: UIScrollView?
     private var rect: ((String) -> CGRect?)?
     private var element: ((String) -> NSObject?)?
+    private var viewportTopInset: (() -> CGFloat)?
     private let observations = UKObservationBag()
     private var lastJump = 0
     private let feedback = UISelectionFeedbackGenerator()
@@ -73,10 +74,16 @@ final class UKQuickLinks {
     ///   - rect: A section's frame in the scroll view's content coordinates, or nil while
     ///     it is not laid out.
     ///   - element: A section's accessibility element for the VoiceOver rotor.
-    func attach(to scrollView: UIScrollView, rect: @escaping (String) -> CGRect?, element: ((String) -> NSObject?)? = nil) {
+    ///   - viewportTopInset: Optional live obstruction line in scroll-view viewport coordinates.
+    func attach(
+        to scrollView: UIScrollView, rect: @escaping (String) -> CGRect?,
+        element: ((String) -> NSObject?)? = nil,
+        viewportTopInset: (() -> CGFloat)? = nil
+    ) {
         self.scrollView = scrollView
         self.rect = rect
         self.element = element
+        self.viewportTopInset = viewportTopInset
         scrollView.accessibilityCustomRotors = [rotor()]
         scrollViewDidScroll()
     }
@@ -91,7 +98,7 @@ final class UKQuickLinks {
     /// The page's scroll view moved or resized: reports the viewport and each frame.
     func scrollViewDidScroll() {
         guard let scrollView, let rect else { return }
-        let top = scrollView.adjustedContentInset.top
+        let top = topInset(in: scrollView)
         let viewport = scrollView.bounds.height - top - scrollView.adjustedContentInset.bottom
         controller.reportViewport(height: Double(viewport))
         for section in controller.sections {
@@ -153,13 +160,21 @@ final class UKQuickLinks {
                 }
             } else if let rect = rect?(target) {
                 // Not measured yet: jump near it so a lazy list builds it.
-                let y = max(-scrollView.adjustedContentInset.top, rect.minY - scrollView.adjustedContentInset.top - CGFloat(controller.activationOffset))
+                let y = max(-scrollView.adjustedContentInset.top, rect.minY - topInset(in: scrollView) - CGFloat(controller.activationOffset))
                 scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
         guard controller.jumpSerial == serial else { return }
         controller.jumpDidSettle()
+    }
+
+    /// The page's live obstruction line, or the adjusted inset when no page override exists.
+    private func topInset(in scrollView: UIScrollView) -> CGFloat {
+        if let proposed = viewportTopInset?(), proposed.isFinite {
+            return max(0, proposed)
+        }
+        return scrollView.adjustedContentInset.top
     }
 
     // MARK: Tool

@@ -1453,15 +1453,29 @@ final class SongsChromeJourneyTests: XCTestCase {
         tap("P")
         let landedFirst = try assertLanded(on: "P")
         if sectionBarShown {
-            // A small scroll after the jump leaves the bar's title pinned (issue #298).
-            let pinned = sectionBar.frame.minY
+            // A small scroll leaves the title pinned to the live native line. iOS may
+            // collapse the large navigation title here, moving that line from 82 to 52 pt;
+            // that is not a detached section heading.
+            let landedLine = sectionBar.frame.minY
             let start = list().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             start.press(
                 forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
                 withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
             )
             XCTAssertEqual(sectionBar.label, "P", "Small scroll left P")
-            XCTAssertEqual(sectionBar.frame.minY, pinned, accuracy: 1, "Bar title moved")
+            waitUntil("P did not follow the live navigation edge") {
+                sectionBar.exists && abs(sectionBar.frame.minY - line()) <= 1
+            }
+            XCTAssertLessThanOrEqual(sectionBar.frame.minY, landedLine + 1,
+                                     "P did not remain at or below its landed line")
+            let afterDrag = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY), "No P row below the dragged bar")
+            XCTAssertTrue(afterDrag.label.hasPrefix("P"), "Small scroll crossed out of P: \(afterDrag.label)")
+            let window = app.windows.firstMatch.frame
+            let image = try XCTUnwrap(app.screenshot().image.cgImage)
+            let paint = try renderedContrast(of: sectionBar.frame, in: image, window: window)
+            XCTAssertGreaterThanOrEqual(paint.ratio, 4.5, "P heading is not fully painted: \(paint)")
+            XCTAssertGreaterThanOrEqual(paint.brightPixels, 20, "P heading has no complete glyph paint: \(paint)")
+            XCTAssertEqual(indexSelection.value as? String, "P", "Small scroll changed the rail selection")
 
             #if FST_UIKIT_PORT
             // P remains pinned across a full row, but selecting P again must return to its
@@ -1731,8 +1745,10 @@ final class SongsChromeJourneyTests: XCTestCase {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
             #if FST_UIKIT_PORT
             let target = sectionBar
-            waitUntil("Did not pin \(letter) above its rows") {
+            waitUntil("Did not pin \(letter) on the drawn navigation edge") {
                 target.exists && target.label == letter
+                    && (!app.navigationBars.firstMatch.exists
+                        || abs(target.frame.minY - app.navigationBars.firstMatch.frame.maxY) <= 1)
             }
             XCTAssertFalse(title(letter).exists, "The pinned supplementary is the only \(letter) heading")
             #else
@@ -1759,6 +1775,14 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertGreaterThanOrEqual(first.frame.height, 44, "\(letter) first row \(first.frame)")
             XCTAssertTrue(window.intersects(first.frame), "\(letter) first row off screen: \(first.frame)")
+            let image = try XCTUnwrap(app.screenshot().image.cgImage)
+            let paint = try renderedContrast(of: target.frame, in: image, window: window)
+            XCTAssertGreaterThanOrEqual(
+                paint.ratio, 4.5, "\(letter) heading is not fully painted: \(paint)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                paint.brightPixels, 20, "\(letter) heading has no complete glyph paint: \(paint)"
+            )
             waitUntil("Index value \(String(describing: indexSelection.value)), not \(letter)") {
                 indexSelection.value as? String == letter
             }

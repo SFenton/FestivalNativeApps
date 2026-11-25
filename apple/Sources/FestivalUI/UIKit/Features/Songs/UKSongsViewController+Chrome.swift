@@ -380,8 +380,30 @@ extension UKSongsViewController {
         UKSongsSectionBar.pin(header)
     }
 
+    /// The collection viewport's origin in page coordinates, independent of its scroll offset.
+    private var collectionViewportTop: CGFloat {
+        guard let superview = collectionView.superview else { return gate.frame.minY }
+        return view.convert(collectionView.frame.origin, from: superview).y
+    }
+
+    /// The drawn navigation edge in collection viewport coordinates.
+    private var drawnNavigationBottom: CGFloat? {
+        guard let bar = navigationController?.navigationBar,
+              bar.window != nil, !bar.isHidden else { return nil }
+        let bottom = bar.convert(CGPoint(x: bar.bounds.midX, y: bar.bounds.maxY), to: view).y
+        return bottom - collectionViewportTop
+    }
+
+    /// The live unobscured top used by section landing, pin tracking and row fades.
+    private var sectionPinInset: CGFloat {
+        SongsScrollChrome.pinInset(
+            adjustedContentInset: collectionView.adjustedContentInset.top,
+            drawnNavigationBottom: drawnNavigationBottom
+        )
+    }
+
     /// The top of the collection view's unobscured region, in page coordinates.
-    private var barTop: CGFloat { gate.frame.minY + collectionView.adjustedContentInset.top }
+    private var barTop: CGFloat { collectionViewportTop + sectionPinInset }
 
     func layoutChrome() {
         if let field = bottomField, !field.isHidden {
@@ -429,8 +451,8 @@ extension UKSongsViewController {
             )
             return
         }
-        let inset = collectionView.adjustedContentInset.top
-        let scrolled = collectionView.contentOffset.y + inset > 1
+        let adjustedInset = collectionView.adjustedContentInset.top
+        let scrolled = collectionView.contentOffset.y + adjustedInset > 1
         guard scrolled else {
             updatePinnedHeading(section: nil)
             Self.updateRowSectionFades(
@@ -438,7 +460,7 @@ extension UKSongsViewController {
             )
             return
         }
-        let visibleTop = collectionView.contentOffset.y + inset
+        let visibleTop = collectionView.contentOffset.y + sectionPinInset
         let kind = UKSongsSectionHeaderView.kind
         let pinned = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
             .compactMap { collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0) }
@@ -480,7 +502,11 @@ extension UKSongsViewController {
             quickLinks?.willDisappear()
             let binding = UKQuickLinks(controller: quickLinksController, title: title, sections: sections, activationOffset: 0)
             binding.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-            binding.attach(to: collectionView, rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) })
+            binding.attach(
+                to: collectionView,
+                rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) },
+                viewportTopInset: { [weak self] in self?.sectionPinInset ?? 0 }
+            )
             quickLinks = binding
             if isVisible { binding.didAppear() }
             ukPageToolsDidChange()
@@ -507,11 +533,11 @@ extension UKSongsViewController {
         )
         let measuredHeight = liveHeader?.bounds.height ?? 0
         let height = measuredHeight > 0 ? measuredHeight : header.size.height
-        return CGRect(
-            x: header.frame.minX,
-            y: firstRow.frame.minY - songSectionTopInset - height,
-            width: header.size.width,
-            height: height
+        return SongsScrollChrome.unpinnedHeaderFrame(
+            headerFrame: header.frame,
+            firstRowFrame: firstRow.frame,
+            rowTopInset: songSectionTopInset,
+            headerHeight: height
         )
     }
 
@@ -546,16 +572,8 @@ extension UKSongsViewController {
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
     func jumpToSection(id: AnyHashable) {
         guard let groups, let index = groups.firstIndex(where: { $0.id == id }) else { return }
-        jumpGeneration += 1
+        jumpGeneration &+= 1
         let generation = jumpGeneration
-        let move: @MainActor () -> Void = { [weak self] in
-            guard let self, let frame = self.navigationHeaderFrame(forGroup: index) else { return }
-            let minimum = -self.collectionView.adjustedContentInset.top
-            let maximum = max(minimum, self.collectionView.contentSize.height - self.collectionView.bounds.height + self.collectionView.adjustedContentInset.bottom)
-            let y = min(max(frame.minY - self.collectionView.adjustedContentInset.top, minimum), maximum)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
-            self.updateScrollChrome()
-        }
         let viewport = collectionView.bounds.height
         let rowsBefore = groups.prefix(index).reduce(0) { $0 + $1.songs.count }
         let visibleFirst = collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }
@@ -566,16 +584,69 @@ extension UKSongsViewController {
         if UKListJump.isFar(rowDistance: abs(rowsBefore - visibleFirst), viewportHeight: viewport), !teleporting {
             teleporting = true
             Task { @MainActor [weak self] in
-                await UKListJump.teleport(self?.collectionView ?? UIView(), scroll: move)
-                self?.teleporting = false
+                guard let self else { return }
+                await UKListJump.teleport(self.collectionView) { [weak self] in
+                    _ = self?.moveToSection(index: index, generation: generation)
+                }
+                self.teleporting = false
+                await self.settleSectionLanding(index: index, generation: generation)
             }
         } else {
-            UIView.performWithoutAnimation { move() }
+            UIView.performWithoutAnimation { _ = moveToSection(index: index, generation: generation) }
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, self.jumpGeneration == generation else { return }
-                UIView.performWithoutAnimation { move() }
+                await self?.settleSectionLanding(index: index, generation: generation)
             }
+        }
+    }
+
+    /// Moves one section's natural title to the live pin line.
+    ///
+    /// - Parameters:
+    ///   - index: The target group index.
+    ///   - generation: The newest jump allowed to move the list.
+    /// - Returns: Whether the target and live geometry were available.
+    @discardableResult
+    private func moveToSection(index: Int, generation: Int) -> Bool {
+        guard jumpGeneration == generation,
+              let frame = navigationHeaderFrame(forGroup: index) else { return false }
+        let minimum = -collectionView.adjustedContentInset.top
+        let maximum = max(
+            minimum,
+            collectionView.contentSize.height - collectionView.bounds.height
+                + collectionView.adjustedContentInset.bottom
+        )
+        guard let y = SongsScrollChrome.landingContentOffset(
+            headerMinY: frame.minY,
+            pinInset: sectionPinInset,
+            landingOffset: SongsScrollChrome.landingOffset,
+            minimumOffset: minimum,
+            maximumOffset: maximum
+        ) else { return false }
+        collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        updateScrollChrome()
+        return true
+    }
+
+    /// Re-measures a lazy target and the live chrome until their pin line is stable.
+    ///
+    /// - Parameters:
+    ///   - index: The target group index.
+    ///   - generation: The jump generation that owns correction.
+    private func settleSectionLanding(index: Int, generation: Int) async {
+        var stable = 0
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(40))
+            guard jumpGeneration == generation else { return }
+            let beforeOffset = collectionView.contentOffset.y
+            let beforeInset = sectionPinInset
+            guard moveToSection(index: index, generation: generation) else {
+                stable = 0
+                continue
+            }
+            let offsetMoved = abs(collectionView.contentOffset.y - beforeOffset) >= 0.5
+            let insetMoved = abs(sectionPinInset - beforeInset) >= 0.5
+            stable = offsetMoved || insetMoved ? 0 : stable + 1
+            if stable >= 2 { return }
         }
     }
 }
