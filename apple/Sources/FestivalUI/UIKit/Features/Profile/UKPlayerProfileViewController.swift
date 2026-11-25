@@ -338,7 +338,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         if statistics, accountId == nil {
             ukSetPageTitle("Statistics")
         } else {
-            ukSetPageTitle(displayName, mode: .large)
+            ukSetPageTitle(displayName, mode: .large, keepsNativeModeOnOpenDuo: true)
         }
     }
 

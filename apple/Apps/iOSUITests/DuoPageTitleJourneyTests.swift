@@ -111,6 +111,120 @@ final class DuoPageTitleJourneyTests: XCTestCase {
         }
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The same monogram identifies the selected player across the cover and both inner orientations.
+    /// The native Profile title is large at the top and minimizes on scroll.
+    @MainActor
+    func testPhysicalDuoProfileChromeKeepsTheAccountAndTitle() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = 0
+
+        let band = "Band_Duets/fixture-player-1:fixture-player-2/Fixture Band"
+        let identities: [(name: String, launch: [String: String], label: String)] = [
+            ("anonymous", [:], "Choose Profile"),
+            ("band", ["FST_DEBUG_BAND": band], "Choose Profile"),
+            ("player", ["FST_DEBUG_PROFILE": "\(Self.player.accountId):\(Self.player.displayName)"],
+             "Profile: \(Self.player.displayName)"),
+        ]
+        for identity in identities {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": Self.fixtureURL, "FST_DEBUG_TAB": "songs",
+                "FST_UI_TEST_CLEAR_PROFILE": "1", "FST_DEBUG_FLAT_BACKDROP": "1",
+                "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off",
+            ].merging(identity.launch) { _, value in value })
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                "-fst.settings.metadataScore", "YES",
+            ]
+            app.launch()
+            defer { app.terminate() }
+            let window = app.windows.firstMatch
+            let profile = app.buttons["fst.shell.profile"]
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                window.frame.size == CGSize(width: 466, height: 678)
+                    && profile.exists && profile.isHittable && profile.label == identity.label
+            }, "The \(identity.name) Profile action must be reachable on the cover")
+            if identity.name == "band" {
+                let song = app.buttons["fst.songs.row.fixture-pulse"]
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                    song.exists && song.label.contains("1,234,567")
+                }, "The band fixture must apply its score without selecting a player")
+            }
+            SongsUITestSupport.record(app, name: "duo-cover-profile-\(identity.name)")
+            guard identity.name == "player" else { continue }
+
+            let name = Self.player.displayName
+            let poses: [(String, UIDeviceOrientation, CGFloat, CGSize)] = [
+                ("cover", .portrait, 0, CGSize(width: 466, height: 678)),
+                ("inner-landscape", .portrait, .pi, CGSize(width: 951, height: 669)),
+                ("inner-portrait", .landscapeLeft, .pi, CGSize(width: 669, height: 951)),
+            ]
+            for (pose, orientation, angle, size) in poses {
+                device.orientation = orientation
+                hinge.angle = angle
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                    window.frame.size == size && abs(hinge.angle - angle) < 0.05
+                        && profile.isHittable && profile.label == identity.label
+                }, "\(pose): selected Profile is reachable")
+                SongsUITestSupport.waitUntilFrameSettles(profile)
+                let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window.frame)
+                let pixels = try XCTUnwrap(ProfileAvatarPixels(image: image, pointWidth: size.width))
+                let avatar = try XCTUnwrap(pixels.measure(
+                    around: profile.frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+                ), "\(pose): the selected Profile button must paint its monogram")
+                XCTAssertGreaterThanOrEqual(avatar.width, 20)
+                XCTAssertEqual(avatar.width, avatar.height, accuracy: 2)
+                SongsUITestSupport.record(app, name: "duo-profile-monogram-\(pose)")
+
+                profile.tap()
+                let scroller = app.scrollViews["fst.player.available"]
+                XCTAssertTrue(scroller.waitForExistence(timeout: 20))
+                let title = titleElement(name, in: app)
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                    title.exists && title.frame.height >= 30
+                }, "\(pose): the resting title must paint in the native large-title area")
+                let largeFrame = title.frame
+                try assertFullTitle(name, in: app, tab: "profile-resting-\(pose)")
+                scroller.swipeUp()
+                if pose == "inner-portrait" {
+                    XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                        title.exists && title.frame.height > 0 && title.frame.height < largeFrame.height - 1
+                    }, "\(pose): the native Profile title must minimize to its inline line")
+                    try assertFullTitle(name, in: app, tab: "profile-minimized-\(pose)")
+                } else {
+                    // The native vertical-bar layout minimizes the whole top title region.
+                    XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                        !title.exists || title.frame.isEmpty
+                    }, "\(pose): the large title should scroll out with the native bar")
+                    SongsUITestSupport.record(app, name: "duo-profile-minimized-\(pose)")
+                }
+                for _ in 0..<4 where !title.exists || title.frame.height < largeFrame.height - 1 {
+                    scroller.swipeDown()
+                }
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                    title.exists && abs(title.frame.height - largeFrame.height) < 1
+                }, "\(pose): the native large title must return at the top")
+                try assertFullTitle(name, in: app, tab: "profile-restored-\(pose)")
+                XCTAssertTrue(ShellUITestSupport.backButton(in: app).isHittable)
+                ShellUITestSupport.backButton(in: app).tap()
+            }
+        }
+    }
+    #endif
+
     // MARK: - Helpers
 
     /// Measure Songs, Settings and Item Shop (pushed on Songs through its launch route)

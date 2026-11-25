@@ -7,6 +7,11 @@ import UIKit
 
 nonisolated(unsafe) private var pageTitleModeKey: UInt8 = 0
 
+private struct UKPageTitleMode {
+    let mode: FestivalTitlePlacement.PageMode
+    let keepsNativeModeOnOpenDuo: Bool
+}
+
 // MARK: - Page scroll viewport
 
 /// Shared geometry for page scrollers that sit behind native bars.
@@ -55,14 +60,16 @@ extension UIViewController {
     ///   - title: The page title.
     ///   - mode: Requested display mode.
     ///   - outerMode: The enclosing page's mode, inherited by an `automatic` child.
+    ///   - keepsNativeModeOnOpenDuo: Preserve the native title's scroll behavior on the flat inner display.
     func ukSetPageTitle(
         _ title: String, mode: FestivalTitlePlacement.PageMode = .automatic,
-        outerMode: FestivalTitlePlacement.PageMode? = nil
+        outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false
     ) {
         self.title = title
         navigationItem.title = title
         let effective = FestivalTitlePlacement.effectiveMode(mode, outer: outerMode)
-        objc_setAssociatedObject(navigationItem, &pageTitleModeKey, effective, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let preference = UKPageTitleMode(mode: effective, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo)
+        objc_setAssociatedObject(navigationItem, &pageTitleModeKey, preference, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         ukRefreshPageTitlePlacement(floatsPageTools: ukSectionStack?.ukShell?.floatsPageTools == true)
     }
 
@@ -71,11 +78,12 @@ extension UIViewController {
     ///
     /// - Parameter floatsPageTools: The section uses a horizontal tab bar with floating tools.
     func ukRefreshPageTitlePlacement(floatsPageTools: Bool) {
-        guard let mode = objc_getAssociatedObject(navigationItem, &pageTitleModeKey) as? FestivalTitlePlacement.PageMode else {
+        guard let preference = objc_getAssociatedObject(navigationItem, &pageTitleModeKey) as? UKPageTitleMode else {
             return
         }
-        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools)
-        switch placement.displayMode(for: mode) {
+        let keepNative = preference.keepsNativeModeOnOpenDuo && ukWindowLayout.pose == .unfolded
+        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
+        switch placement.displayMode(for: preference.mode) {
         case .automatic: navigationItem.largeTitleDisplayMode = .automatic
         case .inline: navigationItem.largeTitleDisplayMode = .never
         case .large: navigationItem.largeTitleDisplayMode = .always

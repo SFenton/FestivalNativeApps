@@ -1012,6 +1012,10 @@
             "symbol": "UKRootChrome"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "symbol": "ukRefreshPageTitlePlacement"
+          },
+          {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
             "symbol": "RootProfileButton"
           },

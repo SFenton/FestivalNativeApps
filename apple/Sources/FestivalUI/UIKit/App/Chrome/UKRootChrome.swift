@@ -123,8 +123,7 @@ enum UKRootChrome {
         return item
     }
 
-    /// The profile button: the selected player's monogram, the add-profile glyph, or the
-    /// titled symbol in a system vertical bar.
+    /// The profile button: the selected player's monogram or the add-profile glyph.
     ///
     /// - Parameter actions: The shell.
     /// - Returns: The bar item.
@@ -140,40 +139,34 @@ enum UKRootChrome {
         let session = actions.chromeSession
         let layout = actions.chromeLayout
         let scale = UIScreen.main.scale
-        let presentation = RootProfileButton.Presentation.resolve(
-            displayName: session.selectedPlayer?.displayName, chrome: layout.sectionChrome
-        )
+        let name = session.selectedPlayer?.displayName
+        let isVertical = layout.sectionChrome.isVerticalBar
         let action = UIAction { [weak actions] _ in actions?.chromePressProfile() }
-        switch presentation {
-        case .choose:
-            action.title = "Choose Profile"
-            item.image = UIImage(systemName: "person.crop.circle")
-        case let .monogram(name):
-            let metrics = RootProfileButton.MonogramMetrics.current(inAccountPill: actions.chromeInAccountPill)
+        if let name {
+            let metrics = RootProfileButton.MonogramMetrics.current(
+                inAccountPill: isVertical || actions.chromeInAccountPill
+            )
             action.title = "Profile: \(name)"
             item.image = UKMonogram.image(
                 name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
                 overhang: metrics.overhang
             )
-        case let .symbol(title):
-            action.title = title
-            item.image = UIImage(systemName: "person.crop.circle.fill")
+        } else {
+            action.title = "Choose Profile"
+            item.image = UIImage(systemName: "person.crop.circle")
         }
         item.primaryAction = action
         item.tintColor = BrandUIColors.textPrimary
         if #available(iOS 26.0, *) {
-            item.hidesSharedBackground = {
-                if case .monogram = presentation, !actions.chromeInAccountPill { return true }
-                return false
-            }()
+            item.hidesSharedBackground = name != nil && !isVertical && !actions.chromeInAccountPill
         }
-        item.accessibilityLabel = session.selectedPlayer.map { "Profile: \($0.displayName)" } ?? "Choose Profile"
-        item.accessibilityHint = RootProfileButton.accessibilityHint(hasPlayer: session.selectedPlayer != nil)
+        item.accessibilityLabel = action.title
+        item.accessibilityHint = RootProfileButton.accessibilityHint(hasPlayer: name != nil)
         item.accessibilityIdentifier = "fst.shell.profile"
         assignIdentifier("fst.shell.profile", to: item)
         item.largeContentSizeImage = UIImage(systemName: "person.crop.circle")
         // Without an explicit menu action, the Duo's More menu names the symbol "account".
-        action.image = layout.sectionChrome.isVerticalBar ? item.image : item.largeContentSizeImage
+        action.image = isVertical ? item.image : item.largeContentSizeImage
         item.menuRepresentation = action
         return item
     }
