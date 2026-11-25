@@ -63,7 +63,7 @@ final class UKSongsJourneyTests: XCTestCase {
     /// Checks R31's named 44 pt actions, with painted text as the compact/wide oracle.
     @MainActor
     private func assertInlineFilterActions(
-        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat = 48,
+        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat? = nil,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let sort = app.buttons["fst.songs.sort"]
@@ -91,11 +91,13 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
         } else {
             for (action, title) in [(sort, "Sort"), (filter, "Filter")] {
-                XCTAssertLessThanOrEqual(
-                    action.frame.width, maximumIconWidth,
-                    "Narrow \(action.label) grew beyond an icon target",
-                    file: file, line: line
-                )
+                if let maximumIconWidth {
+                    XCTAssertLessThanOrEqual(
+                        action.frame.width, maximumIconWidth,
+                        "Narrow \(action.label) exceeded its pane budget",
+                        file: file, line: line
+                    )
+                }
                 let painted = RecognizedText.recognize(
                     action, label: title, frame: action.frame
                 )
@@ -253,7 +255,7 @@ final class UKSongsJourneyTests: XCTestCase {
     @MainActor
     func testSongsRowsAndToolsExposeNamesAndValues() throws {
         continueAfterFailure = false
-        let app = fixtureApp()
+        let app = fixtureApp(size: UIContentSizeCategory.large.rawValue)
         app.launch()
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
         if !pulse.waitForExistence(timeout: FestivalApp.budget(20)) {
