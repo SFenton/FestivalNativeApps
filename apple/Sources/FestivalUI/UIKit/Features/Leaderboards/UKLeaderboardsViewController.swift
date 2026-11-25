@@ -209,8 +209,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         pageTopScrollEdge?.layout()
-        if scroll.bounds.width > 0 {
-            let key = "\(Int(scroll.bounds.width))|\(columnsCount)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        if overviewWidth > 0 {
+            let key = "\(Int(overviewWidth))|\(columnsCount)|\(traitCollection.preferredContentSizeCategory.rawValue)"
             if key != lastLayoutKey {
                 lastLayoutKey = key
                 renderCards()
@@ -340,20 +340,25 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
 
     // MARK: Cards
 
+    /// The scroll view fills the page. Its bounds can still be from the previous
+    /// layout when UIKit resizes the page during a split transition.
+    private var overviewWidth: CGFloat { view.bounds.width }
+
     private var columnsCount: Int {
         if ukSplitPane == .leading, ukOpenDetail != nil { return 1 }
         return LeaderboardsScreen.usesTwoColumns(
-            widthClass: ukLayout.widthClass, contentWidth: scroll.bounds.width,
+            widthClass: ukLayout.widthClass, contentWidth: overviewWidth,
             minimumCardWidth: UKFont.scaled(Self.minimumCardWidth, relativeTo: .body, traits: traitCollection)
         ) ? 2 : 1
     }
 
     private func renderCards() {
-        guard isViewLoaded, scroll.bounds.width > 0 else { return }
+        guard isViewLoaded, overviewWidth > 0 else { return }
+        let width = overviewWidth
         let columns = columnsCount
         let cardWidth = columns == 2
-            ? (scroll.bounds.width - 2 * LeaderboardsScreen.pagePadding - LeaderboardsScreen.cardSpacing) / 2
-            : scroll.bounds.width - 2 * LeaderboardsScreen.pagePadding
+            ? (width - 2 * LeaderboardsScreen.pagePadding - LeaderboardsScreen.cardSpacing) / 2
+            : width - 2 * LeaderboardsScreen.pagePadding
         cards.removeAll()
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         var built: [UIView] = []
