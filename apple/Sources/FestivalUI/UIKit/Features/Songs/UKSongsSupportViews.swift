@@ -119,11 +119,192 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     }
 }
 
+// MARK: - Inline search field
+
+/// A product-owned iPad row that keeps a native `UISearchTextField` beside the Songs actions.
+///
+/// The system stacked search controller still reserves the navigation-bar height and
+/// adjusted scroll insets. Its managed field is hidden, while this row sizes a native
+/// replacement with ordinary Auto Layout constraints instead of changing that field's
+/// UIKit-owned frame.
+final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
+    static let fieldHeight: CGFloat = 44
+    private static let leadingMargin: CGFloat = 20
+    private static let trailingMargin: CGFloat = 8
+
+    let field = UISearchTextField()
+    /// Called when native editing, including Clear, changes the query.
+    var onChange: ((String) -> Void)?
+
+    private let stack = UIStackView()
+    private weak var actions: UKSongsFilterActions?
+    private weak var searchBar: UISearchBar?
+    private weak var reservedField: UISearchTextField?
+    private var overlayConstraints: [NSLayoutConstraint] = []
+    private var reservedAlpha: CGFloat?
+    private var reservedInteraction: Bool?
+    private var reservedAccessibilityHidden: Bool?
+    private var reservedIdentifier: String?
+    private var backing: SearchFieldBacking = .none
+
+    /// Creates the iPad-only field/action row.
+    ///
+    /// - Parameter actions: The shared renderer and state owner for Sort and Filter.
+    init(actions: UKSongsFilterActions) {
+        self.actions = actions
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        overrideUserInterfaceStyle = .dark
+        isAccessibilityElement = false
+        field.placeholder = "Filter Songs"
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .search
+        field.textColor = BrandUIColors.textPrimary
+        field.adjustsFontForContentSizeCategory = true
+        field.overrideUserInterfaceStyle = .dark
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.accessibilityIdentifier = "fst.songs.filter-field"
+        field.accessibilityLabel = "Filter Songs"
+        field.accessibilityTraits.insert(.searchField)
+        field.delegate = self
+        field.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onChange?(self.field.text ?? "")
+        }, for: .editingChanged)
+        field.heightAnchor.constraint(equalToConstant: Self.fieldHeight).isActive = true
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = BottomSearchFieldPlacement.actionGap
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(field)
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The current query without converting through the reserved `UISearchBar`.
+    var text: String {
+        get { field.text ?? "" }
+        set {
+            guard field.text != newValue else { return }
+            field.text = newValue
+        }
+    }
+
+    /// Installs the row in the stacked search bar while retaining its native height reserve.
+    ///
+    /// - Parameter searchBar: The Songs search controller's stacked search bar.
+    func install(in searchBar: UISearchBar) {
+        if self.searchBar !== searchBar || reservedField !== searchBar.searchTextField {
+            uninstall()
+            self.searchBar = searchBar
+            let reserved = searchBar.searchTextField
+            reservedField = reserved
+            reservedAlpha = reserved.alpha
+            reservedInteraction = reserved.isUserInteractionEnabled
+            reservedAccessibilityHidden = reserved.accessibilityElementsHidden
+            reservedIdentifier = reserved.accessibilityIdentifier
+            searchBar.addSubview(self)
+            overlayConstraints = [
+                leadingAnchor.constraint(
+                    equalTo: searchBar.safeAreaLayoutGuide.leadingAnchor,
+                    constant: Self.leadingMargin
+                ),
+                trailingAnchor.constraint(
+                    equalTo: searchBar.safeAreaLayoutGuide.trailingAnchor,
+                    constant: -Self.trailingMargin
+                ),
+                centerYAnchor.constraint(equalTo: reserved.centerYAnchor),
+                heightAnchor.constraint(equalToConstant: Self.fieldHeight),
+            ]
+            NSLayoutConstraint.activate(overlayConstraints)
+        } else if superview !== searchBar {
+            searchBar.addSubview(self)
+        }
+        hideReservedField()
+        if let actions { actions.install(in: stack, after: field) }
+        updateBacking(backing)
+        refreshAccessibilityOrder()
+        searchBar.bringSubviewToFront(self)
+    }
+
+    /// Restores the managed search field and detaches this iPad-only row.
+    func uninstall() {
+        NSLayoutConstraint.deactivate(overlayConstraints)
+        overlayConstraints.removeAll()
+        if let reserved = reservedField {
+            reserved.alpha = reservedAlpha ?? 1
+            reserved.isUserInteractionEnabled = reservedInteraction ?? true
+            reserved.accessibilityElementsHidden = reservedAccessibilityHidden ?? false
+            reserved.accessibilityIdentifier = reservedIdentifier
+        }
+        removeFromSuperview()
+        searchBar = nil
+        reservedField = nil
+        reservedAlpha = nil
+        reservedInteraction = nil
+        reservedAccessibilityHidden = nil
+        reservedIdentifier = nil
+    }
+
+    /// Applies the same glass or opaque backing as the system Songs drawer.
+    ///
+    /// - Parameter backing: The resolved field material for the current accessibility mode.
+    func updateBacking(_ backing: SearchFieldBacking) {
+        self.backing = backing
+        if #available(iOS 26.0, *) {
+            SearchFieldBackingView.apply(backing, to: field)
+        }
+    }
+
+    /// Reattaches the action view if UIKit relaid the stacked search bar.
+    func refreshPresentation() {
+        hideReservedField()
+        if let actions { actions.install(in: stack, after: field) }
+        refreshAccessibilityOrder()
+        superview?.bringSubviewToFront(self)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        hideReservedField()
+        updateBacking(backing)
+        refreshAccessibilityOrder()
+        superview?.bringSubviewToFront(self)
+    }
+
+    private func hideReservedField() {
+        guard let reservedField else { return }
+        reservedField.alpha = 0
+        reservedField.isUserInteractionEnabled = false
+        reservedField.accessibilityElementsHidden = true
+        reservedField.accessibilityIdentifier = "fst.songs.filter-field.reserved"
+    }
+
+    private func refreshAccessibilityOrder() {
+        guard let actions else { return }
+        accessibilityElements = [field] + actions.orderedAccessibilityElements
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+}
+
 // MARK: - Filter row actions
 
-/// Sort and Filter controls for Songs' filter row. One instance belongs to the system
-/// drawer; the Duo instance sits beside its custom field and moves to the trailing pane
-/// in book pose.
+/// Sort and Filter controls for Songs' filter row. One instance belongs to the
+/// system/iPad-inline field; the Duo instance sits beside its custom field and moves
+/// to the trailing pane in book pose.
 final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
@@ -296,6 +477,29 @@ final class UKSongsFilterActions: UIView {
         reserveSystemFieldSpace()
     }
 
+    /// Presents the actions in a product-owned field row instead of the managed search bar.
+    ///
+    /// - Parameters:
+    ///   - stack: The row's horizontal stack.
+    ///   - field: The native replacement search field preceding the actions.
+    func install(in stack: UIStackView, after field: UITextField) {
+        let changed = overlayHost !== stack || self.field !== field || superview !== stack
+            || !stack.arrangedSubviews.contains(where: { $0 === self })
+        if changed {
+            detachOverlay()
+            overlayHost = stack
+            self.field = field
+            splitPresentation = false
+            systemPresentation = false
+            translatesAutoresizingMaskIntoConstraints = false
+            let insertion = stack.arrangedSubviews.firstIndex(where: { $0 === field }).map { $0 + 1 }
+                ?? stack.arrangedSubviews.endIndex
+            stack.insertArrangedSubview(self, at: insertion)
+            refreshAppearance()
+        }
+        maintainPresentation()
+    }
+
     /// Updates names, values, active tint and whether visible text accompanies each icon.
     func update(
         showLabels: Bool, canFilter: Bool, sortValue: String, filterValue: String,
@@ -320,6 +524,7 @@ final class UKSongsFilterActions: UIView {
         stack.setNeedsLayout()
         setNeedsLayout()
         field?.setNeedsLayout()
+        refreshAccessibilityOrder()
     }
 
     /// Measures labelled actions without installing them or changing the active layout.
@@ -341,19 +546,28 @@ final class UKSongsFilterActions: UIView {
         return width
     }
 
-    /// Projects space left by labelled actions in the real native search bar.
-    func systemEditableWidth(reserving actions: CGFloat) -> CGFloat {
-        guard let searchBar, let field, let container = field.superview, field.bounds.width > 0 else { return 0 }
-        let safe = searchBar.convert(searchBar.safeAreaLayoutGuide.layoutFrame, to: container)
-        let span = searchBar.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            ? field.frame.maxX - safe.minX : safe.maxX - field.frame.minX
-        return max(0, span - actions - 2 * Self.spacing - GlobalSearchField.clearTarget)
+    /// Projects space left by labelled actions in a managed or product-owned search row.
+    func editableWidth(reserving actions: CGFloat) -> CGFloat {
+        guard let field else { return 0 }
+        if let searchBar, let container = field.superview, field.bounds.width > 0 {
+            let safe = searchBar.convert(searchBar.safeAreaLayoutGuide.layoutFrame, to: container)
+            let span = searchBar.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                ? field.frame.maxX - safe.minX : safe.maxX - field.frame.minX
+            return max(0, span - actions - 2 * Self.spacing - GlobalSearchField.clearTarget)
+        }
+        guard let overlayHost, overlayHost.bounds.width > 0 else { return 0 }
+        return max(0, overlayHost.bounds.width - actions - Self.spacing - GlobalSearchField.clearTarget)
     }
 
     /// Restores the attachment UIKit may have relaid out after navigation-bar placement.
     func refreshPresentation() {
         maintainPresentation()
         reserveSystemFieldSpace()
+    }
+
+    /// The controls in the drawn and spoken order, with unavailable Filter omitted.
+    var orderedAccessibilityElements: [UIView] {
+        filter.isHidden ? [sort] : [sort, filter]
     }
 
     private func refreshAppearance() {
@@ -373,6 +587,11 @@ final class UKSongsFilterActions: UIView {
             button.accessibilityTraits.subtract(.selected)
         }
         (button === sort ? sortSelectedMark : filterSelectedMark).isHidden = !active
+        refreshAccessibilityOrder()
+    }
+
+    private func refreshAccessibilityOrder() {
+        accessibilityElements = orderedAccessibilityElements
     }
 
     private func configuration(for button: UIButton, title: String?, active: Bool) -> UIButton.Configuration {

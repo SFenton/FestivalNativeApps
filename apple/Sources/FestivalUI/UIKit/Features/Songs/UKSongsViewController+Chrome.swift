@@ -15,7 +15,7 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.overrideUserInterfaceStyle = .dark
         searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
         searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
-        systemFilterActions.install(in: searchController.searchBar)
+        if !usesInlineFilterRow { systemFilterActions.install(in: searchController.searchBar) }
         systemFilterActions.onSort = { [weak self] in self?.presentSort() }
         systemFilterActions.onFilter = { [weak self] in self?.presentFilter() }
         navigationItem.hidesSearchBarWhenScrolling = false
@@ -36,9 +36,11 @@ extension UKSongsViewController: UISearchResultsUpdating {
 
     /// Keep the system drawer in sync with both app and system accessibility settings.
     private func updateSearchDrawerBacking() {
-        searchDrawerTransition.updateBacking(SearchFieldBacking.resolve(
+        let backing = SearchFieldBacking.resolve(
             UKAccessibility.glassSurface(traitCollection), glassAvailable: FestivalGlassSurface.glassAvailable
-        ))
+        )
+        searchDrawerTransition.updateBacking(backing)
+        inlineFilterRow?.updateBacking(backing)
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -54,10 +56,12 @@ extension UKSongsViewController: UISearchResultsUpdating {
         let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
         if placement == lastPlacement, navigationItem.searchController != nil || placement == .bottom {
             bottomField?.refreshPlacement()
+            if placement == .system { installSystemFilterPlacement() }
             return
         }
         lastPlacement = placement
         if placement == .bottom {
+            inlineFilterRow?.uninstall()
             navigationItem.searchController = nil
             if bottomField == nil {
                 let field = UKBottomSearchField(
@@ -91,10 +95,38 @@ extension UKSongsViewController: UISearchResultsUpdating {
             bottomFilterActions?.isHidden = true
             bottomFade?.chromeTop = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
-            systemFilterActions.install(in: searchController.searchBar)
+            installSystemFilterPlacement()
         }
         searchDrawerTransition.installBacking()
         constrainStatusAboveFilterField()
+    }
+
+    private var usesInlineFilterRow: Bool {
+        traitCollection.userInterfaceIdiom == .pad
+    }
+
+    /// Installs either the iPad-owned field row or the unchanged system iPhone field.
+    private func installSystemFilterPlacement() {
+        guard usesInlineFilterRow else {
+            inlineFilterRow?.uninstall()
+            inlineFilterRow = nil
+            systemFilterActions.install(in: searchController.searchBar)
+            return
+        }
+        let row = inlineFilterRow ?? {
+            let row = UKSongsInlineSearchRow(actions: systemFilterActions)
+            row.onChange = { [weak self] text in
+                guard let self else { return }
+                self.searchController.searchBar.text = text
+                self.setSearch(text)
+            }
+            inlineFilterRow = row
+            return row
+        }()
+        row.text = searchText
+        searchController.searchBar.text = searchText
+        row.install(in: searchController.searchBar)
+        updateSearchDrawerBacking()
     }
 }
 
@@ -720,7 +752,11 @@ extension UKSongsViewController {
         let sortValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
             + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
         let labels = canLabelFilterActions
-        systemFilterActions.install(in: searchController.searchBar)
+        if usesInlineFilterRow {
+            inlineFilterRow?.refreshPresentation()
+        } else {
+            systemFilterActions.install(in: searchController.searchBar)
+        }
         updateFilterActions(
             systemFilterActions, preferLabels: labels,
             canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
@@ -751,7 +787,7 @@ extension UKSongsViewController {
             if let bookWidth {
                 showLabels = width <= bookWidth
             } else {
-                let editable = companionField?.editableWidth(reserving: width) ?? actions.systemEditableWidth(reserving: width)
+                let editable = companionField?.editableWidth(reserving: width) ?? actions.editableWidth(reserving: width)
                 showLabels = editable >= UKSongsFilterActions.minimumFieldWidth
             }
         }

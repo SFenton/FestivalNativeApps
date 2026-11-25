@@ -110,6 +110,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var bottomField: UKBottomSearchField?
     let systemFilterActions = UKSongsFilterActions()
     var bottomFilterActions: UKSongsFilterActions?
+    var inlineFilterRow: UKSongsInlineSearchRow?
     let searchController = UISearchController(searchResultsController: nil)
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
     var searchDrawerAccessibility: UKAccessibilityObserver?
@@ -318,6 +319,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func applyPreset(instrument preset: Instrument?) {
         instrument = preset
         searchController.searchBar.text = ""
+        inlineFilterRow?.text = ""
         bottomField?.text = ""
         searchTask?.cancel()
         searchText = ""
