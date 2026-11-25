@@ -105,6 +105,62 @@ final class UKBackgroundJourneyTests: XCTestCase {
         XCTAssertEqual(back["mode"], "carousel")
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The resting rail darkens moving artwork without covering or replacing it.
+    @MainActor
+    func testPhysicalDuoRestingRailTintsAnimatedArtwork() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_FIXTURE_SCENARIO": "art-rail",
+            "FST_DEBUG_BACKGROUND_PROBE": "1",
+            "FST_DEBUG_STILL_BACKGROUND": "0",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
+            "FST_DEBUG_TAB": "songs",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO", "-fst.accessibility.lessTransparency", "NO"]
+        app.launch()
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        let probe = try probe(in: app)
+        let window = app.windows.firstMatch
+        let profile = app.buttons["fst.shell.profile"]
+        let songs = app.buttons.matching(NSPredicate(format: "label == %@", "Songs")).firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            let artwork = self.state(probe)
+            return window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+                && artwork["raw"].map { $0.hasSuffix("/white.png") || $0.hasSuffix("/ice.png") } == true
+                && artwork["moving"] == "1"
+                && profile.isHittable && songs.isHittable && abs(profile.frame.midX - songs.frame.midX) < 2
+        }, "The flat physical rail must be painted over the moving light-cover fixture")
+        XCTAssertFalse(app.descendants(matching: .any)["fst.shell.drawer"].exists)
+        let railLeadingControl = min(songs.frame.minX, profile.frame.minX) - window.frame.minX
+        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window.frame)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.frame.width))
+        let inside = CGRect(x: railLeadingControl - 8, y: window.frame.height / 2, width: 6, height: 60)
+        let outside = inside.offsetBy(dx: -20, dy: 0)
+        let art = try XCTUnwrap(pixels.meanLuminance(in: outside))
+        let backed = try XCTUnwrap(pixels.meanLuminance(in: inside))
+        XCTAssertGreaterThan(art, 35, "Page sample must contain artwork")
+        XCTAssertLessThan(backed, art * 0.90, "The rail must tint the art relative to the adjacent content")
+        XCTAssertGreaterThan(backed, art * 0.40, "The backing must remain translucent")
+        SongsUITestSupport.record(app, name: "duo-resting-rail-over-art")
+    }
+    #endif
+
     /// The UIKit carousel stops when its scene goes to the background and resumes the same cover.
     @MainActor
     func testBackgroundKeepsItsCoverAcrossSceneDeactivation() async throws {

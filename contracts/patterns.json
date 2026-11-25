@@ -17,7 +17,8 @@
       "canonical": {
         "apple": [
           {"path": "apple/Sources/FestivalUI/Background/ArtworkBackground.swift", "symbol": "ArtworkCarouselEngine"},
-          {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"}
+          {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
+          {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"}
         ],
         "android": [
           {"path": "android/app/src/main/java/com/festivalscoretracker/android/presentation/BackgroundController.kt", "symbol": "BackgroundController"},

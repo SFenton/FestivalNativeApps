@@ -84,6 +84,7 @@ extension UKRootViewController {
         )
         HingePresence.shared.record(hinge: signals.hinge, verticalBarEdge: signals.verticalBarEdge)
         let next = DeviceLayout.resolve(signals.applyingDebugOverrides())
+        background.updateRail(layout: next, rightToLeft: layoutView.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         if next != layout {
             layout = next
             shellState.layout = next

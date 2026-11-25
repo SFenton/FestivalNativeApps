@@ -18,6 +18,21 @@ enum SongsUITestSupport {
         ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
     }
 
+    /// Returns a Duo screenshot upright in the measured window's coordinate system.
+    /// The physical inner landscape display can deliver its framebuffer a quarter turn left.
+    @MainActor
+    static func uprightDuoBitmap(_ screenshot: XCUIScreenshot, window: CGRect) throws -> CGImage {
+        let bitmap = try XCTUnwrap(screenshot.image.cgImage)
+        guard (bitmap.width > bitmap.height) != (window.width > window.height) else { return bitmap }
+        let size = CGSize(width: bitmap.height, height: bitmap.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: bitmap, scale: 1, orientation: .right).draw(in: CGRect(origin: .zero, size: size))
+        }
+        return try XCTUnwrap(image.cgImage)
+    }
+
     /// Start each fixture journey without a previously selected app profile.
     ///
     /// - Returns: Native app launcher that clears only the Debug selected-identity key.

@@ -30,6 +30,9 @@ final class UKBackgroundView: UIView {
     private var coverViews: [UUID: UKCoverLayerView] = [:]
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var probe: UKBackgroundProbeView?
+    private let railBacking = UIView()
+    private var railLayout = DeviceLayout.standardPhone
+    private var railRightToLeft = false
 
     /// Creates the backdrop for a session.
     ///
@@ -45,6 +48,8 @@ final class UKBackgroundView: UIView {
         isAccessibilityElement = false
         accessibilityElementsHidden = true
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        railBacking.layer.zPosition = 10
+        addSubview(railBacking)
         settingsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.apply() } }
@@ -89,6 +94,27 @@ final class UKBackgroundView: UIView {
         host.resize(bounds.size, scale: window?.screen.scale ?? traitCollection.displayScale)
         slotViews.values.forEach { $0.frame = bounds }
         coverViews.values.forEach { $0.frame = bounds }
+        railBacking.frame = railBackingFrame
+    }
+
+    /// Places the decorative backing under the native inner-display rail, not the content.
+    func updateRail(layout: DeviceLayout, rightToLeft: Bool) {
+        guard layout != railLayout || rightToLeft != railRightToLeft else { return }
+        railLayout = layout
+        railRightToLeft = rightToLeft
+        setNeedsLayout()
+    }
+
+    private var railBackingFrame: CGRect {
+        guard railLayout.pose == .unfolded || railLayout.pose == .partiallyFolded,
+              case let .verticalBar(edge) = railLayout.sectionChrome,
+              let span = railLayout.uikitFreeSpan(rightToLeft: railRightToLeft) else { return .zero }
+        let onLeft = (edge == .leading) != railRightToLeft
+        let lower = onLeft ? bounds.minX : span.upperBound
+        let upper = onLeft ? span.lowerBound : bounds.maxX
+        let start = max(lower, bounds.minX)
+        let width = min(upper, bounds.maxX) - start
+        return width > 0 ? CGRect(x: start, y: bounds.minY, width: width, height: bounds.height) : .zero
     }
 
     override func didMoveToWindow() {
@@ -119,11 +145,15 @@ final class UKBackgroundView: UIView {
         let constrained = ArtworkNetworkStatus.shared.isConstrained
         let dimming = self.dimming
         defer { updateProbe() }
+        let opaque = UKAccessibility.lessTransparency || UIAccessibility.isReduceTransparencyEnabled
+        railBacking.backgroundColor = BrandUIColors.appBackground.withAlphaComponent(opaque ? 1 : 0.38)
 
         if DebugAnimationOverride.noBackdrop {
+            railBacking.isHidden = true
             showOnly(color: BrandUIColors.appBackground)
             return
         }
+        railBacking.isHidden = false
         if DebugAnimationOverride.flatBackdrop {
             showOnly(color: UIColor(white: 0.5 * (1 - dimming), alpha: 1))
             return
