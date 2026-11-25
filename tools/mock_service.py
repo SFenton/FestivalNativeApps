@@ -800,6 +800,7 @@ class FixtureServer(ThreadingHTTPServer):
         large_catalogue: bool = False,
         long_titles: bool = False,
         service_info_discovery: bool = False,
+        shop_dense: bool = False,
         song_leaderboard_paging: bool = False,
         song_leaderboard_jump: bool = False,
     ) -> None:
@@ -824,6 +825,7 @@ class FixtureServer(ThreadingHTTPServer):
             long_titles: Retitle `fixture-pulse` with ``LONG_TITLE`` (wider than any bar).
             service_info_discovery: Serve ``SERVICE_INFO_DISCOVERY`` (an update in the
                 registered-band discovery phase) instead of the idle Service Info body.
+            shop_dense: Add a third synthetic Shop offer for grid-density measurement.
             song_leaderboard_paging: Give `fixture-pulse` Lead four full pages, delay every
                 page after the first by ``SLOW_SONG_LEADERBOARD_PAGE_SECONDS`` and fail the
                 last one with 500 (issue #316 paging journeys).
@@ -851,6 +853,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.large_catalogue = large_catalogue
         self.long_titles = long_titles
         self.service_info_discovery = service_info_discovery
+        self.shop_dense = shop_dense
         self.song_leaderboard_paging = song_leaderboard_paging
         self.song_leaderboard_jump = song_leaderboard_jump
         self.rollover_on_read = rollover_on_read
@@ -871,6 +874,7 @@ class FixtureServer(ThreadingHTTPServer):
             "largeCatalogue": large_catalogue,
             "longTitles": long_titles,
             "serviceInfoDiscovery": service_info_discovery,
+            "shopDense": shop_dense,
             "songLeaderboardPaging": song_leaderboard_paging,
             "songLeaderboardJump": song_leaderboard_jump,
         }
@@ -1537,6 +1541,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(409, {"status": "shop_not_ready"})
         elif path == "/api/publication":
             self._json(200, self.fixture.publication())
+        elif path == "/__fixture__/shop-browser":
+            data = b"<!doctype html><html lang=en><title>Fixture Item Shop</title><h1>Fixture Item Shop</h1></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif path == "/api/features":
             self._json(200, {"appManual": False, "feedback": True})
         elif path.startswith("/api/feedback/"):
@@ -2288,6 +2299,18 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         SHOP_DEMO["songs"][1],
                     ],
                 }, '"fst-fixture-shop-white-v1"'
+            elif self.fixture.shop_dense and scenarios[0] == "demo":
+                shop, etag = {
+                    **SHOP_DEMO,
+                    "count": 3,
+                    "songs": [*SHOP_DEMO["songs"], {
+                        **SHOP_DEMO["songs"][0],
+                        "songId": "fixture-cadence",
+                        "title": "Fixture Cadence",
+                        "shopUrl": "https://www.fortnite.com/item-shop/jam-tracks/fixture-cadence",
+                        "isNew": False,
+                    }],
+                }, '"fst-fixture-shop-dense-v1"'
             else:
                 shop, etag = SHOP_DEMO, SHOP_ETAG
             pin = self.headers.get("X-FST-Publication-Id")
@@ -2869,6 +2892,10 @@ def main() -> None:
         "--service-info-discovery", action="store_true",
         help="serve an updating Service Info body in the registered-band discovery phase",
     )
+    parser.add_argument(
+        "--shop-dense", action="store_true",
+        help="add a third Shop offer for physical grid-density measurement",
+    )
     board_modes = parser.add_mutually_exclusive_group()
     board_modes.add_argument(
         "--song-leaderboard-paging", action="store_true",
@@ -2914,6 +2941,7 @@ def main() -> None:
         large_catalogue=args.large_catalogue,
         long_titles=args.long_titles,
         service_info_discovery=args.service_info_discovery,
+        shop_dense=args.shop_dense,
         song_leaderboard_paging=args.song_leaderboard_paging,
         song_leaderboard_jump=args.song_leaderboard_jump,
     ) as server:

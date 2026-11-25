@@ -54,6 +54,7 @@ class MockServiceTests(unittest.TestCase):
             "largeCatalogue": False,
             "longTitles": False,
             "serviceInfoDiscovery": False,
+            "shopDense": False,
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
         })
@@ -1184,6 +1185,20 @@ class MockServiceTests(unittest.TestCase):
                         self.assertTrue(body.startswith(b"\x89PNG"))
                 with urlopen(self.base + "/__fixture__/hold-paths") as response:
                     self.assertEqual(json.load(response), {"held": False, "waiting": 0})
+
+    def test_dense_shop_serves_three_distinct_offers_and_a_loopback_browser_page(self):
+        """The native Shop journey can measure three offers and recognize the browser page."""
+        with urlopen(self.base + "/api/shop") as response:
+            etag = response.headers["ETag"]
+        self.server.shop_dense = True
+        with urlopen(self.base + "/api/shop") as response:
+            dense = json.load(response)
+            self.assertNotEqual(response.headers["ETag"], etag)
+        self.assertEqual(dense["count"], 3)
+        self.assertEqual(len({offer["songId"] for offer in dense["songs"]}), 3)
+        with urlopen(self.base + "/__fixture__/shop-browser") as response:
+            self.assertEqual(response.headers.get_content_type(), "text/html")
+            self.assertIn(b"<h1>Fixture Item Shop</h1>", response.read())
 
     def test_public_shop_feed_is_synthetic_pinned_and_explicit_on_errors(self):
         """Shop badge states and every failure are distinct from an empty feed."""
