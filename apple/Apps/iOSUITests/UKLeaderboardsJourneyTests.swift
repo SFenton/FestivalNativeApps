@@ -43,6 +43,41 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The native instrument menu still exposes readable and operable choices at AX5.
+    @MainActor
+    func testPhysicalDuoFullRankingsInstrumentChoicesAtAX5() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_ROUTE": "fullRankings:Solo_Guitar",
+            "FST_DEBUG_FLAT_BACKDROP": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", Self.ax5,
+                                "-fst.settings.showLead", "YES", "-fst.settings.showDrums", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi / 2) < 0.05
+                && instrument.isHittable
+        }, "Expected a visible instrument picker in the physical book window")
+        try selectInstrument(.bass, in: app, atAX5: true)
+    }
+
     /// Observe the real split board while its first response is held, then on reveal and Back.
     @MainActor
     func testPhysicalDuoFullRankingsFirstLoadAndBack() async throws {
@@ -67,7 +102,8 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_FLAT_BACKDROP": "1",
         ])
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.settings.showLead", "YES", "-fst.settings.showDrums", "YES"]
         app.launch()
         defer { app.terminate() }
         let window = app.windows.firstMatch
@@ -117,25 +153,11 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         try assertPaintedTrailingTitle(title, phase: "returned-to-top", in: app)
         XCTAssertEqual(heading.count, 1)
 
-        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
-        XCTAssertEqual(instrument.label, "Instrument")
-        XCTAssertEqual(instrument.value as? String, "Lead")
-        // UIKit reports the painted bar item, not its 44 pt touch region.
-        instrument.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .withOffset(SplitBandUITestSupport.nearMisses[2]).tap()
-        let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
-        XCTAssertTrue(drums.waitForExistence(timeout: 5))
-        XCTAssertEqual(drums.label, "Drums")
-        XCTAssertTrue(drums.isHittable)
-        recordRankingsChrome(in: app, phase: "instrument-menu")
-        drums.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        try selectInstrument(.drums, in: app, atAX5: false)
         let drumsTitle = app.staticTexts["Drums Rankings"]
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
-            drumsTitle.isHittable && count.isHittable && instrument.value as? String == "Drums"
-        })
+        XCTAssertTrue(count.isHittable)
         XCTAssertFalse(title.exists)
         XCTAssertFalse(contentHeading.exists)
-        recordRankingsChrome(in: app, phase: "instrument")
 
         back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .withOffset(SplitBandUITestSupport.nearMisses[0]).tap()
@@ -144,6 +166,112 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
         XCTAssertFalse(drumsTitle.exists)
         recordRankingsChrome(in: app, phase: "back")
+    }
+
+    private enum InstrumentChoice: String {
+        case bass = "Solo_Bass"
+        case drums = "Solo_Drums"
+
+        var label: String { self == .bass ? "Bass" : "Drums" }
+    }
+
+    @MainActor
+    private func selectInstrument(_ choice: InstrumentChoice, in app: XCUIApplication, atAX5: Bool) throws {
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertEqual(instrument.label, "Instrument")
+        XCTAssertEqual(instrument.value as? String, "Lead")
+        if atAX5 {
+            instrument.tap()
+        } else {
+            // UIKit reports the painted bar item, not its 44 pt touch region.
+            instrument.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .withOffset(SplitBandUITestSupport.nearMisses[2]).tap()
+        }
+        recordRankingsChrome(in: app, phase: "instrument-menu")
+        let item = app.buttons["fst.full-rankings.instrument.\(choice.rawValue)"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Instrument did not open the native menu")
+        XCTAssertEqual(item.label, choice.label)
+        XCTAssertTrue(item.isHittable)
+        if atAX5 {
+            let reading = RecognizedText.recognize(item, label: choice.label, frame: item.frame)
+            let painted = try XCTUnwrap(reading.text, "The AX5 instrument label did not paint")
+            XCTAssertTrue(RecognizedText.showsWhole(choice.label, in: painted),
+                          "AX5 menu clipped \(choice.label): \(painted)")
+        }
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        let title = app.staticTexts["\(choice.label) Rankings"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+            title.isHittable && instrument.value as? String == choice.label
+                && !app.activityIndicators["fst.full-rankings.loading"].exists
+        })
+        recordRankingsChrome(in: app, phase: "instrument")
+    }
+
+    /// Records the first held Compete board reveal with and without Reduce Motion.
+    @MainActor
+    func testPhysicalDuoCompeteRankingsRevealAndCompactTitle() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        addTeardownBlock { try await Self.setFullRankingsHold("release") }
+        for reduceMotion in [false, true] {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+                "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1", "FST_DEBUG_TAB": "compete",
+                "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_KEEP_FADES": "1",
+            ])
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                "-fst.accessibility.reduceMotion", reduceMotion ? "YES" : "NO",
+            ]
+            app.launch()
+            defer { app.terminate() }
+            let action = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                app.windows.firstMatch.frame.size == CGSize(width: 951, height: 669) && action.isHittable
+            })
+            let title = app.staticTexts["Lead Rankings"]
+            let spinner = app.activityIndicators["fst.full-rankings.loading"]
+            let collection = app.collectionViews["fst.full-rankings.rows"]
+            let count = element("fst.full-rankings.ranked-count", in: app)
+            let phase = reduceMotion ? "reduced-motion" : "standard-motion"
+            try await Self.setFullRankingsHold("hold")
+            action.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+            XCTAssertTrue(spinner.waitForExistence(timeout: 8))
+            XCTAssertFalse(count.exists)
+            SongsUITestSupport.record(app, name: "ranks-\(phase)-held")
+            try await Self.setFullRankingsHold("release")
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+                count.exists && title.isHittable && !spinner.isHittable
+            }, "\(phase): the held Compete Rankings did not settle")
+            SongsUITestSupport.record(app, name: "ranks-\(phase)-revealed")
+            let countTop = count.frame.minY
+            collection.swipeUp()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                !count.exists || countTop - count.frame.minY > 44
+            }, "\(phase): the trailing board did not scroll")
+            try assertPaintedTrailingTitle(title, phase: "\(phase) scrolled", in: app)
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings")).count, 1)
+            let back = app.buttons[SplitBandUITestSupport.rootBackID]
+            XCTAssertTrue(back.isHittable)
+            XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists)
+            back.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+            XCTAssertTrue(action.isHittable)
+            XCTAssertFalse(title.exists)
+        }
     }
 
     /// Measures both held reloads on the real cover display.
@@ -266,8 +394,9 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 8), "\(phase): the title left the accessibility tree")
         XCTAssertEqual(title.elementType, .staticText, phase)
         XCTAssertTrue(title.isHittable, "\(phase): the title is not accessibility-visible")
-        XCTAssertGreaterThan(title.frame.minX, app.windows.firstMatch.frame.midX,
-                            "\(phase): the title is not owned by the trailing pane")
+        let trailing = app.collectionViews["fst.full-rankings.rows"].frame
+        XCTAssertTrue((trailing.minX...trailing.maxX).contains(title.frame.midX),
+                      "\(phase): the title is not owned by the trailing pane")
         let reading = RecognizedText.recognize(title, label: "Lead Rankings", frame: title.frame)
         XCTAssertTrue(RecognizedText.showsWhole("Lead Rankings", in: reading.text),
                       "\(phase): the title did not paint as 'Lead Rankings': \(reading.text ?? "nothing")")
