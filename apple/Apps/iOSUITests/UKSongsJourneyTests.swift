@@ -964,6 +964,53 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
     }
 
+    /// The inner portrait display stacks ordinary cards and keeps selected scores inline.
+    @MainActor
+    func testPhysicalDuoPortraitSongsKeepSelectedBandScoreInline() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = wideBandApp(size: UIContentSizeCategory.large.rawValue, pose: nil)
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        app.launch()
+
+        let window = app.windows.firstMatch
+        let orbit = app.buttons["fst.songs.row.fixture-orbit"]
+        let pulse = app.buttons["fst.songs.row.fixture-pulse"]
+        let card = app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            abs(window.frame.width - 669) < 1 && abs(window.frame.height - 951) < 1
+                && abs(hinge.angle - .pi) < 0.05 && orbit.exists && pulse.exists
+        }, "Expected a physical 669 × 951 pt inner portrait window, got \(window.frame) at \(hinge.angle)")
+        let score = "Score 1,234,567"
+        let settled = FeedbackJourney.waitUntil(timeout: 8) {
+            pulse.label.contains(score) || (card.exists && card.label.contains(score))
+        }
+        SongsUITestSupport.record(app, name: "duo-inner-portrait-songs-band-score")
+        XCTAssertTrue(settled, "The selected score did not settle")
+        XCTAssertTrue(pulse.label.contains(score) && pulse.label.contains("Full combo, accuracy 97 percent"))
+        XCTAssertFalse(card.exists, "Portrait must not move the score to a separate accessibility stop")
+        XCTAssertLessThanOrEqual(orbit.frame.maxY, pulse.frame.minY, "Portrait Songs must not reuse the landscape pair")
+        XCTAssertEqual(orbit.frame.width, pulse.frame.width, accuracy: 1)
+        assertTarget(pulse, "Fixture Pulse")
+        let paint = RecognizedText.recognize(pulse, label: "1,234,567", frame: pulse.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("1,234,567", in: paint.text), "\(paint)")
+    }
+
     @MainActor
     private func songsReflowTraceProbe(in app: XCUIApplication) throws -> XCUIElement {
         let probe = app.descendants(matching: .any)[Self.songsReflowTraceID].firstMatch
@@ -1129,6 +1176,7 @@ final class UKSongsJourneyTests: XCTestCase {
         ]
         app.launch()
         defer { app.terminate() }
+        XCTAssertTrue(WindowResize.fill(app), "Songs score cards need a filled iPad window: \(app.windows.firstMatch.frame)")
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
         let card = app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"]

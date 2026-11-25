@@ -6,12 +6,14 @@ import UIKit
 // MARK: - Layout and data source
 
 extension UKSongsViewController {
+    private var usesDuoInnerDisplay: Bool {
+        ukLayout.pose == .unfolded || ukLayout.pose == .partiallyFolded
+    }
+
     /// Two ordinary cards in an unfolded iPhone Duo landscape row, even with a selected
     /// profile. Other surfaces retain the shared profile-panel grid policy.
     var usesDuoLandscapeGrid: Bool {
-        let layout = ukLayout
-        return layout.orientation == .landscape
-            && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
+        usesDuoInnerDisplay && ukLayout.orientation == .landscape
     }
 
     /// Cards per list row: two side by side in a landscape regular window, else one.
@@ -22,9 +24,9 @@ extension UKSongsViewController {
         )
     }
 
-    /// Rows may split into song | profile score cards: regular width and height.
+    /// Split profile panels need a regular window and are not used on the Duo inner display.
     var allowsProfilePanel: Bool {
-        guard !usesDuoLandscapeGrid else { return false }
+        guard !usesDuoInnerDisplay else { return false }
         let layout = ukLayout
         return layout.widthClass == .regular && layout.heightClass == .regular
     }

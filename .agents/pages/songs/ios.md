@@ -42,6 +42,7 @@
 ## Gotchas
 
 - **UIKit Duo book layout:** Songs opts into the two-pane row in [page tools R31](../../patterns/page-tools-and-nav-chrome.md). Global Search keeps its own field and scope together on the trailing pane; do not change its placement to match Songs.
+- **UIKit Duo portrait scores:** The inner portrait display keeps a single column of ordinary song cards with selected scores inline ([profile panel R11](../../patterns/songs-profile-panel.md)). Rotating changes the number of columns, not the score's presentation or accessibility stop. [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) recommends expanding the existing layout.
 
 - Returning from a full-screen launch cover must keep the native inline Filter Songs field on a standard iPhone. UIKit does not treat an unknown hinge callback as a fold ([hinge-columns R4](../../patterns/hinge-columns.md)); the [HIG Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields) inline option keeps this list-local filter beside its content.
 - `TabView` retains a failed Songs view: its catalogue `.task` is keyed by the prepared publication revision **and visibility** and must retry when the tab returns, even if Settings already fetched a valid catalogue at the same generation. A cancelled older request must not overwrite the replacement with a late error.
