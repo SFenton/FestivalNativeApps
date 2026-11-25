@@ -50,6 +50,15 @@ python3 tools/uikit_perf_report.py apple/build/perf/<label> --csv apple/build/pe
 
 Results: `apple/build/perf/<label>/` (`r<round>-<app>-<surface>.tsv` from the app, `….samples.tsv` from the sampler, `report.md`). Do not run it while other simulator work is active on the Mac: GPU and CPU numbers share the host. The `duo` family needs the iPhone Duo simulator in the pose you want measured (`tools/ios_sim.py pose`).
 
+The automated Profile scroll doesn't press the chart's arrows. For a separate Debug
+measurement, run `UKProfileJourneyTests/testMeasureRankHistoryArrowDraws` with
+`TEST_RUNNER_FST_FIXTURE_URL` pointing to the loopback service and
+`TEST_RUNNER_FST_PERF_PROFILE_PAGER_FILE` set to an absolute output-file path.
+It samples five native Back/Forward pairs in each mode (one entry and one page)
+after revealing the chart. Turn off system Reduce Motion for this selector.
+It measures the button handler to the first changed and first fully settled
+plot draw, not XCTest overhead or physical display scanout.
+
 ## Reading the tables
 
 Medians over rounds (`n` = runs behind the cell; a scroll cell has two runs per round).

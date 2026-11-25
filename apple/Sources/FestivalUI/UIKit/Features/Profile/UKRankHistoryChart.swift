@@ -29,6 +29,14 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     private let trailingAxis: UIAccessibilityElement
     private let bottomAxis: UIAccessibilityElement
 
+    #if DEBUG
+    private static let pagerProbeFile = ProcessInfo.processInfo.environment["FST_PERF_PROFILE_PAGER_FILE"]
+    private var pagerProbe: (
+        action: String, start: CFTimeInterval, initial: HistoryChartWindow,
+        destination: HistoryChartWindow, first: Double?
+    )?
+    #endif
+
     /// Called to page by the chart element's adjustable action (`+1` newer, `-1` older).
     var onAdjust: ((Int) -> Void)? {
         didSet { chartElement.onAdjust = onAdjust }
@@ -117,7 +125,40 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         drawRankMarks(in: context, plot: plot)
         context.restoreGState()
         drawAxisLabels(plot: plot)
+        #if DEBUG
+        recordPagerDraw()
+        #endif
     }
+
+    #if DEBUG
+    /// Times actual plot drawing after a native pager action, not the accessibility update.
+    ///
+    /// - Parameters:
+    ///   - action: The pressed pager button's identifier suffix.
+    ///   - start: Monotonic time when the action handler began.
+    ///   - range: The destination page.
+    func beginPagerProbe(action: String, start: CFTimeInterval, range: Range<Int>) {
+        guard Self.pagerProbeFile != nil else { return }
+        pagerProbe = (action, start, windowDomain, HistoryChartWindow(range), nil)
+    }
+
+    private func recordPagerDraw() {
+        guard var sample = pagerProbe,
+              windowDomain.lower != sample.initial.lower || windowDomain.upper != sample.initial.upper else { return }
+        let elapsed = (CACurrentMediaTime() - sample.start) * 1000
+        if sample.first == nil { sample.first = elapsed }
+        guard windowDomain.lower == sample.destination.lower, windowDomain.upper == sample.destination.upper else {
+            pagerProbe = sample
+            return
+        }
+        pagerProbe = nil
+        PerfOutput(path: Self.pagerProbeFile).write(
+            name: chartTitle, kind: sample.action,
+            summary: "first_draw_ms=\(PerfFormat.oneDecimal(sample.first ?? elapsed)) "
+                + "settled_draw_ms=\(PerfFormat.oneDecimal(elapsed))"
+        )
+    }
+    #endif
 
     private func drawGrid(in context: CGContext, plot: CGRect) {
         context.setStrokeColor(BrandUIColors.glassBorder.cgColor)
@@ -517,14 +558,22 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
     private var currentStart: Int { paging.clamp(start ?? paging.latestStart) }
 
     private func pagerTapped(_ id: String) {
+        #if DEBUG
+        let actionStart = CACurrentMediaTime()
+        #endif
         let paging = paging
         let start = currentStart
-        switch id {
-        case "back-page": move(to: paging.backPage(from: start))
-        case "back-entry": move(to: paging.backEntry(from: start))
-        case "forward-entry": move(to: paging.forwardEntry(from: start))
-        default: move(to: paging.forwardPage(from: start))
+        let destination = switch id {
+        case "back-page": paging.backPage(from: start)
+        case "back-entry": paging.backEntry(from: start)
+        case "forward-entry": paging.forwardEntry(from: start)
+        default: paging.forwardPage(from: start)
         }
+        guard destination != start else { return }
+        #if DEBUG
+        plot.beginPagerProbe(action: id, start: actionStart, range: paging.visibleRange(from: destination))
+        #endif
+        move(to: destination)
     }
 
     private func move(to index: Int) {

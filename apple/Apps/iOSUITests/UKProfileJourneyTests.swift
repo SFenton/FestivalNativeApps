@@ -127,6 +127,66 @@ final class UKProfileJourneyTests: XCTestCase {
         XCTAssertEqual(chart.label, "Lead rank history chart")
     }
 
+    /// Measures native chart paging separately from the automated profile scroll probe.
+    @MainActor
+    func testMeasureRankHistoryArrowDraws() throws {
+        guard let path = ProcessInfo.processInfo.environment["FST_PERF_PROFILE_PAGER_FILE"] else {
+            throw XCTSkip("Pass TEST_RUNNER_FST_PERF_PROFILE_PAGER_FILE to the opt-in selector")
+        }
+        let output = URL(fileURLWithPath: path)
+        try Data().write(to: output)
+        func samples() throws -> [Substring] {
+            try String(contentsOf: output, encoding: .utf8).split(separator: "\n")
+        }
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1", "FST_DEBUG_FLAT_BACKDROP": "1",
+            "FST_DEBUG_TAB": "songs", "FST_DEBUG_ROUTE": "player:fixture-player-1",
+            "FST_PERF_PROFILE_PAGER_FILE": path,
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let links = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(links.waitForExistence(timeout: FestivalApp.budget(20)))
+        links.tap()
+        let lead = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            "fst.quick-links.item.rank-history:Solo_Guitar", "Lead Rank History"
+        )).firstMatch
+        XCTAssertTrue(lead.waitForExistence(timeout: FestivalApp.budget(10)))
+        lead.tap()
+        let actions = ["back-entry", "forward-entry", "back-page", "forward-page"]
+        let buttons = actions.map { app.buttons["fst.player.rank-history.Solo_Guitar.\($0)"] }
+        let up = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.81))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.57))
+        for _ in 0..<4 where !buttons[0].isHittable { up.press(forDuration: 0, thenDragTo: end) }
+        var count = 0
+        for _ in 0..<5 {
+            for (button, action) in zip(buttons, actions) {
+                XCTAssertTrue(button.isHittable && button.isEnabled, "\(action) must be reachable")
+                button.tap()
+                count += 1
+                let expected = count
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { (try? samples().count) == expected },
+                              "\(action) did not draw and settle")
+                let sample = try XCTUnwrap(samples().last)
+                let fields = sample.split(separator: "\t")
+                XCTAssertEqual(fields.dropFirst(2).first, Substring(action))
+                let metrics = try XCTUnwrap(fields.last).split(separator: " ")
+                func milliseconds(_ key: String) throws -> Double {
+                    let value = try XCTUnwrap(metrics.first { $0.hasPrefix(key + "=") })
+                    return try XCTUnwrap(Double(value.dropFirst(key.count + 1)))
+                }
+                let firstDraw = try milliseconds("first_draw_ms")
+                let settledDraw = try milliseconds("settled_draw_ms")
+                XCTAssertGreaterThan(firstDraw, 0)
+                XCTAssertGreaterThan(settledDraw, firstDraw, "The animated probe must see an intermediate frame")
+            }
+        }
+    }
+
     /// Short ticks leave room for the bars at standard size. The gutters grow with text
     /// without losing the adjustable chart or the separate axis summaries.
     @MainActor
