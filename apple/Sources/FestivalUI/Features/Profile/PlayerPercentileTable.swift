@@ -2,6 +2,36 @@ import SwiftUI
 import FestivalCore
 import FestivalDesign
 
+/// One semantic percentile row: a stable value plus the link currently allowed by the page.
+struct PlayerPercentileRowState: Equatable {
+    let bucket: PlayerPercentileBucket
+    let link: PlayerStatLink?
+}
+
+/// Builds the semantic rows shared by the SwiftUI and UIKit percentile tables.
+enum PlayerPercentileTableRows {
+    /// Resolves every bucket through the page's current link rule.
+    ///
+    /// - Parameters:
+    ///   - buckets: Non-empty percentile bands, best first.
+    ///   - instrument: The chart whose Songs preset the rows open.
+    ///   - linkFilter: The page's selection, identity and navigation gate.
+    /// - Returns: Rows in table order, suitable for equality-based diffing.
+    static func resolve(
+        buckets: [PlayerPercentileBucket], instrument: Instrument,
+        linkFilter: (PlayerStatLink?) -> PlayerStatLink?
+    ) -> [PlayerPercentileRowState] {
+        buckets.map { bucket in
+            PlayerPercentileRowState(
+                bucket: bucket,
+                link: linkFilter(PlayerStatLinks.percentileBucket(
+                    instrument, percentile: bucket.topPercent
+                ))
+            )
+        }
+    }
+}
+
 // MARK: - PlayerPercentileTableCard
 
 /// One instrument's percentile table, its own card after the stat cards (web
@@ -22,17 +52,20 @@ struct PlayerPercentileTableCard: View {
     private var title: String { "\(instrument.label) Percentiles" }
 
     var body: some View {
-        if !buckets.isEmpty {
+        let rows = PlayerPercentileTableRows.resolve(
+            buckets: buckets, instrument: instrument, linkFilter: linkFilter
+        )
+        if !rows.isEmpty {
             VStack(spacing: 0) {
                 header
-                ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
+                ForEach(Array(rows.enumerated()), id: \.element.bucket.id) { index, state in
                     if index > 0 {
                         Rectangle()
                             .fill(BrandTokens.glassBorder)
                             .frame(height: 1)
                             .accessibilityHidden(true)
                     }
-                    row(bucket)
+                    row(state)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -65,13 +98,14 @@ struct PlayerPercentileTableCard: View {
 
     /// One band: a percentile pill and the song count, a Songs link when allowed.
     ///
-    /// - Parameter bucket: Non-empty band.
+    /// - Parameter state: Non-empty band and its currently allowed link.
     /// - Returns: The row.
     @ViewBuilder
-    private func row(_ bucket: PlayerPercentileBucket) -> some View {
+    private func row(_ state: PlayerPercentileRowState) -> some View {
+        let bucket = state.bucket
         let label = Self.label(bucket)
         let identifier = "fst.player.percentile-row.\(instrument.rawValue).\(bucket.topPercent)"
-        if let link = linkFilter(PlayerStatLinks.percentileBucket(instrument, percentile: bucket.topPercent)) {
+        if let link = state.link {
             Button {
                 onSelect(link)
             } label: {

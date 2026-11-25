@@ -2,6 +2,85 @@ import SwiftUI
 import FestivalCore
 import FestivalDesign
 
+// MARK: - Session observation
+
+/// The session values that can change a rendered Profile or Statistics page.
+struct PlayerProfileSessionInput: Equatable {
+    let accountId: String?
+    let selectedPlayer: SelectedPlayerIdentity?
+    let publicationId: Int?
+    let publicationRevision: Int
+
+    /// Captures only the business inputs Profile renders or uses for navigation.
+    ///
+    /// - Parameters:
+    ///   - fixedAccountId: The pushed profile's account, if this is not Statistics.
+    ///   - statistics: Whether the page follows the selected account.
+    ///   - selectedPlayer: The currently selected player.
+    ///   - publicationId: The observed service publication.
+    ///   - publicationRevision: The local publication-generation revision.
+    init(
+        fixedAccountId: String?, statistics: Bool,
+        selectedPlayer: SelectedPlayerIdentity?, publicationId: Int?, publicationRevision: Int
+    ) {
+        accountId = statistics ? selectedPlayer?.accountId : fixedAccountId
+        self.selectedPlayer = selectedPlayer
+        self.publicationId = publicationId
+        self.publicationRevision = publicationRevision
+    }
+}
+
+/// Applies one Profile session change on a later main-actor turn, outside the observation
+/// scope that captured it. Composition may read Quick Links or other observable UI state
+/// while applying, without becoming another dependency of the session observer.
+@MainActor
+final class PlayerProfileSessionObserver {
+    private let apply: @MainActor (PlayerProfileSessionInput) -> Void
+    private var pending: PlayerProfileSessionInput?
+    private var applied: PlayerProfileSessionInput?
+    private var applyTask: Task<Void, Never>?
+
+    /// Creates a coalescing observer.
+    ///
+    /// - Parameter apply: Refresh work for the latest captured business input.
+    init(apply: @escaping @MainActor (PlayerProfileSessionInput) -> Void) {
+        self.apply = apply
+    }
+
+    /// Queues `input` unless that same state is already applied or pending.
+    ///
+    /// - Parameter input: Latest immutable session business state.
+    func receive(_ input: PlayerProfileSessionInput) {
+        if input == applied {
+            pending = nil
+            return
+        }
+        guard pending != input else { return }
+        pending = input
+        guard applyTask == nil else { return }
+        applyTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.applyPending()
+        }
+    }
+
+    /// Waits until all currently queued work has applied (hosted-test synchronization).
+    func settle() async {
+        while let task = applyTask {
+            await task.value
+        }
+    }
+
+    private func applyPending() {
+        applyTask = nil
+        guard let input = pending else { return }
+        pending = nil
+        guard input != applied else { return }
+        applied = input
+        apply(input)
+    }
+}
+
 // MARK: - PlayerProfileTiles
 
 /// The player profile's stat tiles, link rules and load sequence as pure values, shared by

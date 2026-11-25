@@ -98,6 +98,7 @@ final class UKPlayerPercentileTableCardView: UIView {
     private let card = UKCardView(cornerRadius: 16)
     private let stack = UIStackView()
     private var buckets: [PlayerPercentileBucket]
+    private var renderedRows: [PlayerPercentileRowState]?
 
     /// Creates the card.
     ///
@@ -131,12 +132,17 @@ final class UKPlayerPercentileTableCardView: UIView {
     func refreshLinks() { rebuild() }
 
     private func rebuild() {
+        let rows = PlayerPercentileTableRows.resolve(
+            buckets: buckets, instrument: instrument, linkFilter: linkFilter
+        )
+        guard rows != renderedRows else { return }
+        renderedRows = rows
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard !buckets.isEmpty else { return }
+        guard !rows.isEmpty else { return }
         stack.addArrangedSubview(header())
-        for bucket in buckets {
+        for state in rows {
             stack.addArrangedSubview(UKHairlineView())
-            stack.addArrangedSubview(row(bucket))
+            stack.addArrangedSubview(row(state.bucket, link: state.link))
         }
     }
 
@@ -153,8 +159,7 @@ final class UKPlayerPercentileTableCardView: UIView {
         return holder
     }
 
-    private func row(_ bucket: PlayerPercentileBucket) -> UIView {
-        let link = linkFilter(PlayerStatLinks.percentileBucket(instrument, percentile: bucket.topPercent))
+    private func row(_ bucket: PlayerPercentileBucket, link: PlayerStatLink?) -> UIView {
         let control = UIControl()
         control.translatesAutoresizingMaskIntoConstraints = false
         let pill = UKPercentilePillView(topPercent: bucket.topPercent)

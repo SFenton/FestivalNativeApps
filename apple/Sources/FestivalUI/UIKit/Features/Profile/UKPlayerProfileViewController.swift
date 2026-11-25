@@ -68,6 +68,9 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     private var renderedNoticePresence = false
     private var renderedAccountId: String?
     private var settingsTask: Task<Void, Never>?
+    private lazy var sessionObserver = PlayerProfileSessionObserver { [weak self] in
+        self?.sessionChanged($0)
+    }
 
     // MARK: Init
 
@@ -166,7 +169,15 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         super.viewDidLoad()
         installQuickLinks()
         render()
-        observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            self.sessionObserver.receive(PlayerProfileSessionInput(
+                fixedAccountId: self.fixedAccountId, statistics: self.statistics,
+                selectedPlayer: self.session.selectedPlayer,
+                publicationId: self.session.publicationId,
+                publicationRevision: self.session.publicationRevision
+            ))
+        }
         settingsTask = Task { @MainActor [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UKSettings.didChange) {
                 self?.settingsChanged()
@@ -198,18 +209,24 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     /// Follows the session: a new selected player (Statistics), a new publication, or a change
     /// to which links and actions the page offers.
-    private func sessionChanged() {
-        let id = accountId
-        let revision = session.publicationRevision
-        _ = session.selectedPlayer
-        _ = session.publicationId
+    ///
+    /// - Parameter input: Immutable values captured inside the observation scope. Rendering,
+    ///   bar composition and Quick Links run later, outside that scope.
+    private func sessionChanged(_ input: PlayerProfileSessionInput) {
+        let id = input.accountId
         guard isViewLoaded else { return }
         if statistics, id != renderedAccountId {
             // This tab root survives a profile switch: key its per-account state by the account.
             resetForAccountChange()
             return
         }
-        if let key = loadKey, key.publicationRevision != revision || loadedKey != key, loadedKey != nil || loadTask == nil {
+        let key = id.map {
+            LoadKey(
+                accountId: $0, retry: retryRevision,
+                publicationRevision: input.publicationRevision
+            )
+        }
+        if let key, loadedKey != key, loadedKey != nil || loadTask == nil {
             loadIfNeeded()
             return
         }
