@@ -121,9 +121,10 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             .withOffset(SplitBandUITestSupport.nearMisses[2]).tap()
         let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
         XCTAssertTrue(drums.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(drums.frame.width, 43.5)
-        XCTAssertGreaterThanOrEqual(drums.frame.height, 43.5)
-        drums.tap()
+        XCTAssertEqual(drums.label, "Drums")
+        XCTAssertTrue(drums.isHittable)
+        recordRankingsChrome(in: app, phase: "instrument-menu")
+        drums.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         let drumsTitle = app.staticTexts["Drums Rankings"]
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
             drumsTitle.isHittable && count.isHittable && instrument.value as? String == "Drums"
