@@ -52,7 +52,8 @@ Navigation preserves location; page tools act on the current content. The web is
 
 - **R30. Separate navigation, account and page controls (owner decision, 2026-11-24; UIKit).** On the Duo vertical bar, Profile and the available Notifications button stay visible as an account group. Contextual actions such as Quick Links and Paths form their own system group and overflow through their own More, not through the account group. In a side-by-side UIKit split, the trailing display-edge navigation item is the single owner of those native groups. The shell forwards the leading and trailing pages' applicable visible tools to that item without copies or duplicates, including Song Detail Paths/Quick Links and the Settings list's Quick Links; the default Settings placeholder owns the groups until a topic opens. Titles and Back remain on their pane items. Let the system compress the tabs when space is tight; a hold exposes the native tab chooser. A tool menu must not dismiss or replace the underlying rail. Keep native grouping and placement rather than drawing a second tab rail. [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Vertical-controls) recommends grouping related items, prioritizing visible status items and using the system's compression behavior. **Supersedes:** UIKit's merged rail and standard-priority pushed account group in R28.
 - **R31. Songs' list actions travel with Filter Songs (owner decision, 2026-11-24; UIKit).** Filter and Sort share the field's row in every Apple touch layout, without duplicates in the page toolbar. Use icons with text in iPad landscape or unfolded Duo landscape only after leaving 160 pt for editing plus a 44 pt trailing reserve for the native Clear Search target; otherwise use named icon buttons. The managed search field owns the native Clear control's position and accessibility order; custom Duo Clear keeps its existing separate control. Keep the existing Filter and Sort actions, state and keyboard access. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) recommends grouping controls by function; [HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) recommends accessible names and sufficient touch targets. **Supersedes:** the Songs-specific Filter/Sort placements in R2 and R28; other pages keep their placements.
-  - **Owner-approved book variant (UIKit Songs, notebook IMG_0111–0112).** Place Filter Songs in the measured leading pane and the same Sort and Filter buttons in the trailing pane, aligned with the field. Read the field and its Clear button, then Sort and Filter. Keep the actions at intrinsic width, separated and trailing-aligned. Inactive buttons use native clear glass and active buttons use blue glass, both with white foregrounds and accessible values. Use opaque caps with the same state distinction for Reduce Transparency or Increase Contrast. The action panes clear the live reserved region; if the trailing pane has room for the action labels, display them, otherwise keep the named 44 pt icon targets. When either pane cannot host its controls, keep the ordinary row placement. **Supersedes:** the trailing-only Songs field in R2 and its inline action fit in book pose only; Global Search and every other pose are unchanged. The owner's choice keeps editing clear of the actions instead of packing them all into the narrower trailing pane. [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) recommends moving controls clear of reserved regions while preserving their relative positions and state.
+  - **Owner decision (D22, 2026-11-25): Sort and Filter are standalone native glass buttons in every pose.** They are independent 44 pt controls with an 8 pt gap from each other and from Filter Songs. Inactive controls use clear glass and active controls use blue prominent glass; glyphs and text stay white. A native selected trait, the spoken value and a small visible checkmark keep each applied state distinguishable without colour. Under Reduce Transparency or Increase Contrast, the same semantics use opaque, bordered dark/blue caps. Do not duplicate the styling in `UKSongsViewController+Chrome`: `UKSongsFilterActions` owns both presentation and state.
+  - **Owner-approved book variant (UIKit Songs, notebook IMG_0111–0112).** Place Filter Songs in the measured leading pane and the same Sort and Filter buttons in the trailing pane, aligned with the field. Read the field and its Clear button, then Sort and Filter. Keep the actions at intrinsic width, separated and trailing-aligned. The action panes clear the live reserved region; if the trailing pane has room for the action labels, display them, otherwise keep the named 44 pt icon targets. When either pane cannot host its controls, keep the ordinary row placement with the standalone gap. **Supersedes:** the trailing-only Songs field in R2 and the previous book-only glass presentation. Global Search remains unchanged. The owner's choice keeps editing clear of the actions instead of packing them all into the narrower trailing pane. [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) recommends moving controls clear of reserved regions while preserving their relative positions and state.
 
 - **R32. Consistent Profile glyph and an expanding title (UIKit Duo; owner, IMG_0113 and IMG_0120).** The native Profile button shows the selected player's monogram on the cover and in both inner-display orientations, using the 30 pt artwork size and the system backing in the vertical rail or account pill. Anonymous and band-only keep the Choose Profile outline. A selected or viewed player's page uses one native large title at scroll top on the fully unfolded display. It follows native minimization on scroll, including the vertical bar's hidden title; do not draw a second title in content. **Supersedes:** R8's filled person glyph on the UIKit rail and R28's forced inline title for Profile on the fully open Duo. Keeping the selected avatar uses the horizontal precedent and identifies the player; a custom content header would duplicate the system title and its collapse behavior. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) recommends large titles for orientation, and [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) recommends preserving element hierarchy and access across poses.
 
@@ -67,11 +68,10 @@ precede the row and the native tab bar follows it in the accessibility tree.
 Window anchors keep the row's position independent of the page.
 
 `UKSongsFilterActions` owns R31's system and Duo-bottom presentations. The
-managed `UISearchBar` keeps the real `UISearchTextField`; its actions are
-interactive siblings of that field within the bar, while a decorative `rightView`
-reserves their width plus a 44 pt trailing Clear target. The actions end before
-that reserve, so long text, the caret and UIKit's native Clear remain distinct;
-UIKit continues to own Clear's position and accessibility order.
+managed `UISearchBar` keeps the real `UISearchTextField`; the action view ends
+the field before an 8 pt gap without replacing its editing, Clear button or
+search controller. UIKit continues to own Clear's position and accessibility
+order. The same control sits after the custom Duo field at that measured gap.
 At accessibility text sizes, each icon-only action reserves a 44 pt width and
 uses the same capped body symbol as the fixed page tools. The Duo field's
 decorative magnifier and its separate 44 pt Clear button use that capped symbol
@@ -83,12 +83,16 @@ For Duo's custom field, `UKBottomSearchField` reports a new nonzero native
 `UITextField` width only after that field has laid out; Songs re-runs R31's fit
 decision from that live width. A parent controller's `viewDidLayoutSubviews` may
 run before this geometry and cannot be the hinge-reflow signal. Re-measurement
-preserves the 160 pt editable minimum and 44 pt native Clear reserve; a pose that
+reserves the actions' measured width through
+`BottomSearchFieldPlacement.actionPadding` and preserves the 160 pt editable
+minimum and 44 pt Clear target; a pose that
 cannot fit those dimensions keeps the same named icon actions.
-The Duo custom field retains the same action instance as its text field's right
-view outside book pose. In book pose `BottomSearchFieldPlacement.bookActionSplit`
-measures both safe-area spans with `HingeColumns`, and `UKSongsFilterActions`
-anchors the same buttons to the trailing span and the field's vertical center.
+The Duo custom field never installs the buttons as a text-field accessory. In
+book pose `BottomSearchFieldPlacement.bookActionSplit` measures both safe-area
+spans with `HingeColumns`, and `UKSongsFilterActions` anchors the same buttons
+to the trailing span and the field's vertical center. In other poses the
+companion reservation leaves the pair after the field. This is Songs-route
+policy, not a generally reusable FentonPlatform geometry requirement.
 Apple documents that `UISearchBar` hosts
 [`UISearchTextField`](https://developer.apple.com/documentation/uikit/uisearchtextfield)
 and HIG [Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields)

@@ -69,7 +69,6 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 let actions = UKSongsFilterActions()
                 actions.onSort = { [weak self] in self?.presentSort() }
                 actions.onFilter = { [weak self] in self?.presentFilter() }
-                actions.install(in: field.field)
                 bottomFilterActions = actions
                 bottomField = field
                 field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
@@ -80,6 +79,8 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 field.onFieldWidthChange = updateActions
                 field.onBookActionWidthChange = updateActions
                 field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
+                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
+                actions.install(beside: field, in: view, split: false)
                 bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
             }
             bottomField?.isHidden = false
@@ -726,15 +727,14 @@ extension UKSongsViewController {
             sortActive: sortCustomized, filterActive: filterActive
         )
         if let bottomFilterActions, let bottomField {
-            if bottomField.bookActionWidth != nil {
-                bottomFilterActions.install(beside: bottomField, in: view)
-            } else {
-                bottomFilterActions.install(in: bottomField.field)
-            }
+            bottomFilterActions.install(
+                beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+            )
             updateFilterActions(
                 bottomFilterActions, in: bottomField.field, preferLabels: labels,
                 canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
-                sortActive: sortCustomized, filterActive: filterActive, bookWidth: bottomField.bookActionWidth
+                sortActive: sortCustomized, filterActive: filterActive,
+                bookWidth: bottomField.bookActionWidth, companionField: bottomField
             )
         }
     }
@@ -742,12 +742,15 @@ extension UKSongsViewController {
     private func updateFilterActions(
         _ actions: UKSongsFilterActions, in field: UITextField, preferLabels: Bool,
         canFilter: Bool, sortValue: String, filterValue: String,
-        sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil
+        sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil,
+        companionField: UKBottomSearchField? = nil
     ) {
         actions.update(
             showLabels: preferLabels, canFilter: canFilter, sortValue: sortValue,
             filterValue: filterValue, sortActive: sortActive, filterActive: filterActive
         )
+        companionField?.trailingActionWidth = actions.intrinsicContentSize.width
+        actions.superview?.layoutIfNeeded()
         let labelsFit = bookWidth.map { actions.intrinsicContentSize.width <= $0 } ?? actions.labelsFit(in: field)
         if preferLabels, !labelsFit {
             actions.update(
@@ -755,6 +758,8 @@ extension UKSongsViewController {
                 canFilter: canFilter, sortValue: sortValue, filterValue: filterValue,
                 sortActive: sortActive, filterActive: filterActive
             )
+            companionField?.trailingActionWidth = actions.intrinsicContentSize.width
+            actions.superview?.layoutIfNeeded()
         }
         actions.refreshPresentation()
     }

@@ -26,6 +26,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onFieldWidthChange: ((CGFloat) -> Void)?
     /// Smallest width of a companion action group, when it can occupy the other book pane.
     var bookActionMinimumWidth: CGFloat?
+    /// Measured width reserved after the field for standalone companion actions.
+    var trailingActionWidth: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - trailingActionWidth) > 0.5 else { return }
+            refreshPlacement()
+        }
+    }
     /// Called with the measured trailing pane budget, or nil when the row is not split.
     var onBookActionWidthChange: ((CGFloat?) -> Void)?
     private(set) var bookActionWidth: CGFloat?
@@ -220,10 +227,12 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
                 layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
             )
         }
-        let padding = split.map { (leading: BottomSearchFieldPlacement.margin, trailing: $0.fieldTrailing) }
-            ?? BottomSearchFieldPlacement.horizontalPadding(
-                container: container, hinge: hinge, layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
-            )
+        let padding = split.map {
+            (leading: BottomSearchFieldPlacement.margin, trailing: $0.fieldTrailing)
+        } ?? BottomSearchFieldPlacement.actionPadding(
+            container: container, hinge: hinge, actionWidth: trailingActionWidth,
+            layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+        )
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)

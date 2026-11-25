@@ -122,14 +122,15 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 // MARK: - Filter row actions
 
 /// Sort and Filter controls for Songs' filter row. One instance belongs to the system
-/// drawer; the Duo instance moves from the field to the trailing pane in book pose.
+/// drawer; the Duo instance sits beside its custom field and moves to the trailing pane
+/// in book pose.
 final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
-    private static let bookSpacing: CGFloat = 8
+    private static let spacing = BottomSearchFieldPlacement.actionGap
     private static let target: CGFloat = 44
     /// Minimum pane budget for two icon buttons and their gap.
-    static var minimumBookWidth: CGFloat { 2 * target + bookSpacing }
+    static var minimumBookWidth: CGFloat { 2 * target + spacing }
 
     var onSort: (() -> Void)?
     var onFilter: (() -> Void)?
@@ -137,14 +138,17 @@ final class UKSongsFilterActions: UIView {
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
+    private let sortSelectedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+    private let filterSelectedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
     private weak var field: UITextField?
     private weak var overlayHost: UIView?
-    private var bookPresentation = false
+    private weak var searchBar: UISearchBar?
+    private var splitPresentation = false
+    private var systemPresentation = false
     private var sortActive = false
     private var filterActive = false
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
-    private lazy var rightViewReserve = UKSongsFilterActionReserve(actions: self)
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
         let width = button.widthAnchor.constraint(equalToConstant: Self.target)
         // Let the stack collapse an unavailable action.
@@ -156,7 +160,7 @@ final class UKSongsFilterActions: UIView {
         super.init(frame: frame)
         stack.axis = .horizontal
         stack.alignment = .center
-        stack.spacing = 0
+        stack.spacing = Self.spacing
         stack.translatesAutoresizingMaskIntoConstraints = true
         addSubview(stack)
         isAccessibilityElement = false
@@ -164,7 +168,10 @@ final class UKSongsFilterActions: UIView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
-        for (button, symbol) in [(sort, "arrow.up.arrow.down"), (filter, "line.3.horizontal.decrease")] {
+        for (button, mark, symbol) in [
+            (sort, sortSelectedMark, "arrow.up.arrow.down"),
+            (filter, filterSelectedMark, "line.3.horizontal.decrease"),
+        ] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: symbol)
             button.configuration = configuration
@@ -174,6 +181,18 @@ final class UKSongsFilterActions: UIView {
             minimumWidth.isActive = true
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.showsLargeContentViewer = true
+            mark.tintColor = BrandUIColors.textPrimary
+            mark.isAccessibilityElement = false
+            mark.accessibilityElementsHidden = true
+            mark.translatesAutoresizingMaskIntoConstraints = false
+            mark.isHidden = true
+            button.addSubview(mark)
+            NSLayoutConstraint.activate([
+                mark.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
+                mark.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
+                mark.widthAnchor.constraint(equalToConstant: 12),
+                mark.heightAnchor.constraint(equalToConstant: 12),
+            ])
             stack.addArrangedSubview(button)
         }
         sort.accessibilityIdentifier = "fst.songs.sort"
@@ -185,70 +204,82 @@ final class UKSongsFilterActions: UIView {
             (actions: UKSongsFilterActions, _) in actions.refreshSymbolSizes()
         }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) {
-            (actions: UKSongsFilterActions, _) in actions.refreshBookAppearance()
+            (actions: UKSongsFilterActions, _) in actions.refreshAppearance()
         }
+        appearanceObserver = UKAccessibilityObserver { [weak self] in self?.refreshAppearance() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Installs the action controls as a native text field's trailing accessory.
-    func install(in field: UITextField) {
-        detachOverlay()
-        overlayHost = nil
-        bookPresentation = false
-        stack.spacing = 0
-        translatesAutoresizingMaskIntoConstraints = true
-        self.field = field
-        maintainPresentation()
-    }
-
-    /// Moves the same actions out of the text field into the trailing book pane.
+    /// Moves the same actions beside the custom field, with an optional book split.
     ///
     /// - Parameters:
     ///   - search: The leading pane's field, which sets the row's vertical anchor.
     ///   - host: The shared page view containing both panes.
-    func install(beside search: UKBottomSearchField, in host: UIView) {
-        guard !bookPresentation || overlayHost !== host else { return }
+    ///   - split: Whether the field and actions occupy opposite book panes.
+    func install(beside search: UKBottomSearchField, in host: UIView, split: Bool) {
+        let layoutDirection = host.effectiveUserInterfaceLayoutDirection
+        guard overlayHost !== host || field !== search.field || splitPresentation != split
+            || self.searchBar != nil
+        else {
+            maintainPresentation()
+            return
+        }
         detachOverlay()
-        let previousField = field
-        field = nil
-        if previousField?.rightView === self { previousField?.rightView = nil }
-        bookPresentation = true
-        stack.spacing = Self.bookSpacing
+        field = search.field
+        splitPresentation = split
+        systemPresentation = false
         overlayHost = host
         translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(self)
-        overlayConstraints = [
-            trailingAnchor.constraint(
-                equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: -BottomSearchFieldPlacement.margin
-            ),
-            centerYAnchor.constraint(equalTo: search.centerYAnchor),
-            heightAnchor.constraint(equalToConstant: Self.target),
-        ]
-        NSLayoutConstraint.activate(overlayConstraints)
-        if appearanceObserver == nil {
-            appearanceObserver = UKAccessibilityObserver { [weak self] in self?.refreshBookAppearance() }
+        let edge: NSLayoutConstraint
+        if split {
+            edge = layoutDirection == .leftToRight
+                ? trailingAnchor.constraint(
+                    equalTo: host.safeAreaLayoutGuide.trailingAnchor,
+                    constant: -BottomSearchFieldPlacement.margin
+                )
+                : leadingAnchor.constraint(
+                    equalTo: host.safeAreaLayoutGuide.leadingAnchor,
+                    constant: BottomSearchFieldPlacement.margin
+                )
+        } else {
+            edge = layoutDirection == .leftToRight
+                ? leadingAnchor.constraint(
+                    equalTo: search.trailingAnchor,
+                    constant: BottomSearchFieldPlacement.actionGap
+                )
+                : trailingAnchor.constraint(
+                    equalTo: search.leadingAnchor,
+                    constant: -BottomSearchFieldPlacement.actionGap
+                )
         }
+        overlayConstraints = [edge, centerYAnchor.constraint(equalTo: search.centerYAnchor),
+                              heightAnchor.constraint(equalToConstant: Self.target)]
+        NSLayoutConstraint.activate(overlayConstraints)
+        refreshAppearance()
     }
 
-    /// Presents the interactive controls beside a managed `UISearchTextField` while a
-    /// noninteractive right-view reserve keeps the native text and Clear button clear.
+    /// Presents the interactive controls beside a managed `UISearchTextField`.
     func install(in searchBar: UISearchBar) {
         let field = searchBar.searchTextField
-        let presentationChanged = overlayHost !== searchBar
+        let presentationChanged = overlayHost !== searchBar || self.searchBar !== searchBar
             || self.field !== field
-            || overlayConstraints.isEmpty
+            || overlayConstraints.isEmpty || splitPresentation
         if presentationChanged {
             detachOverlay()
+            self.searchBar = searchBar
             overlayHost = searchBar
             self.field = field
+            splitPresentation = false
+            systemPresentation = true
             translatesAutoresizingMaskIntoConstraints = false
             searchBar.addSubview(self)
             overlayConstraints = [
                 trailingAnchor.constraint(
-                    equalTo: field.trailingAnchor,
-                    constant: -GlobalSearchField.clearTarget
+                    equalTo: searchBar.safeAreaLayoutGuide.trailingAnchor,
+                    constant: -BottomSearchFieldPlacement.actionGap
                 ),
                 centerYAnchor.constraint(equalTo: field.centerYAnchor),
                 heightAnchor.constraint(equalToConstant: Self.target),
@@ -257,7 +288,7 @@ final class UKSongsFilterActions: UIView {
         } else if superview !== searchBar {
             searchBar.addSubview(self)
         }
-        maintainPresentation()
+        refreshAppearance()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -274,30 +305,25 @@ final class UKSongsFilterActions: UIView {
         filter.isHidden = !canFilter
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
-        if !bookPresentation && overlayHost != nil {
-            rightViewReserve.invalidateIntrinsicContentSize()
-            rightViewReserve.sizeToFit()
-        } else if !bookPresentation {
-            sizeToFit()
-        }
+        layoutIfNeeded()
         field?.setNeedsLayout()
     }
 
     /// Whether the field has the required editable width with labels and, for a managed
     /// search field, UIKit's trailing Clear Search target.
     func labelsFit(in field: UITextField) -> Bool {
-        let clearWidth = overlayHost != nil ? GlobalSearchField.clearTarget : 0
-        return field.bounds.width - intrinsicContentSize.width - clearWidth
-            >= Self.minimumFieldWidth
+        let clearWidth = systemPresentation ? GlobalSearchField.clearTarget : 0
+        return field.bounds.width - clearWidth >= Self.minimumFieldWidth
     }
 
     /// Restores the attachment UIKit may have relaid out after navigation-bar placement.
     func refreshPresentation() {
         maintainPresentation()
+        setNeedsLayout()
+        fitSystemField()
     }
 
-    private func refreshBookAppearance() {
-        guard bookPresentation else { return }
+    private func refreshAppearance() {
         apply(sort, title: sort.configuration?.title, active: sortActive)
         apply(filter, title: filter.configuration?.title, active: filterActive)
         invalidateIntrinsicContentSize()
@@ -306,29 +332,31 @@ final class UKSongsFilterActions: UIView {
     private func apply(_ button: UIButton, title: String?, active: Bool) {
         let previous = button.configuration
         var configuration: UIButton.Configuration
-        if bookPresentation {
-            if #available(iOS 26.0, *), UKAccessibility.glassSurface(traitCollection) == .glass {
-                configuration = active ? .prominentGlass() : .clearGlass()
-                if active { configuration.baseBackgroundColor = UKAccentText.prominentFill }
-            } else {
-                configuration = .filled()
-                configuration.baseBackgroundColor = active ? UKAccentText.prominentFill : BrandUIColors.cardBackground
-                configuration.background.strokeColor = BrandUIColors.borderSubtle
-                configuration.background.strokeWidth = 1
-            }
-            configuration.cornerStyle = .capsule
-            configuration.baseForegroundColor = BrandUIColors.textPrimary
+        if #available(iOS 26.0, *), UKAccessibility.glassSurface(traitCollection) == .glass {
+            configuration = active ? .prominentGlass() : .clearGlass()
+            if active { configuration.baseBackgroundColor = UKAccentText.prominentFill }
         } else {
-            configuration = .plain()
-            configuration.baseForegroundColor = active ? BrandUIColors.gold : BrandUIColors.accentBlue
+            configuration = .filled()
+            configuration.baseBackgroundColor = active ? UKAccentText.prominentFill : BrandUIColors.cardBackground
+            configuration.background.strokeColor = BrandUIColors.borderSubtle
+            configuration.background.strokeWidth = 1
         }
+        configuration.cornerStyle = .capsule
+        configuration.baseForegroundColor = BrandUIColors.textPrimary
         configuration.image = previous?.image
         configuration.preferredSymbolConfigurationForImage = previous?.preferredSymbolConfigurationForImage
         configuration.title = title
         configuration.imagePadding = title == nil ? 0 : 6
-        let inset: CGFloat = bookPresentation && title == nil ? 0 : 8
+        let inset: CGFloat = title == nil ? 0 : 8
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
         button.configuration = configuration
+        button.isSelected = active
+        if active {
+            button.accessibilityTraits.insert(.selected)
+        } else {
+            button.accessibilityTraits.subtract(.selected)
+        }
+        (button === sort ? sortSelectedMark : filterSelectedMark).isHidden = !active
     }
 
     /// Keep icon-only actions inside their 44 pt slots at accessibility sizes.
@@ -348,12 +376,6 @@ final class UKSongsFilterActions: UIView {
         }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
-        if !bookPresentation && overlayHost != nil {
-            rightViewReserve.invalidateIntrinsicContentSize()
-            rightViewReserve.sizeToFit()
-        } else if !bookPresentation {
-            sizeToFit()
-        }
         field?.setNeedsLayout()
     }
 
@@ -368,8 +390,7 @@ final class UKSongsFilterActions: UIView {
         )
     }
 
-    /// A text field asks its `rightView` to size itself; a plain `UIView` otherwise
-    /// returns its current (initially zero) bounds.
+    /// The natural size of both independently presented actions.
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         intrinsicContentSize
     }
@@ -378,6 +399,7 @@ final class UKSongsFilterActions: UIView {
         super.layoutSubviews()
         stack.frame = bounds
         maintainPresentation()
+        fitSystemField()
     }
 
     override func didMoveToWindow() {
@@ -389,59 +411,24 @@ final class UKSongsFilterActions: UIView {
         NSLayoutConstraint.deactivate(overlayConstraints)
         overlayConstraints.removeAll()
         if overlayHost != nil { removeFromSuperview() }
+        searchBar = nil
+        splitPresentation = false
+        systemPresentation = false
     }
 
     private func maintainPresentation() {
-        guard let field else { return }
-        if let overlayHost {
-            guard superview === overlayHost else { return }
-            if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
-            let reserveChanged = field.rightView !== rightViewReserve
-                || field.rightViewMode != .always
-            if reserveChanged {
-                rightViewReserve.sizeToFit()
-                field.rightView = rightViewReserve
-                field.rightViewMode = .always
-                field.setNeedsLayout()
-            }
-        } else {
-            let accessoryChanged = field.rightView !== self
-                || field.rightViewMode != .always
-            if accessoryChanged {
-                field.rightView = self
-                field.rightViewMode = .always
-                sizeToFit()
-                field.setNeedsLayout()
-            }
-        }
-    }
-}
-
-/// The noninteractive width reservation for actions that are siblings of `UISearchBar`.
-private final class UKSongsFilterActionReserve: UIView {
-    private weak var actions: UKSongsFilterActions?
-
-    init(actions: UKSongsFilterActions) {
-        self.actions = actions
-        super.init(frame: .zero)
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-        isUserInteractionEnabled = false
+        guard let overlayHost, superview === overlayHost else { return }
+        if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override var intrinsicContentSize: CGSize {
-        let actionSize = actions?.intrinsicContentSize ?? .zero
-        return CGSize(
-            width: actionSize.width + GlobalSearchField.clearTarget,
-            height: actionSize.height
-        )
-    }
-
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        intrinsicContentSize
+    /// Keep the real `UISearchTextField` native, but end its frame before the action gap.
+    private func fitSystemField() {
+        guard systemPresentation, let field, let fieldContainer = field.superview else { return }
+        let actionFrame = convert(bounds, to: fieldContainer)
+        let width = actionFrame.minX - Self.spacing - field.frame.minX
+        guard width > 0, abs(field.frame.width - width) > 0.5 else { return }
+        field.frame.size.width = width
+        field.setNeedsLayout()
     }
 }
 

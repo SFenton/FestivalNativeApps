@@ -16,6 +16,8 @@ import SwiftUI
 enum BottomSearchFieldPlacement {
     /// Standard gap between the field and the page or hinge edges (the rows' margin).
     nonisolated static let margin: CGFloat = 16
+    /// Gap between a native field and independently presented companion actions.
+    nonisolated static let actionGap: CGFloat = 8
 
     /// Narrowest trailing page the field moves to; a narrower one keeps the full width.
     nonisolated static let minimumPageWidth: CGFloat = 200
@@ -57,6 +59,31 @@ enum BottomSearchFieldPlacement {
             : container.maxX - hinge.minX + margin
         guard container.width - leading - margin >= minimumPageWidth else { return standard }
         return (leading: max(margin, leading), trailing: margin)
+    }
+
+    /// Adds the measured width of standalone trailing actions to a field's inset.
+    ///
+    /// - Parameters:
+    ///   - container: The row's frame in window points.
+    ///   - hinge: The active fold in the same space, if any.
+    ///   - actionWidth: Measured width of the action group.
+    ///   - layoutDirection: The row's reading direction.
+    /// - Returns: Leading and trailing padding with one action gap after the field.
+    nonisolated static func actionPadding(
+        container: CGRect, hinge: CGRect?, actionWidth: CGFloat,
+        layoutDirection: LayoutDirection = .leftToRight
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        var padding = horizontalPadding(
+            container: container, hinge: hinge, layoutDirection: layoutDirection
+        )
+        guard actionWidth > 0 else { return padding }
+        let reservation = actionWidth + actionGap
+        if layoutDirection == .leftToRight {
+            padding.trailing += reservation
+        } else {
+            padding.leading += reservation
+        }
+        return padding
     }
 
     /// Fits a leading field and trailing actions across an active book fold.

@@ -37,6 +37,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private static let sort = Tool(id: "fst.songs.sort", label: "Sort")
     private static let filter = Tool(id: "fst.songs.filter", label: "Filter Songs")
     private static let quickLinks = Tool(id: "fst.quick-links.open", label: "Quick Links")
+    private static let actionGap: CGFloat = 8
 
     // MARK: - Songs
 
@@ -83,12 +84,16 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
     }
 
-    /// The same AX5 bottom-row placement preserves targets and reading order.
+    /// The same AX5 bottom-row placement preserves targets and reading order on the
+    /// opaque accessibility surface.
     @MainActor
     func testSongsToolsShareTheFilterFieldRowAtAX5DuoFolded() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
         continueAfterFailure = false
-        let app = try launchSongs(typeSize: Self.ax5, duoWindow: "folded")
+        let app = try launchSongs(
+            typeSize: Self.ax5, duoWindow: "folded",
+            arguments: ["-fst.accessibility.lessTransparency", "YES"]
+        )
         defer { app.terminate() }
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5-duo-folded"
@@ -684,10 +689,13 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     /// - Returns: The launched app, with Quick Links offered.
     /// - Throws: A skip when the fixture has a single year (Quick Links stays hidden).
     @MainActor
-    private func launchSongs(typeSize: String?, duoWindow: String?) throws -> XCUIApplication {
+    private func launchSongs(
+        typeSize: String?, duoWindow: String?, arguments: [String] = []
+    ) throws -> XCUIApplication {
         // The argument domain sets the sort for this launch only; nothing persists.
         let app = launch(
-            [:], arguments: ["-fst.songs.sortMode", "year", "-fst.songs.sortAscending", "YES"],
+            [:],
+            arguments: ["-fst.songs.sortMode", "year", "-fst.songs.sortAscending", "YES"] + arguments,
             typeSize: typeSize, duoWindow: duoWindow
         )
         guard app.buttons[Self.quickLinks.id].waitForExistence(timeout: FestivalApp.budget(20)) else {
@@ -896,6 +904,17 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             // `BarItemSpokenState`); the floating tools keep the bare name.
             let named = node.label == tool.label || (inBar && node.label.hasPrefix("\(tool.label), "))
             XCTAssertTrue(named, "\(tool.id) name '\(node.label)'", file: file, line: line)
+            if tool.id == Self.sort.id || tool.id == Self.filter.id {
+                XCTAssertEqual(
+                    node.isSelected, tool.id == Self.sort.id,
+                    "\(tool.id) did not expose its independent applied state",
+                    file: file, line: line
+                )
+                XCTAssertFalse(
+                    ((node.value as? String) ?? "").isEmpty,
+                    "\(tool.id) lost its spoken value", file: file, line: line
+                )
+            }
             // A navigation-bar item's element is the system's 36 pt glass shape and the
             // bar extends its hit region to 44 pt, so the `.hitRegion` audit below proves
             // it (same as Choose Profile, `NavButtonHitRegionJourneyTests`); the
@@ -928,6 +947,16 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             XCTAssertTrue(first.maxX <= second.minX + 0.5 || first.maxY <= second.minY + 0.5,
                           "\(first) is not before \(second)", file: file, line: line)
         }
+        if let sort = tools.firstIndex(where: { $0.id == Self.sort.id }),
+           let filter = tools.firstIndex(where: { $0.id == Self.filter.id }) {
+            let first = entries[indices[sort]].node.frame
+            let second = entries[indices[filter]].node.frame
+            XCTAssertGreaterThanOrEqual(
+                second.minX - first.maxX + 0.5, Self.actionGap,
+                "Sort and Filter are not independently spaced: \(first) / \(second)",
+                file: file, line: line
+            )
+        }
 
         var audited = Set(tools.map(\.id))
         if field {
@@ -948,12 +977,18 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 if tool.id == Self.sort.id || tool.id == Self.filter.id {
                     XCTAssertLessThan(fieldIndex, index, "\(tool.id) reads before Filter Songs",
                                       file: file, line: line)
-                    XCTAssertTrue(
-                        frame.intersects(fieldNode.frame),
-                        "\(tool.id) \(frame) is not in the Filter Songs row \(fieldNode.frame)",
+                    XCTAssertEqual(frame.midY, fieldNode.frame.midY, accuracy: 3, file: file, line: line)
+                    XCTAssertFalse(
+                        frame.insetBy(dx: 0.5, dy: 0.5)
+                            .intersects(fieldNode.frame.insetBy(dx: 0.5, dy: 0.5)),
+                        "\(tool.id) \(frame) touches Filter Songs \(fieldNode.frame)",
                         file: file, line: line
                     )
-                    XCTAssertEqual(frame.midY, fieldNode.frame.midY, accuracy: 3, file: file, line: line)
+                    XCTAssertGreaterThanOrEqual(
+                        frame.minX - fieldNode.frame.maxX + 0.5, Self.actionGap,
+                        "\(tool.id) has no visible gap after Filter Songs",
+                        file: file, line: line
+                    )
                 } else {
                     XCTAssertFalse(
                         frame.intersects(fieldNode.frame),

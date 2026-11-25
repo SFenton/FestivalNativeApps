@@ -74,6 +74,19 @@ struct BottomSearchFieldPlacementTests {
         #expect(padding.trailing == 16)
     }
 
+    @Test func standaloneActionsReserveTheirWidthAndOneGap() {
+        let ltr = BottomSearchFieldPlacement.actionPadding(
+            container: innerRow, hinge: nil, actionWidth: 96, layoutDirection: .leftToRight
+        )
+        #expect(ltr.leading == 16)
+        #expect(ltr.trailing == CGFloat(16 + 96 + 8))
+        let rtl = BottomSearchFieldPlacement.actionPadding(
+            container: innerRow, hinge: nil, actionWidth: 96, layoutDirection: .rightToLeft
+        )
+        #expect(rtl.leading == CGFloat(16 + 96 + 8))
+        #expect(rtl.trailing == 16)
+    }
+
     @Test func bookPoseFoldPutsTheFieldOnTheRightPage() {
         // A 24 pt active fold through the middle of the 951 pt window.
         let fold = CGRect(x: 463.5, y: 0, width: 24, height: 669)
