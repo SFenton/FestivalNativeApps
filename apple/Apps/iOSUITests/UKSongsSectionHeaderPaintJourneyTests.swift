@@ -4,6 +4,7 @@ import XCTest
 /// UIKit Songs section headers over the loopback fixture artwork.
 final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
     private static let fixtureService = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+        ?? ProcessInfo.processInfo.environment["FST_FIXTURE_URL"]
         ?? "http://127.0.0.1:8765"
 
     /// Decorated headings reveal artwork; both accessibility settings use an opaque
@@ -16,13 +17,16 @@ final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
         }
 
         let decorated = try captureHeading(lessTransparency: false, moreContrast: false, mode: "decorated")
-        XCTAssertGreaterThan(
-            decorated.surface.buckets, 4,
-            "Decorated heading painted a solid block instead of the fixture artwork: \(decorated.surface)"
+        let flat = try captureHeading(
+            lessTransparency: false, moreContrast: false, mode: "flat backdrop", flatBackdrop: true
         )
-        XCTAssertLessThan(
-            decorated.surface.dominant, 0.9,
-            "One flat color replaced the decorated heading: \(decorated.surface)"
+        XCTAssertEqual(decorated.frame, flat.frame, "Change the backdrop, not the heading geometry")
+        let changedPixels = zip(decorated.pixels, flat.pixels).enumerated().count { offset, pixel in
+            offset % 4 != 3 && abs(Int(pixel.0) - Int(pixel.1)) >= 8
+        }
+        XCTAssertGreaterThan(
+            Double(changedPixels) / Double(decorated.pixels.count / 4 * 3), 0.5,
+            "The same heading should reveal the changed backdrop over most of its non-glyph area"
         )
 
         for mode in [
@@ -33,40 +37,37 @@ final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
                 lessTransparency: mode.0, moreContrast: mode.1, mode: mode.2
             )
             XCTAssertGreaterThan(
-                opaque.surface.dominant, 0.97,
-                "\(mode.2) did not make the heading surface opaque: \(opaque.surface)"
+                opaque.dominant, 0.97,
+                "\(mode.2) did not make the heading surface opaque"
             )
             XCTAssertLessThanOrEqual(
-                opaque.surface.span, 6,
-                "\(mode.2) leaked decorated or row pixels through the heading: \(opaque.surface)"
+                opaque.span, 6,
+                "\(mode.2) leaked decorated or row pixels through the heading"
             )
         }
     }
 
     private struct HeadingCapture {
-        struct Surface: CustomStringConvertible {
-            let buckets: Int
-            let dominant: Double
-            let span: Int
-
-            var description: String {
-                "buckets \(buckets), dominant \(String(format: "%.3f", dominant)), span \(span)"
-            }
-        }
-
-        let surface: Surface
+        let frame: CGRect
+        let pixels: [UInt8]
+        let dominant: Double
+        let span: Int
     }
 
     /// Lands on P and captures the non-glyph part of the pinned heading.
     @MainActor
     private func captureHeading(
-        lessTransparency: Bool, moreContrast: Bool, mode: String
+        lessTransparency: Bool, moreContrast: Bool, mode: String, flatBackdrop: Bool = false
     ) throws -> HeadingCapture {
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": Self.fixtureService,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
             "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_BACKGROUND_PROBE": "1",
+            "FST_DEBUG_TAB": "songs",
         ])
+        if flatBackdrop { app.launchEnvironment["FST_DEBUG_FLAT_BACKDROP"] = "1" }
         app.launchArguments += [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
             "-fst.accessibility.lessTransparency", lessTransparency ? "YES" : "NO",
@@ -75,6 +76,13 @@ final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        if !lessTransparency && !moreContrast && !flatBackdrop {
+            let backdrop = app.descendants(matching: .any)["fst.debug.backgroundProbe"]
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                guard let state = backdrop.value as? String else { return false }
+                return state.contains("/__fixture__/art/") && !state.contains("raw=none")
+            }, "The decorated sample needs actual fixture artwork, not the base gradient")
+        }
         let rail = app.descendants(matching: .any)["fst.songs.section-index"]
         guard rail.waitForExistence(timeout: FestivalApp.budget(20)),
               rail.staticTexts.matching(NSPredicate(format: "label == 'P'")).firstMatch.exists
@@ -123,11 +131,13 @@ final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
         )
         Thread.sleep(forTimeInterval: FestivalApp.budget(1))
 
-        let image = try XCTUnwrap(app.screenshot().image.cgImage, "\(mode): no heading capture")
         let window = app.windows.firstMatch.frame
+        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window)
+        let headingFrame = sectionBar.frame
+        let glyphFrame = CGRect(x: headingFrame.minX + 12, y: headingFrame.minY + 2,
+                                width: 40, height: headingFrame.height - 4)
         let titlePixels = try pixels(
-            in: sectionBar.frame.insetBy(dx: 0, dy: 2),
-            image: image, window: window, mode: mode
+            in: glyphFrame, image: image, window: window, mode: mode
         )
         let contrast = try SongsUITestSupport.measuredTextContrast(in: titlePixels)
         XCTAssertGreaterThanOrEqual(contrast.ratio, 4.5, "\(mode): P text is not legible: \(contrast)")
@@ -161,11 +171,11 @@ final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
         XCTAssertGreaterThan(count, 0, "\(mode): empty heading surface")
         let dominant = Double(frequencies.values.max() ?? 0) / Double(max(count, 1))
         SongsUITestSupport.record(app, name: "songs-section-header-\(mode.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        return HeadingCapture(surface: .init(
-            buckets: frequencies.count,
+        return HeadingCapture(
+            frame: surfaceFrame, pixels: surfacePixels,
             dominant: dominant,
             span: zip(maximum, minimum).map { $0.0 - $0.1 }.max() ?? 0
-        ))
+        )
     }
 
     /// Samples a window-relative screenshot region through the framebuffer scale.

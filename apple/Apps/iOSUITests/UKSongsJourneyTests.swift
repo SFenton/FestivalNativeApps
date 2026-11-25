@@ -60,7 +60,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
-    /// Checks R31's named 44 pt actions, with painted text as the compact/wide oracle.
+    /// Checks R31's separate 44 pt actions, with painted text as the compact/wide oracle.
     @MainActor
     private func assertInlineFilterActions(
         in app: XCUIApplication, field: XCUIElement, wide: Bool,
@@ -73,19 +73,15 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertEqual(action.label, name, file: file, line: line)
             assertTarget(action, name, file: file, line: line)
             XCTAssertTrue(action.isHittable, "\(name) is not hittable", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(
-                action.frame.minX, field.frame.minX - 1,
-                "\(name) left the field row: \(action.frame) / \(field.frame)",
-                file: file, line: line
-            )
-            XCTAssertLessThanOrEqual(
-                action.frame.maxX, field.frame.maxX + 1,
-                "\(name) left the field row: \(action.frame) / \(field.frame)",
-                file: file, line: line
-            )
             XCTAssertEqual(action.frame.midY, field.frame.midY, accuracy: 3, file: file, line: line)
         }
-        assertInlineActionsDoNotOverlap(sort, filter, file: file, line: line)
+        for (leading, trailing) in [(field, sort), (sort, filter)] {
+            XCTAssertGreaterThanOrEqual(
+                trailing.frame.minX - leading.frame.maxX, 7.5,
+                "\(trailing.label) needs its own visible gap after \(leading.label)",
+                file: file, line: line
+            )
+        }
         if wide {
             XCTAssertGreaterThan(sort.frame.width, 60, "Wide Sort lost its text", file: file, line: line)
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
@@ -118,22 +114,20 @@ final class UKSongsJourneyTests: XCTestCase {
         )
     }
 
-    /// Checks R31's managed Clear as the disjoint trailing action in the 44 pt reserve.
+    /// Checks the native Clear remains inside the managed field, before the glass actions.
     @MainActor
     private func assertManagedClear(
-        _ clear: XCUIElement, after sort: XCUIElement, _ filter: XCUIElement, in field: XCUIElement,
+        _ clear: XCUIElement, before sort: XCUIElement, in field: XCUIElement,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let clearFrame = clear.frame
         let fieldFrame = field.frame
-        let filterFrame = filter.frame
-        let geometry = XCTAttachment(string: "Field: \(fieldFrame), Sort: \(sort.frame), Filter: \(filterFrame), Clear: \(clearFrame)")
+        let geometry = XCTAttachment(string: "Field: \(fieldFrame), Clear: \(clearFrame), Sort: \(sort.frame)")
         geometry.name = "songs-managed-clear-geometry"
         geometry.lifetime = .keepAlways
         add(geometry)
         XCTAssertTrue(clear.isHittable, "Managed Clear Search is not hittable", file: file, line: line)
-        assertInlineActionsDoNotOverlap(sort, filter, file: file, line: line)
-        assertInlineActionsDoNotOverlap(filter, clear, file: file, line: line)
+        assertInlineActionsDoNotOverlap(clear, sort, file: file, line: line)
         XCTAssertGreaterThanOrEqual(
             clearFrame.minX, fieldFrame.minX - 0.5,
             "Managed Clear Search left the field: \(clearFrame) / \(fieldFrame)",
@@ -152,11 +146,6 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(
             clearFrame.maxY, fieldFrame.maxY + 0.5,
             "Managed Clear Search left the field's bottom edge: \(clearFrame) / \(fieldFrame)",
-            file: file, line: line
-        )
-        XCTAssertEqual(
-            fieldFrame.maxX - filterFrame.maxX, 44, accuracy: 0.5,
-            "The actions did not leave the full Clear Search reserve",
             file: file, line: line
         )
     }
@@ -285,7 +274,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(["Clear text", "Clear"].contains(clear.label), "Managed Clear name: \(clear.label)")
         XCTAssertEqual(field.value as? String, "Pulse")
         assertInlineFilterActions(in: app, field: field, wide: false)
-        assertManagedClear(clear, after: sort, filter, in: field)
+        assertManagedClear(clear, before: sort, in: field)
         clear.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
             let value = field.value as? String ?? ""
@@ -692,7 +681,7 @@ final class UKSongsJourneyTests: XCTestCase {
             let clearFrame = clear.frame
             let sort = app.buttons["fst.songs.sort"]
             let filter = app.buttons["fst.songs.filter"]
-            let editableWidth = hingeX == nil ? nativeField.width - sort.frame.width - filter.frame.width : nativeField.width
+            let editableWidth = nativeField.width
             let attachment = XCTAttachment(string:
                 "\(phase): native-field=\(nativeField); clear=\(clearFrame); "
                     + "sort=\(sort.frame); filter=\(filter.frame); editable=\(editableWidth)"
@@ -712,7 +701,7 @@ final class UKSongsJourneyTests: XCTestCase {
                 RecognizedText.showsWhole(expectedPaint, in: reading.text),
                 "\(phase): the editable field did not paint \(expectedPaint): \(reading)"
             )
-            if hingeX == nil { assertInlineActionsDoNotOverlap(filter, clear) }
+            if hingeX == nil { assertInlineActionsDoNotOverlap(clear, sort) }
 
             let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
             XCTAssertTrue(search.waitForExistence(timeout: 5), "\(phase): Search rail action missing")
@@ -835,12 +824,10 @@ final class UKSongsJourneyTests: XCTestCase {
         let flatRestingField = app.searchFields["fst.songs.filter-field"].frame
         let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
             + app.buttons["fst.songs.filter"].frame.width
-        let minimumLabelledFieldWidth = minimumLabelledEditableWidth + labelledActionWidth
         let budget = XCTAttachment(string:
             "flat: sort=\(app.buttons["fst.songs.sort"].frame.width); "
                 + "filter=\(app.buttons["fst.songs.filter"].frame.width); "
-                + "labelled-editable-minimum=\(minimumLabelledEditableWidth); "
-                + "labelled-field-minimum=\(minimumLabelledFieldWidth)"
+                + "labelled-editable-minimum=\(minimumLabelledEditableWidth)"
         )
         budget.name = "physical-duo-songs-flat-label-budget"
         budget.lifetime = .keepAlways
@@ -886,8 +873,8 @@ final class UKSongsJourneyTests: XCTestCase {
             "flat-restored-typing", query: restoredQuery, paintedTail: "CaretTail"
         )
         XCTAssertGreaterThanOrEqual(
-            restoredField.width, minimumLabelledFieldWidth,
-            "flat-restored-typing: the field cannot fit the labelled actions and editable width"
+            restoredField.width, minimumLabelledEditableWidth,
+            "flat-restored-typing: the field lost its editable width beside the labelled actions"
         )
         let rail = assertInlineActionPresentation("flat-restored-typing")
         XCTAssertLessThanOrEqual(
@@ -1487,7 +1474,7 @@ final class UKSongsJourneyTests: XCTestCase {
         done.tap()
         XCTAssertTrue(sort.waitForExistence(timeout: 10))
         assertSortState(sort, "Artist, descending")
-        try assertSortTint(sort) { r, g, b in r >= 175 && g >= 140 && g - b >= 65 }
+        try assertSongSortPaint(sort, active: true)
         app.terminate()
         app.launch()
         XCTAssertTrue(sort.waitForExistence(timeout: FestivalApp.budget(20)))
@@ -1503,7 +1490,7 @@ final class UKSongsJourneyTests: XCTestCase {
         app.buttons["fst.songs.sort.done"].tap()
         XCTAssertTrue(sort.waitForExistence(timeout: 10))
         assertSortState(sort, "Title, ascending")
-        try assertSortTint(sort, matching: ButtonFillPixels.accentBlue)
+        try assertSongSortPaint(sort, active: false)
     }
 
     /// The native SwiftUI toolbar speaks the value as part of the label, not a second field.
@@ -1517,15 +1504,39 @@ final class UKSongsJourneyTests: XCTestCase {
         }
     }
 
-    /// Verify the symbol, not the glass rim or the page behind the control.
+    /// Checks the active treatment in each renderer.
     @MainActor
-    private func assertSortTint(_ sort: XCUIElement, matching: ButtonFillPixels.Classifier) throws {
-        let frame = CGRect(origin: .zero, size: sort.frame.size)
+    private func assertSongSortPaint(_ button: XCUIElement, active: Bool) throws {
+        #if FST_UIKIT_PORT
+        try assertSongActionGlass(button, active: active)
+        #else
+        let frame = CGRect(origin: .zero, size: button.frame.size)
         let symbol = frame.insetBy(dx: (frame.width - 22) / 2, dy: (frame.height - 22) / 2)
-        let image = try XCTUnwrap(sort.screenshot().image.cgImage)
+        let image = try XCTUnwrap(button.screenshot().image.cgImage)
         let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: frame.width))
-        let fraction = try XCTUnwrap(pixels.fraction(in: symbol, matching: matching))
-        XCTAssertGreaterThan(fraction, 0.04, "Sort's symbol does not reflect its spoken state: \(String(describing: sort.value))")
+        let color: ButtonFillPixels.Classifier = active
+            ? { r, g, b in r >= 175 && g >= 140 && g - b >= 65 }
+            : ButtonFillPixels.accentBlue
+        let fraction = try XCTUnwrap(pixels.fraction(in: symbol, matching: color))
+        XCTAssertGreaterThan(fraction, 0.04, "Sort's symbol does not reflect its spoken state")
+        #endif
+    }
+
+    /// Verify the blue active plate and white content, not the glass rim.
+    @MainActor
+    private func assertSongActionGlass(_ button: XCUIElement, active: Bool) throws {
+        let frame = CGRect(origin: .zero, size: button.frame.size)
+        let plate = frame.insetBy(dx: 8, dy: 8)
+        let image = try XCTUnwrap(button.screenshot().image.cgImage)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: frame.width))
+        let white = try XCTUnwrap(pixels.fraction(in: plate) { min($0, $1, $2) >= 235 })
+        XCTAssertGreaterThan(white, 0.02, "\(button.label) must paint white content")
+        let blue = try XCTUnwrap(pixels.fraction(in: plate, matching: ButtonFillPixels.accentBlue))
+        if active {
+            XCTAssertGreaterThan(blue, 0.35, "Active \(button.label) must paint a blue plate")
+        } else {
+            XCTAssertLessThan(blue, 0.20, "Inactive \(button.label) must not paint a blue plate")
+        }
     }
 
     #if FST_UIKIT_PORT
@@ -1915,6 +1926,7 @@ final class UKSongsJourneyTests: XCTestCase {
     func testFilterSheetGroupsAndApply() throws {
         continueAfterFailure = false
         let app = fixtureApp(size: UIContentSizeCategory.large.rawValue)
+        app.launchArguments += ["-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES"]
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(20)))
@@ -1955,6 +1967,13 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(after.label.contains("Double Bass filter")
                       || (after.value as? String)?.contains("Double Bass filter") == true,
                       "Filter state: \(after.label), \(String(describing: after.value))")
+        #if FST_UIKIT_PORT
+        XCTAssertTrue(after.isSelected, "Filter is active")
+        try assertSongActionGlass(after, active: true)
+        let sort = app.buttons["fst.songs.sort"]
+        XCTAssertFalse(sort.isSelected, "Changing Filter must not activate Sort")
+        try assertSongActionGlass(sort, active: false)
+        #endif
     }
 
     /// A chart check is independent of the global switch, survives reopening, and clears on Reset.
