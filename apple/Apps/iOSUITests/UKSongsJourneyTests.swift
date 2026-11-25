@@ -469,7 +469,9 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
-    /// Physical flat → book → flat reflow retains selected-band rows through real compositor motion.
+    /// Physical flat → book → flat reflow retains selected-band rows through real compositor
+    /// motion and proves the restored 951 × 669 pt row's labels, long-query caret tail,
+    /// custom Clear target, native Search dismissal and resting field anchor.
     @MainActor
     func testPhysicalDuoWideSongsKeepSelectedBandInOrdinaryTwoCardRows() throws {
         #if !FST_UIKIT_PORT
@@ -643,15 +645,16 @@ final class UKSongsJourneyTests: XCTestCase {
         }
 
         func typeAndMeasureNativeField(
-            _ phase: String, hingeX: CGFloat? = nil
+            _ phase: String, hingeX: CGFloat? = nil, query: String = "Fixture",
+            paintedTail: String? = nil
         ) -> CGRect {
             let field = app.searchFields["fst.songs.filter-field"]
             XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
             field.tap()
-            field.typeText("Fixture")
+            field.typeText(query)
             let clear = app.buttons["fst.songs.filter-clear"]
             XCTAssertTrue(clear.waitForExistence(timeout: 5), "\(phase): Clear Search missing")
-            XCTAssertEqual(field.value as? String, "Fixture", "\(phase): typed query")
+            XCTAssertEqual(field.value as? String, query, "\(phase): typed query")
             XCTAssertEqual(clear.label, "Clear Search")
             assertTarget(clear, "\(phase) Clear Search")
 
@@ -673,10 +676,11 @@ final class UKSongsJourneyTests: XCTestCase {
                 "\(phase): the SearchField AX frame is not the native field before its 8 pt Clear gap: "
                     + "\(nativeField) / \(clearFrame)"
             )
-            let reading = RecognizedText.recognize(field, label: "Fixture", frame: nativeField)
+            let expectedPaint = paintedTail ?? query
+            let reading = RecognizedText.recognize(field, label: expectedPaint, frame: nativeField)
             XCTAssertTrue(
-                RecognizedText.showsWhole("Fixture", in: reading.text),
-                "\(phase): the editable field did not paint the entire query: \(reading)"
+                RecognizedText.showsWhole(expectedPaint, in: reading.text),
+                "\(phase): the editable field did not paint \(expectedPaint): \(reading)"
             )
             assertInlineActionsDoNotOverlap(filter, clear)
 
@@ -697,12 +701,42 @@ final class UKSongsJourneyTests: XCTestCase {
             return nativeField
         }
 
-        func clearTypedField(_ phase: String, hingeX: CGFloat? = nil) {
+        func dismissNativeSearchKey(_ phase: String) {
+            let field = app.searchFields["fst.songs.filter-field"]
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(
+                keyboard.waitForExistence(timeout: 5), "\(phase): native keyboard missing"
+            )
+            let search = keyboard.descendants(matching: .any).matching(
+                NSPredicate(format: "label ==[c] 'Search'")
+            ).firstMatch
+            XCTAssertTrue(
+                search.waitForExistence(timeout: 5), "\(phase): native Search key missing"
+            )
+            search.tap()
+            let unfocused = NSPredicate { _, _ in
+                !field.hasFocus && app.keyboards.count == 0
+            }
+            XCTAssertEqual(
+                XCTWaiter.wait(
+                    for: [XCTNSPredicateExpectation(predicate: unfocused, object: nil)],
+                    timeout: FestivalApp.budget(10)
+                ),
+                .completed,
+                "\(phase): Search did not dismiss the native keyboard"
+            )
+        }
+
+        func clearTypedField(
+            _ phase: String, hingeX: CGFloat? = nil,
+            expectedLead: String? = nil, expectedTrail: String? = nil,
+            expectedRestingField: CGRect? = nil
+        ) {
             let field = app.searchFields["fst.songs.filter-field"]
             let clear = app.buttons["fst.songs.filter-clear"]
             XCTAssertTrue(clear.waitForExistence(timeout: 5), "\(phase): Clear Search missing")
-            let expectedLead = lead.label
-            let expectedTrail = trail.label
+            let keptLead = expectedLead ?? lead.label
+            let keptTrail = expectedTrail ?? trail.label
             clear.tap()
             // UIKit settles the 250 ms search diff through the reload gate after Clear
             // disappears. Wait for the resulting card state, not the transient AX gap.
@@ -710,7 +744,7 @@ final class UKSongsJourneyTests: XCTestCase {
                 let value = (field.value as? String) ?? ""
                 return !clear.exists && (value.isEmpty || value == "Filter Songs")
                     && ordinaryPair(
-                        hingeX: hingeX, expectedLead: expectedLead, expectedTrail: expectedTrail
+                        hingeX: hingeX, expectedLead: keptLead, expectedTrail: keptTrail
                     )
             }
             if !restored { attachPairFailure("\(phase)-cleared", hingeX: hingeX) }
@@ -719,6 +753,21 @@ final class UKSongsJourneyTests: XCTestCase {
                 "\(phase): cleared search did not settle to the same ordinary pair"
             )
             assertPair("\(phase)-cleared", hingeX: hingeX)
+            if let expectedRestingField {
+                let rested = NSPredicate { _, _ in
+                    abs(field.frame.minY - expectedRestingField.minY) <= 1
+                        && abs(field.frame.height - expectedRestingField.height) <= 1
+                }
+                XCTAssertEqual(
+                    XCTWaiter.wait(
+                        for: [XCTNSPredicateExpectation(predicate: rested, object: nil)],
+                        timeout: FestivalApp.budget(5)
+                    ),
+                    .completed,
+                    "\(phase): field did not return to its native anchor "
+                        + "\(expectedRestingField): \(field.frame)"
+                )
+            }
         }
 
         func reflow(
@@ -777,11 +826,15 @@ final class UKSongsJourneyTests: XCTestCase {
 
         try reflow(to: .pi, phase: "flat-restored")
         assertInlineActionPresentation("flat-restored", labels: true)
+        let restoredRestingField = app.searchFields["fst.songs.filter-field"].frame
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
 
-        let restoredField = typeAndMeasureNativeField("flat-restored-typing")
+        let restoredQuery = "Fixture with enough text to keep the native CaretTail visible"
+        let restoredField = typeAndMeasureNativeField(
+            "flat-restored-typing", query: restoredQuery, paintedTail: "CaretTail"
+        )
         XCTAssertGreaterThanOrEqual(
             restoredField.width, minimumLabelledFieldWidth,
             "flat-restored-typing: the field cannot fit the labelled actions and editable width"
@@ -791,7 +844,12 @@ final class UKSongsJourneyTests: XCTestCase {
             app.buttons["fst.songs.filter-clear"].frame.maxX, rail.minX + 0.1,
             "Clear Search overlaps the rail: \(app.buttons["fst.songs.filter-clear"].frame) / \(rail)"
         )
-        clearTypedField("flat-restored-typing")
+        dismissNativeSearchKey("flat-restored-typing")
+        clearTypedField(
+            "flat-restored-typing",
+            expectedLead: initialLeadLabel, expectedTrail: initialTrailLabel,
+            expectedRestingField: restoredRestingField
+        )
         assertInlineActionPresentation("flat-restored-cleared", labels: true)
     }
 

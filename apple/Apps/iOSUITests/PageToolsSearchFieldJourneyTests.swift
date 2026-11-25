@@ -95,7 +95,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
     }
 
-    /// The wide Duo row keeps icon-and-label controls when there is room.
+    /// The wide Duo row keeps icon-and-label controls when there is room in the physical
+    /// window. DebugDuoWindow supplies layout signals but cannot turn a 466 pt cover
+    /// (or a phone viewport) into wide geometry, so that smoke run is not wide evidence.
     @MainActor
     func testSongsToolsUseLabelsInUnfoldedDuoLandscape() throws {
         #if !FST_UIKIT_PORT
@@ -105,6 +107,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = try launchSongs(typeSize: nil, duoWindow: "unfolded-landscape")
         defer { app.terminate() }
+        let physicalWindow = app.windows.firstMatch.frame
+        try XCTSkipUnless(
+            physicalWindow.width >= 800 && physicalWindow.width > physicalWindow.height,
+            "DebugDuoWindow does not resize the physical window; \(physicalWindow) is not wide Duo geometry"
+        )
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-landscape"
         )
