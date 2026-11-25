@@ -54,7 +54,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
         icon.tintColor = BrandUIColors.textMuted
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        refreshIconSymbol()
         icon.adjustsImageSizeForAccessibilityContentSizeCategory = true
         icon.contentMode = .center
         icon.setContentHuggingPriority(.required, for: .horizontal)
@@ -116,6 +116,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             self, selector: #selector(keyboardDidHide),
             name: UIResponder.keyboardDidHideNotification, object: nil
         )
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (field: UKBottomSearchField, _) in field.refreshIconSymbol()
+        }
     }
 
     @available(*, unavailable)
@@ -141,6 +144,14 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         clearButton.isHidden = empty
         if !empty { clearWidth?.isActive = true }
         contentTrailing?.constant = empty ? -12 : -4
+    }
+
+    private func refreshIconSymbol() {
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+        )
+        icon.invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     /// Updates the placeholder when the scope changes.

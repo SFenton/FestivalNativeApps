@@ -101,17 +101,21 @@ final class UKSongsFilterActions: UIView {
         for (button, symbol) in [(sort, "arrow.up.arrow.down"), (filter, "line.3.horizontal.decrease")] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: symbol)
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
             button.configuration = configuration
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.showsLargeContentViewer = true
             stack.addArrangedSubview(button)
         }
         sort.accessibilityIdentifier = "fst.songs.sort"
         sort.accessibilityLabel = "Sort"
         filter.accessibilityIdentifier = "fst.songs.filter"
         filter.accessibilityLabel = "Filter Songs"
+        refreshSymbolSizes()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (actions: UKSongsFilterActions, _) in actions.refreshSymbolSizes()
+        }
     }
 
     @available(*, unavailable)
@@ -194,6 +198,32 @@ final class UKSongsFilterActions: UIView {
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
         configuration.baseForegroundColor = active ? BrandUIColors.gold : BrandUIColors.accentBlue
         button.configuration = configuration
+    }
+
+    /// Keep icon-only actions inside their 44 pt slots at accessibility sizes.
+    ///
+    /// The native Large Content Viewer provides the uncapped visual fallback without
+    /// increasing the two controls' row width. Text and native text-field editing keep
+    /// their own Dynamic Type sizing.
+    private func refreshSymbolSizes() {
+        for button in [sort, filter] {
+            guard var configuration = button.configuration else { continue }
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+                pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+            )
+            button.configuration = configuration
+            button.largeContentTitle = button.accessibilityLabel
+            button.largeContentImage = configuration.image
+        }
+        invalidateIntrinsicContentSize()
+        stack.setNeedsLayout()
+        if overlayHost != nil {
+            rightViewReserve.invalidateIntrinsicContentSize()
+            rightViewReserve.sizeToFit()
+        } else {
+            sizeToFit()
+        }
+        field?.setNeedsLayout()
     }
 
     override var intrinsicContentSize: CGSize {

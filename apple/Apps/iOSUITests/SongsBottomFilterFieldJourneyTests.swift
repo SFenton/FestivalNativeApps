@@ -89,6 +89,30 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
                        "a second search field (the system drawer?)\n\(dump)")
         XCTAssertFalse(entries.contains { $0.identifier == Self.clearID }, "Clear shown while empty\n\(dump)")
 
+        let promptPaint = RecognizedText.recognize(
+            fieldElement, label: "Filter Songs", frame: field.frame
+        )
+        XCTAssertTrue(
+            RecognizedText.showsWhole("Filter Songs", in: promptPaint.text),
+            "Filter Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
+        )
+        var actionIndices: [Int] = []
+        for (identifier, label) in [
+            ("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs"),
+        ] {
+            let actions = entries.indices.filter { entries[$0].identifier == identifier }
+            XCTAssertEqual(actions.count, 1, "\(label) buttons at \(name)\n\(dump)")
+            let actionIndex = try XCTUnwrap(actions.first)
+            let action = entries[actionIndex]
+            XCTAssertEqual(action.elementType, .button, "\(label) role at \(name)\n\(dump)")
+            XCTAssertEqual(action.label, label, "\(label) name at \(name)\n\(dump)")
+            XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(label) width at \(name)")
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(label) height at \(name)")
+            XCTAssertGreaterThan(actionIndex, index, "\(label) reads before Filter Songs\n\(dump)")
+            actionIndices.append(actionIndex)
+        }
+        XCTAssertEqual(actionIndices, actionIndices.sorted(), "Sort and Filter read out of order\n\(dump)")
+
         // At the bottom, inside the window, read after the bar and the rows above it.
         let frame = field.frame
         XCTAssertGreaterThan(frame.midY, window.midY, "the field \(frame) is not in the bottom half of \(window)")
@@ -182,12 +206,6 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         try SongsUITestSupport.performAuditRetryingTimeout(app, types, name: name, reset: { issues = [] }) { issue in
             guard let element = issue.element,
                   [Self.fieldID, Self.clearID].contains(element.identifier) else { return true }
-            if issue.auditType == .textClipped, element.identifier == Self.fieldID,
-               issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
-                // This predictive result does not inspect the query at AX5; the pixel check does.
-                XCTContext.runActivity(named: issue.detailedDescription) { _ in }
-                return true
-            }
             issues.append("\(element.identifier): \(issue.compactDescription)\n\(issue.detailedDescription)")
             return true
         }
