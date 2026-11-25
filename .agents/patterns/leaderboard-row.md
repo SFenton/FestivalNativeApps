@@ -56,6 +56,8 @@ UIKit boards use `UKBoardView`'s horizontal safe area for their bottom chrome, i
 
 UIKit's shared `UKLeaderboardNameView` measures multiline names at the assigned column width so the row reserves the full painted height (R2–R3). At accessibility sizes the Solo row centers rank alongside the multiline name; standard-size names retain their natural-width marquee. [Apple HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography#Supporting-Dynamic-Type) (should): minimize truncation as font size increases.
 
+On UIKit, `UKRankingRowView` can reuse its stack when the accessibility layout, column visibility and disclosure are unchanged; values, emphasis and spoken content must still update on every reuse. A fitting name uses the static label. `UKMarqueeLabel` draws a bitmap for the moving track only when the name overflows and motion is allowed; changes to the text, effective font, resolved color or display scale must not reuse stale paint.
+
 At accessibility sizes, `UKLeaderboardRowCell` resolves the Solo row's name and [accuracy badge](../controls/score-accuracy/ios.md) widths before returning its final fitted height. Reserve the wrapped lines and the complete single-line score together; measuring only the first intrinsic height can leave drawable space for the badge but not the score.
 
 The song band board and Song Detail band previews share the [band card accuracy rule](../controls/score-accuracy/ios.md): stack the score, stars and badge at accessibility sizes; do not turn the badge's spoken description into additional visible lines.

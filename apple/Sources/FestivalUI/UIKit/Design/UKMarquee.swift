@@ -63,14 +63,37 @@ final class UKMarqueeSyncGroup {
 /// `FST_DEBUG_STILL_BACKGROUND=1`; wrapping at accessibility text sizes when
 /// ``wrapsAtAccessibilitySizes``. Spoken as its text (static text).
 final class UKMarqueeLabel: UIView {
+    struct RenderKey: Equatable {
+        let text: String
+        let font: UIFont
+        let color: UIColor
+        let displayScale: CGFloat
+        let contentSizeCategory: UIContentSizeCategory
+        let userInterfaceStyle: UIUserInterfaceStyle
+        let legibilityWeight: UILegibilityWeight
+        let accessibilityContrast: UIAccessibilityContrast
+
+        init(text: String, font: UIFont, color: UIColor, traits: UITraitCollection) {
+            self.text = text
+            self.font = font
+            self.color = color.resolvedColor(with: traits)
+            displayScale = max(traits.displayScale, 1)
+            contentSizeCategory = traits.preferredContentSizeCategory
+            userInterfaceStyle = traits.userInterfaceStyle
+            legibilityWeight = traits.legibilityWeight
+            accessibilityContrast = traits.accessibilityContrast
+        }
+    }
+
     private let staticLabel = UILabel()
     private let trackLayer = CALayer()
     private let firstCopy = CALayer()
     private let secondCopy = CALayer()
-    private var renderKey: String?
+    private var renderKey: RenderKey?
     private var textSize: CGSize = .zero
     private var plan: Plan?
     private var registered = false
+    private var appliedFont: UIFont?
     private weak var group: UKMarqueeSyncGroup?
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
@@ -78,15 +101,15 @@ final class UKMarqueeLabel: UIView {
     private struct Plan: Equatable {
         let distance: CGFloat
         let cycleDuration: Double
-        let renderKey: String
+        let renderKey: RenderKey
     }
 
     /// The string.
     var text: String { didSet { if text != oldValue { textChanged() } } }
     /// The font; Dynamic Type applies through `UKFont`.
-    var font: UIFont { didSet { textChanged() } }
+    var font: UIFont { didSet { if font != oldValue { textChanged() } } }
     /// The text colour (white by default).
-    var textColor: UIColor { didSet { textChanged() } }
+    var textColor: UIColor { didSet { if textColor != oldValue { textChanged() } } }
     /// Gap between the repeated copies.
     var gap: CGFloat = 28
     /// Seconds for one dwell-scroll-dwell cycle.
@@ -146,9 +169,6 @@ final class UKMarqueeLabel: UIView {
                 MainActor.assumeIsolated { self?.refresh() }
             }
         }
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKMarqueeLabel, _) in
-            self.textChanged()
-        }
     }
 
     @available(*, unavailable)
@@ -163,7 +183,7 @@ final class UKMarqueeLabel: UIView {
     }
 
     private var naturalWidth: CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        ceil((text as NSString).size(withAttributes: [.font: effectiveFont]).width)
     }
 
     override var intrinsicContentSize: CGSize {
@@ -187,6 +207,17 @@ final class UKMarqueeLabel: UIView {
         }
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyText()
+        let key = currentKey()
+        guard key != renderKey else { return }
+        renderKey = nil
+        plan = nil
+        invalidateIntrinsicContentSize()
+        refresh()
+    }
+
     // MARK: State
 
     private var mayScroll: Bool {
@@ -205,10 +236,14 @@ final class UKMarqueeLabel: UIView {
     }
 
     private func applyText() {
-        staticLabel.text = text
-        staticLabel.font = font
-        staticLabel.textColor = textColor
-        staticLabel.numberOfLines = wraps ? 0 : 1
+        if staticLabel.text != text { staticLabel.text = text }
+        if appliedFont != font {
+            appliedFont = font
+            staticLabel.font = font
+        }
+        if staticLabel.textColor != textColor { staticLabel.textColor = textColor }
+        let lines = wraps ? 0 : 1
+        if staticLabel.numberOfLines != lines { staticLabel.numberOfLines = lines }
     }
 
     func syncDistanceChanged() { refresh() }
@@ -219,22 +254,33 @@ final class UKMarqueeLabel: UIView {
         group?.unregister(self)
     }
 
-    private func currentKey() -> String {
-        "\(text)|\(font.fontName)|\(font.pointSize)|\(textColor.hash)|\(traitCollection.displayScale)"
+    private func currentKey() -> RenderKey {
+        RenderKey(text: text, font: effectiveFont, color: textColor, traits: traitCollection)
+    }
+
+    private var effectiveFont: UIFont {
+        staticLabel.font
     }
 
     private func renderIfNeeded() {
         let key = currentKey()
         guard key != renderKey else { return }
         renderKey = key
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor]
-        let size = CGSize(width: naturalWidth, height: ceil(font.lineHeight))
+        let attributes: [NSAttributedString.Key: Any] = [.font: key.font, .foregroundColor: key.color]
+        let size = CGSize(width: naturalWidth, height: ceil(key.font.lineHeight))
         let format = UIGraphicsImageRendererFormat()
         format.scale = max(traitCollection.displayScale, 1)
         format.opaque = false
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.marqueeBitmapBuild)
+        #endif
+        let image = renderer.image { _ in
             (text as NSString).draw(at: .zero, withAttributes: attributes)
         }
+        #if DEBUG
+        UIKitLayoutCostProbe.end(measurement)
+        #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         firstCopy.contents = image.cgImage
@@ -245,11 +291,15 @@ final class UKMarqueeLabel: UIView {
     }
 
     /// Lays out the track and starts or stops the scroll.
-    private func refresh() {
+    private func refresh(mayScrollOverride: Bool? = nil) {
         applyText()
-        let scrolls = !wraps && mayScroll && bounds.width > 0
+        let allowsScroll = mayScrollOverride.map {
+            animationEnabled && !UKAccessibility.reduceMotion &&
+                !DebugAnimationOverride.stillBackground && $0
+        } ?? mayScroll
+        let scrolls = !wraps && allowsScroll && bounds.width > 0
         let overflowing = scrolls && MarqueeTiming.overflows(textWidth: naturalWidth, available: bounds.width)
-        if scrolls { renderIfNeeded() }
+        if overflowing { renderIfNeeded() }
         if overflowing {
             if !registered, let group {
                 registered = true
@@ -284,5 +334,22 @@ final class UKMarqueeLabel: UIView {
         animation.beginTime = CACurrentMediaTime()
         trackLayer.add(animation, forKey: "marquee")
     }
+
+    #if DEBUG
+    /// Runs the production refresh path with an explicit foreground state for a
+    /// deterministic hosted regression test.
+    ///
+    /// - Parameter scrolls: Whether the test treats the scene as foreground-active.
+    func debugRefresh(mayScroll scrolls: Bool) {
+        refresh(mayScrollOverride: scrolls)
+    }
+
+    /// Whether the static label, not a blank layer, is visible.
+    var debugShowsStaticText: Bool { staticLabel.alpha == 1 }
+    /// Whether the scrolling track is visible.
+    var debugShowsTrack: Bool { !trackLayer.isHidden }
+    /// The current raster, if an overflow pass has built one.
+    var debugBitmap: AnyObject? { firstCopy.contents as AnyObject? }
+    #endif
 }
 #endif

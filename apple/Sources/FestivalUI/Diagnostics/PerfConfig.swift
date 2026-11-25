@@ -16,6 +16,7 @@ import Foundation
 /// | `FST_PERF_SCROLL_ID` | Require this visible `UIScrollView` accessibility identifier; never fall back |
 /// | `FST_PERF_NAV=<routes>` | `;`-separated `FST_DEBUG_ROUTE` tokens: measure push and pop of each instead of scrolling |
 /// | `FST_PERF_NAV_CYCLES` | Push/pop cycles per route (default 6: one cold, five warm) |
+/// | `FST_PERF_UIKIT_COSTS=1` | Add opt-in numeric marquee/row counts and timing to each UIKit perf window |
 struct PerfConfig: Equatable {
     /// Seconds to wait after launch before the first measurement.
     var settle: Double

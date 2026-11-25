@@ -34,6 +34,7 @@ final class UKColumnSlot: UIView {
     private let style: UIFont.TextStyle
     private let monospacedBold: Bool
     private var widthConstraint: NSLayoutConstraint?
+    private var measuredWidth: CGFloat?
     private var floor: CGFloat = 0
 
     /// The widest string the column shows; nil lets the column shrink to its content.
@@ -71,19 +72,37 @@ final class UKColumnSlot: UIView {
 
     /// Re-measures the template, e.g. after the minimum floor changed.
     func applyTemplate() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.columnTemplateApply)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        let nextWidth: CGFloat? = {
+            if let template, !template.isEmpty, !UKFont.isAccessibilitySize(traitCollection) {
+                let font = UKFont.font(style, weight: monospacedBold ? .bold : nil, monospacedDigit: true)
+                return ceil((template as NSString).size(withAttributes: [.font: font]).width)
+            }
+            if template == nil, !UKFont.isAccessibilitySize(traitCollection) {
+                let width = UKFont.scaled(floor, relativeTo: .body, traits: traitCollection)
+                return width > 0 ? width : nil
+            }
+            return nil
+        }()
+        guard nextWidth != measuredWidth else { return }
         widthConstraint?.isActive = false
         widthConstraint = nil
-        var width: CGFloat = 0
-        if let template, !template.isEmpty, !UKFont.isAccessibilitySize(traitCollection) {
-            let font = UKFont.font(style, weight: monospacedBold ? .bold : nil, monospacedDigit: true)
-            width = ceil((template as NSString).size(withAttributes: [.font: font]).width)
-        } else if template == nil, !UKFont.isAccessibilitySize(traitCollection) {
-            width = UKFont.scaled(floor, relativeTo: .body, traits: traitCollection)
-        }
-        guard width > 0 else { return }
-        widthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: width)
+        measuredWidth = nextWidth
+        guard let nextWidth else { return }
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.columnConstraintUpdate)
+        #endif
+        widthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: nextWidth)
         widthConstraint?.isActive = true
     }
+
+    #if DEBUG
+    /// The installed minimum-width constraint, for deterministic reuse tests.
+    var debugWidthConstraint: NSLayoutConstraint? { widthConstraint }
+    #endif
 }
 
 // MARK: - Small shared views
@@ -350,6 +369,13 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
 /// name, songs, accent-coloured value and a chevron on one line; stacked at accessibility
 /// text sizes. One element for VoiceOver: a button when it opens something.
 final class UKRankingRowView: UIView {
+    private struct Arrangement: Equatable {
+        let stacked: Bool
+        let hidesSongs: Bool
+        let showsChevron: Bool
+        let reservesChevron: Bool
+    }
+
     /// What the row shows.
     struct Model {
         var rank: Int
@@ -386,7 +412,7 @@ final class UKRankingRowView: UIView {
     private let accessibilityLine = UIStackView()
     private let valuesLine = UIStackView()
     private var model: Model?
-    private var isStacked: Bool?
+    private var arrangement: Arrangement?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -440,6 +466,10 @@ final class UKRankingRowView: UIView {
     ///
     /// - Parameter model: The row's values.
     func apply(_ model: Model) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.rankingRowApply)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         self.model = model
         let stacked = UKFont.isAccessibilitySize(traitCollection)
         let hidesSongs = model.columns?.showsSongs == false && !stacked
@@ -458,6 +488,9 @@ final class UKRankingRowView: UIView {
         songsSlot.template = model.columns?.songsLabel
         ratingSlot.template = model.columns?.ratingLabel
         arrange(stacked: stacked, model: model, hidesSongs: hidesSongs)
+        rankSlot.applyTemplate()
+        songsSlot.applyTemplate()
+        ratingSlot.applyTemplate()
         // Accessibility.
         accessibilityIdentifier = model.identifier
         accessibilityTraits = model.opensSomething ? .button : .staticText
@@ -479,8 +512,20 @@ final class UKRankingRowView: UIView {
     }
 
     private func arrange(stacked: Bool, model: Model, hidesSongs: Bool) {
+        let next = Arrangement(
+            stacked: stacked,
+            hidesSongs: stacked ? false : hidesSongs,
+            showsChevron: stacked ? false : model.showsChevron,
+            reservesChevron: stacked ? false : !model.showsChevron && model.columns != nil
+        )
         line.isHidden = stacked
         accessibilityLine.isHidden = !stacked
+        guard next != arrangement else { return }
+        arrangement = next
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.rankingRowArrange)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         line.arrangedSubviews.forEach { line.removeArrangedSubview($0); $0.removeFromSuperview() }
         accessibilityLine.arrangedSubviews.forEach { accessibilityLine.removeArrangedSubview($0); $0.removeFromSuperview() }
         valuesLine.arrangedSubviews.forEach { valuesLine.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -510,9 +555,21 @@ final class UKRankingRowView: UIView {
                 line.addArrangedSubview(chevron)
             }
         }
-        rankSlot.applyTemplate()
-        songsSlot.applyTemplate()
-        ratingSlot.applyTemplate()
     }
+
+    #if DEBUG
+    /// The name font after the latest apply, for font/emphasis regressions.
+    var debugNameFont: UIFont { nameMarquee.font }
+    /// Whether the row currently uses its accessibility stack.
+    var debugIsStacked: Bool { line.isHidden && !accessibilityLine.isHidden }
+    /// The normal row's direct arranged views, in reading order.
+    var debugLineViews: [UIView] { line.arrangedSubviews }
+    /// The stacked row's direct arranged views, in reading order.
+    var debugAccessibilityLineViews: [UIView] { accessibilityLine.arrangedSubviews }
+    /// The rank slot's installed width constraint.
+    var debugRankWidthConstraint: NSLayoutConstraint? { rankSlot.debugWidthConstraint }
+    /// The rating slot's installed width constraint.
+    var debugRatingWidthConstraint: NSLayoutConstraint? { ratingSlot.debugWidthConstraint }
+    #endif
 }
 #endif

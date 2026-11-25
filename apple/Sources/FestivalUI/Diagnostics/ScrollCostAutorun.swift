@@ -40,17 +40,29 @@ public enum ScrollCostAutorun {
         output.reset()
         try? await Task.sleep(for: .seconds(config.settle))
         probe.stop()
-        output.write(name: config.name, kind: "launch", summary: launchSummary(probe))
+        output.write(name: config.name, kind: "launch", summary: appendingUIKitCosts(to: launchSummary(probe)))
         if config.navRoutes.isEmpty {
             let driver = ScrollCostDriver(config: config)
             for (kind, scrolling) in [("idle", false), ("scroll", true), ("scroll", true)] {
+                UIKitLayoutCostProbe.reset()
                 let summary = await driver.run(scrolling: scrolling)
-                output.write(name: config.name, kind: kind, summary: summary ?? driver.noScrollSummary())
+                output.write(
+                    name: config.name, kind: kind,
+                    summary: appendingUIKitCosts(to: summary ?? driver.noScrollSummary())
+                )
             }
         } else {
+            UIKitLayoutCostProbe.reset()
             await NavigationCostRunner.run(config, output: output)
+            let costs = UIKitLayoutCostProbe.summary
+            if !costs.isEmpty { output.write(name: config.name, kind: "uikit-cost", summary: costs) }
         }
         output.finish()
+    }
+
+    private static func appendingUIKitCosts(to summary: String) -> String {
+        let costs = UIKitLayoutCostProbe.summary
+        return costs.isEmpty ? summary : summary + " " + costs
     }
 
     /// The cold launch as one line: when the process reached `startIfRequested`, when content first appeared, and what the
