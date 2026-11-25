@@ -1,0 +1,187 @@
+import UIKit
+import XCTest
+
+/// UIKit Songs section headers over the loopback fixture artwork.
+final class UKSongsSectionHeaderPaintJourneyTests: XCTestCase {
+    private static let fixtureService = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+        ?? "http://127.0.0.1:8765"
+
+    /// Decorated headings reveal artwork; both accessibility settings use an opaque
+    /// heading surface while keeping the one native heading legible at its live pin edge.
+    @MainActor
+    func testPinnedHeadingPaintAndAccessibilityFallbacks() throws {
+        continueAfterFailure = false
+        guard #available(iOS 26.0, *) else {
+            throw XCTSkip("The decorated pinned heading is the iOS 26+ path.")
+        }
+
+        let decorated = try captureHeading(lessTransparency: false, moreContrast: false, mode: "decorated")
+        XCTAssertGreaterThan(
+            decorated.surface.buckets, 4,
+            "Decorated heading painted a solid block instead of the fixture artwork: \(decorated.surface)"
+        )
+        XCTAssertLessThan(
+            decorated.surface.dominant, 0.9,
+            "One flat color replaced the decorated heading: \(decorated.surface)"
+        )
+
+        for mode in [
+            (true, false, "Reduce Transparency"),
+            (false, true, "Increase Contrast"),
+        ] {
+            let opaque = try captureHeading(
+                lessTransparency: mode.0, moreContrast: mode.1, mode: mode.2
+            )
+            XCTAssertGreaterThan(
+                opaque.surface.dominant, 0.97,
+                "\(mode.2) did not make the heading surface opaque: \(opaque.surface)"
+            )
+            XCTAssertLessThanOrEqual(
+                opaque.surface.span, 6,
+                "\(mode.2) leaked decorated or row pixels through the heading: \(opaque.surface)"
+            )
+        }
+    }
+
+    private struct HeadingCapture {
+        struct Surface: CustomStringConvertible {
+            let buckets: Int
+            let dominant: Double
+            let span: Int
+
+            var description: String {
+                "buckets \(buckets), dominant \(String(format: "%.3f", dominant)), span \(span)"
+            }
+        }
+
+        let surface: Surface
+    }
+
+    /// Lands on P and captures the non-glyph part of the pinned heading.
+    @MainActor
+    private func captureHeading(
+        lessTransparency: Bool, moreContrast: Bool, mode: String
+    ) throws -> HeadingCapture {
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": Self.fixtureService,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.accessibility.lessTransparency", lessTransparency ? "YES" : "NO",
+            "-fst.accessibility.moreContrast", moreContrast ? "YES" : "NO",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let rail = app.descendants(matching: .any)["fst.songs.section-index"]
+        guard rail.waitForExistence(timeout: FestivalApp.budget(20)),
+              rail.staticTexts.matching(NSPredicate(format: "label == 'P'")).firstMatch.exists
+        else {
+            throw XCTSkip("Needs \(Self.fixtureService) from tools/mock_service.py --large-catalogue.")
+        }
+        let sectionBar = app.staticTexts["fst.songs.section-bar"]
+        rail.staticTexts.matching(NSPredicate(format: "label == 'P'")).firstMatch.tap()
+        let landed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                sectionBar.exists && sectionBar.label == "P"
+            },
+            object: nil
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [landed], timeout: FestivalApp.budget(8)),
+            .completed,
+            "\(mode): P did not become the native pinned heading"
+        )
+        XCTAssertEqual(
+            app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1,
+            "\(mode): Songs exposed more than one pinned heading"
+        )
+        let readingOrder = try FestivalApp.snapshotNodes(in: app) {
+            $0.identifier == "fst.songs.section-bar"
+                || ($0.identifier.hasPrefix("fst.songs.row.")
+                    && $0.frame.minY >= sectionBar.frame.maxY - 1)
+        }
+        let headingIndex = try XCTUnwrap(
+            readingOrder.firstIndex { $0.identifier == "fst.songs.section-bar" },
+            "\(mode): pinned heading missing from the accessibility tree"
+        )
+        let firstRowIndex = try XCTUnwrap(
+            readingOrder.firstIndex { $0.identifier.hasPrefix("fst.songs.row.") },
+            "\(mode): no readable row after the pinned heading"
+        )
+        XCTAssertLessThan(
+            headingIndex, firstRowIndex,
+            "\(mode): a row reads before the pinned heading"
+        )
+        let navigation = app.navigationBars.firstMatch
+        XCTAssertTrue(navigation.exists, "\(mode): no drawn navigation edge")
+        XCTAssertEqual(
+            sectionBar.frame.minY, navigation.frame.maxY, accuracy: 1,
+            "\(mode): heading did not use the live pin edge"
+        )
+        Thread.sleep(forTimeInterval: FestivalApp.budget(1))
+
+        let image = try XCTUnwrap(app.screenshot().image.cgImage, "\(mode): no heading capture")
+        let window = app.windows.firstMatch.frame
+        let titlePixels = try pixels(
+            in: sectionBar.frame.insetBy(dx: 0, dy: 2),
+            image: image, window: window, mode: mode
+        )
+        let contrast = try SongsUITestSupport.measuredTextContrast(in: titlePixels)
+        XCTAssertGreaterThanOrEqual(contrast.ratio, 4.5, "\(mode): P text is not legible: \(contrast)")
+        XCTAssertGreaterThan(contrast.brightPixels, 20, "\(mode): P text did not paint")
+
+        let surfaceFrame = CGRect(
+            x: sectionBar.frame.minX + 80,
+            y: sectionBar.frame.minY + 3,
+            width: sectionBar.frame.width - 92,
+            height: max(4, sectionBar.frame.height - 6)
+        )
+        let surfacePixels = try pixels(in: surfaceFrame, image: image, window: window, mode: mode)
+        var frequencies: [Int: Int] = [:]
+        var minimum = [255, 255, 255]
+        var maximum = [0, 0, 0]
+        for offset in stride(from: 0, to: surfacePixels.count, by: 4) {
+            let channels = [
+                Int(surfacePixels[offset]),
+                Int(surfacePixels[offset + 1]),
+                Int(surfacePixels[offset + 2]),
+            ]
+            let red = channels[0], green = channels[1], blue = channels[2]
+            let key = (red / 16) << 8 | (green / 16) << 4 | (blue / 16)
+            frequencies[key, default: 0] += 1
+            for index in channels.indices {
+                minimum[index] = min(minimum[index], channels[index])
+                maximum[index] = max(maximum[index], channels[index])
+            }
+        }
+        let count = surfacePixels.count / 4
+        XCTAssertGreaterThan(count, 0, "\(mode): empty heading surface")
+        let dominant = Double(frequencies.values.max() ?? 0) / Double(max(count, 1))
+        SongsUITestSupport.record(app, name: "songs-section-header-\(mode.lowercased().replacingOccurrences(of: " ", with: "-"))")
+        return HeadingCapture(surface: .init(
+            buckets: frequencies.count,
+            dominant: dominant,
+            span: zip(maximum, minimum).map { $0.0 - $0.1 }.max() ?? 0
+        ))
+    }
+
+    /// Samples a window-relative screenshot region through the framebuffer scale.
+    @MainActor
+    private func pixels(
+        in frame: CGRect, image: CGImage, window: CGRect, mode: String
+    ) throws -> [UInt8] {
+        XCTAssertTrue(window.contains(frame), "\(mode): heading frame is off screen: \(frame)")
+        let scaleX = Double(image.width) / window.width
+        let scaleY = Double(image.height) / window.height
+        let crop = CGRect(
+            x: (frame.minX - window.minX) * scaleX,
+            y: (frame.minY - window.minY) * scaleY,
+            width: frame.width * scaleX,
+            height: frame.height * scaleY
+        ).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return try SongsUITestSupport.bitmapPixels(XCTUnwrap(image.cropping(to: crop)))
+    }
+}

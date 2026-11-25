@@ -12,6 +12,25 @@ enum UKSongsSectionBar {
         header.pinToVisibleBounds = true
         header.zIndex = 100
     }
+
+    /// Whether the section title needs an opaque accessibility backing.
+    ///
+    /// The normal decorated page lets the shared artwork show through. The same
+    /// accessibility settings that make scroll edges hard and materials opaque keep
+    /// the pinned title on a solid page surface.
+    static func usesOpaquePaint(
+        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
+        lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
+    ) -> Bool {
+        if !glassAvailable { return true }
+        return FestivalGlassSurface.resolve(
+            reduceTransparency: systemReduceTransparency,
+            increasedContrast: systemIncreasedContrast,
+            lessTransparency: lessTransparency,
+            moreContrast: moreContrast,
+            glassAvailable: glassAvailable
+        ) == .opaque
+    }
 }
 
 /// A section's native pinned title (`SongsInlineSectionTitle`): the collection pins this
@@ -22,10 +41,11 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     static let bottomPadding: CGFloat = 2
     private let label = UILabel()
     private var listIdentifier = ""
+    private var appearanceObserver: UKAccessibilityObserver?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = BrandUIColors.appBackground
+        clipsToBounds = true
         label.font = UKFont.font(.subheadline, weight: .bold)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BrandUIColors.textPrimary
@@ -33,6 +53,11 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
         addSubview(label)
         isAccessibilityElement = true
         accessibilityTraits = [.staticText, .header]
+        appearanceObserver = UKAccessibilityObserver { [weak self] in self?.refreshPaint() }
+        registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSongsSectionHeaderView, _) in
+            self.refreshPaint()
+        }
+        refreshPaint()
     }
 
     @available(*, unavailable)
@@ -54,6 +79,31 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
         accessibilityElementsHidden = obscured
         isAccessibilityElement = !obscured
         alpha = obscured ? 0 : 1
+    }
+
+    /// Applies the decorated or opaque paint for the active accessibility policy.
+    func applyPaint(
+        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
+        lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
+    ) {
+        let opaque = UKSongsSectionBar.usesOpaquePaint(
+            systemReduceTransparency: systemReduceTransparency,
+            systemIncreasedContrast: systemIncreasedContrast,
+            lessTransparency: lessTransparency,
+            moreContrast: moreContrast,
+            glassAvailable: glassAvailable
+        )
+        backgroundColor = opaque ? BrandUIColors.appBackground : .clear
+    }
+
+    private func refreshPaint() {
+        applyPaint(
+            systemReduceTransparency: UKAccessibility.systemReduceTransparency,
+            systemIncreasedContrast: UKAccessibility.systemIncreasedContrast(traitCollection),
+            lessTransparency: UKAccessibility.lessTransparency,
+            moreContrast: UKAccessibility.moreContrast,
+            glassAvailable: FestivalGlassSurface.glassAvailable
+        )
     }
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
