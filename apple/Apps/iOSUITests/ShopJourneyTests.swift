@@ -106,6 +106,89 @@ final class ShopJourneyTests: XCTestCase {
                       "the debug Shop tab also keeps one Back step to Songs")
     }
 
+    /// The list link and Song Detail action each open a native browser and return in place.
+    @MainActor
+    func testOfficialShopLinksReturnFromInAppBrowser() throws {
+        continueAfterFailure = false
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        let isDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+        let restorePose: (() -> Void)?
+        if #available(iOS 27.3, *), isDuo {
+            let device = XCUIDevice.shared
+            let hinge = try XCTUnwrap(device.hinge)
+            let orientation = device.orientation
+            let angle = hinge.angle
+            device.orientation = .portrait
+            hinge.angle = 0
+            restorePose = {
+                device.orientation = orientation
+                hinge.angle = angle
+            }
+        } else {
+            restorePose = nil
+        }
+        defer { restorePose?() }
+        #endif
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_SHOP_DENSE_FIXTURE_URL"]
+                ?? SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_SHOP_BROWSER": "1",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "shop",
+        ])
+        app.launchArguments += ["-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "list", "-fst.shop.offerFilter", ""]
+        app.launch()
+        defer { app.terminate() }
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        if isDuo {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                app.windows.firstMatch.frame.size == CGSize(width: 466, height: 678)
+            }, "The system browser journey uses the physical Duo cover")
+        }
+        #endif
+        let link = app.links["fst.shop.external.fixture-pulse"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        XCTAssertTrue(link.label.contains("Open Official Item Shop"))
+        let frame = link.frame
+        link.tap()
+        dismissFixtureShopBrowser(in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { link.isHittable && link.frame == frame })
+
+        app.buttons["fst.shop.song.fixture-pulse"].tap()
+        let detailLink = app.descendants(matching: .any).matching(identifier: "fst.song-detail.shop").firstMatch
+        XCTAssertTrue(detailLink.waitForExistence(timeout: 15) && detailLink.isHittable)
+        XCTAssertTrue(detailLink.label.contains("Item Shop"))
+        let detailFrame = detailLink.frame
+        detailLink.tap()
+        dismissFixtureShopBrowser(in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+            detailLink.isHittable && detailLink.frame == detailFrame
+        })
+    }
+
+    @MainActor
+    private func dismissFixtureShopBrowser(in app: XCUIApplication) {
+        let page = app.webViews.staticTexts["Fixture Item Shop"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "The system browser loads the fixture inside the app")
+        let titles = ["Close", "Done", "Dismiss"]
+        let dismissButtons = app.buttons.matching(NSPredicate(
+            format: "label IN %@ OR identifier IN %@", titles, titles + ["CancelBarItemButton"]
+        ))
+        var visibleDismiss: XCUIElement?
+        guard FeedbackJourney.waitUntil(timeout: 5, {
+            visibleDismiss = dismissButtons.allElementsBoundByIndex.first(where: \.isHittable)
+            return visibleDismiss != nil
+        }), let dismiss = visibleDismiss else {
+            XCTFail("The system browser needs a named, reachable dismissal action.\n\(app.debugDescription)")
+            return
+        }
+        XCTAssertTrue((titles + ["Cancel"]).contains(dismiss.label))
+        XCTAssertGreaterThanOrEqual(dismiss.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        dismiss.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 10))
+    }
+
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// Measure square, readable Shop cards on the same physical Duo through a hinge change and rotation.
     @MainActor
@@ -119,13 +202,15 @@ final class ShopJourneyTests: XCTestCase {
         let hinge = try XCTUnwrap(device.hinge)
         let originalAngle = hinge.angle
         let originalOrientation = device.orientation
+        let denseFixture = environment["FST_SHOP_DENSE_FIXTURE_URL"]
         let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_API_BASE_URL": denseFixture ?? SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "shop", "FST_DEBUG_FLAT_BACKDROP": "1",
+            "FST_UI_TEST_SHOP_BROWSER": denseFixture == nil ? "0" : "1",
         ])
         app.launchArguments += [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
-            "-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "grid",
+            "-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "grid", "-fst.shop.offerFilter", "",
         ]
         defer {
             app.terminate()
@@ -140,19 +225,24 @@ final class ShopJourneyTests: XCTestCase {
         let orbit = app.links["fst.shop.external.fixture-orbit"]
 
         func check(_ pose: String, width: CGFloat, height: CGFloat, angle: CGFloat) {
+            var tiles = [(pulse, "Fixture Pulse"), (orbit, "Fixture Orbit")]
+            if denseFixture != nil, pose == "portrait" {
+                tiles.append((app.links["fst.shop.external.fixture-cadence"], "Fixture Cadence"))
+            }
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
                 window.frame.size == CGSize(width: width, height: height) && abs(hinge.angle - angle) < 0.05
-                    && pulse.isHittable && orbit.isHittable && abs(pulse.frame.minY - orbit.frame.minY) < 1
-            }, "\(pose) did not present both Shop cards in the first row")
+                    && tiles.allSatisfy { $0.0.isHittable && abs($0.0.frame.minY - pulse.frame.minY) < 1 }
+            }, "\(pose) did not present \(tiles.count) Shop cards in the first row")
             SongsUITestSupport.record(app, name: "physical-duo-shop-grid-\(pose)")
-            let geometry = XCTAttachment(string: "\(window.frame) Pulse: \(pulse.frame) Orbit: \(orbit.frame)")
+            let frames = tiles.map { "\($0.1): \($0.0.frame)" }.joined(separator: "; ")
+            let geometry = XCTAttachment(string: "\(window.frame) \(frames)")
             geometry.name = "physical-duo-shop-grid-\(pose)-geometry"
             geometry.lifetime = .keepAlways
             add(geometry)
-            for (tile, title) in [(pulse, "Fixture Pulse"), (orbit, "Fixture Orbit")] {
+            for (tile, title) in tiles {
                 XCTAssertTrue(tile.label.hasPrefix(title))
                 XCTAssertTrue(tile.label.hasSuffix("Open Official Item Shop"))
-                XCTAssertGreaterThanOrEqual(tile.frame.width, 160)
+                XCTAssertGreaterThanOrEqual(tile.frame.width, pose == "portrait" ? 190 : 160)
                 XCTAssertEqual(tile.frame.width, tile.frame.height, accuracy: 1)
                 let reading = RecognizedText.recognize(tile, label: title, frame: tile.frame)
                 XCTAssertTrue(RecognizedText.showsWhole(title, in: reading.text), "\(pose): \(reading.text ?? "No paint")")
@@ -160,7 +250,10 @@ final class ShopJourneyTests: XCTestCase {
                     XCTAssertFalse((tile.frame.minX...tile.frame.maxX).contains(window.frame.midX))
                 }
             }
-            XCTAssertFalse(pulse.frame.intersects(orbit.frame))
+            let sortedFrames = tiles.map { $0.0.frame }.sorted { $0.minX < $1.minX }
+            for (left, right) in zip(sortedFrames, sortedFrames.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 11)
+            }
         }
 
         check("flat", width: 951, height: 669, angle: .pi)
@@ -169,6 +262,12 @@ final class ShopJourneyTests: XCTestCase {
         hinge.angle = .pi
         device.orientation = .landscapeLeft
         check("portrait", width: 669, height: 951, angle: .pi)
+        if denseFixture != nil {
+            let frame = pulse.frame
+            pulse.tap()
+            dismissFixtureShopBrowser(in: app)
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { pulse.isHittable && pulse.frame == frame })
+        }
     }
     #endif
     #endif

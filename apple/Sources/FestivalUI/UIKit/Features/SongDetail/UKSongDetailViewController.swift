@@ -278,7 +278,10 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         if tools.shop, let offer = shopOffer {
             let key = "\(offer.shopUrl.absoluteString)|\(shopTone.map { "\($0)" } ?? "")|\(floating)|\(chrome.isVerticalBar)"
             if cachedShop?.key != key {
-                cachedShop = (key, UKSongDetailShopAction.tool(offer: offer, tone: shopTone, chrome: chrome, floating: floating))
+                let tool = UKSongDetailShopAction.tool(tone: shopTone, chrome: chrome, floating: floating) { [weak self] in
+                    self?.presentShop()
+                }
+                cachedShop = (key, tool)
             }
             if let tool = cachedShop?.tool { result.append(tool) }
         }
@@ -306,8 +309,13 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     func populatePageMenu(_ state: inout PageToolMenuState) {
         var commands = SongMenuCommands(songId: song.songId)
         if tools.paths { commands.paths = { [weak self] in self?.presentPaths() } }
-        if tools.shop { commands.shopURL = shopOffer?.shopUrl }
+        if tools.shop, shopOffer != nil { commands.openShop = { [weak self] in self?.presentShop() } }
         state.song = commands
+    }
+
+    private func presentShop() {
+        guard tools.shop, let offer = shopOffer else { return }
+        UKOfficialShopBrowser.present(offer.shopUrl, from: self)
     }
 
     private func presentPaths() {

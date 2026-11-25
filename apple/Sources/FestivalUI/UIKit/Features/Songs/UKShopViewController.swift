@@ -569,7 +569,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let url = offer.shopUrl
         cell.shopLink = UKSongRowCell.ShopLink(
             label: "\(offer.title), Open Official Item Shop", identifier: "fst.shop.external.\(offer.songId)",
-            action: { UIApplication.shared.open(url) }, below: large
+            action: { [weak self] in self?.presentShop(url) }, below: large
         )
     }
 
@@ -578,7 +578,11 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let highlight = ShopPresentationPolicy.highlight(for: offer, hidden: hideShop, highlightingDisabled: disableHighlights)
         cell.configure(offer: offer, highlight: highlight, session: session)
         let url = offer.shopUrl
-        cell.onOpen = { UIApplication.shared.open(url) }
+        cell.onOpen = { [weak self] in self?.presentShop(url) }
+    }
+
+    private func presentShop(_ url: URL) {
+        UKOfficialShopBrowser.present(url, from: self)
     }
 
     // MARK: Offer entrances
@@ -668,7 +672,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         guard case let .offer(id)? = dataSource.itemIdentifier(for: indexPath), let offer = offers.first(where: { $0.songId == id }),
               let snapshot = snapshotValue else { return }
         if viewMode == .grid {
-            UIApplication.shared.open(offer.shopUrl)
+            presentShop(offer.shopUrl)
         } else if let song = snapshot.songsById[offer.songId] {
             context.navigator?.push(.songDetail(song))
         }
@@ -686,7 +690,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
                 })
             }
             actions.append(UIAction(title: "Open Official Item Shop", image: UIImage(systemName: "bag")) { _ in
-                UIApplication.shared.open(offer.shopUrl)
+                self?.presentShop(offer.shopUrl)
             })
             return UIMenu(children: actions)
         }

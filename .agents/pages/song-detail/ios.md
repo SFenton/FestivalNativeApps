@@ -4,6 +4,7 @@
 
 ## Implemented (partial)
 
+- UIKit's Item Shop toolbar action and iPad Song menu use the same [in-app system browser](../../patterns/modal-shell.md#rules) as Shop links. The current Song Detail route and scroll position remain in place.
 - `SongScorePreview` lazily loads up to **ten** typed scores per visible chart via `GET /api/leaderboard/{songId}/{instrument}?top=10&offset=0` (the batched `/all?top=10` returned 403; no speculative fallback, no nine eager requests). Separate URL/ETag from the 25-row Solo chart. States: loading, empty, error/Retry, rows, View Full.
 - Hidden chart removes its card but keeps its charted Intensity; the invalid-score leeway changes each preview request.
 - Shared score row with the [score accuracy](../../controls/score-accuracy/ios.md) badge (explicit FC vs graded).

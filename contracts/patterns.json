@@ -1437,6 +1437,10 @@
             "symbol": "festivalModalPresentation"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKOfficialShopBrowser.swift",
+            "symbol": "UKOfficialShopBrowser"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Design/FestivalModal.swift",
             "symbol": "PullDownToDismiss"
           },
