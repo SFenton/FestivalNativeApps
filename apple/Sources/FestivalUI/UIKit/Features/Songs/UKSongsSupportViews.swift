@@ -128,7 +128,7 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 /// replacement with ordinary Auto Layout constraints instead of changing that field's
 /// UIKit-owned frame.
 final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
-    static let fieldHeight: CGFloat = 44
+    private static let minimumFieldHeight: CGFloat = 44
     private static let leadingMargin: CGFloat = 20
     private static let trailingMargin: CGFloat = 8
 
@@ -160,6 +160,7 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.returnKeyType = .search
+        field.clearButtonMode = .whileEditing
         field.textColor = BrandUIColors.textPrimary
         field.adjustsFontForContentSizeCategory = true
         field.overrideUserInterfaceStyle = .dark
@@ -172,7 +173,7 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
             guard let self else { return }
             self.onChange?(self.field.text ?? "")
         }, for: .editingChanged)
-        field.heightAnchor.constraint(equalToConstant: Self.fieldHeight).isActive = true
+        heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumFieldHeight).isActive = true
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = BottomSearchFieldPlacement.actionGap
@@ -184,6 +185,7 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            field.heightAnchor.constraint(equalTo: stack.heightAnchor),
         ])
     }
 
@@ -213,6 +215,8 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
             reservedAccessibilityHidden = reserved.accessibilityElementsHidden
             reservedIdentifier = reserved.accessibilityIdentifier
             searchBar.addSubview(self)
+            let nativeHeight = heightAnchor.constraint(equalTo: reserved.heightAnchor)
+            nativeHeight.priority = .defaultHigh
             overlayConstraints = [
                 leadingAnchor.constraint(
                     equalTo: searchBar.safeAreaLayoutGuide.leadingAnchor,
@@ -223,7 +227,7 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
                     constant: -Self.trailingMargin
                 ),
                 centerYAnchor.constraint(equalTo: reserved.centerYAnchor),
-                heightAnchor.constraint(equalToConstant: Self.fieldHeight),
+                nativeHeight,
             ]
             NSLayoutConstraint.activate(overlayConstraints)
         } else if superview !== searchBar {

@@ -47,8 +47,8 @@ extension UKSongsViewController: UISearchResultsUpdating {
         setSearch(searchController.searchBar.text ?? "")
     }
 
-    /// The system Filter Songs field everywhere but iPhone Duo, which has its own at the bottom
-    /// of the page (issues #333, #349).
+    /// Keeps Filter Songs in the horizontal search chrome or at the bottom on iPhone Duo
+    /// (issues #333, #349).
     func installFilterPlacement() {
         let layout = context.shell?.layout ?? ukWindowLayout
         updateStatusHinge(layout.splitHinge)

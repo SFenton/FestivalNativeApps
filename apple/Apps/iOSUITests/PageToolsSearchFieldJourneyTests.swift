@@ -5,7 +5,8 @@ import XCTest
 ///
 /// UIKit Sort and Filter share the Filter Songs row (R31). They use named icons in
 /// narrow layouts and add text when it fits on unfolded Duo or landscape iPad. Songs'
-/// field uses the system navigation-bar drawer or `BottomSearchField` on Duo.
+/// field uses the system drawer on iPhone, a native inline field on iPad, or
+/// `BottomSearchField` on Duo.
 /// These journeys measure production chrome that hosted tests cannot reproduce:
 ///
 /// - Sort and Filter are one named button each in the field's trailing row; Quick Links
@@ -18,9 +19,8 @@ import XCTest
 ///   separate icon-only buttons and at least 44 pt targets;
 /// - the system audit (hit region, description, Dynamic Type, clipping) reports nothing
 ///   on the tools or the field;
-/// - on iPad with a hardware keyboard, keyboard focus rests in the tools' navigation bar,
-///   the tools sit in its focus group in drawn order before the field, and ⌥⌘↓ / ⌥⌘↑
-///   operate Quick Links.
+/// - on iPad with a hardware keyboard, a focus stop exists, the tools stay enabled
+///   and in drawn order, and ⌥⌘↓ / ⌥⌘↑ operate Quick Links.
 ///
 /// Runs against `tools/mock_service.py --large-catalogue` (Songs' Year sort needs several
 /// years for Quick Links), read from `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL` or the
@@ -127,6 +127,19 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     /// A full iPad landscape window fits labelled inline actions without moving Quick Links.
     @MainActor
     func testSongsToolsUseLabelsInIPadLandscape() throws {
+        try assertFilledIPadSongsTools(size: UIContentSizeCategory.large.rawValue, arguments: [])
+    }
+
+    /// The opaque AX5 iPad row preserves the field, native Clear and the two actions.
+    @MainActor
+    func testSongsToolsUseSeparateOpaqueActionsAtAX5InIPadLandscape() throws {
+        try assertFilledIPadSongsTools(
+            size: Self.ax5, arguments: ["-fst.accessibility.lessTransparency", "YES"]
+        )
+    }
+
+    @MainActor
+    private func assertFilledIPadSongsTools(size: String, arguments: [String]) throws {
         #if !FST_UIKIT_PORT
         throw XCTSkip("This regression lane owns the UIKit renderer")
         #endif
@@ -136,7 +149,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let originalOrientation = device.orientation
         device.orientation = .landscapeLeft
         defer { device.orientation = originalOrientation }
-        let app = try launchSongs(typeSize: UIContentSizeCategory.large.rawValue, duoWindow: nil)
+        let app = try launchSongs(typeSize: size, duoWindow: nil, arguments: arguments)
         defer { app.terminate() }
         XCTAssertTrue(WindowResize.fill(app), "Songs needs a filled iPad window")
         let window = app.windows.firstMatch.frame
@@ -144,7 +157,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         try assertToolsApartFromField(
             in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-ipad-landscape"
         )
-        assertWideSongsActionsPaintTitles(in: app)
+        if size == Self.ax5 {
+            XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
+            XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
+        } else {
+            assertWideSongsActionsPaintTitles(in: app)
+        }
         assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: true)
     }
 
@@ -664,15 +682,20 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     func testSongsPageToolsStayReachableAndOperableFromTheKeyboard() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The hardware-keyboard journey runs on iPad")
         continueAfterFailure = false
-        let app = try launchSongs(typeSize: nil, duoWindow: nil)
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        device.orientation = .landscapeLeft
+        defer { device.orientation = originalOrientation }
+        let app = try launchSongs(typeSize: UIContentSizeCategory.large.rawValue, duoWindow: nil)
         defer { app.terminate() }
+        XCTAssertTrue(WindowResize.fill(app), "Songs needs a filled iPad window")
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true"))
         let stop = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count > 0"), object: focused)
         XCTAssertEqual(XCTWaiter.wait(for: [stop], timeout: FestivalApp.budget(10)), .completed,
                        "No hardware-keyboard focus stop; run with --a11y full-keyboard-access")
 
         let entries = try accessibilityWalk(app)
-        let tools = [Self.sort, Self.filter, Self.quickLinks]
+        let tools = [Self.quickLinks, Self.sort, Self.filter]
         var indices: [Int] = []
         for tool in tools {
             let index = try XCTUnwrap(entries.indices.first { entries[$0].node.identifier == tool.id }, "\(tool.id) missing")
@@ -1043,8 +1066,13 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let handler: (XCUIAccessibilityAuditIssue) throws -> Bool = { issue in
             // Only the tools and the field; other regions have their own journeys.
             guard let element = issue.element else { return true }
-            if audited.contains(element.identifier) { return false }
-            if field, element.elementType == .searchField { return false }
+            if audited.contains(element.identifier) || (field && element.elementType == .searchField) {
+                let detail = XCTAttachment(string: "\(element.identifier) \(element.frame): \(issue.detailedDescription)")
+                detail.name = "page-tools-\(name)-audit"
+                detail.lifetime = .keepAlways
+                self.add(detail)
+                return false
+            }
             return true
         }
         do {

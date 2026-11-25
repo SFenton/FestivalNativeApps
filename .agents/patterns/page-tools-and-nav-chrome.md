@@ -75,7 +75,9 @@ hides that visual field, and lays out a native replacement `UISearchTextField`
 beside the same action view. Ordinary constraints give the field and actions a
 single row, with 8 pt after the field and between buttons, without editing the
 managed field's frame or replacing native editing, Clear, keyboard or
-search-field semantics. The same control sits after the custom Duo field at
+search-field semantics. The replacement field grows with the native stacked
+slot at accessibility sizes; the buttons retain their independent 44 pt
+targets. The same control sits after the custom Duo field at
 that measured gap.
 At accessibility text sizes, each icon-only action reserves a 44 pt width and
 uses the same capped body symbol as the fixed page tools. The Duo field's
