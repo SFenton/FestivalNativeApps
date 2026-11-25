@@ -69,9 +69,11 @@ Window anchors keep the row's position independent of the page.
 
 `UKSongsFilterActions` owns R31's system and Duo-bottom presentations. The
 managed `UISearchBar` keeps the real `UISearchTextField`; the action view ends
-the field before an 8 pt gap without replacing its editing, Clear button or
-search controller. UIKit continues to own Clear's position and accessibility
-order. The same control sits after the custom Duo field at that measured gap.
+the field before an 8 pt gap through the search bar's public directional
+layout margins, without editing the Auto Layout-managed field frame or
+replacing its editing, Clear button or search controller. UIKit continues to
+size the field and own Clear's position and accessibility order. The same
+control sits after the custom Duo field at that measured gap.
 At accessibility text sizes, each icon-only action reserves a 44 pt width and
 uses the same capped body symbol as the fixed page tools. The Duo field's
 decorative magnifier and its separate 44 pt Clear button use that capped symbol

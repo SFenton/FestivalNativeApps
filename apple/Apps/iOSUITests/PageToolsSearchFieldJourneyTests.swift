@@ -180,6 +180,16 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
             "Filter Songs covered the long-query caret tail"
         )
+        if systemClear {
+            for tool in [Self.sort, Self.filter] {
+                let buttonFrame = app.buttons[tool.id].frame
+                let gap = max(buttonFrame.minX - field.frame.maxX, field.frame.minX - buttonFrame.maxX)
+                XCTAssertGreaterThanOrEqual(
+                    gap + 0.5, Self.actionGap,
+                    "\(tool.id) closed the Filter Songs gap while editing: \(field.frame) / \(buttonFrame)"
+                )
+            }
+        }
 
         let clear: XCUIElement
         if systemClear {
@@ -199,10 +209,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 "\(tool.id) overlaps Clear Search: \(button.frame) / \(clear.frame)"
             )
             if systemClear {
-                XCTAssertGreaterThanOrEqual(
-                    field.frame.maxX - button.frame.maxX,
-                    44 - 0.5,
-                    "\(tool.id) did not leave a full native Clear target beside it"
+                XCTAssertLessThanOrEqual(
+                    clear.frame.maxX, field.frame.maxX + 0.5,
+                    "Clear Search escaped the native Filter Songs field"
                 )
             }
         }

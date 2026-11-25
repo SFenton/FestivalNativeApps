@@ -151,6 +151,8 @@ final class UKSongsFilterActions: UIView {
     private var labelledFilterWidth: CGFloat?
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
+    private var originalSystemMargins: NSDirectionalEdgeInsets?
+    private var reservedSystemMargin: UIUserInterfaceLayoutDirection?
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
         let width = button.widthAnchor.constraint(equalToConstant: Self.target)
         // Let the stack collapse an unavailable action.
@@ -291,6 +293,7 @@ final class UKSongsFilterActions: UIView {
         } else if superview !== searchBar {
             searchBar.addSubview(self)
         }
+        reserveSystemFieldSpace()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -315,6 +318,7 @@ final class UKSongsFilterActions: UIView {
         guard sortChanged || filterChanged || visibilityChanged else { return }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
+        setNeedsLayout()
         field?.setNeedsLayout()
     }
 
@@ -349,7 +353,7 @@ final class UKSongsFilterActions: UIView {
     /// Restores the attachment UIKit may have relaid out after navigation-bar placement.
     func refreshPresentation() {
         maintainPresentation()
-        fitSystemField()
+        reserveSystemFieldSpace()
     }
 
     private func refreshAppearance() {
@@ -436,17 +440,21 @@ final class UKSongsFilterActions: UIView {
         super.layoutSubviews()
         stack.frame = bounds
         maintainPresentation()
-        fitSystemField()
+        reserveSystemFieldSpace()
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { maintainPresentation() }
+        if window != nil {
+            maintainPresentation()
+            reserveSystemFieldSpace()
+        }
     }
 
     private func detachOverlay() {
         NSLayoutConstraint.deactivate(overlayConstraints)
         overlayConstraints.removeAll()
+        restoreSystemFieldSpace()
         if overlayHost != nil { removeFromSuperview() }
         searchBar = nil
         splitPresentation = false
@@ -458,20 +466,56 @@ final class UKSongsFilterActions: UIView {
         if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
     }
 
-    /// Keep the real `UISearchTextField` native, but end its frame before the action gap.
-    private func fitSystemField() {
-        guard systemPresentation, !bounds.isEmpty, let field, let fieldContainer = field.superview else { return }
-        let actionFrame = convert(bounds, to: fieldContainer)
-        var frame = field.frame
-        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
-            frame.origin.x = actionFrame.maxX + Self.spacing
-            frame.size.width = field.frame.maxX - frame.minX
-        } else {
-            frame.size.width = actionFrame.minX - Self.spacing - frame.minX
+    /// Lets UIKit size its `UISearchTextField` around the independent action group.
+    private func reserveSystemFieldSpace() {
+        guard systemPresentation, let searchBar, let field,
+              searchBar.bounds.width > 0, field.bounds.width > 0
+        else { return }
+        if originalSystemMargins == nil {
+            originalSystemMargins = searchBar.directionalLayoutMargins
         }
-        guard frame.width > 0, abs(field.frame.width - frame.width) > 0.5 else { return }
-        field.frame = frame
+        guard let originalSystemMargins else { return }
+        let direction = searchBar.effectiveUserInterfaceLayoutDirection
+        var margins = searchBar.directionalLayoutMargins
+        var changed = false
+        if let reservedSystemMargin, reservedSystemMargin != direction {
+            if reservedSystemMargin == .rightToLeft {
+                margins.leading = originalSystemMargins.leading
+            } else {
+                margins.trailing = originalSystemMargins.trailing
+            }
+            changed = true
+        }
+        let reservation = intrinsicContentSize.width + 2 * Self.spacing
+        if direction == .rightToLeft {
+            if abs(margins.leading - reservation) > 0.5 {
+                margins.leading = reservation
+                changed = true
+            }
+        } else if abs(margins.trailing - reservation) > 0.5 {
+            margins.trailing = reservation
+            changed = true
+        }
+        reservedSystemMargin = direction
+        guard changed else { return }
+        searchBar.directionalLayoutMargins = margins
+        searchBar.setNeedsLayout()
         field.setNeedsLayout()
+    }
+
+    private func restoreSystemFieldSpace() {
+        guard let searchBar, let originalSystemMargins, let reservedSystemMargin else { return }
+        var margins = searchBar.directionalLayoutMargins
+        if reservedSystemMargin == .rightToLeft {
+            margins.leading = originalSystemMargins.leading
+        } else {
+            margins.trailing = originalSystemMargins.trailing
+        }
+        searchBar.directionalLayoutMargins = margins
+        searchBar.setNeedsLayout()
+        field?.setNeedsLayout()
+        self.originalSystemMargins = nil
+        self.reservedSystemMargin = nil
     }
 }
 
