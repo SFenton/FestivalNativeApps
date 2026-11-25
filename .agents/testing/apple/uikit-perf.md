@@ -66,6 +66,20 @@ If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMe
 - On the [row-cost experimental branch](../../../DUO_REGRESSIONS.md#rankings-row-cost-experiment), `FST_PERF_UIKIT_COSTS=1` in a Debug-enabled autorun reports `ui_bitmap_builds`, `ui_row_applies`, `ui_row_arranges`, `ui_column_checks` and `ui_column_updates`. These distinguish drawing from configuring a row, rebuilding its stack and replacing a width constraint. The corresponding `*_ms` fields are aggregate wall times, not per-frame CPU percentiles; nested timings overlap. Use the same counters in both arms of a comparison.
 - When presentation misses persist after CPU cost falls, compare consecutive `display-surface-swap` timestamps with consecutive valid `desired-presentation-time` values for those same swaps. Report missing, stale or reordered requests separately. Tracking a slower requested cadence distinguishes it from missing an 8.33 ms request; it does not identify who chose the cadence.
 
+### Attributing work to code
+
+- **CPU:** run an optimized build with debug symbols. Attach Time Profiler to the **app PID**, not the Simulator window or every host process. Mark the navigation, reveal and scroll intervals with Points of Interest. Keep the linked binary and matching-UUID dSYM. Use the trace table of contents to verify the target and available schemas before exporting:
+
+  ```sh
+  xcrun xctrace export --input "$trace" --toc
+  xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="time-profile"]' --output cpu.xml
+  xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="os-signpost" and @target-pid="SINGLE"]' --output phases.xml
+  ```
+
+- Rank **self CPU** from the running sample's leaf and **inclusive CPU** from stacks containing the function. Run `python3 tools/apple_perf.py profile-window cpu.xml --pid PID --start-ns BEGIN --end-ns END --main-only`, using trace-relative signpost times from the same run. The command sums sample weights, counts a recursive symbol once per stack for inclusive totals and excludes other processes, threads and phases. Omit `--main-only` for all app threads. Inclusive totals overlap; neither time nor sample count is an invocation count. The older `--top` report counts *samples* and its app-only mode attributes a sample to the first app frame, not necessarily the leaf.
+- **Frequency:** count actual operations (e.g. a snapshot applied, cell configured, or bitmap drawn) and record one aggregate per action. Distinguish calls attempted from work performed after a no-op guard. Divide by opens, committed scroll distance, or number of cells as appropriate. An interval around a function measures elapsed time, including callees and waits, not its self CPU. Validate an instrumented baseline against a low-overhead run; a signpost on every display callback can change the workload.
+- **GPU/compositor:** UIKit classes submit layers, not individually labeled GPU command buffers. Correlate app phases with Core Animation commits, render-server frame lifetimes, presentation intervals and hitch types; change one layer effect at a time in diagnostic builds. GPU/Metal counters, where supported for the target, describe GPU work, not “GPU milliseconds in this Swift function.” Host GPU utilization in a simulator is shared with the Mac; neither it nor elapsed render duration is per-component GPU time.
+
 ### Definitions
 
 | Term | Meaning |

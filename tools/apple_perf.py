@@ -57,6 +57,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
+from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -276,62 +277,90 @@ def build_argv(target: str, configuration: str, probe: bool) -> list[str]:
     return argv + (PROBE_SETTINGS if probe else [])
 
 
-def parse_time_profile(xml_text: str) -> list[tuple[str, list[tuple[str, str]]]]:
-    """Samples of an ``xctrace export`` time-profile table.
-
-    Each ``<row>`` is one sample with a thread and a ``<backtrace>`` or
-    ``<tagged-backtrace>`` listing frames leaf first. Threads, backtraces, frames and
-    binaries after their first appearance are back-references (``ref=``) to an ``id``.
-
-    Args:
-        xml_text: Export of ``/trace-toc/run/data/table[@schema="time-profile"]``.
-
-    Returns:
-        ``(thread, [(symbol, binary), ...])`` per sample, frames leaf first.
-    """
+def _profile_rows(xml_text: str, *, one_table: bool = False) -> Iterator[tuple[dict[str, ET.Element], list[tuple[str, str]]]]:
+    """Resolve the IDs of an Instruments CPU table; share decoded stacks across samples."""
     root = ET.fromstring(xml_text)
-    binaries: dict[str, str] = {}
-    frames: dict[str, tuple[str, str]] = {}
-    stacks: dict[str, list[tuple[str, str]]] = {}
-    threads: dict[str, str] = {}
+    if one_table and len(root.findall("node")) != 1:
+        raise ValueError("Export one time-profile table from one trace run.")
+    ids = {e.attrib["id"]: e for e in root.iter() if "id" in e.attrib}
+    stacks: dict[ET.Element, list[tuple[str, str]]] = {}
 
-    def frame_value(frame: ET.Element) -> tuple[str, str]:
-        if frame.get("ref"):
-            return frames.get(frame.get("ref"), ("?", ""))
-        binary = frame.find("binary")
-        name = ""
-        if binary is not None:
-            if binary.get("ref"):
-                name = binaries.get(binary.get("ref"), "")
-            else:
-                name = binary.get("name", "")
-                binaries[binary.get("id", "")] = name
-        value = (frame.get("name") or frame.get("addr") or "?", name)
-        frames[frame.get("id", "")] = value
-        return value
+    def resolve(e: ET.Element) -> ET.Element:
+        ref = e.get("ref")
+        if ref is None:
+            return e
+        if ref not in ids:
+            raise ValueError(f"Unknown Instruments XML reference: {ref}")
+        return ids[ref]
 
-    samples = []
     for row in root.iter("row"):
-        thread_el = row.find("thread")
-        thread = ""
-        if thread_el is not None:
-            if thread_el.get("ref"):
-                thread = threads.get(thread_el.get("ref"), "")
-            else:
-                thread = thread_el.get("fmt", "")
-                threads[thread_el.get("id", "")] = thread
-        stack_el = row.find("tagged-backtrace")
-        if stack_el is None:
-            stack_el = row.find("backtrace")
-        if stack_el is None:
+        fields = {e.tag: resolve(e) for e in row}
+        stack = fields.get("tagged-backtrace", fields.get("backtrace"))
+        if stack is None:
             continue
-        if stack_el.get("ref"):
-            stack = stacks.get(stack_el.get("ref"), [])
-        else:
-            stack = [frame_value(f) for f in stack_el.iter("frame")]
-            stacks[stack_el.get("id", "")] = stack
-        samples.append((thread, stack))
-    return samples
+        if stack not in stacks:
+            frames = []
+            for entry in stack.iter("frame"):
+                frame = resolve(entry)
+                binary = frame.find("binary")
+                frames.append((frame.get("name") or frame.get("addr") or "?",
+                               resolve(binary).get("name", "") if binary is not None else ""))
+            stacks[stack] = frames
+        process = fields.get("process")
+        if process is not None:
+            pid = process.find("pid")
+            if pid is not None:
+                fields["pid"] = resolve(pid)
+        yield fields, stacks[stack]
+
+
+def parse_time_profile(xml_text: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Return ``(thread, [(symbol, binary), ...])`` per sample, frames leaf first."""
+    return [(fields["thread"].get("fmt", "") if "thread" in fields else "", stack)
+            for fields, stack in _profile_rows(xml_text)]
+
+
+def profile_window(xml_text: str, pid: int, start_ns: int, end_ns: int,
+                   main_only: bool, limit: int) -> dict:
+    """Rank self and inclusive on-CPU sample weights for one trace-relative interval."""
+    if pid <= 0 or not 0 <= start_ns < end_ns or limit < 1:
+        raise ValueError("Require a positive PID and limit, and 0 <= start-ns < end-ns.")
+    leaf: Counter = Counter()
+    inclusive: Counter = Counter()
+    samples = 0
+    for fields, stack in _profile_rows(xml_text, one_table=True):
+        required = {"pid", "sample-time", "weight", "thread-state", "thread"}
+        if not required.issubset(fields):
+            raise ValueError(f"Missing Time Profiler fields: {sorted(required - fields.keys())}")
+        if (int(fields["pid"].text) != pid or fields["thread-state"].text != "Running"
+                or not start_ns <= int(fields["sample-time"].text) < end_ns
+                or (main_only and not fields["thread"].get("fmt", "").startswith("Main Thread"))):
+            continue
+        weight = int(fields["weight"].text)
+        if weight <= 0 or not stack:
+            raise ValueError("Running sample has no measurable weight or stack.")
+        samples += 1
+        leaf[stack[0]] += weight
+        for frame in set(stack):
+            inclusive[frame] += weight
+    if not samples:
+        raise ValueError("No running samples in that PID, thread scope and time window.")
+
+    def ranking(counter: Counter) -> list[dict]:
+        entries = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+        return [{"symbol": symbol, "binary": binary, "sampled_ms": ns / 1e6}
+                for (symbol, binary), ns in entries[:limit]]
+
+    return {"pid": pid, "start_ns": start_ns, "end_ns": end_ns, "main_only": main_only,
+            "samples": samples, "sampled_cpu_ms": sum(leaf.values()) / 1e6,
+            "self": ranking(leaf), "inclusive": ranking(inclusive)}
+
+
+def cmd_profile_window(args: argparse.Namespace) -> int:
+    """Read one exported CPU table and print phase-specific weighted rankings as JSON."""
+    print(json.dumps(profile_window(args.xml.read_text(), args.pid, args.start_ns,
+                                    args.end_ns, args.main_only, args.top), indent=2))
+    return 0
 
 
 def top_symbols(samples: list[tuple[str, list[tuple[str, str]]]], limit: int = 25,
@@ -730,6 +759,15 @@ def _add_measure_args(parser: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    window = sub.add_parser("profile-window", help="Rank sampled CPU in a single run's exported time-profile XML")
+    window.add_argument("xml", type=Path)
+    window.add_argument("--pid", type=int, required=True)
+    window.add_argument("--start-ns", type=int, required=True, help="Inclusive trace-relative start")
+    window.add_argument("--end-ns", type=int, required=True, help="Exclusive trace-relative end")
+    window.add_argument("--main-only", action="store_true")
+    window.add_argument("--top", type=int, default=20)
+    window.set_defaults(func=cmd_profile_window)
 
     build = sub.add_parser("build", help="Build a target in a flavour")
     build.add_argument("target", choices=["mac", "ipad"])

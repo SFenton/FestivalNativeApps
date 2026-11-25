@@ -17,6 +17,7 @@ from tools.apple_perf import (
     parse_cpu_time,
     parse_launch_pid,
     parse_time_profile,
+    profile_window,
     summarize_cpu,
     summarize_stalls,
     top_symbols,
@@ -126,6 +127,30 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(top_symbols(samples), [("leafA", 3)])
         self.assertEqual(top_symbols(samples, app_only=True), [("SongRow.body", 2), ("decode", 1)])
         self.assertEqual(top_symbols(samples, app_only=True, main_only=True), [("SongRow.body", 2)])
+
+    def test_weighted_window_excludes_other_actions_and_counts_recursive_frames_once(self):
+        def row(at, pid, thread, weight, state="Running"):
+            return (f'<row><sample-time>{at}</sample-time><thread fmt="{thread}"/>'
+                    f'<process><pid>{pid}</pid></process><weight>{weight}</weight>'
+                    f'<thread-state>{state}</thread-state><tagged-backtrace ref="s"/></row>')
+        xml = ('<trace-query-result><node><tagged-backtrace id="s">'
+               '<frame name="layout"><binary name="UIKit"/></frame>'
+               '<frame id="f" name="render"><binary name="FestivalMobile"/></frame><frame ref="f"/>'
+               '</tagged-backtrace>' + row(100, 5, "Main Thread 1", 500_000)
+               + row(101, 5, "Main Thread 1", 1_250_000) + row(102, 5, "Worker", 5_000_000)
+               + row(102, 6, "Main Thread 1", 5_000_000) + row(102, 5, "Main Thread 1", 5_000_000, "Waiting")
+               + row(103, 5, "Main Thread 1", 5_000_000) + '</node></trace-query-result>')
+        result = profile_window(xml, 5, 100, 103, True, 10)
+        self.assertEqual((result["samples"], result["sampled_cpu_ms"]), (2, 1.75))
+        self.assertEqual(result["self"], [{"symbol": "layout", "binary": "UIKit", "sampled_ms": 1.75}])
+        self.assertEqual(result["inclusive"][-1],
+                         {"symbol": "render", "binary": "FestivalMobile", "sampled_ms": 1.75})
+        with self.assertRaisesRegex(ValueError, "No running samples"):
+            profile_window(xml, 5, 80, 100, True, 10)
+
+    def test_window_requires_timestamp_pid_and_weight_not_an_implied_sample_period(self):
+        with self.assertRaisesRegex(ValueError, "Missing Time Profiler fields"):
+            profile_window(TRACE, 1, 0, 10, False, 3)
 
 
 if __name__ == "__main__":
