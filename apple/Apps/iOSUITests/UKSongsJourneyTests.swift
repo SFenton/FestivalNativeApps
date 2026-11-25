@@ -60,9 +60,10 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
+    /// Checks R31's named 44 pt actions, with painted text as the compact/wide oracle.
     @MainActor
     private func assertInlineFilterActions(
-        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat = 45,
+        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat = 48,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let sort = app.buttons["fst.songs.sort"]
@@ -71,6 +72,7 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertTrue(action.exists, "\(name) is missing from Filter Songs", file: file, line: line)
             XCTAssertEqual(action.label, name, file: file, line: line)
             assertTarget(action, name, file: file, line: line)
+            XCTAssertTrue(action.isHittable, "\(name) is not hittable", file: file, line: line)
             XCTAssertGreaterThanOrEqual(
                 action.frame.minX, field.frame.minX - 1,
                 "\(name) left the field row: \(action.frame) / \(field.frame)",
@@ -88,12 +90,21 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertGreaterThan(sort.frame.width, 60, "Wide Sort lost its text", file: file, line: line)
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
         } else {
-            XCTAssertLessThanOrEqual(
-                sort.frame.width, maximumIconWidth, "Narrow Sort should be icon-only", file: file, line: line
-            )
-            XCTAssertLessThanOrEqual(
-                filter.frame.width, maximumIconWidth, "Narrow Filter should be icon-only", file: file, line: line
-            )
+            for (action, title) in [(sort, "Sort"), (filter, "Filter")] {
+                XCTAssertLessThanOrEqual(
+                    action.frame.width, maximumIconWidth,
+                    "Narrow \(action.label) grew beyond an icon target",
+                    file: file, line: line
+                )
+                let painted = RecognizedText.recognize(
+                    action, label: title, frame: action.frame
+                )
+                XCTAssertFalse(
+                    RecognizedText.showsWhole(title, in: painted.text),
+                    "Icon-only \(action.label) painted a title: \(painted)",
+                    file: file, line: line
+                )
+            }
         }
     }
 
@@ -108,6 +119,49 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(
             leadingFrame.maxX, trailingFrame.minX + 0.1,
             "\(leading.label) overlaps \(trailing.label): \(leadingFrame) / \(trailingFrame)",
+            file: file, line: line
+        )
+    }
+
+    /// Checks R31's managed Clear as the disjoint trailing action in the 44 pt reserve.
+    @MainActor
+    private func assertManagedClear(
+        _ clear: XCUIElement, after sort: XCUIElement, _ filter: XCUIElement, in field: XCUIElement,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let clearFrame = clear.frame
+        let fieldFrame = field.frame
+        XCTAssertTrue(clear.isHittable, "Managed Clear Search is not hittable", file: file, line: line)
+        assertInlineActionsDoNotOverlap(sort, filter, file: file, line: line)
+        assertInlineActionsDoNotOverlap(filter, clear, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(
+            clearFrame.minX, fieldFrame.minX - 0.5,
+            "Managed Clear Search left the field: \(clearFrame) / \(fieldFrame)",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            clearFrame.maxX, fieldFrame.maxX + 0.5,
+            "Managed Clear Search left the field's trailing edge: \(clearFrame) / \(fieldFrame)",
+            file: file, line: line
+        )
+        XCTAssertGreaterThanOrEqual(
+            clearFrame.minY, fieldFrame.minY - 0.5,
+            "Managed Clear Search left the field's top edge: \(clearFrame) / \(fieldFrame)",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            clearFrame.maxY, fieldFrame.maxY + 0.5,
+            "Managed Clear Search left the field's bottom edge: \(clearFrame) / \(fieldFrame)",
+            file: file, line: line
+        )
+        XCTAssertEqual(
+            fieldFrame.maxX - filter.frame.maxX, 44, accuracy: 0.5,
+            "The actions did not leave the full Clear Search reserve",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            fieldFrame.maxX - clearFrame.maxX, 12,
+            "Managed Clear Search is not near the field's trailing edge: \(clearFrame) / \(fieldFrame)",
             file: file, line: line
         )
     }
@@ -233,10 +287,18 @@ final class UKSongsJourneyTests: XCTestCase {
             NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
         ).firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5), "The system field did not expose Clear")
-        assertInlineActionsDoNotOverlap(clear, sort)
+        XCTAssertTrue(["Clear text", "Clear"].contains(clear.label), "Managed Clear name: \(clear.label)")
+        XCTAssertEqual(field.value as? String, "Pulse")
         assertInlineFilterActions(in: app, field: field, wide: false)
+        assertManagedClear(clear, after: sort, filter, in: field)
         clear.tap()
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { !clear.exists })
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+            let value = field.value as? String ?? ""
+            let empty = value.isEmpty || value == field.placeholderValue
+            return !clear.exists && empty && sort.isHittable && filter.isHittable
+        }, "Clear Search did not empty Filter Songs and restore its actions")
+        let value = field.value as? String ?? ""
+        XCTAssertTrue(value.isEmpty || value == field.placeholderValue, "Cleared Filter Songs kept '\(value)'")
         assertInlineFilterActions(in: app, field: field, wide: false)
         #endif
     }
@@ -546,8 +608,6 @@ final class UKSongsJourneyTests: XCTestCase {
             let field = app.searchFields["fst.songs.filter-field"]
             XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
             // The physical Duo's body-SF-symbol button is 46.33 pt wide with insets.
-            // Its compact geometry is therefore deliberately above the 45 pt ceiling
-            // used by the other narrow-layout journeys.
             assertInlineFilterActions(
                 in: app, field: field, wide: labels, maximumIconWidth: 48
             )
