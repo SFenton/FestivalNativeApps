@@ -159,6 +159,88 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
 
     // MARK: - Solo song board
 
+    /// The solo board's selected-player action covers Song Detail and the board, then
+    /// native Back restores the same split, footer and page.
+    @MainActor
+    func testPhysicalDuoSongBoardFooterCoversAndRestoresSplit() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(origin.scheme == "http" && origin.host == "127.0.0.1" && origin.port != nil,
+                          "Needs the plain loopback fixture")
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_SONG": "fixture-pulse",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+        })
+        let action = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]
+        XCTAssertTrue(action.waitForExistence(timeout: 20))
+        let scroll = app.scrollViews["fst.song-detail.scroll"]
+        let bar = app.navigationBars.firstMatch
+        func clearsTopEdge() -> Bool {
+            action.isHittable && action.frame.minY >= bar.frame.maxY && action.frame.maxY < scroll.frame.maxY
+        }
+        for _ in 0..<8 where !clearsTopEdge() {
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5))
+            let limit = scroll.frame.height * 0.3
+            let delta = max(-limit, min(limit, scroll.frame.midY - action.frame.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
+                        withVelocity: .slow, thenHoldForDuration: 0.15)
+            SongsUITestSupport.waitUntilFrameSettles(action)
+        }
+        XCTAssertTrue(clearsTopEdge(), "The Lead action must be clear of the painted title bar before tapping")
+        action.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        let footer = app.buttons["fst.song-leaderboard.spotlight-open"]
+        let pager = element("fst.song-leaderboard.page-info", in: app)
+        XCTAssertTrue(footer.waitForExistence(timeout: 15) && footer.isHittable)
+        let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+        let footerFrame = footer.frame
+        let page = try XCTUnwrap(pager.value as? String)
+        XCTAssertTrue(pane.contains(footerFrame))
+        XCTAssertTrue(footer.label.contains("Open your statistics"))
+        assertTarget(footer, "Open your statistics")
+
+        footer.tap()
+        let profile = app.scrollViews["fst.player.available"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            profile.exists && profile.frame.width > pane.width + 100 && !footer.isHittable
+        }, "The selected Profile must cover both panes")
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        XCTAssertFalse(action.isHittable)
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable)
+        back.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !profile.exists && footer.isHittable })
+        SongsUITestSupport.waitUntilFrameSettles(footer)
+        XCTAssertEqual(SplitBandUITestSupport.trailingPane(app), pane)
+        XCTAssertEqual(footer.frame.minY, footerFrame.minY, accuracy: 1)
+        XCTAssertEqual(pager.value as? String, page)
+        XCTAssertTrue(app.buttons[SplitBandUITestSupport.rootBackID].isHittable)
+    }
+
     /// Jump from the first page to the selected rank on a held, successful page 4.
     /// Check the rendered name, season and score rather than only the footer's outer frame.
     @MainActor
