@@ -53,13 +53,16 @@ The UIKit Suggestions guide draws this same inert viewport with `UKEdgeFadeMask`
 `FirstRunAutoScroll.edges` and `UKAccessibility.hardEdge`. Reduce Motion holds the
 track at its top; only the bottom edge fades when cards extend below it.
 
-UIKit's Songs catalogue, Settings root and topics, shared song board
+UIKit's Songs catalogue, Settings root and topics, Full Rankings, shared song board
 (`UKSongBoardViewController`: Solo, Band and Score History), and shared profile
 scroll host (`UKProfileScrollViewController`: Profile, Statistics, Band Detail
 and Bands) use `UKPageTopScrollEdge`. On iOS 26
 and later, explicitly select the native soft style: automatic can cut sharply at
 the bottom of the folded Duo navigation bar. Select the hard style through
 `UKAccessibility.hardEdge` for R7.
+Full Rankings registers its collection directly. `FentonPageHost` at the current
+pin finds the scroller once after appearance and mirrors child chrome only for
+sheets; it is not a replacement for a gated split board's route and title owner.
 Draw the R6 legibility scrim using `TopEdgeScrim`'s opacity and safe-area cap across
 the whole page, including its horizontal safe areas. It takes no touches or
 accessibility focus and does not change insets or the board's bottom fade.

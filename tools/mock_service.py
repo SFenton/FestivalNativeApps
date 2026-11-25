@@ -898,6 +898,8 @@ class FixtureServer(ThreadingHTTPServer):
         self._shop_ready.set()
         self._empty_band_ready = threading.Event()
         self._empty_band_ready.set()
+        self.full_rankings_ready = threading.Event()
+        self.full_rankings_ready.set()
         self._band_search_frozen = False
         self._path_hold_until = 0.0
         self._path_hold_form: str | None = None
@@ -1502,6 +1504,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
             else:
                 self.fixture.set_empty_band_held(phases == ["hold"])
                 self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/hold-full-rankings":
+            phases = query.get("phase", [])
+            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                ready = self.fixture.full_rankings_ready
+                if phases == ["hold"]:
+                    ready.clear()
+                else:
+                    ready.set()
+                self._json(200, {"phase": phases[0]})
         elif path == "/__fixture__/band-search-freeze":
             phases = query.get("phase", [])
             if set(query) != {"phase"} or phases not in (["freeze"], ["recover"]):
@@ -2031,6 +2044,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if page < 1 or not 1 <= page_size <= 200:
                 self._json(400, {"status": "invalid_pagination"})
                 return
+            # The overview uses a shorter preview; hold only the initial full Lead board.
+            if instrument == "Solo_Guitar" and page == 1 and page_size == 25:
+                if not self.fixture.full_rankings_ready.wait(timeout=25):
+                    self._json(504, {"status": "fixture_full_rankings_hold_expired"})
+                    return
             roster = [
                 ("fixture-player-1", "Fixture Player 1"),
                 ("fixture-player-2", "Fixture Player 2"),

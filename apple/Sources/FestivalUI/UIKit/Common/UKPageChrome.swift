@@ -96,6 +96,8 @@ final class UKInstrumentPageTitleView: UIView {
         case header
         /// Compact title pinned in the navigation bar.
         case pinned
+        /// Decorative combo artwork when the system already names the board.
+        case artwork
     }
 
     private let instruments: [Instrument]
@@ -125,7 +127,8 @@ final class UKInstrumentPageTitleView: UIView {
         self.style = style
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        isAccessibilityElement = true
+        isAccessibilityElement = style != .artwork
+        accessibilityElementsHidden = style == .artwork
         accessibilityLabel = [title, subtitle].compactMap { $0 }.joined(separator: ", ")
         accessibilityTraits = .header
         accessibilityIdentifier = identifier
@@ -149,7 +152,7 @@ final class UKInstrumentPageTitleView: UIView {
 
     private func rebuild() {
         content?.removeFromSuperview()
-        let header = style == .header
+        let header = style != .pinned
         let iconSide = UKFont.scaled(header ? 36 : 24, relativeTo: header ? .largeTitle : .headline, traits: traitCollection)
         let subtitleSide = UKFont.scaled(header ? 18 : 14, relativeTo: header ? .subheadline : .caption1, traits: traitCollection)
         let outer = UIStackView()
@@ -169,7 +172,9 @@ final class UKInstrumentPageTitleView: UIView {
                 column.addArrangedSubview(row)
                 column.setCustomSpacing(6, after: row)
             }
-            column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
+            if style != .artwork {
+                column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
+            }
         } else {
             let marquee = UKMarqueeLabel(titleText, font: UKFont.font(.headline))
             marquee.wrapsAtAccessibilitySizes = false

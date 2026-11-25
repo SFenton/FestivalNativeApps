@@ -43,6 +43,120 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Observe the real split board while its first response is held, then on reveal and Back.
+    @MainActor
+    func testPhysicalDuoFullRankingsFirstLoadAndBack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a physical iPhone Duo simulator"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_FLAT_BACKDROP": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let selection = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi / 2) < 0.05
+                && selection.isHittable
+        }, "Expected the overview on the 951 × 669 pt physical book window")
+        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings"))
+        let title = heading.firstMatch
+        let contentHeading = element("fst.full-rankings.title", in: app)
+        let collection = app.collectionViews["fst.full-rankings.rows"]
+        let count = element("fst.full-rankings.ranked-count", in: app)
+        let back = app.buttons[SplitBandUITestSupport.rootBackID]
+        let spinner = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Loading rankings")).firstMatch
+        try await Self.setFullRankingsHold("hold")
+        addTeardownBlock { try await Self.setFullRankingsHold("release") }
+        selection.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        XCTAssertTrue(spinner.waitForExistence(timeout: 8))
+        recordRankingsChrome(in: app, phase: "loading")
+        XCTAssertFalse(count.exists, "The result is still held")
+        XCTAssertTrue(title.isHittable, "The rail's native page title should identify the held board")
+        XCTAssertEqual(heading.count, 1)
+        let loadingTitleFrame = title.frame
+        XCTAssertTrue(back.isHittable)
+        XCTAssertEqual(back.label, "Back")
+
+        try await Self.setFullRankingsHold("release")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { count.isHittable && title.isHittable && !spinner.exists })
+        recordRankingsChrome(in: app, phase: "loaded")
+        XCTAssertEqual(heading.count, 1)
+        XCTAssertFalse(contentHeading.exists, "The board must not add a second title on the rail")
+        XCTAssertEqual(title.frame.midX, loadingTitleFrame.midX, accuracy: 1)
+        XCTAssertEqual(title.frame.midY, loadingTitleFrame.midY, accuracy: 1)
+        XCTAssertLessThan(title.frame.maxY, count.frame.minY)
+
+        collection.swipeUp()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !count.isHittable })
+        XCTAssertTrue(back.isHittable)
+        recordRankingsChrome(in: app, phase: "scrolled")
+        collection.swipeDown()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { title.isHittable && count.isHittable })
+
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertEqual(instrument.label, "Instrument")
+        XCTAssertEqual(instrument.value as? String, "Lead")
+        instrument.tap()
+        let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
+        XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        drums.tap()
+        let drumsTitle = app.staticTexts["Drums Rankings"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+            drumsTitle.isHittable && count.isHittable && instrument.value as? String == "Drums"
+        })
+        XCTAssertFalse(title.exists)
+        XCTAssertFalse(contentHeading.exists)
+        recordRankingsChrome(in: app, phase: "instrument")
+
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(SplitBandUITestSupport.nearMisses[0]).tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+        XCTAssertTrue(selection.isHittable && !selection.isSelected)
+        XCTAssertFalse(drumsTitle.exists)
+        recordRankingsChrome(in: app, phase: "back")
+    }
+
+    private static func setFullRankingsHold(_ phase: String) async throws {
+        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
+                          "The rankings hold needs an owned loopback fixture")
+        control.path = "/__fixture__/hold-full-rankings"
+        control.queryItems = [URLQueryItem(name: "phase", value: phase)]
+        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+    }
+
+    @MainActor
+    private func recordRankingsChrome(in app: XCUIApplication, phase: String) {
+        SongsUITestSupport.record(app, name: "duo-full-rankings-\(phase)")
+        let attachment = XCTAttachment(string: app.debugDescription)
+        attachment.name = "duo-full-rankings-\(phase)-tree"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - Solo song board
 
     /// Jump from the first page to the selected rank on a held, successful page 4.

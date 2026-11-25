@@ -42,9 +42,10 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private lazy var background = UKBackgroundRegistration(session: session, mode: .carousel)
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
-    private var titleSlot: UKPinnedTitleSlot!
+    private var titleSlot: UKPinnedTitleSlot?
     private var titleView: UIView?
     private var titleKey: String?
+    private var pageTopScrollEdge: UKPageTopScrollEdge?
     private var lastSelectedID: String??
     private var lastFitKey = ""
     private var selectedRowHeight: CGFloat = 0
@@ -112,6 +113,9 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var scope: RankingScope { combo.map(RankingScope.combo) ?? .instrument(instrument) }
     private var pageTitle: String { combo.map(FullRankingsScreen.title(for:)) ?? FullRankingsScreen.title(for: instrument) }
     private var requestKey: RequestKey { RequestKey(instrument: instrument, rankBy: rankBy, page: page) }
+    private var usesInstrumentTitle: Bool {
+        InstrumentPageTitleToolbarItem.pinsTitle(in: ukWindowLayout.sectionChrome)
+    }
 
     private var visibleInstruments: [Instrument] {
         let shown = UKSettings.visibleInstruments()
@@ -140,7 +144,10 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         view.backgroundColor = .clear
         ukInstallAccountItems()
         ukSetPageTitle(pageTitle, mode: .inline)
-        titleSlot = UKPinnedTitleSlot(item: navigationItem)
+        setContentScrollView(boardView.collectionView, for: .top)
+        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: boardView.collectionView, in: view)
+        boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
+        updatePinnedTitle()
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)
@@ -166,6 +173,11 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         background.viewWillAppear()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        pageTopScrollEdge?.layout()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -394,14 +406,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     // MARK: Render
 
     private func layoutChanged() {
-        let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)|\(usesInstrumentTitle)"
         guard key != lastFitKey else { return }
         lastFitKey = key
         if boardView.bounds.width > 0 { render() }
     }
 
     private func scrolled(_ scroll: UIScrollView) {
-        guard case .loaded = state, let frame = boardView.headFrame("title") else { return }
+        guard usesInstrumentTitle, case .loaded = state, let frame = boardView.headFrame("title") else { return }
         let maxY = frame.maxY - (scroll.contentOffset.y + scroll.adjustedContentInset.top)
         let hidden = SongDetailPinnedTitlePolicy.isHeroHidden(titleMaxY: maxY)
         if hidden != titleHidden {
@@ -411,15 +423,30 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     }
 
     private func updatePinnedTitle() {
-        guard InstrumentPageTitleToolbarItem.pinsTitle(in: ukWindowLayout.sectionChrome) else { return }
+        guard usesInstrumentTitle else {
+            if titleSlot != nil {
+                titleSlot = nil
+                titleKey = nil
+                titleHidden = false
+                navigationItem.titleView = nil
+            }
+            return
+        }
+        let slot: UKPinnedTitleSlot
+        if let titleSlot {
+            slot = titleSlot
+        } else {
+            slot = UKPinnedTitleSlot(item: navigationItem)
+            titleSlot = slot
+        }
         let key = "\(combo == nil ? instrument.rawValue : "combo")|\(pageTitle)"
         if key != titleKey {
             titleKey = key
-            titleSlot.setTitle(UKInstrumentPageTitleView(
+            slot.setTitle(UKInstrumentPageTitleView(
                 instrument: combo == nil ? instrument : nil, title: pageTitle, style: .pinned, identifier: "fst.full-rankings.pinned-title"
             ))
         }
-        titleSlot.setShown(showsPinnedTitle, animated: true)
+        slot.setShown(showsPinnedTitle, animated: true)
     }
 
     private func render() {
@@ -439,14 +466,20 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             statusView = UKServiceStatusView(issue, title: "Rankings unavailable") { [weak self] in self?.startLoad() }
         case let .loaded(payload):
             let entries = payload.rankings.entries
-            if titleView == nil || titleKey2 != "\(scope.id)|\(pageTitle)" {
-                titleKey2 = "\(scope.id)|\(pageTitle)"
-                titleView = UKInstrumentPageTitleView(
-                    instruments: scope.instruments, title: pageTitle, style: .header, identifier: "fst.full-rankings.title"
-                )
+            if usesInstrumentTitle || combo != nil {
+                let titleKey = "\(scope.id)|\(pageTitle)|\(usesInstrumentTitle)"
+                if titleView == nil || titleKey2 != titleKey {
+                    titleKey2 = titleKey
+                    titleView = ukPadded(UKInstrumentPageTitleView(
+                        instruments: scope.instruments, title: pageTitle, style: usesInstrumentTitle ? .header : .artwork,
+                        identifier: "fst.full-rankings.title"
+                    ), UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))
+                }
+            } else {
+                titleView = nil
             }
             if let titleView {
-                heads.append(("title", ukPadded(titleView, UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))))
+                heads.append(("title", titleView))
             }
             if let board {
                 let count = UKRankingsCountHeader(

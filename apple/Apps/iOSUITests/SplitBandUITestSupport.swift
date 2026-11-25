@@ -156,7 +156,7 @@ enum SplitBandUITestSupport {
         rankingsAction.tap()
 
         XCTAssertTrue(waitForPane(app, open: true), "Full Rankings opens beside Compete")
-        let rankings = element(app, "fst.full-rankings.title")
+        let rankings = element(app, "fst.full-rankings.ranked-count")
         XCTAssertTrue(rankings.waitForExistence(timeout: 15), "Full Rankings loads in the trailing pane")
         assertInTrailingPane(rankings)
         XCTAssertTrue(hub.exists, "Compete stays mounted beside Full Rankings")

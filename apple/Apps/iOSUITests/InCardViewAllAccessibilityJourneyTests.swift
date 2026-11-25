@@ -61,7 +61,7 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
         name: "leaderboards", env: ["FST_DEBUG_ROUTE": "leaderboards"], openRow: nil, ready: "Leaderboards",
         id: "fst.leaderboards.card.", idSuffix: ".view-all",
         nameFormat: #"^View all rankings \([0-9,]+\), .+$"#, words: ["view", "all", "rankings"],
-        destination: ["fst.full-rankings.title"]
+        destination: ["fst.full-rankings.ranked-count"]
     )
     private static let rivalDetail = Card(
         name: "rival-detail",

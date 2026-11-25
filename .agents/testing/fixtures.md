@@ -72,6 +72,8 @@ Hold control (any listener, no flag; #430): `GET /__fixture__/hold-paths?seconds
 
 Shop hold (dedicated loopback listener): `GET /__fixture__/hold-shop?phase=hold` blocks Shop responses for up to 25 s per read; `phase=release` resumes them. Use it to inspect the actual page spinner, and release in teardown even if an assertion fails.
 
+Full Rankings hold (dedicated loopback listener): `GET /__fixture__/hold-full-rankings?phase=hold|release` parks only page 1 of the full Lead board (`pageSize=25`); the overview preview keeps loading. A held read expires with HTTP 504 after 25 s. Use `--large-rankings` to exercise scrolling and release the hold in teardown.
+
 Online-only (2026-09-27): the one-shot offline listeners support older journeys; do not add new offline tests. Reuse of a pre-existing 8765 is allowed only if its startup hashes and flags match the frozen inputs; never kill a stale service you did not start. `SongsFilterAccessibilityJourneyTests` reads `TEST_RUNNER_FST_SONGS_FILTER_FIXTURE_PORT=<port>` to use a fresh default listener (`tools/mock_service.py --port <port>`) when 8765 is stale.
 
 ## Bands/Player/Statistics additions (Lane U4)
