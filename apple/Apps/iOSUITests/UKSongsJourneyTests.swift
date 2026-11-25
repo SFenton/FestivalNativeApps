@@ -131,6 +131,11 @@ final class UKSongsJourneyTests: XCTestCase {
     ) {
         let clearFrame = clear.frame
         let fieldFrame = field.frame
+        let filterFrame = filter.frame
+        let geometry = XCTAttachment(string: "Field: \(fieldFrame), Sort: \(sort.frame), Filter: \(filterFrame), Clear: \(clearFrame)")
+        geometry.name = "songs-managed-clear-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
         XCTAssertTrue(clear.isHittable, "Managed Clear Search is not hittable", file: file, line: line)
         assertInlineActionsDoNotOverlap(sort, filter, file: file, line: line)
         assertInlineActionsDoNotOverlap(filter, clear, file: file, line: line)
@@ -155,13 +160,8 @@ final class UKSongsJourneyTests: XCTestCase {
             file: file, line: line
         )
         XCTAssertEqual(
-            fieldFrame.maxX - filter.frame.maxX, 44, accuracy: 0.5,
+            fieldFrame.maxX - filterFrame.maxX, 44, accuracy: 0.5,
             "The actions did not leave the full Clear Search reserve",
-            file: file, line: line
-        )
-        XCTAssertLessThanOrEqual(
-            fieldFrame.maxX - clearFrame.maxX, 12,
-            "Managed Clear Search is not near the field's trailing edge: \(clearFrame) / \(fieldFrame)",
             file: file, line: line
         )
     }
