@@ -157,6 +157,109 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         add(attachment)
     }
 
+    /// Measures one named scroller on the real Duo inner display using the in-app
+    /// display-link probe. The runner reads the file without querying UI mid-run.
+    @MainActor
+    func testMeasureDuoProfileOrRankingsScroll() throws {
+        let test = ProcessInfo.processInfo.environment
+        guard let surface = test["FST_DUO_SCROLL_SURFACE"],
+              let path = test["FST_DUO_SCROLL_FILE"],
+              (test["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") else {
+            throw XCTSkip("Opt in with FST_DUO_SCROLL_SURFACE and FST_DUO_SCROLL_FILE on a Duo simulator")
+        }
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        XCTAssertEqual(fixture.scheme, "http")
+        XCTAssertEqual(fixture.host, "127.0.0.1")
+        XCTAssertNotNil(fixture.port)
+
+        let scrollID: String
+        let route: String
+        let tab: String
+        switch surface {
+        case "profile":
+            scrollID = "fst.player.available"
+            route = "statistics"
+            tab = "songs"
+        case "leaderboards", "compete":
+            scrollID = "fst.full-rankings.rows"
+            route = "fullRankings:Solo_Guitar"
+            tab = surface
+        default:
+            XCTFail("Unknown scroll surface: \(surface)")
+            return
+        }
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+
+        let output = URL(fileURLWithPath: path)
+        try Data().write(to: output)
+        var environment = [
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": tab,
+            "FST_DEBUG_ROUTE": route,
+            "FST_PERF_AUTORUN": "12",
+            "FST_PERF_FILE": path,
+            "FST_PERF_NAME": surface,
+            "FST_PERF_SCROLL_ID": scrollID,
+        ]
+        if surface != "leaderboards" { environment["FST_DEBUG_PROFILE"] = "fixture-player-1:FixturePlayer" }
+        let app = FestivalApp.makeApp(environment)
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertEqual(window.frame.size, CGSize(width: 951, height: 669))
+        XCTAssertEqual(hinge.angle, .pi, accuracy: 0.05)
+        let scroll = element(scrollID, in: app)
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(8)), "No ready \(surface) scroller")
+        let frame = scroll.frame
+        if surface != "profile" {
+            let overview = surface == "compete" ? "Compete" : "Leaderboards"
+            XCTAssertTrue(app.navigationBars[overview].exists, "Check the actual rankings entrance")
+            let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+            XCTAssertTrue(pane.contains(CGPoint(x: frame.midX, y: frame.midY)))
+        }
+
+        func readMetrics() -> String? { try? String(contentsOf: output, encoding: .utf8) }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 55) {
+            readMetrics()?.hasSuffix("FSTPERF_DONE\n") == true
+        }, "The optimized, probe-enabled app must finish recording")
+        let metrics = try XCTUnwrap(readMetrics())
+        let lines = metrics.split(separator: "\n").filter { $0.hasPrefix("FSTPERF\t\(surface)\tscroll\t") }
+        XCTAssertEqual(lines.count, 2)
+        for line in lines {
+            let fields = line.split(separator: " ")
+            func number(_ key: String) throws -> Double {
+                let value = try XCTUnwrap(fields.first { $0.hasPrefix(key + "=") }, "\(key) missing: \(line)")
+                return try XCTUnwrap(Double(value.dropFirst(key.count + 1)))
+            }
+            XCTAssertTrue(fields.contains("target_id=\(scrollID)"))
+            XCTAssertTrue(fields.contains("no_op=0"))
+            XCTAssertGreaterThan(try number("travelled"), 100)
+            XCTAssertGreaterThan(try number("range_y"), 100)
+            XCTAssertGreaterThan(try number("fps"), 0)
+            XCTAssertEqual(try number("target_w"), frame.width, accuracy: 2)
+            XCTAssertEqual(try number("target_h"), frame.height, accuracy: 2)
+        }
+        let attachment = XCTAttachment(string: metrics)
+        attachment.name = "duo-scroll-\(surface)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - Solo song board
 
     /// The solo board's selected-player action covers Song Detail and the board, then

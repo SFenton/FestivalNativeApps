@@ -33,21 +33,6 @@ private final class TestUKChromeActions: UKChromeActions {
 }
 
 @MainActor
-@Suite("UIKit Profile scroll probe")
-struct UIKitProfileScrollProbeTests {
-    @Test("The shared scroller has a stable identifier without an accessibility label")
-    func sharedScrollerIdentifierIsDiagnosticOnly() {
-        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-        let controller = UKProfileScrollViewController(context: UKContext(session: session))
-        _ = controller.view
-
-        #expect(controller.scrollView.accessibilityIdentifier == "fst.profile.scroll")
-        #expect(controller.scrollView.accessibilityLabel == nil)
-        #expect(!controller.scrollView.isAccessibilityElement)
-    }
-}
-
-@MainActor
 @Suite("UIKit Duo rail installation")
 struct UIKitRootChromeInstallationTests {
     private static let folded = DeviceLayout.resolve(LayoutSignals(

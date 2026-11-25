@@ -31,7 +31,7 @@ Create a temporary surface file with both Full Rankings entrances and the one fi
 [surfaces]
 D18 Full Rankings from Leaderboards|FST_DEBUG_TAB=leaderboards FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
 D18 Full Rankings from Compete|FST_DEBUG_TAB=compete FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
-D07 Player Profile fixture|FST_DEBUG_TAB=songs FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=player:fixture-player-1 FST_PERF_SCROLL_ID=fst.profile.scroll
+D07 Selected Profile fixture|FST_DEBUG_TAB=songs FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=statistics FST_PERF_SCROLL_ID=fst.player.available
 ```
 
 Run the optimized UIKit build only, against the loopback fixture service on one Duo pose/host:
@@ -44,6 +44,8 @@ python3 tools/uikit_perf.py \
 ```
 
 Use the same file, pose, fixture set and command for the fixed checkout. Compare scroll-minus-idle `main p95 ms`, `turns >8 ms`, `main CPU ms`, process CPU and render-server CPU. Before interpreting hitches, require both raw scroll rows to report the expected `target_id`, nonzero `travelled`, `no_op=0`, matching geometry and equivalent range; `n=0`, a wrong target, an ambiguous target or `no_op=1` invalidates that sample. The separate D07/D18 baseline runner owns pairing and evidence; this probe prerequisite does not replace or rerun it.
+
+If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMeasureDuoProfileOrRankingsScroll` uses XCTest to set and restore the real hinge. Build the UIKit test app with optimization (`SWIFT_OPTIMIZATION_LEVEL=-O`) and Debug hooks, then run under the simulator lock. Supply `TEST_RUNNER_FST_FIXTURE_URL` (loopback), `TEST_RUNNER_FST_DUO_SCROLL_SURFACE` (`profile`, `leaderboards` or `compete`) and `TEST_RUNNER_FST_DUO_SCROLL_FILE` (a writable absolute host path). This variant records the app's TSV without a host GPU sample; neither variant substitutes for physical Release traces.
 
 ### Definitions
 
