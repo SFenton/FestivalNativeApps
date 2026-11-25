@@ -236,8 +236,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
             assertSearchFieldContract(opaqueField)
             let opaque = try fieldPixels(opaqueApp, opaqueField, "Filter Songs, \(name)")
-            // BrandTokens.cardBackground is sRGB 11, 18, 32.
-            XCTAssertLessThan(opaque.interiorDistance, 12, "\(name): Filter Songs is not the opaque card capsule (Δ \(opaque.interiorDistance))")
+            XCTAssertGreaterThanOrEqual(opaque.cardFill, 0.9,
+                                        "\(name): Filter Songs card background covered \(opaque.cardFill) of the capsule interior")
             try assertSearchFieldTarget(opaqueApp, opaqueField)
         }
     }
@@ -352,12 +352,11 @@ final class SongsChromeJourneyTests: XCTestCase {
     ///
     /// - Returns: `rim`, the brightest luminance just inside the capsule's top edge minus
     ///   the mean luminance across its middle (over 60–90% of its width, clear of the
-    ///   prompt), and `interiorDistance`, the largest channel distance of that middle from
-    ///   `cardBackground`.
+    ///   prompt), and `cardFill`, the fraction of the central band matching `cardBackground`.
     @MainActor
     private func fieldPixels(
         _ app: XCUIApplication, _ field: XCUIElement, _ name: String
-    ) throws -> (rim: Double, interiorDistance: Double) {
+    ) throws -> (rim: Double, cardFill: Double) {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
@@ -383,11 +382,13 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        let distance = xs.map { x -> Double in
-            let (r, g, b) = rgb(x, middle)
-            return max(abs(r - 11), abs(g - 18), abs(b - 32))
-        }.max() ?? .infinity
-        return (rimPeak - middleMean, distance)
+        // Exclude the rounded ends and rim. Use coverage so the inline actions and prompt
+        // can paint over the opaque sRGB (11, 18, 32) fill without changing the material verdict.
+        let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
+        let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
+            max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12
+        }, "No interior sample for \(name): \(frame)")
+        return (rimPeak - middleMean, cardFill)
     }
 
     /// The A–Z rail is centred between the navigation bar and the tab bar, stays put when
