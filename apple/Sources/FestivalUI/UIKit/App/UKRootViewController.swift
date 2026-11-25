@@ -55,6 +55,7 @@ final class UKRootViewController: UIViewController {
     var duoReadout: UIView?
     var splitOpenSections: Set<FestivalSection> = []
     var refreshTask: Task<Void, Never>?
+    private var needsNotificationRefreshOnForeground = false
     var openingApplied = false
     let focusAnchor = AccessibilityFocusAnchor.AnchorView()
     var tabsHidden = false
@@ -133,9 +134,9 @@ final class UKRootViewController: UIViewController {
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(sceneForeground), name: UIScene.willEnterForegroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneBackground), name: UIScene.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneForeground), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.didActivateNotification, object: nil)
         session.acquireLiveUpdates(liveToken)
         #if DEBUG
         installDebugDuoWindow()
@@ -155,8 +156,19 @@ final class UKRootViewController: UIViewController {
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func sceneForeground() { session.acquireLiveUpdates(liveToken) }
-    @objc private func sceneBackground() { session.releaseLiveUpdates(liveToken) }
+    @objc private func sceneForeground(_ notification: Notification) {
+        session.acquireLiveUpdates(liveToken)
+        guard needsNotificationRefreshOnForeground,
+              let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        needsNotificationRefreshOnForeground = false
+        refreshNotifications()
+    }
+
+    @objc private func sceneBackground(_ notification: Notification) {
+        session.releaseLiveUpdates(liveToken)
+        guard let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        needsNotificationRefreshOnForeground = true
+    }
 
     override var canBecomeFirstResponder: Bool { true }
 

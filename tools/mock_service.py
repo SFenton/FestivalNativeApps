@@ -1669,7 +1669,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         "expiresAt": "2024-02-05T00:00:00Z",
                     }],
                 })
-            elif account_id in {"fixture-player-1", "fixture-notify-aggregate"}:
+            elif account_id in {"fixture-player-1", "fixture-notify-aggregate", "fixture-notify-publication"}:
+                if account_id == "fixture-notify-publication" and self.fixture.publication_id == 7:
+                    limit = 1
                 self._json(200, {
                     "generatedAt": "2024-01-05T00:00:00Z", "expiresAfterHours": 72,
                     "sourceRunId": 1, "sourceCompletedAt": "2024-01-05T00:00:00Z",

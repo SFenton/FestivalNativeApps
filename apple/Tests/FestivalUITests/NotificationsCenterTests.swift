@@ -19,6 +19,9 @@ private actor GatedNotificationsTransport: HTTPTransport {
     /// Hold subsequent notification reads until `open()`.
     func close() { gated = true }
 
+    /// Let a later read return before the requests that are already held.
+    func allowNewRequests() { gated = false }
+
     /// Release every held notification read.
     func open() {
         gated = false
@@ -59,12 +62,14 @@ private actor GatedNotificationsTransport: HTTPTransport {
             """.utf8), headers: headers)
         case "/api/player/fixture-1/notifications":
             notificationRequests += 1
+            let status = notificationsStatus
+            let weightedRow = self.weightedRow
             if gated {
                 await withCheckedContinuation { waiters.append($0) }
             }
             try Task.checkCancellation()
-            guard notificationsStatus == 200 else {
-                return HTTPResult(status: notificationsStatus, data: Data())
+            guard status == 200 else {
+                return HTTPResult(status: status, data: Data())
             }
             return HTTPResult(status: 200, data: Data("""
             {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,"sourceRunId":1,
@@ -174,6 +179,55 @@ private func waitForNotificationRequests(
     #expect(center.state == .idle)
     #expect(center.notifications.isEmpty)
     #expect(center.unreadCount == 0)
+}
+
+/// An outstanding read no longer owns the feed after its selected profile is cleared.
+@MainActor
+@Test(arguments: [200, 503])
+func notificationsCenterIgnoresAReadThatFinishesAfterDeselection(status: Int) async throws {
+    let transport = GatedNotificationsTransport()
+    let session = try gatedSession(transport)
+    let center = session.notificationsCenter
+    await transport.setNotificationsStatus(status)
+    await transport.close()
+    let pending = Task { await center.refresh(session: session) }
+    await waitForNotificationRequests(transport, count: 1)
+    #expect(center.state == .loading)
+
+    session.deselectPlayer()
+    await transport.open()
+    await pending.value
+    #expect(center.state == .loading)
+    #expect(center.notifications.isEmpty)
+
+    await center.refresh(session: session)
+    #expect(center.state == .idle)
+    #expect(center.notifications.isEmpty)
+    #expect(center.unreadCount == 0)
+}
+
+/// The shell and sheet can revalidate concurrently; only the newest request wins.
+@MainActor
+@Test(arguments: [200, 503])
+func notificationsCenterKeepsNewerFeedWhenEarlierReadFinishes(status: Int) async throws {
+    let transport = GatedNotificationsTransport()
+    let session = try gatedSession(transport)
+    let center = session.notificationsCenter
+    center.setExperimentalRanks(true)
+    await transport.setNotificationsStatus(status)
+    await transport.close()
+    let earlier = Task { await center.refresh(session: session) }
+    await waitForNotificationRequests(transport, count: 1)
+
+    await transport.setNotificationsStatus(200)
+    await transport.includeWeightedRank()
+    await transport.allowNewRequests()
+    await center.refresh(session: session)
+    await transport.open()
+    await earlier.value
+    #expect(center.state == .loaded)
+    #expect(center.notifications.map(\.id) == ["guid-2", "guid-541-weighted"])
+    #expect(center.unreadIds.contains("guid-541-weighted"))
 }
 
 /// Settings › Experimental Ranks gates rank notifications like the web's

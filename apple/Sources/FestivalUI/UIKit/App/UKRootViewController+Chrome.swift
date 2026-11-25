@@ -256,9 +256,10 @@ extension UKRootViewController {
         refreshChrome()
     }
 
-    /// The bell's refresh (`NotificationsButton`): the unread count follows the selection.
+    /// Refresh the bell on selection, a new publication, or a return from the background.
     func refreshNotifications() {
         _ = session.selectionRevision
+        _ = session.publicationRevision
         let enabled = UserDefaults.standard.object(forKey: ExperimentalRanks.storageKey) as? Bool
             ?? ExperimentalRanks.defaultValue
         let center = session.notificationsCenter
