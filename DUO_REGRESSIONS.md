@@ -33,6 +33,21 @@ Use real cover and inner display bounds, not a debug width signal. Cover folded 
 | D21 | Open Leaderboards → Instrument Ranking, then switch to Songs: the whole app appears to reflow. | Switching tabs replaces page content without moving the shell, rail, or other stable chrome. Preserve Songs' own state and avoid changing existing tab reset behavior. | Split/tab ownership and shell layout | Verified | `b9d015e63`; the flat Duo simulator retained the Rankings split on return and matched settled tab frames within 1 pt. Across 42 recorded switch frames, the Profile and Search glyphs moved less than 0.04 pt. The Settings glyph moved up to 5.64 pt with UIKit's selection animation, then returned to the same center; the shell did not reflow. |
 | D22 | Songs: Sort and Filter look joined to the Filter Songs field instead of being separate glass buttons. | Use two standalone 44 pt glass buttons with a visible gap from the field and each other. Independently show clear glass with white content when inactive and blue glass with white content when active. Check cover, inner, filled iPad, and opaque accessibility settings. | Songs tools and shared glass chrome | Verified | `7fd33d3a6`, `db8e009b2`, `97d70887f`, `88270e83e`; the Duo simulator passed cover inactive/active paint and reset, flat inner labels and opaque Book AX5. The filled 1210 × 834 pt iPad simulator passed Large and opaque AX5 with separate targets, painted query and native Clear, and a scoped accessibility audit. The keyboard journey passed both Quick Links shortcuts; it did not verify Full Keyboard Access traversal. The Duo Book AX5 and heading-paint smoke passed after the iPad change. |
 
+## Physical Duo performance
+
+Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
+
+| Surface | Main-thread scroll CPU (ms/s) | Main-thread turn p95 (ms) | Display-link hitch time (ms/s) |
+|---|---:|---:|---:|
+| Profile | 211.3 → 170.2 | 2.56 → 2.13 | 6.04 → 8.04 |
+| Lead Rankings from Leaderboards | 175.7 → 166.8 | 5.39 → 5.61 | 2.55 → 1.05 |
+| Lead Rankings from Compete | 180.7 → 165.6 | 5.56 → 5.67 | 2.02 → 1.55 |
+
+- **D07:** Profile `fst.player.available` had the same 2,838 pt scroll range and 7,056–7,362 pt of committed travel per pass. Idle CPU was already low on hardware (14.5 → 13.5 ms/s); the simulator's feedback loop did not reproduce in this pair. Scroll CPU fell 19%, but the current build missed 4 and 11 callbacks versus 6 in each baseline pass. This does not establish a reduction in hitches. The attempted USB Instruments recordings did not finalize.
+- **D18:** Launch shortcuts landed on Songs, so the probe selected each native tab after the window mounted and opened the board using the matching row action's navigation path. Both entrances measured `fst.full-rankings.rows` in a 517 × 669 pt trailing pane with the intended overview still leading. Scroll ranges matched (773 pt from Leaderboards, 827 pt from Compete); baseline/current passes missed 0–5 callbacks and stayed around 120 fps. The reported substantial stutter did not reproduce in these controlled passes; live motion, touch scrolling, pagination and accessibility on the physical Release remain outside this probe.
+
+Neither report meets physical Release acceptance yet. Only the isolated probe was removed; the operator's signed follow-up app remains installed.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
