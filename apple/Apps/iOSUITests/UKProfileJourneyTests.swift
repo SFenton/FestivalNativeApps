@@ -24,12 +24,14 @@ final class UKProfileJourneyTests: XCTestCase {
 
     @MainActor
     private func launch(
-        route: String, tab: String = "settings", size: String? = nil, arguments: [String] = []
+        route: String, tab: String = "settings", size: String? = nil, arguments: [String] = [],
+        selectedProfile: String? = nil
     ) -> XCUIApplication {
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_TAB": tab, "FST_DEBUG_ROUTE": route,
         ])
+        if let selectedProfile { app.launchEnvironment["FST_DEBUG_PROFILE"] = selectedProfile }
         app.launchArguments += arguments
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
@@ -148,7 +150,10 @@ final class UKProfileJourneyTests: XCTestCase {
         let originalOrientation = device.orientation
         device.orientation = .portrait
         hinge.angle = .pi
-        let app = launch(route: "player:fixture-player-1", tab: "songs", size: UIContentSizeCategory.large.rawValue)
+        let app = launch(
+            route: "player:fixture-player-1", tab: "songs", size: UIContentSizeCategory.large.rawValue,
+            selectedProfile: "fixture-player-1:Fixture Player 1"
+        )
         defer {
             app.terminate()
             device.orientation = originalOrientation
@@ -185,6 +190,9 @@ final class UKProfileJourneyTests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(leadLink.waitForExistence(timeout: 10))
         leadLink.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            !leadLink.exists && notifications.isHittable && profile.isHittable
+        }, "Closing Quick Links must leave both account actions reachable")
         let backPage = app.buttons["fst.player.rank-history.Solo_Guitar.back-page"]
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { backPage.isHittable && backPage.isEnabled })
         let latest = chart.value as? String

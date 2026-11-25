@@ -69,31 +69,6 @@ final class DuoPageTitleJourneyTests: XCTestCase {
         try assertRoot(tab: "rivals", title: "Rivals", withPlayer: true)
     }
 
-    /// The shared vertical-bar rule keeps ordinary root titles painted while scrolling.
-    @MainActor
-    func testSongsAndCompeteTitlesStayPaintedAfterScroll() throws {
-        let pages = [
-            (tab: "songs", title: "Songs", player: false, collection: "fst.songs.list"),
-            (tab: "compete", title: "Compete", player: true, collection: ""),
-        ]
-        for page in pages {
-            let app = launch(tab: page.tab, withPlayer: page.player)
-            let title = titleElement(page.title, in: app)
-            XCTAssertTrue(title.waitForExistence(timeout: 15), "\(page.tab): title is absent at rest")
-            let scroller = page.collection.isEmpty
-                ? app.scrollViews.firstMatch
-                : app.collectionViews[page.collection]
-            XCTAssertTrue(scroller.waitForExistence(timeout: 15), "\(page.tab): no content scroller")
-            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { scroller.isHittable },
-                          "\(page.tab): the content scroller never became visible")
-            scroller.swipeUp()
-            try assertPaintedTitle(title, label: page.title, state: "\(page.tab) scrolled", in: app)
-            scroller.swipeDown()
-            try assertPaintedTitle(title, label: page.title, state: "\(page.tab) restored", in: app)
-            app.terminate()
-        }
-    }
-
     /// The horizontal iPhone header draws Compete at the shared inline title size.
     @MainActor
     func testCompeteInlineTitleMatchesSharedTypography() throws {
@@ -137,6 +112,82 @@ final class DuoPageTitleJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The shared vertical-bar rule keeps ordinary root titles painted on the cover.
+    @MainActor
+    func testSongsAndCompeteTitlesStayPaintedAfterScroll() throws {
+        try assertPhysicalCoverTitles(opaqueAX5: false)
+    }
+
+    /// The same compact titles remain readable with the opaque scroll-edge fallback.
+    @MainActor
+    func testSongsAndCompeteTitlesStayPaintedAtOpaqueAX5() throws {
+        try assertPhysicalCoverTitles(opaqueAX5: true)
+    }
+
+    @MainActor
+    private func assertPhysicalCoverTitles(opaqueAX5: Bool) throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = 0
+        for (tab, label) in [("songs", "Songs"), ("compete", "Compete")] {
+            let songs = tab == "songs"
+            var environment = [
+                "FST_API_BASE_URL": Self.fixtureURL,
+                "FST_DEBUG_TAB": tab,
+                "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            ]
+            if songs {
+                environment["FST_DEBUG_ANONYMOUS"] = "1"
+            } else {
+                environment["FST_DEBUG_PROFILE"] = "\(Self.player.accountId):\(Self.player.displayName)"
+            }
+            let app = FestivalApp.makeApp(environment)
+            let size = opaqueAX5 ? UIContentSizeCategory.accessibilityExtraExtraExtraLarge : .large
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", size.rawValue,
+                                    "-fst.accessibility.lessTransparency", opaqueAX5 ? "YES" : "NO"]
+            app.launch()
+            defer { app.terminate() }
+            let title = titleElement(label, in: app)
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                window.frame.size == CGSize(width: 466, height: 678) && title.isHittable
+            }, "\(tab): expected the upright cover and a visible title")
+            let scroller = songs ? app.collectionViews["fst.songs.list"] : app.scrollViews.firstMatch
+            let firstSong = scroller.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row."))
+            let firstHeading = scroller.staticTexts.matching(NSPredicate(format: "label == %@", "Leaderboards"))
+            let firstContent = (songs ? firstSong : firstHeading).firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) { firstContent.isHittable },
+                          "\(tab): no painted content at the top")
+            let top = songs ? scroller.buttons[firstContent.identifier] : firstContent
+            let topY = top.frame.minY
+            try assertPaintedTitle(title, label: label, state: "\(tab)-top", in: app)
+            scroller.swipeUp()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                !top.exists || topY - top.frame.minY > 44
+            }, "\(tab): content did not scroll")
+            try assertPaintedTitle(title, label: label, state: "\(tab)-scrolled", in: app)
+            for _ in 0..<3 where !top.isHittable || abs(top.frame.minY - topY) > 2 {
+                scroller.swipeDown()
+            }
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                top.isHittable && abs(top.frame.minY - topY) <= 2
+            }, "\(tab): content did not return to the top")
+            try assertPaintedTitle(title, label: label, state: "\(tab)-returned", in: app)
+        }
+    }
+
     /// The same monogram identifies the selected player across the cover and both inner orientations.
     /// The native Profile title keeps the compact vertical-bar presentation on scroll;
     /// horizontal chrome retains its native large-title collapse.
@@ -398,6 +449,8 @@ final class DuoPageTitleJourneyTests: XCTestCase {
     ) throws {
         XCTAssertTrue(element.waitForExistence(timeout: 8), "\(state): the title left the tree")
         XCTAssertTrue(element.isHittable, "\(state): the title is not visible")
+        XCTAssertEqual(app.navigationBars.staticTexts.matching(NSPredicate(format: "label == %@", label)).count,
+                       1, "\(state): expected one native title")
         let reading = RecognizedText.recognize(element, label: label, frame: element.frame)
         XCTAssertTrue(RecognizedText.showsWhole(label, in: reading.text),
                       "\(state): the title did not paint: \(reading.text ?? "nothing")")
