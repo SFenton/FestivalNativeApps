@@ -28,6 +28,11 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     private let leadingAxis: UIAccessibilityElement
     private let trailingAxis: UIAccessibilityElement
     private let bottomAxis: UIAccessibilityElement
+    private static let dateGap: CGFloat = 4
+    private var measuredFont: UIFont?
+    private var measuredLabels: (leading: CGFloat, trailing: CGFloat, dates: [CGFloat]) = (0, 0, [])
+    private typealias PageFit = (count: Int, readable: Bool)
+    private var pageFits: [CGFloat: PageFit] = [:]
 
     #if DEBUG
     private static let pagerProbeFile = ProcessInfo.processInfo.environment["FST_PERF_PROFILE_PAGER_FILE"]
@@ -74,21 +79,30 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
 
     // MARK: Data
 
-    /// Shows a window of the series.
+    /// Installs the immutable series before measuring or presenting a page.
     ///
     /// - Parameters:
     ///   - points: Every snapshot, oldest first.
     ///   - valueKind: What the bars measure.
     ///   - title: The chart's accessibility title, e.g. "Lead rank history".
-    ///   - range: The visible index window.
-    ///   - animated: Whether this is a paging action rather than a refit.
-    func show(points: [RankHistoryCharts.Point], valueKind: RankHistoryValueKind, title: String,
-              range: Range<Int>, animated: Bool) {
+    func setSeries(_ points: [RankHistoryCharts.Point], valueKind: RankHistoryValueKind, title: String) {
         self.points = points
         self.valueKind = valueKind
-        self.range = range
         chartTitle = title
         scale = RankHistoryChartScale(values: points.map(\.value), ranks: points.map(\.rank))
+        measuredFont = nil
+        chartElement.descriptor = points.isEmpty ? nil : RankHistoryDescriptor(
+            points: points, valueKind: valueKind, title: title
+        ).makeChartDescriptor()
+    }
+
+    /// Shows a window of the installed series.
+    ///
+    /// - Parameters:
+    ///   - range: The visible index window.
+    ///   - animated: Whether this is a paging action rather than a refit.
+    func show(range: Range<Int>, animated: Bool) {
+        self.range = range
         updateAccessibility()
         showWindow(range, animated: animated)
     }
@@ -97,16 +111,67 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
 
     private var valueTicks: [Double] { HistoryAxisTicks.linear(top: scale.valueTop, intervals: 4) }
 
-    private func tickWidth(_ label: String, font: UIFont) -> CGFloat {
-        ceil((label as NSString).size(withAttributes: [.font: font]).width)
+    private func labelWidths(font: UIFont) -> (leading: CGFloat, trailing: CGFloat, dates: [CGFloat]) {
+        if measuredFont != font {
+            measuredLabels = (
+                valueTicks.map { Self.labelWidth(valueKind.tick($0), font: font) }.max() ?? 0,
+                scale.rankTicks.map { Self.labelWidth("#\($0.formatted())", font: font) }.max() ?? 0,
+                points.map { Self.labelWidth($0.label, font: font) }
+            )
+            measuredFont = font
+            pageFits.removeAll(keepingCapacity: true)
+        }
+        return measuredLabels
     }
 
-    private var plotRect: CGRect {
-        let font = axisFont
-        return axisPlotFrame(
-            leadingLabelWidth: valueTicks.map { tickWidth(valueKind.tick($0), font: font) }.max() ?? 0,
-            trailingLabelWidth: scale.rankTicks.map { tickWidth("#\($0.formatted())", font: font) }.max() ?? 0
+    private var plotRect: CGRect { plotFrame(in: bounds, font: axisFont) }
+
+    private func plotFrame(in bounds: CGRect, font: UIFont) -> CGRect {
+        let labels = labelWidths(font: font)
+        return Self.axisPlotFrame(
+            in: bounds,
+            leadingLabelWidth: labels.leading,
+            trailingLabelWidth: labels.trailing,
+            font: font
         )
+    }
+
+    /// Fits a steady page against the real gutters and date labels at the proposed text size.
+    ///
+    /// - Parameters:
+    ///   - width: Chart width after the card padding and rotated axis titles.
+    ///   - traits: Traits of the proposed column.
+    /// - Returns: The number of visible entries, and whether a single bar and its date fit.
+    func pageFit(width: CGFloat, traits: UITraitCollection) -> (count: Int, readable: Bool) {
+        let font = Self.axisFont(for: traits)
+        let frame = CGRect(x: 0, y: 0, width: width, height: Self.height)
+        let plot = plotFrame(in: frame, font: font)
+        if let fit = pageFits[width] { return fit }
+        let fit = measurePage(in: frame, plot: plot, widths: measuredLabels.dates)
+        // A chart measures its live width and the grid's proposed width.
+        if pageFits.count == 2 { pageFits.removeAll(keepingCapacity: true) }
+        pageFits[width] = fit
+        return fit
+    }
+
+    private func measurePage(in frame: CGRect, plot: CGRect, widths: [CGFloat]) -> PageFit {
+        let width = frame.width
+        guard plot.width >= CGFloat(RankHistoryPaging.minBarWidth), (widths.max() ?? 0) <= width else {
+            return (1, false)
+        }
+        let capacity = min(widths.count, RankHistoryPaging.pageSize(forPlotWidth: Double(plot.width)))
+        guard capacity > 1 else { return (1, true) }
+        for count in stride(from: capacity, through: 2, by: -1) {
+            let slot = plot.width / CGFloat(count)
+            let centers = (0..<count).map { plot.minX + (CGFloat($0) + 0.5) * slot }
+            let fits = (0...(widths.count - count)).allSatisfy { first in
+                HistoryChartWindow.dateLabelLefts(
+                    centres: centers, widths: Array(widths[first..<(first + count)]), in: frame, gap: Self.dateGap
+                ).allSatisfy { $0 != nil }
+            }
+            if fits { return (count, true) }
+        }
+        return (1, true)
     }
 
     private func y(forValue value: Double, in plot: CGRect) -> CGFloat {
@@ -172,7 +237,7 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     }
 
     private func drawBars(in context: CGContext, plot: CGRect) {
-        let barWidth = max(8, (bounds.width - RankHistoryCharts.axisOverhead) / CGFloat(windowDomain.upper - windowDomain.lower) * 0.85)
+        let barWidth = max(8, plot.width / CGFloat(windowDomain.upper - windowDomain.lower) * 0.85)
         for point in points[windowDomain.indexes(in: points.indices, padding: 1)] {
             let rgb = RankHistoryChartFormat.rankColor(rank: point.rank, totalAccounts: point.rankedAccountCount)
             let color = UIColor(red: CGFloat(rgb.red) / 255, green: CGFloat(rgb.green) / 255, blue: CGFloat(rgb.blue) / 255, alpha: 0.8)
@@ -277,7 +342,7 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         }
         drawDateLabels(
             points[windowDomain.indexes(in: points.indices)].map { ($0.label, windowDomain.x($0.index, in: plot)) },
-            top: plot.maxY + Self.axisLabelGap, color: white, gap: 4
+            top: plot.maxY + Self.axisLabelGap, color: white, gap: Self.dateGap
         )
     }
 
@@ -296,7 +361,6 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         chartElement.accessibilityValue = RankHistoryCharts.accessibilityValue(page: visible, kind: valueKind)
         chartElement.accessibilityTraits = .adjustable
         chartElement.accessibilityFrameInContainerSpace = plot
-        chartElement.descriptor = points.isEmpty ? nil : RankHistoryDescriptor(points: points, valueKind: valueKind, title: chartTitle).makeChartDescriptor()
         leadingAxis.accessibilityLabel = "\(valueKind.title) scale, 0 to \(valueKind.tick(scale.valueTop))"
         leadingAxis.accessibilityFrameInContainerSpace = CGRect(x: 0, y: plot.minY, width: max(1, plot.minX), height: plot.height)
         trailingAxis.accessibilityLabel = "Rank scale, " + ChartAxisLabels.span(
@@ -396,10 +460,10 @@ final class UKRoundGlyphButton: UIControl {
 /// pager (``RankHistoryCharts``): a swipeable window of history (a page at a time) with the
 /// web's four pagination buttons. One chart for every rank history (pattern `chart-date-axis`):
 /// the Player profile plots an instrument's Total Score, Band Detail its Rank By metric.
-final class UKRankHistoryChartView: UIView, UKWidthDependent {
+final class UKRankHistoryChartView: UIView {
+    private static let axisSpacing: CGFloat = 2
     private let points: [RankHistoryCharts.Point]
     private let valueKind: RankHistoryValueKind
-    private let title: String
     private let identifierPrefix: String
     private let plot: UKRankHistoryPlotView
     private let summary = UIStackView()
@@ -407,7 +471,7 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
     private let pager = UIStackView()
     private let rangeLabel = UKLabel(style: .footnote, monospacedDigit: true, lines: 0, alignment: .center)
     private var buttons: [UKRoundGlyphButton] = []
-    private var chartWidth: CGFloat
+    private var chartWidth: CGFloat = 0
     private var start: Int?
     private let gestureDelegate = UKRankHistoryPagingGesture()
 
@@ -418,21 +482,24 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
     ///   - valueKind: What the bars measure.
     ///   - title: Accessibility title, e.g. "Band rank history".
     ///   - identifierPrefix: Identifier prefix for the chart and its pager buttons.
-    ///   - initialChartWidth: Expected plot width so the first frame already pages correctly.
+    ///   - initialCardWidth: Expected card width so the first frame already pages correctly.
     init(
         points: [RankHistoryCharts.Point], valueKind: RankHistoryValueKind, title: String, identifierPrefix: String,
-        initialChartWidth: CGFloat = 0
+        initialCardWidth: CGFloat = 0
     ) {
         self.points = points
         self.valueKind = valueKind
-        self.title = title
         self.identifierPrefix = identifierPrefix
-        self.chartWidth = initialChartWidth
         plot = UKRankHistoryPlotView(identifier: "\(identifierPrefix).chart")
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        plot.setSeries(points, valueKind: valueKind, title: title)
+        chartWidth = proposedPlotWidth(cardWidth: initialCardWidth, traits: traitCollection)
         build()
         reload(animated: false)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (chart: UKRankHistoryChartView, _) in
+            chart.reload(animated: false)
+        }
     }
 
     @available(*, unavailable)
@@ -448,7 +515,7 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
         if let latest = points.last { column.addArrangedSubview(makeSummary(latest)) }
         let plotRow = UIStackView(arrangedSubviews: [axisTitle(valueKind.title, degrees: -90), plot, axisTitle("Rank", degrees: 90)])
         plotRow.axis = .horizontal
-        plotRow.spacing = 2
+        plotRow.spacing = Self.axisSpacing
         plotRow.alignment = .fill
         column.addArrangedSubview(plotRow)
         column.addArrangedSubview(makeLegend())
@@ -550,8 +617,7 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
     // MARK: Paging
 
     private var paging: RankHistoryPaging {
-        let plotWidth = Double(max(0, chartWidth - RankHistoryCharts.axisOverhead))
-        let size = chartWidth > 0 ? RankHistoryPaging.pageSize(forPlotWidth: plotWidth) : points.count
+        let size = chartWidth > 0 ? plot.pageFit(width: chartWidth, traits: traitCollection).count : points.count
         return RankHistoryPaging(count: points.count, pageSize: size)
     }
 
@@ -597,7 +663,7 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
         let paging = paging
         let first = currentStart
         let range = paging.visibleRange(from: first)
-        plot.show(points: points, valueKind: valueKind, title: title, range: range, animated: animated)
+        plot.show(range: range, animated: animated)
         pager.isHidden = !paging.needsPagination
         buttons[0].isEnabled = paging.canGoBack(from: first)
         buttons[1].isEnabled = paging.canGoBack(from: first)
@@ -612,13 +678,15 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
         return first == last ? points[first].label : "\(points[first].label) – \(points[last].label)"
     }
 
-    func prepare(width: CGFloat) {
-        // 16 pt axis title + 2 pt spacing on each side of the plot.
-        let measured = max(0, width - 36)
+    private func proposedPlotWidth(cardWidth: CGFloat, traits: UITraitCollection) -> CGFloat {
+        max(0, cardWidth - 2 * (UKGroupSectionView.paddedRowInset + Self.axisSpacing + UKRotatedAxisTitle.width(for: traits)))
+    }
+
+    /// Updates the page capacity before the padded card row lays out.
+    func prepare(cardWidth: CGFloat) {
+        let measured = proposedPlotWidth(cardWidth: cardWidth, traits: traitCollection)
         guard abs(measured - chartWidth) > 0.5 else { return }
-        let before = paging
         chartWidth = measured
-        if paging != before { start = nil }
         reload(animated: false)
     }
 
@@ -626,11 +694,15 @@ final class UKRankHistoryChartView: UIView, UKWidthDependent {
         super.layoutSubviews()
         let measured = plot.bounds.width.rounded()
         if measured > 0, abs(measured - chartWidth) > 0.5 {
-            let before = paging
             chartWidth = measured
-            if paging != before { start = nil }
             reload(animated: false)
         }
+    }
+
+    /// Uses the actual rank and date labels to decide if a proposed card can remain paired.
+    func fitsColumn(cardWidth: CGFloat, traits: UITraitCollection) -> Bool {
+        let fit = plot.pageFit(width: proposedPlotWidth(cardWidth: cardWidth, traits: traits), traits: traits)
+        return fit.readable && fit.count >= min(2, points.count)
     }
 }
 
@@ -663,6 +735,7 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     private var cardWidth: CGFloat = 0
     private var loadTask: Task<Void, Never>?
     private let host = UIView()
+    private var chart: UKRankHistoryChartView?
     /// Called when the card's visibility or size may have changed (the page re-collects Quick Links).
     var onChange: (() -> Void)?
 
@@ -701,11 +774,17 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     func prepare(width: CGFloat) {
         guard abs(width - cardWidth) > 0.5 else { return }
         cardWidth = width
-        render()
+        chart?.prepare(cardWidth: width)
+    }
+
+    /// An empty, loading or failed chart has no plot to budget for.
+    func fitsColumn(width: CGFloat, traits: UITraitCollection) -> Bool {
+        chart?.fitsColumn(cardWidth: width, traits: traits) ?? true
     }
 
     private func render() {
         host.subviews.forEach { $0.removeFromSuperview() }
+        chart = nil
         host.accessibilityIdentifier = nil
         host.accessibilityContainerType = .none
         isHidden = false
@@ -732,10 +811,10 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
             let chart = UKRankHistoryChartView(
                 points: RankHistoryCharts.points(snapshots), valueKind: .playerTotalScore,
                 title: "\(instrument.label) rank history", identifierPrefix: "fst.player.rank-history.\(instrument.rawValue)",
-                initialChartWidth: RankHistoryCharts.chartWidth(forCardWidth: cardWidth)
+                initialCardWidth: cardWidth
             )
+            self.chart = chart
             section.setRows([chart])
-            chart.prepare(width: max(0, cardWidth - 32))
             host.ukPin(section)
             section.ukContain(identifier: "fst.player.rank-history.\(instrument.rawValue)")
         }
@@ -804,11 +883,20 @@ final class UKRotatedAxisTitle: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private var font: UIFont { UKFont.font(.caption1) }
+    private static func font(for traits: UITraitCollection) -> UIFont {
+        .preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+    }
+
+    /// Keeps the default gutter and grows it to the height of the rotated text when needed.
+    static func width(for traits: UITraitCollection) -> CGFloat {
+        max(16, ceil(font(for: traits).lineHeight))
+    }
+
+    private var font: UIFont { Self.font(for: traitCollection) }
 
     override var intrinsicContentSize: CGSize {
         let size = (text as NSString).size(withAttributes: [.font: font])
-        return CGSize(width: 16, height: ceil(size.width))
+        return CGSize(width: Self.width(for: traitCollection), height: ceil(size.width))
     }
 
     override func draw(_ rect: CGRect) {

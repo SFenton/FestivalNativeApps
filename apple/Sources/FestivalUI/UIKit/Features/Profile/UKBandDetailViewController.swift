@@ -311,10 +311,9 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                 let chart = UKRankHistoryChartView(
                     points: RankHistoryCharts.points(ranked, metric: rankBy, totalRankedTeams: totalRankedTeams),
                     valueKind: .band(rankBy), title: "Band rank history", identifierPrefix: "fst.band.rank-history",
-                    initialChartWidth: RankHistoryCharts.chartWidth(forCardWidth: historyWidth)
+                    initialCardWidth: historyWidth
                 )
                 section.setRows([chart])
-                chart.prepare(width: max(0, historyWidth - 32))
             }
         }
         historyHost.ukPin(section)

@@ -389,8 +389,12 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         let instruments = visibleInstruments
         let tiles = instruments.map { instrumentSection(payload, instrument: $0, accountId: accountId) }
         let sectionSpacing = UKProfileMetrics.sectionSpacing
-        let grid = UKProfileColumnGrid(columns: .regularWidthPair(compactRowSpacing: sectionSpacing), spacing: sectionSpacing)
+        let grid = UKProfileColumnGrid(columns: .readablePair, spacing: sectionSpacing)
         grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
+        let histories = instruments.map { instrumentViews[$0]?.history }
+        grid.cellFits = { index, width, traits in
+            histories[index]?.fitsColumn(width: width, traits: traits) ?? true
+        }
         grid.setCells(tiles)
         let staggered = layout.widthClass == .regular ? sections + [grid] : sections + tiles
         sections.append(grid)
@@ -430,7 +434,10 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         scrollView.accessibilityIdentifier = "fst.player.available"
         setQuickLinks(anchors)
         for views in instrumentViews.values {
-            views.history?.onChange = { [weak self] in self?.recollectQuickLinks() }
+            views.history?.onChange = { [weak self, weak grid] in
+                grid?.invalidateContentFit()
+                self?.recollectQuickLinks()
+            }
         }
         if !fadeIn { scrollView.contentOffset = offset }
     }

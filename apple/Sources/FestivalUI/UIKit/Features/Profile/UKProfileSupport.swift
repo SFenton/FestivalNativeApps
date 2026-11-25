@@ -182,6 +182,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         case fixed(Int)
         /// Profile sections pair at regular width and stack at compact width.
         case regularWidthPair(compactRowSpacing: CGFloat)
+        /// Landscape sections pair only if both measured columns can fit their content.
+        case readablePair
         /// The stat-tile grid's adaptive rule (``StatGridColumns``).
         case stat(minimumTile: Double, minimumColumns: Int)
         /// As many columns of at least this width as fit.
@@ -197,6 +199,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     var columns: Columns { didSet { if columns != oldValue { replan(force: true) } } }
     /// The window layout provider (for the Duo fold).
     var layoutProvider: () -> DeviceLayout = { .standardPhone }
+    /// Whether a cell fits the proposed column width and current text size.
+    var cellFits: (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
     private let spacing: CGFloat
     private let rowSpacing: CGFloat
     private let stretches: Bool
@@ -223,6 +227,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         rows.axis = .vertical
         rows.spacing = self.rowSpacing
         ukPin(rows)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (grid: UKProfileColumnGrid, _) in
+            if grid.columns == .readablePair { grid.replan(force: false) }
+        }
     }
 
     @available(*, unavailable)
@@ -240,6 +247,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         self.width = width
         replan(force: false)
     }
+
+    /// Rechecks content fit when a previously unresolved cell receives its data.
+    func invalidateContentFit() { replan(force: false) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -272,6 +282,28 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             count = layoutProvider().widthClass == .regular ? 2 : 1
             band = count == 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(1)
+        case .readablePair:
+            let layout = layoutProvider()
+            let fold = hingeBand(minimumSide: 0)
+            let single: Plan
+            if let fold, fold.trailingWidth > fold.leadingWidth {
+                single = Plan(offsets: [fold.leadingWidth + fold.gap], widths: [fold.trailingWidth])
+            } else {
+                single = Plan(offsets: [0], widths: [fold?.leadingWidth ?? width])
+            }
+            guard WideColumns.count(layout: layout, width: width + WideColumns.rowMargins) == 2 else { return single }
+            let proposed: Plan
+            if let fold {
+                let spec = HingeColumns.spec(band: fold, spacing: spacing, perSide: .columns(1))
+                proposed = Plan(offsets: spec.offsets, widths: spec.widths)
+            } else {
+                let half = (width - spacing) / 2
+                proposed = Plan(offsets: [0, half + spacing], widths: [half, half])
+            }
+            guard proposed.widths.count == 2, proposed.widths.allSatisfy({ $0 >= WideColumns.minimumColumnWidth }),
+                  cells.indices.allSatisfy({ cellFits($0, proposed.widths[$0 % 2], traitCollection) })
+            else { return single }
+            return proposed
         case let .stat(minimumTile, minimumColumns):
             count = StatGridColumns.count(
                 forWidth: Double(width), minimumTileWidth: minimumTile, spacing: Double(spacing), minimumColumns: minimumColumns

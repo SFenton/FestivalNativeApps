@@ -121,7 +121,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The same viewed player covers the rankings while the Duo folds and rotates.
-    /// Instrument sections stack on the cover, pair flat and clear the hinge in book
+    /// Instrument sections stack in portrait, pair flat in landscape and clear the hinge in book
     /// pose. Back restores the original book split; Close clears only the board selection.
     @MainActor
     func testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation() throws {
@@ -211,7 +211,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
                 let second = bass.firstMatch.frame
                 instrumentFrames = "Lead \(first), Bass \(second)"
                 guard first.width > 0, second.width > 0 else { return false }
-                if angle == 0 {
+                if size.width < size.height {
                     return abs(first.minX - second.minX) <= 1 && abs(first.width - second.width) <= 1
                         && first.width > size.width * 0.65 && second.minY > first.maxY
                 }

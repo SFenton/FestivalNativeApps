@@ -154,6 +154,29 @@ final class BandsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
+    /// Band Detail uses the same measured plot as Player Profile and keeps its named axes.
+    @MainActor
+    func testBandRankHistoryKeepsDatesAndAxesReadable() throws {
+        continueAfterFailure = false
+        let app = openBandDetail()
+        defer { app.terminate() }
+        let section = app.descendants(matching: .any)["fst.band.history-section"]
+        let chart = section.descendants(matching: .any)["fst.band.rank-history.chart"]
+        for _ in 0..<8 {
+            if chart.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(chart.isHittable)
+        XCTAssertEqual(chart.label, "Band rank history chart")
+        let value = try XCTUnwrap(chart.value as? String)
+        XCTAssertTrue(value.contains("total score"))
+        let axes = section.staticTexts.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Total Score scale,") })
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Rank scale,") })
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Dates,") })
+        SongsUITestSupport.record(app, name: "band-rank-history-measured")
+    }
+
     /// The empty history note keeps the content row's minimum before padding and can grow at AX5.
     @MainActor
     func testEmptyBandRankHistoryKeepsItsPaddedNote() throws {

@@ -23,11 +23,14 @@ final class UKProfileJourneyTests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func launch(route: String, tab: String = "settings", size: String? = nil) -> XCUIApplication {
+    private func launch(
+        route: String, tab: String = "settings", size: String? = nil, arguments: [String] = []
+    ) -> XCUIApplication {
         let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": "http://127.0.0.1:8765", "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_TAB": tab, "FST_DEBUG_ROUTE": route,
         ])
+        app.launchArguments += arguments
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -126,6 +129,163 @@ final class UKProfileJourneyTests: XCTestCase {
         XCTAssertTrue(chart.exists, "the Lead rank-history chart")
         XCTAssertEqual(chart.label, "Lead rank history chart")
     }
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// History stays in the same profile across rotation, but the columns must
+    /// fit the chart content and must not pair in the inner portrait window.
+    @MainActor
+    func testPhysicalDuoProfileHistoryFollowsTheReadableWidth() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = launch(route: "player:fixture-player-1", tab: "songs", size: UIContentSizeCategory.large.rawValue)
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        let window = app.windows.firstMatch
+        let lead = element("fst.player.instrument.Solo_Guitar", in: app)
+        let bass = element("fst.player.instrument.Solo_Bass", in: app)
+        let chart = element(Self.leadChart, in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669)
+                && abs(hinge.angle - .pi) < 0.05 && chart.exists && lead.exists && bass.exists
+        }, "Expected a loaded chart on the physical inner display, got \(window.frame) at \(hinge.angle)")
+        let landscapePlotWidth = chart.frame.width
+        XCTAssertGreaterThan(bass.frame.minX, lead.frame.maxX)
+        XCTAssertEqual(bass.frame.minY, lead.frame.minY, accuracy: 1)
+        XCTAssertEqual(chart.label, "Lead rank history chart")
+        XCTAssertTrue((chart.value as? String)?.contains("total score") == true)
+        let links = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(links.waitForExistence(timeout: 10))
+        links.tap()
+        let leadLink = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            "fst.quick-links.item.rank-history:Solo_Guitar", "Lead Rank History"
+        )).firstMatch
+        XCTAssertTrue(leadLink.waitForExistence(timeout: 10))
+        leadLink.tap()
+        let backPage = app.buttons["fst.player.rank-history.Solo_Guitar.back-page"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { backPage.isHittable && backPage.isEnabled })
+        let latest = chart.value as? String
+        backPage.tap()
+        backPage.tap()
+        let older = try XCTUnwrap(chart.value as? String)
+        XCTAssertNotEqual(older, latest)
+        let firstSnapshot = try XCTUnwrap(older.split(separator: ";").first)
+        SongsUITestSupport.record(app, name: "duo-profile-history-landscape")
+
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 669, height: 951) && chart.isHittable
+        }, "The same chart did not stay reachable after rotating to \(window.frame)")
+        SongsUITestSupport.record(app, name: "duo-profile-history-portrait")
+        XCTAssertEqual(bass.frame.minX, lead.frame.minX, accuracy: 1)
+        XCTAssertEqual(bass.frame.width, lead.frame.width, accuracy: 1)
+        XCTAssertGreaterThan(bass.frame.minY, lead.frame.maxY)
+        XCTAssertGreaterThan(chart.frame.width, landscapePlotWidth)
+        XCTAssertEqual(chart.label, "Lead rank history chart")
+        XCTAssertEqual((chart.value as? String)?.split(separator: ";").first, firstSnapshot)
+    }
+
+    /// At the same physical book width, scaled chart labels can make a pair unreadable.
+    @MainActor
+    func testPhysicalDuoProfileHistoryStacksWhenAX5DoesNotFitTheHingeLane() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        for size in [UIContentSizeCategory.large.rawValue, Self.ax5] {
+            let app = launch(
+                route: "player:fixture-player-2", tab: "songs", size: size,
+                arguments: ["-fst.settings.showBass", "NO"]
+            )
+            defer { app.terminate() }
+            let window = app.windows.firstMatch
+            let lead = element("fst.player.instrument.Solo_Guitar", in: app)
+            let drums = element("fst.player.instrument.Solo_Drums", in: app)
+            let drumsChart = element("fst.player.rank-history.Solo_Drums.chart", in: app)
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                window.frame.size == CGSize(width: 951, height: 669)
+                    && abs(hinge.angle - .pi / 2) < 0.05 && drumsChart.exists
+            }, "Expected an actual book viewport and a loaded trailing chart")
+            if size == Self.ax5 {
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                    abs(lead.frame.minX - drums.frame.minX) <= 1 && drums.frame.minY > lead.frame.maxY
+                }, "Both charts must stack when the trailing chart no longer fits: \(lead.frame), \(drums.frame)")
+                XCTAssertTrue(drums.frame.maxX < window.frame.midX || drums.frame.minX > window.frame.midX)
+            } else {
+                XCTAssertEqual(lead.frame.minY, drums.frame.minY, accuracy: 1)
+                XCTAssertLessThan(lead.frame.maxX, window.frame.midX)
+                XCTAssertGreaterThan(drums.frame.minX, window.frame.midX)
+            }
+            let columnX = (drums.frame.midX - window.frame.minX) / window.frame.width
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: columnX, dy: 0.78))
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: columnX, dy: 0.39))
+            for _ in 0..<12 {
+                if drumsChart.isHittable { break }
+                start.press(forDuration: 0, thenDragTo: end)
+            }
+            XCTAssertTrue(drumsChart.isHittable, "The Drums chart must be reachable in \(size)")
+            XCTAssertEqual(drumsChart.label, "Drums rank history chart")
+            let value = try XCTUnwrap(drumsChart.value as? String)
+            XCTAssertTrue(value.contains("total score"))
+            let snapshots = value.split(separator: ";")
+            XCTAssertGreaterThanOrEqual(snapshots.count, size == Self.ax5 ? 1 : 2)
+            SongsUITestSupport.record(app, name: "duo-profile-history-book-\(size)")
+            if size == Self.ax5 {
+                let older = app.buttons["fst.player.rank-history.Solo_Drums.back-page"]
+                for _ in 0..<4 {
+                    if older.isHittable { break }
+                    start.press(forDuration: 0, thenDragTo: end)
+                }
+                XCTAssertTrue(older.isHittable && older.isEnabled)
+                XCTAssertEqual(older.label, "Back one page")
+                XCTAssertGreaterThanOrEqual(older.frame.width, 43.5)
+                XCTAssertGreaterThanOrEqual(older.frame.height, 43.5)
+                let axisFont = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(
+                    preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge
+                ))
+                for caption in ["Total Score axis", "Rank axis"] {
+                    let axis = app.staticTexts.matching(identifier: caption).allElementsBoundByIndex.first {
+                        $0.frame.intersects(drumsChart.frame.insetBy(dx: -100, dy: 0))
+                    }
+                    XCTAssertGreaterThanOrEqual(try XCTUnwrap(axis).frame.width, ceil(axisFont.lineHeight) - 0.5)
+                }
+                SongsUITestSupport.record(app, name: "duo-profile-history-book-ax5-pager")
+                older.tap()
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                    guard let updated = drumsChart.value as? String else { return false }
+                    return updated.contains("total score") && updated != value
+                }, "The stacked chart must still page to an older snapshot")
+            }
+        }
+    }
+    #endif
 
     /// Measures native chart paging separately from the automated profile scroll probe.
     @MainActor

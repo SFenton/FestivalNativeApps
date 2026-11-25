@@ -157,6 +157,8 @@ final class UKGroupSectionView: UIView {
     static let cornerRadius = FestivalGroupCardMetrics.cornerRadius
     /// Minimum height of a padded row.
     static let minimumRowHeight: CGFloat = 44
+    /// Default horizontal inset on each side of a padded content row.
+    static let paddedRowInset: CGFloat = 16
 
     private let rowStack = UIStackView()
     private let actionHolder = UIView()
@@ -432,7 +434,7 @@ final class UKGroupSectionView: UIView {
     ///   - leadingIndent: Additional space on the leading edge.
     /// - Returns: The padded row.
     static func paddedRow(
-        _ row: UIView, horizontal: CGFloat = 16, vertical: CGFloat = 6, minimumHeight: CGFloat = minimumRowHeight,
+        _ row: UIView, horizontal: CGFloat = paddedRowInset, vertical: CGFloat = 6, minimumHeight: CGFloat = minimumRowHeight,
         leadingIndent: CGFloat = 0
     ) -> UIView {
         let holder = UIView()
