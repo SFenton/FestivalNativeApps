@@ -35,6 +35,12 @@ NOTIFICATION_HOLD_LIMIT_SECONDS = 28
 # see the reload spinner under a kept song header, and the last page fails with 500.
 SONG_LEADERBOARD_PAGING_ENTRIES = 100
 SLOW_SONG_LEADERBOARD_PAGE_SECONDS = 3
+SONG_LEADERBOARD_JUMP_PAGE_SECONDS = 8
+SONG_LEADERBOARD_JUMP_ACCOUNT = "fixture-page-jump"
+SONG_LEADERBOARD_JUMP_NAME = "Fixture Jump"
+SONG_LEADERBOARD_JUMP_RANK = 86
+SONG_LEADERBOARD_JUMP_SCORE = 91_500
+SONG_LEADERBOARD_JUMP_SEASON = 8
 # Longest `/__fixture__/hold-paths` hold (issue #430): a held Paths read is answered when
 # the test releases it or this many seconds after the hold began, so a test that dies
 # mid-hold never leaves the listener stalling path reads. 240 s covers the CI runner's
@@ -795,6 +801,7 @@ class FixtureServer(ThreadingHTTPServer):
         long_titles: bool = False,
         service_info_discovery: bool = False,
         song_leaderboard_paging: bool = False,
+        song_leaderboard_jump: bool = False,
     ) -> None:
         """Create a deterministic, bounded service fixture.
 
@@ -820,6 +827,8 @@ class FixtureServer(ThreadingHTTPServer):
             song_leaderboard_paging: Give `fixture-pulse` Lead four full pages, delay every
                 page after the first by ``SLOW_SONG_LEADERBOARD_PAGE_SECONDS`` and fail the
                 last one with 500 (issue #316 paging journeys).
+            song_leaderboard_jump: A different four-page Lead board with a selected
+                player on a delayed, successful page 4 and different column widths on page 1.
         """
         if metadata_edge and (
             unpinned or rollover_on_read is not None or rollover_on_command
@@ -843,6 +852,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.long_titles = long_titles
         self.service_info_discovery = service_info_discovery
         self.song_leaderboard_paging = song_leaderboard_paging
+        self.song_leaderboard_jump = song_leaderboard_jump
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
@@ -862,6 +872,7 @@ class FixtureServer(ThreadingHTTPServer):
             "longTitles": long_titles,
             "serviceInfoDiscovery": service_info_discovery,
             "songLeaderboardPaging": song_leaderboard_paging,
+            "songLeaderboardJump": song_leaderboard_jump,
         }
         self._publication_reads = 0
         self._publication_id = 7
@@ -2180,6 +2191,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         for i in range(2592)
                     ],
                 })
+            elif self.fixture.song_leaderboard_jump and account_id == SONG_LEADERBOARD_JUMP_ACCOUNT:
+                self._json(200, {
+                    "accountId": account_id, "displayName": SONG_LEADERBOARD_JUMP_NAME,
+                    "totalScores": 1, "scores": [{
+                        "si": "fixture-pulse", "ins": "01", "sc": SONG_LEADERBOARD_JUMP_SCORE,
+                        "acc": 980, "fc": True, "st": 5, "sn": SONG_LEADERBOARD_JUMP_SEASON,
+                        "rk": SONG_LEADERBOARD_JUMP_RANK, "te": SONG_LEADERBOARD_PAGING_ENTRIES,
+                    }],
+                })
             elif account_id in PLAYER_DEMO["profiles"]:
                 profile = PLAYER_DEMO["profiles"][account_id]
                 if (self.fixture.mismatched_shop_rollover
@@ -2494,14 +2514,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     "entries": entries,
                 })
                 return
-            paging = (self.fixture.song_leaderboard_paging
-                      and song_id == "fixture-pulse" and instrument == "Solo_Guitar")
-            if paging and offset > 0:
+            demo_lead = song_id == "fixture-pulse" and instrument == "Solo_Guitar"
+            paging = demo_lead and self.fixture.song_leaderboard_paging
+            jumping = demo_lead and self.fixture.song_leaderboard_jump
+            if jumping and offset == 75:
+                time.sleep(SONG_LEADERBOARD_JUMP_PAGE_SECONDS)
+            elif paging and offset > 0:
                 time.sleep(SLOW_SONG_LEADERBOARD_PAGE_SECONDS)
                 if offset >= SONG_LEADERBOARD_PAGING_ENTRIES - top:
                     self._json(500, {"status": "fixture_page_failed"})
                     return
-            last_rank = SONG_LEADERBOARD_PAGING_ENTRIES if paging else 26
+            last_rank = SONG_LEADERBOARD_PAGING_ENTRIES if paging or jumping else 26
             ranks = (range(offset + 1, min(offset + top, last_rank) + 1)
                      if instrument == "Solo_Guitar" else ())
             entries = [
@@ -2517,6 +2540,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 }
                 for rank in ranks
             ]
+            if jumping:
+                for entry in entries:
+                    entry["score"] += 100
+                    if entry["rank"] == SONG_LEADERBOARD_JUMP_RANK:
+                        entry.update(
+                            accountId=SONG_LEADERBOARD_JUMP_ACCOUNT, displayName=SONG_LEADERBOARD_JUMP_NAME,
+                            score=SONG_LEADERBOARD_JUMP_SCORE, accuracy=980_000,
+                            season=SONG_LEADERBOARD_JUMP_SEASON,
+                        )
             if (self.fixture.mismatched_shop_rollover
                     and self.fixture.publication_id == 8
                     and song_id == "fixture-pulse"
@@ -2524,8 +2556,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 for entry in entries:
                     if entry["rank"] == 2:
                         entry["score"] = ROLLOVER_PLAYER_2_LEAD_SCORE
-            total = (SONG_LEADERBOARD_PAGING_ENTRIES if paging
-                     else 26 if instrument == "Solo_Guitar" else 0)
+            total = last_rank if instrument == "Solo_Guitar" else 0
             if song_id == "fixture-pulse" and instrument == "Solo_Drums":
                 total = 1
                 if offset == 0:
@@ -2818,9 +2849,14 @@ def main() -> None:
         "--service-info-discovery", action="store_true",
         help="serve an updating Service Info body in the registered-band discovery phase",
     )
-    parser.add_argument(
+    board_modes = parser.add_mutually_exclusive_group()
+    board_modes.add_argument(
         "--song-leaderboard-paging", action="store_true",
         help="fixture-pulse Lead: four pages, later pages slow, the last one fails (500)",
+    )
+    board_modes.add_argument(
+        "--song-leaderboard-jump", action="store_true",
+        help="fixture-pulse Lead: a delayed successful page 4 holds the fixture-page-jump account",
     )
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
@@ -2859,6 +2895,7 @@ def main() -> None:
         long_titles=args.long_titles,
         service_info_discovery=args.service_info_discovery,
         song_leaderboard_paging=args.song_leaderboard_paging,
+        song_leaderboard_jump=args.song_leaderboard_jump,
     ) as server:
         print(f"Local test fixture service on 127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

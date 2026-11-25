@@ -1765,6 +1765,10 @@
             "symbol": "LeaderboardRowColumns"
           },
           {
+            "path": "apple/Sources/FestivalCore/LeaderboardRowColumns.swift",
+            "symbol": "PagedSongScoreWidths"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Design/LeaderboardRowMetrics.swift",
             "symbol": "LeaderboardRowMetrics"
           },

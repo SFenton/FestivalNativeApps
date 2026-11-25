@@ -42,6 +42,136 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    // MARK: - Solo song board
+
+    /// Jump from the first page to the selected rank on a held, successful page 4.
+    /// Check the rendered name, season and score rather than only the footer's outer frame.
+    @MainActor
+    func testPhysicalDuoSongBoardKeepsPinnedScoreInPlaceDuringJump() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a physical iPhone Duo simulator"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let origin = SongsUITestSupport.fixtureURL
+        var health = try XCTUnwrap(URLComponents(string: origin))
+        guard health.scheme == "http", health.host == "localhost" || health.host == "127.0.0.1" else {
+            throw XCTSkip("Needs the loopback --song-leaderboard-jump fixture")
+        }
+        health.path = "/__fixture__/health"
+        struct Health: Decodable {
+            struct Options: Decodable { let songLeaderboardJump: Bool? }
+            let options: Options
+        }
+        let (data, response) = try await URLSession.shared.data(
+            for: URLRequest(url: try XCTUnwrap(health.url), timeoutInterval: 5)
+        )
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        try XCTSkipUnless(try JSONDecoder().decode(Health.self, from: data).options.songLeaderboardJump == true,
+                          "Needs the --song-leaderboard-jump fixture")
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": origin,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_PROFILE": "fixture-page-jump:Fixture Jump",
+            "FST_DEBUG_SONG": "fixture-pulse",
+            "FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(window.frame.width - 669) < 1 && abs(window.frame.height - 951) < 1 && abs(hinge.angle - .pi) < 0.05
+        }, "Expected the 669 × 951 pt inner portrait viewport, got \(window.frame)")
+        let prefix = "fst.song-leaderboard"
+        let jumpID = "\(prefix).spotlight-jump"
+        let openID = "\(prefix).spotlight-open"
+        let jump = app.buttons[jumpID]
+        let open = app.buttons[openID]
+        let footer = app.buttons.matching(NSPredicate(format: "identifier IN %@", [jumpID, openID])).firstMatch
+        let page = element("\(prefix).page-info", in: app)
+        let spinner = element("\(prefix).loading", in: app)
+        let selected = element("\(prefix).row.fixture-page-jump", in: app)
+        XCTAssertTrue(jump.waitForExistence(timeout: 20))
+        XCTAssertEqual(jump.label, "Your rank, 86th. Jump to your position.")
+        XCTAssertTrue(jump.isHittable)
+        assertTarget(jump, "Jump to your position")
+        XCTAssertEqual(page.value as? String, "1 of 4")
+        let before = try pinnedScorePaint(in: footer, phase: "page-1")
+
+        jump.tap()
+        XCTAssertTrue(spinner.waitForExistence(timeout: 4), "The held page-4 request did not show its spinner")
+        let loading = try pinnedScorePaint(in: footer, phase: "page-4-loading")
+        XCTAssertTrue(spinner.exists, "The sample was taken after the held result was released")
+        XCTAssertEqual(page.value as? String, "4 of 4")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            selected.exists && selected.isHittable && selected.frame.maxY <= open.frame.minY + 0.5
+        }, "The selected rank must land above the pinned row")
+        XCTAssertTrue(open.isHittable)
+        XCTAssertEqual(open.label, "Your rank, 86th. Open your statistics.")
+        XCTAssertFalse(jump.exists)
+        assertTarget(open, "Open profile")
+        let after = try pinnedScorePaint(in: footer, phase: "page-4-loaded")
+
+        for (index, start) in before.enumerated() {
+            for (phase, actual) in [("loading", loading[index]), ("loaded", after[index])] {
+                XCTAssertEqual(actual.minX, start.minX, accuracy: 1.5, "\(phase), paint item \(index): \(start) → \(actual)")
+                XCTAssertEqual(actual.minY, start.minY, accuracy: 1.5, "\(phase), paint item \(index): \(start) → \(actual)")
+            }
+        }
+    }
+
+    /// Read the visible footer's outside frame and the painted name, season and score in
+    /// window coordinates, without adding extra accessibility stops to its button.
+    @MainActor
+    private func pinnedScorePaint(in footer: XCUIElement, phase: String) throws -> [CGRect] {
+        XCTAssertTrue(footer.exists, "\(phase): pinned control is missing")
+        let frame = footer.frame
+        let capture = footer.screenshot()
+        let evidence = XCTAttachment(screenshot: capture)
+        evidence.name = "song-board-footer-\(phase)"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        let size = capture.image.size
+        let rotated = size.width < size.height
+        let orientation: CGImagePropertyOrientation = rotated ? .right : .up
+        let terms = ["Fixture Jump", "S8", "91,500"]
+        let lines = RecognizedText.lines(in: capture, orientation: orientation, matching: terms)
+        let width = rotated ? size.height : size.width
+        let height = rotated ? size.width : size.height
+        let text = try terms.map { expected in
+            let hit = try XCTUnwrap(lines.first { $0.text == expected }, "\(phase): '\(expected)' missing from \(lines)")
+            return CGRect(
+                x: frame.minX + hit.frame.minX * frame.width / width,
+                y: frame.minY + hit.frame.minY * frame.height / height,
+                width: hit.frame.width * frame.width / width,
+                height: hit.frame.height * frame.height / height
+            )
+        }
+        let geometry = XCTAttachment(string: "\(phase): button=\(frame); name/season/score=\(text)")
+        geometry.name = "song-board-footer-\(phase)-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        return [frame] + text
+    }
+    #endif
+
     // MARK: Overview
 
     /// The Solo Guitar card is a group of rows and a View All button, each a 44 pt target

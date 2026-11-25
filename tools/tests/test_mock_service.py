@@ -55,6 +55,7 @@ class MockServiceTests(unittest.TestCase):
             "longTitles": False,
             "serviceInfoDiscovery": False,
             "songLeaderboardPaging": False,
+            "songLeaderboardJump": False,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
             "tools/mock_service.py",
@@ -434,6 +435,38 @@ class MockServiceTests(unittest.TestCase):
             paging.shutdown()
             paging.server_close()
             thread.join(timeout=2)
+
+    def test_song_leaderboard_jump_mode_returns_the_selected_score_on_delayed_page_four(self):
+        """The selected profile and successful page 4 agree; page 1 needs a wider score column."""
+        from tools import mock_service
+        with FixtureServer(("127.0.0.1", 0), FixtureHandler, song_leaderboard_jump=True) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            board = base + "/api/leaderboard/fixture-pulse/Solo_Guitar?top=25"
+            try:
+                with urlopen(base + "/api/player/fixture-page-jump") as response:
+                    player = json.load(response)
+                with patch.object(mock_service.time, "sleep") as sleep:
+                    with urlopen(board) as response:
+                        first = json.load(response)
+                    sleep.assert_not_called()
+                    with urlopen(board + "&offset=75") as response:
+                        last = json.load(response)
+                    sleep.assert_called_once_with(mock_service.SONG_LEADERBOARD_JUMP_PAGE_SECONDS)
+                self.assertEqual(first["totalEntries"], 100)
+                self.assertEqual(len(last["entries"]), 25)
+                self.assertGreater(max(e["score"] for e in first["entries"]), 99_999)
+                self.assertLess(max(e["score"] for e in last["entries"]), 100_000)
+                self.assertNotIn(player["accountId"], {e["accountId"] for e in first["entries"]})
+                selected, = [e for e in last["entries"] if e["accountId"] == player["accountId"]]
+                profile_score, = player["scores"]
+                self.assertEqual(selected["displayName"], player["displayName"])
+                self.assertEqual((selected["rank"], selected["score"], selected["season"]),
+                                 (profile_score["rk"], profile_score["sc"], profile_score["sn"]))
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
 
     def test_multi_instrument_song_history_feeds_instrument_switching(self):
         """`fixture-history-multi` has Lead (pages), Bass (one page) and gold Drums rows."""

@@ -225,3 +225,27 @@ private func rankingRow(
         #expect(!columns.fittingName(availableWidth: available, requiredWidth: required).stacksName)
     }
 }
+@Test func pagedSongScoreWidthsKeepPinnedColumnsWhenTheNextPageHasSmallerScores() {
+    func entry(_ rank: Int, _ score: Int) -> LeaderboardEntry {
+        LeaderboardEntry(
+            accountId: "fixture-\(rank)", displayName: nil, score: score, rank: rank,
+            accuracy: nil, isFullCombo: nil, stars: nil, season: nil, difficulty: nil
+        )
+    }
+
+    let selected = entry(86, 91_500)
+    var widths = LeaderboardRowColumns.PagedSongScoreWidths()
+    widths.include([entry(1, 100_000)], totalEntries: 100)
+    let first = widths.fit(width: 637, selected: selected)
+    widths.include([selected, entry(100, 90_100)], totalEntries: 100)
+    #expect(widths.fit(width: 637, selected: selected) == first)
+    #expect(first.rankLabel == LeaderboardRowColumns.rankLabel(100))
+    #expect(first.scoreLabel == LeaderboardRowColumns.scoreLabel(100_000))
+    #expect(first.showsSeason)
+    #expect(!widths.fit(width: 400, selected: selected).showsSeason)
+
+    widths.include([entry(1_000, 1_000_000)], totalEntries: 100)
+    let widened = widths.fit(width: 637, selected: selected)
+    #expect(widened.rankLabel == LeaderboardRowColumns.rankLabel(1_000))
+    #expect(widened.scoreLabel == LeaderboardRowColumns.scoreLabel(1_000_000))
+}
