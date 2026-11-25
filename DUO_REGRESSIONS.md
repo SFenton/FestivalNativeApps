@@ -2,7 +2,7 @@
 
 Scope: the 22 follow-up reports from the physical iPhone Duo running the locally installed Release build from `115a7c76e`. Fixes belong on local branch `integration/uikit-regressions`. This is separate from the [completed first regression pass](PROGRESS.md#2-priorities-from-operator-2026-09-27-updated-2026-09-28).
 
-**Status:** 20 verified on simulators; D07 and D18 still need matched physical Duo Release traces. The follow-up fixes have not been deployed to the physical device.
+**Status:** 20 verified on simulators; D07 and D18 still need matched physical Duo Release traces. Signed Release `72374f899` (`0.1.0`, build `1`) was installed and launched on the physical Duo on 2026-11-25.
 
 **Reported** = owner observed it; not independently confirmed. **In progress** = reproduction or implementation underway. **Committed** = code on the integration branch, but native acceptance still pending. **Verified** = recorded evidence meets acceptance on the stated simulator display or device. **Blocked** = include the exact dependency needed. Record the fix commit and evidence separately; a successful deployment does not verify behavior.
 
@@ -47,7 +47,7 @@ Use real cover and inner display bounds, not a debug width signal. Cover folded 
 - D14 requires matching the two surfaces over moving artwork and checking the opaque fallback. Measuring rail tint in isolation does not establish that match.
 - On iPad, Songs keeps the stacked controller's layout reserve and uses a native inline `UISearchTextField` and native Clear beside the shared actions. Retain the custom Duo field and book hinge gap.
 - D07/D18 use the named scroll probe, which records the actual scroll-view ID, viewport and committed offset travel. Use a synthetic selected profile for Compete and no selected profile for the Leaderboards root: on Duo, a selected player makes a launch requesting the Leaderboards tab resolve to Compete. Preserve the trailing scroller's measured bounds and target ID when comparing both entrances.
-- The installed physical Duo build is still `115a7c76e`, before these fixes. Physical scroll acceptance needs an authorized signed-device comparison; the optimized simulator probe uses Debug fixture hooks that a shipping Release build does not have. Do not substitute a production load test for the fixture comparison.
+- The physical Duo now runs the follow-up build `72374f899`; `115a7c76e` is the pre-fix baseline. Installation and launch do not provide scroll measurements. The optimized simulator probe uses Debug fixture hooks that a shipping Release build does not have. Do not substitute a production load test for the fixture comparison.
 - Full Rankings' per-scroll title lookup is disabled on the existing Duo vertical bar. It can't explain D18 in that pose; measure the baseline before treating that lookup or the Profile Quick Links updates as the cause of a physical-device hitch.
 
 ## Web reference
