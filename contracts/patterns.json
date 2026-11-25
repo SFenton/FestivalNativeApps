@@ -4078,6 +4078,10 @@
           {
             "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift",
             "symbol": "SplitListBackButton"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift",
+            "symbol": "viewIsAppearing"
           }
         ],
         "android": [

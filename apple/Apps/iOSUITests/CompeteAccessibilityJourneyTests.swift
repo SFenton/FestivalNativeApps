@@ -366,6 +366,71 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         recordPhysicalDuoCompete(accessible, hinge: hinge, phase: "wide-ax5-single-column")
     }
 
+    /// On the physical cover Back restores the same scrolled Full Rankings, without opening a split.
+    @MainActor
+    func testPhysicalDuoCoverCompeteRestoresTheSameRankings() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_COMPETE_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = 0
+        let app = launch(contentSize: UIContentSizeCategory.large.rawValue)
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            app.windows.firstMatch.frame.size == CGSize(width: 466, height: 678) && abs(hinge.angle) < 0.05
+        })
+        let action = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        SongsUITestSupport.reveal(action, in: app, scrollingUp: true)
+        action.tap()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
+        let pane = SplitBandUITestSupport.element(app, SplitBandUITestSupport.paneID)
+        XCTAssertFalse(pane.exists)
+        app.swipeUp()
+        let contentTop = max(try FestivalApp.navigationBarContentBottom(in: app), app.navigationBars.firstMatch.frame.maxY)
+        let row = try XCTUnwrap(rows.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minY > contentTop && $0.frame.maxY < app.windows.firstMatch.frame.midY
+        }, "Choose a scrolled row fully clear of the title and the board footer")
+        let identifier = row.identifier
+        let label = row.label
+        let restored = app.buttons[identifier]
+        SongsUITestSupport.waitUntilFrameSettles(restored)
+        let original = restored.frame
+        let pager = app.descendants(matching: .any)["fst.full-rankings.page-info"].firstMatch
+        let page = try XCTUnwrap(pager.value as? String)
+        SongsUITestSupport.record(app, name: "duo-cover-compete-rankings-before-profile")
+        restored.tap()
+        let profile = app.scrollViews["fst.player.available"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15), "Tapping \(label) must open its Profile")
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !profile.exists && restored.isHittable })
+        func assertRestored() {
+            XCTAssertEqual(restored.label, label)
+            XCTAssertEqual(restored.frame.minX, original.minX, accuracy: 1)
+            XCTAssertEqual(restored.frame.minY, original.minY, accuracy: 1)
+            XCTAssertEqual(restored.frame.width, original.width, accuracy: 1)
+            XCTAssertEqual(pager.value as? String, page)
+            XCTAssertFalse(pane.exists)
+        }
+        assertRestored()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        assertRestored()
+        SongsUITestSupport.record(app, name: "duo-cover-compete-rankings-restored")
+    }
+
     /// Fail an opted-in physical run with a prerequisite error rather than silently
     /// treating a different model or remote fixture as a skipped journey.
     @MainActor

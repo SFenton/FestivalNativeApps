@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
 import UIKit
@@ -50,6 +51,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var lastFitKey = ""
     private var selectedRowHeight: CGFloat = 0
     private var pager: UKRankingsPagerView?
+    private var coveredPosition: (key: RequestKey, viewport: CGSize, offset: CGPoint)?
 
     /// Creates the screen for an instrument's board.
     ///
@@ -135,6 +137,16 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         return selected.caseInsensitiveCompare(accountId) == .orderedSame
     }
 
+    /// Opens a player without letting the folded board lose its on-screen position.
+    private func openProfile(_ route: AppRoute) {
+        guard let navigator = context.navigator else { return }
+        if ukWindowLayout.pose == .folded {
+            let list = boardView.collectionView
+            coveredPosition = (requestKey, list.bounds.size, list.contentOffset)
+        }
+        navigator.push(route)
+    }
+
     // MARK: Lifecycle
 
     override func loadView() { view = boardView }
@@ -173,6 +185,19 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         background.viewWillAppear()
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard let position = coveredPosition else { return }
+        coveredPosition = nil
+        guard ukWindowLayout.pose == .folded, position.key == requestKey else { return }
+        let list = boardView.collectionView
+        boardView.layoutIfNeeded()
+        guard position.viewport == list.bounds.size else { return }
+        // The native rail's top inset can adjust the hidden scroll view by one bar height.
+        // Put the same rows back in place before the incoming page is drawn.
+        list.setContentOffset(position.offset, animated: false)
     }
 
     override func viewDidLayoutSubviews() {
@@ -498,7 +523,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 let route = AccountRankingRow.route(entry)
                 rows.append((entry.id, UKRankingRowModels.row(
                     model, selectedBand: isSelectedAccount(entry.accountId),
-                    onTap: entry.hasAccount ? { [weak self] in self?.context.navigator?.push(route) } : nil
+                    onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
                 )))
             }
         }
@@ -573,7 +598,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                     row: row, containerIdentifier: "fst.full-rankings.spotlight-footer", buttonIdentifier: "fst.full-rankings.spotlight-open",
                     label: action.footerLabel(for: .player, rank: rank)
                 )
-                footer.onTap = { [weak self] in self?.context.navigator?.push(.statistics) }
+                footer.onTap = { [weak self] in self?.openProfile(.statistics) }
             case let .jump(destination):
                 footer.setButton(
                     row: row, containerIdentifier: "fst.full-rankings.spotlight-footer", buttonIdentifier: "fst.full-rankings.spotlight-jump",
