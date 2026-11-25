@@ -22,6 +22,8 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onSubmit: (() -> Void)?
     /// Called when the field's top edge moves (host window coordinates).
     var onTopChange: ((CGFloat) -> Void)?
+    /// Called after the native editable field lays out a new nonzero width.
+    var onFieldWidthChange: ((CGFloat) -> Void)?
 
     /// `festivalGlassCapsule(.control, interactive: true)`, as the SwiftUI field.
     private let glass = UKGlassView(.control, capsule: true, interactive: true)
@@ -36,6 +38,8 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var clearWidth: NSLayoutConstraint?
     private weak var host: UIViewController?
     private var layoutProvider: (() -> DeviceLayout)?
+    private var reportedTop: CGFloat?
+    private var keyboardActive = false
 
     /// Creates a field.
     ///
@@ -67,6 +71,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         field.accessibilityIdentifier = identifier
         field.accessibilityTraits.insert(.searchField)
         textField.capsule = self
+        textField.onWidthChange = { [weak self] width in self?.onFieldWidthChange?(width) }
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.addAction(UIAction { [weak self] _ in
@@ -107,10 +112,18 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         tap.delegate = self
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardDidHide),
+            name: UIResponder.keyboardDidHideNotification, object: nil
+        )
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     /// The current text.
     var text: String {
@@ -163,6 +176,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     /// Re-reads the hinge and section chrome and moves the field's edges and height.
     func refreshPlacement() {
+        refreshPlacement(keyboardActive: keyboardActive)
+    }
+
+    private func refreshPlacement(keyboardActive: Bool) {
         guard let host, let layout = layoutProvider?() else { return }
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
@@ -176,7 +193,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
-        let keyboardTop = keyboard.minY < container.maxY - 1 ? keyboard.minY : nil
+        let keyboardTop = BottomSearchFieldPlacement.activeKeyboardTop(
+            keyboard.minY < container.maxY - 1 ? keyboard.minY : nil,
+            keyboardActive: keyboardActive
+        )
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
             chrome: layout.sectionChrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
@@ -187,16 +207,28 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     override func layoutSubviews() {
         super.layoutSubviews()
         refreshPlacement()
-        onTopChange?(convert(bounds, to: nil).minY)
+        guard window != nil else { return }
+        let top = convert(bounds, to: nil).minY
+        if reportedTop.map({ abs($0 - top) > 0.01 }) ?? true {
+            reportedTop = top
+            onTopChange?(top)
+        }
     }
 
     @objc private func focusField() {
         field.becomeFirstResponder()
     }
 
+    @objc private func keyboardDidHide(_ notification: Notification) {
+        keyboardActive = textField.isFirstResponder
+        refreshPlacement(keyboardActive: keyboardActive)
+    }
+
     /// The empty field exposes the full capsule; entered text keeps its native editing bounds.
     private final class CapsuleTextField: UITextField {
         weak var capsule: UKBottomSearchField?
+        var onWidthChange: ((CGFloat) -> Void)?
+        private var reportedWidth: CGFloat?
 
         override var accessibilityFrame: CGRect {
             get {
@@ -206,6 +238,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
                 return UIAccessibility.convertToScreenCoordinates(capsule.bounds, in: capsule)
             }
             set { super.accessibilityFrame = newValue }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, reportedWidth != bounds.width else { return }
+            reportedWidth = bounds.width
+            onWidthChange?(bounds.width)
         }
     }
 
@@ -222,6 +261,11 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         onSubmit?()
         textField.resignFirstResponder()
         return true
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        keyboardActive = true
+        refreshPlacement(keyboardActive: true)
     }
 }
 #endif

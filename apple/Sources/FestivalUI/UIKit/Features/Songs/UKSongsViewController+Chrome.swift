@@ -73,6 +73,10 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 actions.install(in: field.field)
                 bottomFilterActions = actions
                 bottomField = field
+                field.onFieldWidthChange = { [weak self] _ in
+                    guard let self else { return }
+                    self.updateTools(pipeline: self.makePipeline())
+                }
                 bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
             }
             bottomField?.isHidden = false

@@ -329,7 +329,18 @@ final class SongsChromeJourneyTests: XCTestCase {
                                timeout: FestivalApp.budget(3)),
                 .completed, "Filter Songs kept focus after Search or Cancel", line: line
             )
-            RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
+            let anchorReturned = NSPredicate { _, _ in
+                abs(field.frame.minY - frame.minY) <= 1
+            }
+            XCTAssertEqual(
+                XCTWaiter.wait(
+                    for: [XCTNSPredicateExpectation(predicate: anchorReturned, object: nil)],
+                    timeout: FestivalApp.budget(5)
+                ),
+                .completed,
+                "Filter Songs did not return to its native anchor \(frame): \(field.frame)",
+                line: line
+            )
             XCTAssertEqual(
                 field.frame.minY, frame.minY, accuracy: 1,
                 "Filter Songs moved after Search or Cancel", line: line

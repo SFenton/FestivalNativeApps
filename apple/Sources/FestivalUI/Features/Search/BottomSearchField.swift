@@ -120,6 +120,24 @@ enum BottomSearchFieldPlacement {
         return windowBottom <= 0 || keyboardTop < windowBottom
     }
 
+    /// The keyboard geometry the field should consume while the keyboard is active.
+    ///
+    /// `UIKeyboardLayoutGuide` can still report its previous frame after the keyboard
+    /// finishes dismissing. The native keyboard lifecycle is therefore the source of
+    /// truth; after `keyboardDidHide`, the field must use its resting Search-button
+    /// anchor instead of retaining keyboard padding.
+    ///
+    /// - Parameters:
+    ///   - keyboardTop: The live keyboard guide's top, or `nil` when it is off-screen.
+    ///   - keyboardActive: Whether the native keyboard is currently or is still
+    ///     animating into/out of use.
+    /// - Returns: `keyboardTop` while active, else `nil`.
+    nonisolated static func activeKeyboardTop(
+        _ keyboardTop: CGFloat?, keyboardActive: Bool
+    ) -> CGFloat? {
+        keyboardActive ? keyboardTop : nil
+    }
+
     /// Padding under the field that centres it on the vertical bar's Search button
     /// (issue #358), or `nil` to keep the standard row.
     ///

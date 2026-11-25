@@ -253,6 +253,15 @@ struct BottomSearchFieldPlacementTests {
         #expect(BottomSearchFieldPlacement.keyboardCovers(keyboardTop: 340, windowBottom: 669))
     }
 
+    @Test func keyboardGeometryOnlyAppliesWhileTheKeyboardIsActive() {
+        #expect(BottomSearchFieldPlacement.activeKeyboardTop(340, keyboardActive: true) == 340)
+        #expect(BottomSearchFieldPlacement.activeKeyboardTop(nil, keyboardActive: true) == nil)
+        #expect(
+            BottomSearchFieldPlacement.activeKeyboardTop(340, keyboardActive: false) == nil,
+            "A completed keyboard dismissal must restore the Search-button anchor"
+        )
+    }
+
     // MARK: Fold per pose (#334)
 
     /// Inner landscape: the hinge runs down the middle of the 951 × 669 pt window.
