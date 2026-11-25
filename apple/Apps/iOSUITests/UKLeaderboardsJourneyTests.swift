@@ -108,10 +108,14 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
 
         collection.swipeUp()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !count.isHittable })
+        try assertPaintedTrailingTitle(title, phase: "scrolled", in: app)
+        XCTAssertEqual(heading.count, 1)
         XCTAssertTrue(back.isHittable)
         recordRankingsChrome(in: app, phase: "scrolled")
         collection.swipeDown()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { title.isHittable && count.isHittable })
+        try assertPaintedTrailingTitle(title, phase: "returned-to-top", in: app)
+        XCTAssertEqual(heading.count, 1)
 
         let instrument = app.buttons["fst.full-rankings.instrument-menu"]
         XCTAssertEqual(instrument.label, "Instrument")
@@ -252,6 +256,21 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         attachment.name = "duo-full-rankings-\(phase)-tree"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// The trailing pane must expose and paint its compact title, not only name its navigation bar.
+    @MainActor
+    private func assertPaintedTrailingTitle(
+        _ title: XCUIElement, phase: String, in app: XCUIApplication
+    ) throws {
+        XCTAssertTrue(title.waitForExistence(timeout: 8), "\(phase): the title left the accessibility tree")
+        XCTAssertEqual(title.elementType, .staticText, phase)
+        XCTAssertTrue(title.isHittable, "\(phase): the title is not accessibility-visible")
+        XCTAssertGreaterThan(title.frame.minX, app.windows.firstMatch.frame.midX,
+                            "\(phase): the title is not owned by the trailing pane")
+        let reading = RecognizedText.recognize(title, label: "Lead Rankings", frame: title.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Lead Rankings", in: reading.text),
+                      "\(phase): the title did not paint as 'Lead Rankings': \(reading.text ?? "nothing")")
     }
 
     /// Measures one named scroller on the real Duo inner display using the in-app

@@ -63,17 +63,6 @@ final class UKSongHeaderRowView: UIView {
 /// (``SongBarTitle``): a 28 pt cover, the title as a headline marquee (never wrapping) and
 /// an optional caption with a small instrument icon. One combined heading element.
 final class UKSongBarTitleView: UIView {
-    /// Keeps the system title slot on screen when the in-page song header scrolls away.
-    ///
-    /// - Parameters:
-    ///   - item: The song page's navigation item.
-    ///   - keepsVisible: False for the board title beside Song Detail, which follows system minimization.
-    static func configureNavigationItem(_ item: UINavigationItem, keepsVisible: Bool) {
-        if #available(iOS 27.0, *) {
-            item.navigationBarMinimization.minimizationBehavior = keepsVisible ? .never : .automatic
-        }
-    }
-
     /// Song Details' bar caption: artist, then year when the catalogue supplies one.
     ///
     /// - Parameter song: The page's song.

@@ -135,7 +135,6 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        UKSongBarTitleView.configureNavigationItem(navigationItem, keepsVisible: true)
         configureScroll()
         configureLoading()
         #if DEBUG
@@ -153,7 +152,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         background.viewWillAppear()
-        ukSetPageTitle(song.title, mode: .inline)
+        ukSetPageTitle(song.title, mode: .inline, keepsNavigationBarVisible: true)
         applyBarTitle(animated: false)
         ukInstallAccountItems()
         quickLinks.didAppear()

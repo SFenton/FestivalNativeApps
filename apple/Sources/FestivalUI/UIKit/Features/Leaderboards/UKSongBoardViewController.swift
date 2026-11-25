@@ -202,7 +202,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         let key = "\(showsSongHeader)|\(song.songId)|\(captionText ?? "")|\(boardTitle)"
         if key != pinnedKey {
             pinnedKey = key
-            UKSongBarTitleView.configureNavigationItem(navigationItem, keepsVisible: showsSongHeader)
             if showsSongHeader {
                 titleSlot.setTitle(UKSongBoardSeam.makePinnedTitle(song, session, captionText, captionInstrument, "\(idPrefix).pinned-title"))
             } else if !ukWindowLayout.sectionChrome.isVerticalBar {
@@ -213,7 +212,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
                 titleSlot.setTitle(nil)
             }
         }
-        ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)
+        ukSetPageTitle(
+            showsSongHeader ? song.title : boardTitle, mode: .inline,
+            keepsNavigationBarVisible: showsSongHeader
+        )
         titleSlot.setShown(headerHidden, animated: true)
     }
 

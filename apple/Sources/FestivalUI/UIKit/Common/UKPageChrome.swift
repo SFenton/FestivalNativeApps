@@ -10,6 +10,7 @@ nonisolated(unsafe) private var pageTitleModeKey: UInt8 = 0
 private struct UKPageTitleMode {
     let mode: FestivalTitlePlacement.PageMode
     let keepsNativeModeOnOpenDuo: Bool
+    let keepsNavigationBarVisible: Bool
 }
 
 /// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
@@ -30,6 +31,18 @@ enum UKPageTitlePolicy {
         guard !chrome.isVerticalBar else { return .inline }
         let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepsNativeMode)
         return placement.displayMode(for: mode)
+    }
+
+    /// Whether scrolling must leave the page's navigation title painted.
+    ///
+    /// - Parameters:
+    ///   - requested: The page explicitly keeps its compact title visible.
+    ///   - chrome: The window's current section chrome.
+    /// - Returns: `true` for a persistent Duo rail title or an explicit custom title owner.
+    static func keepsNavigationBarVisible(
+        requested: Bool, chrome: DeviceLayout.SectionChrome
+    ) -> Bool {
+        requested || chrome.isVerticalBar
     }
 }
 
@@ -82,14 +95,19 @@ extension UIViewController {
     ///   - mode: Requested display mode.
     ///   - outerMode: The enclosing page's mode, inherited by an `automatic` child.
     ///   - keepsNativeModeOnOpenDuo: Preserve the native title's scroll behavior on the flat inner display.
+    ///   - keepsNavigationBarVisible: Keep the compact navigation title visible while its page scrolls.
     func ukSetPageTitle(
         _ title: String, mode: FestivalTitlePlacement.PageMode = .automatic,
-        outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false
+        outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false,
+        keepsNavigationBarVisible: Bool = false
     ) {
         self.title = title
         navigationItem.title = title
         let effective = FestivalTitlePlacement.effectiveMode(mode, outer: outerMode)
-        let preference = UKPageTitleMode(mode: effective, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo)
+        let preference = UKPageTitleMode(
+            mode: effective, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo,
+            keepsNavigationBarVisible: keepsNavigationBarVisible
+        )
         objc_setAssociatedObject(navigationItem, &pageTitleModeKey, preference, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         ukRefreshPageTitlePlacement(floatsPageTools: ukSectionStack?.ukShell?.floatsPageTools == true)
     }
@@ -112,6 +130,12 @@ extension UIViewController {
         case .automatic: navigationItem.largeTitleDisplayMode = .automatic
         case .inline: navigationItem.largeTitleDisplayMode = .never
         case .large: navigationItem.largeTitleDisplayMode = .always
+        }
+        if #available(iOS 27.0, *) {
+            let keepsVisible = UKPageTitlePolicy.keepsNavigationBarVisible(
+                requested: preference.keepsNavigationBarVisible, chrome: layout.sectionChrome
+            )
+            navigationItem.navigationBarMinimization.minimizationBehavior = keepsVisible ? .never : .automatic
         }
         let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
         navigationItem.style = placement.usesEditorRole ? .editor : .navigator

@@ -184,6 +184,9 @@ struct UIKitRootChromeInstallationTests {
                 #expect(UKPageTitlePolicy.displayMode(
                     mode, floatsPageTools: true, keepsNativeMode: true, chrome: chrome
                 ) == .inline)
+                #expect(UKPageTitlePolicy.keepsNavigationBarVisible(
+                    requested: false, chrome: chrome
+                ))
             }
         }
         #expect(UKPageTitlePolicy.displayMode(
@@ -192,6 +195,12 @@ struct UIKitRootChromeInstallationTests {
         #expect(UKPageTitlePolicy.displayMode(
             .large, floatsPageTools: true, keepsNativeMode: true, chrome: .tabBar
         ) == .large)
+        #expect(!UKPageTitlePolicy.keepsNavigationBarVisible(
+            requested: false, chrome: .tabBar
+        ))
+        #expect(UKPageTitlePolicy.keepsNavigationBarVisible(
+            requested: true, chrome: .tabBar
+        ))
     }
 
     @Test("Only Statistics resets after the new section is selected")

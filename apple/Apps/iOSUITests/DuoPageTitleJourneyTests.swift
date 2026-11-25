@@ -69,6 +69,31 @@ final class DuoPageTitleJourneyTests: XCTestCase {
         try assertRoot(tab: "rivals", title: "Rivals", withPlayer: true)
     }
 
+    /// The shared vertical-bar rule keeps ordinary root titles painted while scrolling.
+    @MainActor
+    func testSongsAndCompeteTitlesStayPaintedAfterScroll() throws {
+        let pages = [
+            (tab: "songs", title: "Songs", player: false, collection: "fst.songs.list"),
+            (tab: "compete", title: "Compete", player: true, collection: ""),
+        ]
+        for page in pages {
+            let app = launch(tab: page.tab, withPlayer: page.player)
+            let title = titleElement(page.title, in: app)
+            XCTAssertTrue(title.waitForExistence(timeout: 15), "\(page.tab): title is absent at rest")
+            let scroller = page.collection.isEmpty
+                ? app.scrollViews.firstMatch
+                : app.collectionViews[page.collection]
+            XCTAssertTrue(scroller.waitForExistence(timeout: 15), "\(page.tab): no content scroller")
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { scroller.isHittable },
+                          "\(page.tab): the content scroller never became visible")
+            scroller.swipeUp()
+            try assertPaintedTitle(title, label: page.title, state: "\(page.tab) scrolled", in: app)
+            scroller.swipeDown()
+            try assertPaintedTitle(title, label: page.title, state: "\(page.tab) restored", in: app)
+            app.terminate()
+        }
+    }
+
     /// The horizontal iPhone header draws Compete at the shared inline title size.
     @MainActor
     func testCompeteInlineTitleMatchesSharedTypography() throws {
@@ -364,5 +389,18 @@ final class DuoPageTitleJourneyTests: XCTestCase {
             "\(tab): title \"\(title)\" is \(frame.width) pt wide, under the \(minimum) pt the whole string needs (truncated?)",
             file: file, line: line
         )
+    }
+
+    /// Require the live static-text title, not only the navigation bar's accessible name, to paint.
+    @MainActor
+    private func assertPaintedTitle(
+        _ element: XCUIElement, label: String, state: String, in app: XCUIApplication
+    ) throws {
+        XCTAssertTrue(element.waitForExistence(timeout: 8), "\(state): the title left the tree")
+        XCTAssertTrue(element.isHittable, "\(state): the title is not visible")
+        let reading = RecognizedText.recognize(element, label: label, frame: element.frame)
+        XCTAssertTrue(RecognizedText.showsWhole(label, in: reading.text),
+                      "\(state): the title did not paint: \(reading.text ?? "nothing")")
+        try assertFullTitle(label, in: app, tab: state)
     }
 }

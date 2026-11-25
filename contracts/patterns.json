@@ -3617,10 +3617,10 @@
           "allow": [
             "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
             "apple/Sources/FestivalUI/Design/FestivalModal.swift",
-            "apple/Sources/FestivalUI/UIKit/Common/UKSongHeaderRow.swift",
+            "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
             "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift"
           ],
-          "message": "App navigation minimizes except for song-header R4; modal headers follow modal-shell R5. Use the canonical song-title or sheet component."
+          "message": "App navigation follows UKPageChrome: vertical Duo and explicit song compact titles stay visible; horizontal app pages minimize normally, and modal headers follow modal-shell R5."
         }
       ],
       "related": {
