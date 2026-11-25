@@ -112,8 +112,8 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         }
         if let snapshot = try? app.snapshot() { collect(snapshot, level: 0) }
         // The drawer's own rows prove the snapshot reaches as deep as the page would. On the
-        // iPhone Duo simulator it stops after a few levels (11 nodes, depth 6), so there
-        // `DuoDrawerJourneyTests` proves the panel modal (`isModal`) instead.
+        // iPhone Duo simulator it stops after a few levels (11 nodes, depth 6), so
+        // `DuoDrawerJourneyTests` queries the drawer and underlying controls directly.
         if identifiers.contains("fst.shell.drawer.songs") {
             XCTAssertFalse(identifiers.contains { $0.hasPrefix("fst.songs.") },
                            "The page behind the drawer is out of the accessibility tree", file: file, line: line)

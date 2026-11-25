@@ -78,6 +78,8 @@ final class DuoDrawerJourneyTests: XCTestCase {
         }
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 15))
+        let songsList = app.descendants(matching: .any)["fst.songs.list"].firstMatch
+        XCTAssertTrue(songsList.waitForExistence(timeout: 15))
         let tabs = waitForTabs(in: app)
         XCTAssertGreaterThanOrEqual(tabs.count, 2, "No section tabs: \(tabs.map(\.title))")
         let windowFrame = window.frame
@@ -126,16 +128,17 @@ final class DuoDrawerJourneyTests: XCTestCase {
             )
         }
 
-        // Modal (VoiceOver order unchanged): the panel carries the modal trait, which
-        // XCUITest reports as an alert and VoiceOver uses to skip the shell behind it,
-        // the bar included; inside it, Close and the rows read in the web sidebar's order.
-        let modal = app.alerts["fst.shell.drawer"]
-        XCTAssertTrue(modal.exists, "\(pose): the drawer panel is not modal")
+        // UIKit exposes the modal panel as Other, not Alert. Check its effect on the tree.
+        XCTAssertFalse(songsList.exists, "\(pose): Songs remains in the drawer's accessibility tree")
+        for tab in tabs {
+            XCTAssertTrue(ShellUITestSupport.tabButtons(tab.title, in: app).isEmpty,
+                          "\(pose): \(tab.title) remains in the drawer's accessibility tree")
+        }
         // XCUITest lists descendants depth first (scrolling rows after the pinned footer),
         // so the reading order is checked from the layout, top to bottom.
         let order = ["fst.shell.drawer.close", "fst.shell.drawer.songs", "fst.shell.drawer.leaderboards",
                      "fst.shell.drawer.shop", "fst.shell.drawer.select-profile", "fst.shell.drawer.settings"]
-        let buttons = modal.buttons.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }
+        let buttons = panel.buttons.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }
         XCTAssertEqual(Set(buttons.map(\.0)), Set(order), "\(pose): the drawer's buttons changed")
         XCTAssertEqual(
             buttons.sorted { $0.1.minY < $1.1.minY }.map(\.0), order,
