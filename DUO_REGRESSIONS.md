@@ -52,6 +52,17 @@ Neither report meets physical Release acceptance yet. Only the isolated probe wa
 
 **Manual retail rerun:** A 120 s recording matched 5,594 app presentations on the built-in inner display. Three dense input bursts had 19 input-linked frames. From the first to the last of those frames (13.874–15.358 s), 119 intervals averaged 80.2 fps: p95 **16.67 ms**, p99 **20.84 ms**, and 97/119 (81.5%) exceeded one 120 Hz period with 0.05 ms tolerance. Extending the window by 0.5 s for settling left p95 at 16.67 ms. Instruments flagged no hitches in the measured interaction window despite the slower cadence. Server render duration was 10.41 ms at p95; that stage alone does not establish the end-to-end headroom. No later app swaps carried input timestamps. The trace identifies the app, not the active page or gesture, so this is an interaction sample below target, not a Profile or Rankings acceptance result. D07 and D18 remain open pending separate, confirmed scroll windows on the named surfaces.
 
+**Scripted fast-scroll and navigation stress (2026-11-25):** An isolated optimized build of the same product code ran 68 flings and 144 navigation transitions on the unfolded 120 Hz inner display. It used device-local synthetic data and two 1024 px covers, with the normal artwork animation and load fades. Each steady-scroll sample drove eight alternating 5,000 pt/s-start flings on the named view. Instruments joined app-attributed display swaps to exact action windows. The selected-profile run was repeated with only animated artwork disabled.
+
+| Steady fast scroll | p95 / p99 with moving art (ms) | Over 8.33 ms budget (0.05 ms tolerance) | p95 with still art (ms) |
+|---|---:|---:|---:|
+| Songs | 16.67 / 33.34 | 14.2% | 16.67 |
+| Profile | 8.34 / 20.84 | 3.7% | 8.34 |
+| Lead Rankings from Compete | 20.84 / 33.33 | 13.9% | 16.67 |
+| Lead Rankings from Leaderboards | 16.67 / 20.83 | 8.0% | Not run |
+
+Opening the Rankings split repeatedly gave p95 presentation intervals of 29.17 ms from Compete and 33.34 ms from Leaderboards. Rapid Songs → Settings → Compete tab switches presented at about 60 fps within their action windows. On the mixed open → fling → close loop, the Rankings scroller became available at about 1.25–1.28 s p95 after open with moving artwork, even on local fixtures; the pane itself appeared earlier. The first flings hit 33.34 ms p95 on both entrances. With still artwork, one mixed fling went 167 ms without an app swap inside its action window, so the seven observed intervals are not evidence of smooth scrolling. Disabling artwork did not bring steady Songs or Compete Rankings to target. Profile met the 120 Hz p95 budget with tolerance, but that doesn't establish a matched retail improvement or 6.94 ms frame-work headroom. These are programmatic scrolls, not finger gestures or a live-backend test. The probe was removed without touching the installed Release.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.

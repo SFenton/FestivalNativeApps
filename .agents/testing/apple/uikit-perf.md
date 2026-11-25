@@ -55,6 +55,12 @@ If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMe
 - When a trace does not identify the surface, record one named page per trace. Open it and let it settle before attaching; cue the operator to scroll once recording is confirmed and note the start and stop. Swap input timestamps can corroborate interaction, but cannot identify the page or distinguish a scroll from navigation on their own.
 - For USB recording, hold the physical device gate and attach `xctrace` to the running app PID. The minimal `--instrument "Core Animation FPS" --instrument "Frame Lifetimes"` combination can be used independently of the Animation Hitches template. Export `coreanimation-lifetime-interval` and `display-surface-swap`; join by swap ID and measure consecutive presentation timestamps on the active display. The template's one-second FPS estimate and event-to-presentation latency are different metrics.
 
+### Scripted hardware stress
+
+- Drive named scroll views and production navigation handlers in an isolated optimized probe; keep the operator's signed Release and profile untouched. Route all API and artwork reads to device-local synthetic fixtures that fail closed. Leave native fades and artwork motion enabled for the primary run; use a matched still-background run only as a diagnostic control.
+- Log the actual pane, scroll range and committed travel. Measure fast reversals separately from repeated split opens/closes, rapid tab switches and immediate post-navigation scrolls. A navigation controller mounting is not proof that loaded content has painted.
+- Stamp each action with device `mach_absolute_time()` and convert it using the trace's `time-info` epoch and timebase. Require that every action fits inside the app-targeted recording; join swap IDs and compute intervals only within each action, never across gaps between actions. Count actions with fewer than two swaps and report the longest swap-free span separately so sparse output cannot create a false pass. A programmatic scroll driver requesting 120 Hz is not evidence of the panel's cadence under finger input.
+
 ### Definitions
 
 | Term | Meaning |
