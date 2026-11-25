@@ -210,7 +210,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         super.viewDidLayoutSubviews()
         pageTopScrollEdge?.layout()
         if scroll.bounds.width > 0 {
-            let key = "\(columnsCount)|\(ukSplitPane == .leading)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+            let key = "\(Int(scroll.bounds.width))|\(columnsCount)|\(traitCollection.preferredContentSizeCategory.rawValue)"
             if key != lastLayoutKey {
                 lastLayoutKey = key
                 renderCards()
@@ -341,7 +341,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     // MARK: Cards
 
     private var columnsCount: Int {
-        if ukSplitPane == .leading { return 1 }
+        if ukSplitPane == .leading, ukOpenDetail != nil { return 1 }
         return LeaderboardsScreen.usesTwoColumns(
             widthClass: ukLayout.widthClass, contentWidth: scroll.bounds.width,
             minimumCardWidth: UKFont.scaled(Self.minimumCardWidth, relativeTo: .body, traits: traitCollection)

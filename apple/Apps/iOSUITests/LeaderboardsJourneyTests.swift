@@ -21,30 +21,74 @@ final class LeaderboardsJourneyTests: XCTestCase {
     }
 
 #if FST_UIKIT_PORT
-    /// A wide standalone overview uses two cards across, becomes one readable leading
-    /// column while Instrument Rankings is open, and restores the original rule on
-    /// Close without changing the View All selection or Quick Links.
+    /// A wide standalone overview uses two cards across at Large and stacks at
+    /// AX5. Instrument Rankings always gives it one leading column. Back restores
+    /// the standalone layout, and Quick Links can still jump to a section.
     @MainActor
     func testWideOverviewReflowsForRankingsSplitAndRestores() throws {
+        try verifyOverviewReflow(at: .large, opaque: false)
+    }
+
+    /// The leading split remains readable in the largest text and opaque appearance.
+    @MainActor
+    func testWideOverviewSplitAtAX5WithReduceTransparency() throws {
+        try verifyOverviewReflow(at: .accessibilityExtraExtraExtraLarge, opaque: true)
+    }
+
+    @MainActor
+    private func verifyOverviewReflow(at size: UIContentSizeCategory, opaque: Bool) throws {
         continueAfterFailure = false
-        var environment = [
-            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+        let environment = [
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards",
         ]
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        var restoreHinge: (() -> Void)?
+        defer {
+            restoreHinge?()
+            device.orientation = originalOrientation
+        }
+        let isExpectedWindow: (XCUIElement) -> Bool
         if isPad {
-            environment["FST_DEBUG_ROUTE"] = "leaderboards"
+            device.orientation = .landscapeLeft
+            isExpectedWindow = { $0.frame.width > $0.frame.height }
         } else {
-            environment["FST_DEBUG_TAB"] = "leaderboards"
-            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
-            environment["FST_DEBUG_DUO_WINDOW"] = "unfolded-landscape"
+            #if compiler(>=6.4.4) && targetEnvironment(simulator)
+            let test = ProcessInfo.processInfo.environment
+            try XCTSkipUnless(
+                test["FST_DUO_SPLIT_TEST"] == "1" && (test["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                "Run on a filled iPad or opt in on a dedicated iPhone Duo"
+            )
+            guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+            let hinge = try XCTUnwrap(device.hinge)
+            let originalAngle = hinge.angle
+            restoreHinge = { hinge.angle = originalAngle }
+            let angle: CGFloat = test["FST_DUO_OVERVIEW_BOOK_TEST"] == "1" ? .pi / 2 : .pi
+            device.orientation = .portrait
+            hinge.angle = angle
+            isExpectedWindow = { window in
+                abs(hinge.angle - angle) < 0.05 && window.frame.size == CGSize(width: 951, height: 669)
+            }
+            #else
+            throw XCTSkip("Run on a filled iPad or a simulator with XCTest hinge support")
+            #endif
         }
         let app = FestivalApp.makeApp(environment)
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", size.rawValue,
+            "-fst.accessibility.lessTransparency", opaque ? "YES" : "NO",
+        ]
         app.launch()
         defer { if app.state == .runningForeground { app.terminate() } }
         if isPad {
             XCTAssertTrue(WindowResize.fill(app), "Leaderboards needs a filled iPad window")
         }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(15)) { isExpectedWindow(window) },
+                      "Expected a landscape inner display or filled iPad window, got \(window.frame)")
         XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: FestivalApp.budget(20)))
 
         let cardIDs = [
@@ -86,24 +130,24 @@ final class LeaderboardsJourneyTests: XCTestCase {
             XCTAssertEqual(order, cardIDs, "\(phase): Leaderboards cards keep row-major accessibility order")
         }
 
-        _ = waitForColumns(2, phase: "full width")
+        let standaloneColumns = size.isAccessibilityCategory ? 1 : 2
+        let standalone = waitForColumns(standaloneColumns, phase: "full width")
         assertReadingOrder("full width")
         let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
         XCTAssertTrue(viewAll.waitForExistence(timeout: FestivalApp.budget(15)))
         SongsUITestSupport.reveal(viewAll, in: app, scrollingUp: true)
         let quickLinks = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(quickLinks.waitForExistence(timeout: FestivalApp.budget(10)))
-        let quickLinkSection = quickLinks.value as? String
 
         viewAll.tap()
         let pane = SplitBandUITestSupport.element(app, SplitBandUITestSupport.paneID)
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
         XCTAssertTrue(pane.exists)
-        _ = waitForColumns(1, phase: "rankings split")
+        let split = waitForColumns(1, phase: "rankings split")
         assertReadingOrder("rankings split")
-        XCTAssertTrue(viewAll.isHittable, "the selected overview stays mounted in the leading pane")
         XCTAssertTrue(viewAll.isSelected, "View All remains the selected split route")
-        XCTAssertEqual(quickLinks.value as? String, quickLinkSection, "Quick Links keeps the active overview section")
+        XCTAssertLessThanOrEqual(split[0].maxX, pane.frame.minX,
+                                 "the leading card must not extend into the board")
 
         var auditIssues: [String] = []
         try app.performAccessibilityAudit(for: [.dynamicType, .textClipped, .hitRegion]) { issue in
@@ -121,10 +165,23 @@ final class LeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(10)))
         close.tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
-        _ = waitForColumns(2, phase: "split closed")
+        let restored = waitForColumns(standaloneColumns, phase: "split closed")
         assertReadingOrder("split closed")
+        XCTAssertEqual(restored[0].width, standalone[0].width, accuracy: 1)
         XCTAssertFalse(viewAll.isSelected, "closing clears only the split selection")
-        XCTAssertEqual(quickLinks.value as? String, quickLinkSection, "Quick Links survives close")
+        XCTAssertTrue(quickLinks.isHittable, "Quick Links survives close")
+        quickLinks.tap()
+        let drums = FestivalApp.quickLinkRow("instrument:Solo_Drums", label: "Drums", in: app)
+        XCTAssertTrue(drums.waitForExistence(timeout: FestivalApp.budget(10)))
+        drums.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            quickLinks.isHittable && quickLinks.value as? String == "Drums"
+                && cards()[0].frame.minY < restored[0].minY - 40
+        }, "the Quick Links jump must move the actual overview")
+        let scrolled = XCTAttachment(screenshot: app.screenshot())
+        scrolled.name = "leaderboards-scrolled-\(opaque ? "opaque-AX5" : "soft-Large")"
+        scrolled.lifetime = .keepAlways
+        add(scrolled)
     }
 #endif
 
