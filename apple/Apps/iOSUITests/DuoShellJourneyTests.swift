@@ -90,6 +90,87 @@ final class DuoShellJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Compare the native horizontal tab slots with no tools, with Song Detail's
+    /// contextual tools, then after returning. A Debug window cannot prove this.
+    @MainActor
+    func testPhysicalDuoPortraitTabsKeepTheirSizeWithFloatingTools() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_DEBUG_TAB": "songs",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+        ])
+        app.launchArguments += ["-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES"]
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            abs(window.frame.width - 669) < 1 && abs(window.frame.height - 951) < 1
+                && abs(hinge.angle - .pi) < 0.05
+        }, "Expected the physical inner portrait display, got \(window.frame) at \(hinge.angle)")
+        let tools = app.descendants(matching: .any)["fst.page-tools"]
+        let names = ["Songs", "Suggestions", "Compete", "Settings", "Search"]
+        func tab(_ title: String) throws -> XCUIElement {
+            try XCTUnwrap(ShellUITestSupport.tabButtons(title, in: app).first(where: \.isHittable), title)
+        }
+        func capture(_ phase: String) throws -> [CGRect] {
+            let frames = try names.map { try tab($0).frame }
+            let attachment = XCTAttachment(string: zip(names, frames).map { "\($0): \($1)" }.joined(separator: "\n"))
+            attachment.name = "duo-portrait-tab-frames-\(phase)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            record(app, name: "duo-portrait-tabs-\(phase)")
+            return frames
+        }
+
+        let pulse = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(pulse.waitForExistence(timeout: 15) && pulse.isHittable)
+        XCTAssertFalse(tools.exists)
+        let baseline = try capture("no-tools")
+        pulse.tap()
+        let paths = tools.buttons["fst.song-detail.paths"]
+        XCTAssertTrue(paths.waitForExistence(timeout: 15) && paths.isHittable)
+        let active = try capture("song-tools")
+        for (name, frame) in zip(names, active) {
+            XCTAssertLessThanOrEqual(paths.frame.maxY, frame.minY + 1, "Paths overlaps \(name)")
+        }
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable)
+        back.tap()
+        XCTAssertTrue(pulse.waitForExistence(timeout: 10) && pulse.isHittable)
+        XCTAssertTrue(tools.waitForNonExistence(timeout: 5))
+        let restored = try capture("tools-removed")
+        for (index, name) in names.enumerated() {
+            for (phase, frame) in [("song tools", active[index]), ("tools removed", restored[index])] {
+                XCTAssertEqual(frame.minX, baseline[index].minX, accuracy: 1, "\(name) moved in \(phase)")
+                XCTAssertEqual(frame.minY, baseline[index].minY, accuracy: 1, "\(name) moved in \(phase)")
+                XCTAssertEqual(frame.width, baseline[index].width, accuracy: 1, "\(name) resized in \(phase)")
+                XCTAssertEqual(frame.height, baseline[index].height, accuracy: 1, "\(name) resized in \(phase)")
+            }
+        }
+    }
+    #endif
+
     /// A physical Duo enables rotation through its reported hinge or vertical bar.
     /// A simulated Duo window must not unlock rotation on a portrait-only iPhone.
     @MainActor

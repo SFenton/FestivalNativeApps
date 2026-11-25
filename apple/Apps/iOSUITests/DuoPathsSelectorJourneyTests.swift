@@ -182,6 +182,17 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
     /// flat to book to cover and back, restoring the selected Side by Side mode.
     @MainActor
     func testPathsFollowsPhysicalHingeWithoutReopening() throws {
+        try verifyPhysicalPathsTitle(size: .large)
+    }
+
+    /// The measured title slot still paints the task caption at the largest text size.
+    @MainActor
+    func testPathsPhysicalHingeKeepsTheTaskTitleAtAX5() throws {
+        try verifyPhysicalPathsTitle(size: .accessibilityExtraExtraExtraLarge)
+    }
+
+    @MainActor
+    private func verifyPhysicalPathsTitle(size: UIContentSizeCategory) throws {
         continueAfterFailure = false
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
@@ -200,7 +211,10 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
         ])
-        app.launchArguments += ["-fst.settings.pathDefaultView", "image"]
+        app.launchArguments += [
+            "-fst.settings.pathDefaultView", "image",
+            "-UIPreferredContentSizeCategoryName", size.rawValue,
+        ]
         defer {
             app.terminate()
             hinge.angle = initialAngle
@@ -228,7 +242,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertEqual(image.label, "Lead Expert CHOpt path")
         XCTAssertLessThan(image.frame.midX, text.frame.midX)
         assertPathsImageFits(image, in: viewport, phase: "flat")
-        assertEqualFlatSelectorWidths(in: app)
+        if size == .large { assertEqualFlatSelectorWidths(in: app) }
         assertSongPathsTitle(in: app, phase: "flat")
         try recordPhysicalPaths("flat", in: app, angle: hinge.angle)
 
@@ -266,7 +280,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Unfolding dismissed the viewer")
         assertPathsImageFits(image, in: viewport, phase: "flat return")
-        assertEqualFlatSelectorWidths(in: app)
+        if size == .large { assertEqualFlatSelectorWidths(in: app) }
         assertSongPathsTitle(in: app, phase: "flat return")
         try recordPhysicalPaths("flat-return", in: app, angle: hinge.angle)
     }
