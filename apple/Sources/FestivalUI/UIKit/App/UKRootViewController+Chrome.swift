@@ -122,7 +122,6 @@ extension UKRootViewController {
         let provider = windowPage as? UKPageToolsProviding
         UKRootChrome.install(
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
-            drawerSupplementsBack: stack.chromeDrawerSupplementsBack,
             pageItems: chromeItems(for: stack),
             forwardsPageItems: stack.usesSharedPageTopEdge,
             showsNotifications: provider?.ukShowsNotifications ?? true

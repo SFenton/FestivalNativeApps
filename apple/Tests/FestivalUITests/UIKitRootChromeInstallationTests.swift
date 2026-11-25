@@ -56,7 +56,8 @@ struct UIKitRootChromeInstallationTests {
         try #require(groups.count == 2)
         let account = groups[0]
         let page = groups[1]
-        #expect(account.alwaysAvailable)
+        #expect(!account.alwaysAvailable)
+        #expect(page.alwaysAvailable)
         #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
         #expect(page.representativeItem != nil)
@@ -74,7 +75,7 @@ struct UIKitRootChromeInstallationTests {
             #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
         }
         #expect(controller.navigationItem.centerItemGroups.count == 1)
-        #expect(controller.navigationItem.centerItemGroups[0].alwaysAvailable)
+        #expect(!controller.navigationItem.centerItemGroups[0].alwaysAvailable)
         if #available(iOS 27.0, *) {
             #expect(controller.navigationItem.centerItemGroups[0]
                 .barButtonItems
@@ -112,7 +113,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(zip(refreshed[0].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
 
-    @Test("Forwarded split tools keep root Back and Drawer on the Duo rail")
+    @Test("Forwarded split tools keep Back and do not add a drawer")
     func forwardedSplitToolsHaveOneOwner() throws {
         let leading = UIViewController()
         let displayEdge = UIViewController()
@@ -130,7 +131,7 @@ struct UIKitRootChromeInstallationTests {
         UKRootChrome.install(on: leading, actions: actions, drawer: true, pageItems: [paths, quickLinks])
         UKRootChrome.clear(on: leading)
         UKRootChrome.install(
-            on: displayEdge, actions: actions, drawer: true, drawerSupplementsBack: true,
+            on: displayEdge, actions: actions, drawer: false,
             pageItems: [paths, quickLinks], forwardsPageItems: true
         )
 
@@ -138,9 +139,8 @@ struct UIKitRootChromeInstallationTests {
         #expect(leading.navigationItem.trailingItemGroups.isEmpty)
         #expect((leading.navigationItem.rightBarButtonItems ?? []).isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
-        try #require(displayEdge.navigationItem.leadingItemGroups.count == 1)
-        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
-                ["fst.shell.drawer.open"])
+        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
+        #expect(displayEdge.navigationItem.centerItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.trailingItemGroups.count == 2)
         #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
@@ -152,12 +152,10 @@ struct UIKitRootChromeInstallationTests {
 
         let pinned = pageItem(identifier: "fst.detail.pinned", label: "Pinned")
         UKRootChrome.installLeadingRailItems([pinned], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.count == 2)
+        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
         #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.first === pinned)
         UKRootChrome.installLeadingRailItems([], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
-        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
-                ["fst.shell.drawer.open"])
+        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
 
         let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.last)

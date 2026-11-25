@@ -213,13 +213,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Whether the root section's drawer, rather than a pushed page's Back, belongs on
     /// the shared chrome.
     var chromeShowsDrawer: Bool {
-        cut?.cover != .overSplit && chromeWindowPage === root
-    }
-
-    /// An open detail already owns native Back, so the root drawer becomes an
-    /// independent supplemental navigation group on the display-edge item.
-    var chromeDrawerSupplementsBack: Bool {
-        chromeShowsDrawer && cut?.selection != nil && geometry != nil
+        !isDetailOpen && cut?.cover != .overSplit && chromeWindowPage === root
     }
 
     /// A real side-by-side split uses one edge scrim behind both pane headers.
@@ -448,8 +442,11 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Re-evaluates the shape after the shell published a new layout.
     func layoutDidChange() {
         let floats = ukShell?.floatsPageTools == true
-        leading.topViewController?.ukRefreshPageTitlePlacement(floatsPageTools: floats)
-        trailing?.topViewController?.ukRefreshPageTitlePlacement(floatsPageTools: floats)
+        for page in [leading.topViewController, trailing?.topViewController].compactMap({ $0 }) {
+            page.ukRefreshPageTitlePlacement(floatsPageTools: floats)
+            // Book and flat poses can have identical page bounds.
+            page.viewIfLoaded?.setNeedsLayout()
+        }
         view.setNeedsLayout()
     }
 

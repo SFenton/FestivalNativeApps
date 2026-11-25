@@ -200,15 +200,13 @@ enum UKRootChrome {
     ///   - controller: The page (a section root, or any page that shows the account group).
     ///   - actions: The shell.
     ///   - drawer: Whether the page also gets the hamburger button (section roots).
-    ///   - drawerSupplementsBack: Whether the drawer must preserve the display-edge
-    ///     item's Back in its own leading group.
     ///   - pageItems: The page's own contextual actions.
     ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
     ///   - showsNotifications: Whether that group includes the bell.
     static func install(
         on controller: UIViewController, actions: any UKChromeActions, drawer: Bool,
-        drawerSupplementsBack: Bool = false, pageItems: [UIBarButtonItem] = [],
+        pageItems: [UIBarButtonItem] = [],
         forwardsPageItems: Bool = false,
         showsAccount: Bool = true, showsNotifications: Bool = true
     ) {
@@ -221,22 +219,10 @@ enum UKRootChrome {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
             }
         }
-        if !drawer || !drawerSupplementsBack {
-            removeSupplementalDrawer(from: item, installation: installation)
-        }
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
-            if drawerSupplementsBack {
-                if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
-                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
-                sync([button], in: installation.drawerGroup)
-                installation.drawerGroup.menuRepresentation = button.menuRepresentation
-                var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
-                groups.append(installation.drawerGroup)
-                if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
-                item.leftItemsSupplementBackButton = true
-            } else if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
+            if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
                 // UIKit reserves the leading slot before considering trailing priorities.
                 item.leftBarButtonItem = nil
@@ -299,7 +285,6 @@ enum UKRootChrome {
             return
         }
         clearDrawer(from: item, installation: installation)
-        removeSupplementalDrawer(from: item, installation: installation)
         if item.trailingItemGroups.contains(where: {
             $0 === installation.pageGroup || $0 === installation.accountGroup
         }) {
@@ -313,14 +298,6 @@ enum UKRootChrome {
     private static func clearDrawer(from item: UINavigationItem, installation: UKRootChromeInstallation) {
         if item.leftBarButtonItem === installation.drawer { item.leftBarButtonItem = nil }
         if sameObjects(item.centerItemGroups, [installation.drawerGroup]) { item.centerItemGroups = [] }
-    }
-
-    private static func removeSupplementalDrawer(
-        from item: UINavigationItem, installation: UKRootChromeInstallation
-    ) {
-        guard item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) else { return }
-        item.leadingItemGroups.removeAll { $0 === installation.drawerGroup }
-        if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
     }
 
     /// Installs pinned navigation actions as a stable leading group on a vertical bar.
@@ -338,10 +315,7 @@ enum UKRootChrome {
             applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
         }
         sync(stable, in: installation.leadingGroup)
-        var groups = stable.isEmpty ? [] : [installation.leadingGroup]
-        if item.leadingItemGroups.contains(where: { $0 === installation.drawerGroup }) {
-            groups.append(installation.drawerGroup)
-        }
+        let groups = stable.isEmpty ? [] : [installation.leadingGroup]
         if item.leftItemsSupplementBackButton != !groups.isEmpty {
             item.leftItemsSupplementBackButton = !groups.isEmpty
         }
@@ -410,9 +384,9 @@ private final class UKRootChromeInstallation {
         if #available(iOS 27.1, *) { representative.axisBehavior = .verticalPreferred }
         pageRepresentative = representative
         pageGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: representative)
+        // UIKit adds always-available groups to overflow even when their items are visible.
+        // Account and navigation actions use priority, not overflow duplication.
         pageGroup.alwaysAvailable = true
-        accountGroup.alwaysAvailable = true
-        drawerGroup.alwaysAvailable = true
     }
 
     /// Retains bar items by stable identifier. Split anchors never borrow a page's own

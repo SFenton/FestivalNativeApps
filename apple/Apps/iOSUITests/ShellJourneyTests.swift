@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Shell chrome journeys: the hamburger drawer, tab re-tap-to-root, and the
@@ -119,6 +120,62 @@ final class ShellJourneyTests: XCTestCase {
         XCTAssertFalse(detail.isHittable)
         SongsUITestSupport.record(app, name: "song-tab-reselected-root")
     }
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Leaving a real Rankings split replaces only its page content and keeps the native tab rail in place.
+    @MainActor
+    func testPhysicalDuoRankingsToSongsDoesNotMoveTheRail() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        defer {
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = fixtureApp(profile: false)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "leaderboards"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = app.windows.firstMatch
+        let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+                && viewAll.isHittable
+        })
+        viewAll.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+
+        let songs = SongsUITestSupport.rootControl("Songs", app: app)
+        let leaderboards = SongsUITestSupport.rootControl("Leaderboards", app: app)
+        let settings = SongsUITestSupport.rootControl("Settings", app: app)
+        let tabs = [songs, leaderboards, settings]
+        XCTAssertTrue(tabs.allSatisfy(\.isHittable))
+        let before = tabs.map(\.frame)
+        SongsUITestSupport.record(app, name: "duo-rankings-before-songs")
+        songs.tap()
+        XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 10))
+        XCTAssertTrue(songs.isSelected)
+        XCTAssertFalse(leaderboards.isSelected)
+        for (tab, frame) in zip(tabs, before) {
+            XCTAssertEqual(tab.frame.midX, frame.midX, accuracy: 1, tab.label)
+            XCTAssertEqual(tab.frame.midY, frame.midY, accuracy: 1, tab.label)
+        }
+        SongsUITestSupport.record(app, name: "duo-songs-after-rankings")
+        leaderboards.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        XCTAssertTrue(app.navigationBars["Lead Rankings"].exists, "Leaving does not reset the Rankings selection")
+    }
+    #endif
 
     // MARK: - Trailing capsule order
 
