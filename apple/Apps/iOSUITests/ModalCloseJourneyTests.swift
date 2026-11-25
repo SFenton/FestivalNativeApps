@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Issue #23: every modal is built on the shared `FestivalModal`, so each one dismisses with
@@ -58,6 +59,21 @@ final class ModalCloseJourneyTests: XCTestCase {
         let element = app.buttons[identifier]
         XCTAssertTrue(element.waitForExistence(timeout: 15), "missing \(identifier)", file: file, line: line)
         element.tap()
+    }
+
+    /// Replace the text in the Find Rival search field while it owns keyboard focus.
+    @MainActor
+    private func replaceFindRivalSearch(_ old: String, with new: String, in app: XCUIApplication) {
+        let field = app.searchFields["fst.rivals.findRival.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        if !field.hasFocus { field.tap() }
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + new)
+    }
+
+    /// The element representing one of the Find Rival result states.
+    @MainActor
+    private func findRivalState(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
     /// Songs: Sort, Profiles, and Song Detail's Paths.
@@ -121,6 +137,114 @@ final class ModalCloseJourneyTests: XCTestCase {
         app.launch()
         tap("fst.rivals.findRival", in: app)
         closeWithSystemClose("fst.rivals.findRival.close", in: app)
+    }
+
+    /// Query cancellation, failure/retry, empty and result states remain explicit, and a
+    /// selected result pushes into the sheet's own navigation stack.
+    @MainActor
+    func testFindRivalSearchStatesAndSelectionStayInSheet() throws {
+        continueAfterFailure = false
+        let app = fixtureApp([
+            "FST_DEBUG_ROUTE": "rivals",
+            "FST_DEBUG_PROFILE": "fixture-riv:Fixture Riv",
+        ])
+        app.launch()
+        tap("fst.rivals.findRival", in: app)
+
+        let bar = app.navigationBars["Find Rival"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["Find a Rival"].exists, "the task heading is duplicated")
+        let field = app.searchFields["fst.rivals.findRival.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.label, "Find Rival")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the field takes focus")
+        XCTAssertTrue(findRivalState("fst.rivals.findRival.hint", in: app).exists)
+
+        field.typeText("slowpoke")
+        let loading = findRivalState("fst.rivals.findRival.loading", in: app)
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), "the held search exposes a loading state")
+
+        replaceFindRivalSearch("slowpoke", with: "busy", in: app)
+        let failure = findRivalState("fst.rivals.findRival.error", in: app)
+        XCTAssertTrue(failure.waitForExistence(timeout: 15), "cancelled search is replaced by the new failure")
+        let retry = app.buttons["fst.service-status.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        retry.tap()
+        XCTAssertTrue(failure.waitForExistence(timeout: 15),
+                      "Retry completes another request and returns the fixture's failure")
+
+        replaceFindRivalSearch("busy", with: "zzz-nobody", in: app)
+        let empty = findRivalState("fst.rivals.findRival.empty", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 15))
+        XCTAssertFalse(retry.exists, "an empty result is not a retryable failure")
+
+        replaceFindRivalSearch("zzz-nobody", with: "Fixture", in: app)
+        let result = app.buttons["fst.rivals.findRival.result.fixture-player-1"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["fst.rivals.findRival.result.fixture-player-2"].exists)
+        XCTAssertEqual(result.label, "View rivalry with Fixture Player 1")
+        result.tap()
+        XCTAssertTrue(app.buttons["fst.rival-detail.view-profile"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.navigationBars.buttons["fst.rivals.findRival.close"].exists,
+                       "a pushed destination uses Back inside the sheet, not another sheet")
+    }
+
+    /// On the folded Duo cover, the native search, cardless states and grouped result rows
+    /// stay above the keyboard at AX5, with complete labels and 44 pt targets.
+    @MainActor
+    func testFindRivalFoldedDuoAX5FitsKeyboardAndAudits() throws {
+        continueAfterFailure = false
+        let app = fixtureApp([
+            "FST_DEBUG_ROUTE": "rivals",
+            "FST_DEBUG_PROFILE": "fixture-riv:Fixture Riv",
+            "FST_DEBUG_DUO_WINDOW_REMOTE": "1",
+            "FST_DEBUG_DUO_WINDOW": "folded",
+        ])
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ]
+        app.launch()
+        let window = app.staticTexts["fst.shell.debug.duo-window"]
+        let folded = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label BEGINSWITH %@", "folded "), object: window
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [folded], timeout: FestivalApp.budget(10)), .completed)
+        tap("fst.rivals.findRival", in: app)
+
+        let field = app.searchFields["fst.rivals.findRival.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(field.frame.height, 44)
+
+        field.typeText("busy")
+        let failure = findRivalState("fst.rivals.findRival.error", in: app)
+        XCTAssertTrue(failure.waitForExistence(timeout: 15))
+        XCTAssertLessThanOrEqual(failure.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        let retry = app.buttons["fst.service-status.retry"]
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+
+        replaceFindRivalSearch("busy", with: "zzz-nobody", in: app)
+        let empty = findRivalState("fst.rivals.findRival.empty", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 15))
+        XCTAssertLessThanOrEqual(empty.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+
+        replaceFindRivalSearch("zzz-nobody", with: "Fixture", in: app)
+        let first = app.buttons["fst.rivals.findRival.result.fixture-player-1"]
+        let second = app.buttons["fst.rivals.findRival.result.fixture-player-2"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.isHittable && second.isHittable)
+        XCTAssertTrue(first.label.hasSuffix("Fixture Player 1"))
+        XCTAssertTrue(second.label.hasSuffix("Fixture Player 2"))
+        XCTAssertGreaterThanOrEqual(first.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(second.frame.height, 44)
+        XCTAssertLessThan(first.frame.minY, second.frame.minY, "rows keep their result order")
+        XCTAssertLessThanOrEqual(second.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        try app.performAccessibilityAudit(
+            for: XCUIAccessibilityAuditType.all.subtracting(.contrast)
+        )
     }
 
     /// Notifications (the bell shows only with a selected profile). `fixture-riv` has an

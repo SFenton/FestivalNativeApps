@@ -49,25 +49,21 @@ final class UKSheetPathNavigator: UKNavigating {
 /// "Find Rival" search sheet (``FindRivalSheet``): a player search over the public account
 /// search (`GET /api/account/search`), debounced 250 ms, whose chosen result pushes that
 /// player's Rival Detail inside the sheet with no scope (Settings derive it).
-final class UKFindRivalViewController: UIViewController, UITextFieldDelegate, UKModalScrollProviding {
+final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate {
     private enum Phase {
         case enterQuery
         case loading
         case results([PlayerSearchResult])
-        case failed(String)
+        case failed(ServiceIssue)
     }
 
     private let context: UKContext
-    private let scrollView = UIScrollView()
-    private let resultsCard = UIView()
-    private let field = UITextField()
-    private let clearButton = UIButton(type: .system)
+    private let searchController = UISearchController(searchResultsController: nil)
+    private let stateHost = UIView()
+    private let resultsGroup = UKGroupSectionView(surface: .form)
     private var phase = Phase.enterQuery
     private var searchTask: Task<Void, Never>?
-    private var retry = 0
     private var navigator: UKSheetPathNavigator?
-
-    var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the sheet's page.
     ///
@@ -80,36 +76,15 @@ final class UKFindRivalViewController: UIViewController, UITextFieldDelegate, UK
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { searchTask?.cancel() }
+    deinit {
+        searchTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BrandUIColors.appBackground
-        scrollView.keyboardDismissMode = .onDrag
-        scrollView.alwaysBounceVertical = true
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scrollView)
-        scrollView.ukPin(to: view)
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -32),
-        ])
-        stack.addArrangedSubview(UKSectionHeaderView("Find a Rival"))
-        stack.addArrangedSubview(makeSearchCard())
-        resultsCard.backgroundColor = UIColor.white.withAlphaComponent(0.06)
-        resultsCard.layer.cornerRadius = 10
-        resultsCard.layer.cornerCurve = .continuous
-        resultsCard.clipsToBounds = true
-        stack.addArrangedSubview(resultsCard)
-        render()
+        configureSearch()
+        observeKeyboard()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -117,83 +92,83 @@ final class UKFindRivalViewController: UIViewController, UITextFieldDelegate, UK
         if navigator == nil, let navigation = navigationController {
             navigator = UKSheetPathNavigator(navigation: navigation, context: context)
         }
-        if case .enterQuery = phase, field.text?.isEmpty ?? true { field.becomeFirstResponder() }
+        if case .enterQuery = phase, searchController.searchBar.text?.isEmpty ?? true {
+            searchController.isActive = true
+            searchController.searchBar.searchTextField.becomeFirstResponder()
+        }
+    }
+
+    override func build() {
+        scroll.accessibilityIdentifier = "fst.rivals.findRival.form"
+        stack.spacing = 16
+        stack.addArrangedSubview(stateHost)
+        stack.addArrangedSubview(resultsGroup)
+        render()
     }
 
     // MARK: Search field
 
-    private func makeSearchCard() -> UIView {
-        let card = UIView()
-        card.backgroundColor = UIColor.white.withAlphaComponent(0.06)
-        card.layer.cornerRadius = 10
-        card.layer.cornerCurve = .continuous
-        let capsule = UIView()
-        capsule.backgroundColor = BrandUIColors.appBackground
-        capsule.layer.cornerCurve = .continuous
-        capsule.translatesAutoresizingMaskIntoConstraints = false
-        let magnifier = UIImageView(image: UIImage(systemName: "magnifyingglass"))
-        magnifier.tintColor = BrandUIColors.textPrimary
-        magnifier.isAccessibilityElement = false
-        field.attributedPlaceholder = NSAttributedString(
-            string: "Find Rival", attributes: [.foregroundColor: BrandUIColors.textPrimary.withAlphaComponent(0.8)]
-        )
+    private func configureSearch() {
+        let bar = searchController.searchBar
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.hidesNavigationBarDuringPresentation = false
+        searchController.automaticallyShowsCancelButton = false
+        bar.delegate = self
+        bar.autocapitalizationType = .none
+        bar.autocorrectionType = .no
+        bar.returnKeyType = .search
+        bar.placeholder = "Find Rival"
+        let field = bar.searchTextField
         field.textColor = BrandUIColors.textPrimary
-        field.font = UKFont.font(.body)
-        field.adjustsFontForContentSizeCategory = true
-        field.returnKeyType = .search
-        field.autocorrectionType = .no
-        field.autocapitalizationType = .none
-        field.delegate = self
         field.accessibilityLabel = "Find Rival"
         field.accessibilityIdentifier = "fst.rivals.findRival.search"
-        field.addAction(UIAction { [weak self] _ in self?.queryChanged() }, for: .editingChanged)
-        clearButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        clearButton.tintColor = BrandUIColors.textPrimary
-        clearButton.accessibilityLabel = "Clear Search"
-        clearButton.isHidden = true
-        clearButton.addAction(UIAction { [weak self] _ in
-            self?.field.text = ""
-            self?.queryChanged()
-        }, for: .primaryActionTriggered)
-        let row = UIStackView(arrangedSubviews: [magnifier, field, clearButton])
-        row.axis = .horizontal
-        row.spacing = 8
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        capsule.addSubview(row)
-        card.addSubview(capsule)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -10),
-            row.topAnchor.constraint(equalTo: capsule.topAnchor, constant: 6),
-            row.bottomAnchor.constraint(equalTo: capsule.bottomAnchor, constant: -6),
-            capsule.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            capsule.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            capsule.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            capsule.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-            capsule.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
-        ])
-        capsule.layer.cornerRadius = 22
-        return card
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        navigationItem.preferredSearchBarPlacement = .stacked
+        definesPresentationContext = true
     }
 
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.resignFirstResponder()
-        return true
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        queryChanged()
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.searchTextField.resignFirstResponder()
     }
 
     private func queryChanged() {
-        clearButton.isHidden = (field.text ?? "").isEmpty
         phase = .enterQuery
         render()
+        let top = CGPoint(x: 0, y: -scroll.adjustedContentInset.top)
+        scroll.setContentOffset(top, animated: false)
         scheduleSearch()
+    }
+
+    private func observeKeyboard() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(keyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification, object: nil
+        )
+        center.addObserver(
+            self, selector: #selector(keyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillHideNotification, object: nil
+        )
+    }
+
+    @objc private func keyboardWillChangeFrame(_ notification: Notification) {
+        let keyboardFrame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .null
+        let keyboard = view.convert(keyboardFrame, from: nil)
+        let overlap = max(0, scroll.frame.maxY - keyboard.minY)
+        scroll.contentInset.bottom = overlap
+        scroll.verticalScrollIndicatorInsets.bottom = overlap
     }
 
     // MARK: Search
 
     private func scheduleSearch() {
         searchTask?.cancel()
-        let term = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let term = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard term.count >= 2 else { return }
         phase = .loading
         render()
@@ -210,7 +185,7 @@ final class UKFindRivalViewController: UIViewController, UITextFieldDelegate, UK
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                self.phase = .failed(error.localizedDescription)
+                self.phase = .failed(ServiceIssue(error))
             }
             self.render()
         }
@@ -219,98 +194,114 @@ final class UKFindRivalViewController: UIViewController, UITextFieldDelegate, UK
     // MARK: Results
 
     private func render() {
-        resultsCard.subviews.forEach { $0.removeFromSuperview() }
-        let content: UIView
         switch phase {
         case .enterQuery:
-            let label = UKLabel("Enter at least two characters to search for a rival.", alignment: .center)
-            content = Self.centred(label, minHeight: max(view.bounds.height * 0.55, 180))
+            let label = UKStateSubtitleLabel("Enter at least two characters to search for a rival.")
+            label.accessibilityIdentifier = "fst.rivals.findRival.hint"
+            showState(Self.inset(label, vertical: 24))
         case .loading:
-            let loading = UKLoadingView(accessibilityLabel: "Searching Players")
-            content = Self.centred(loading, minHeight: 0, vertical: 32)
+            let loading = UKLoadingView(
+                accessibilityLabel: "Searching Players", identifier: "fst.rivals.findRival.loading"
+            )
+            showState(Self.centred(loading, vertical: 24))
         case let .results(results):
             if results.isEmpty {
-                let label = UKLabel("No player results were returned. Try another search or Retry.", alignment: .center)
-                content = Self.stacked([label, retryButton()])
+                let empty = UKEmptyStateView(
+                    "No player results found",
+                    subtitle: "Check the spelling or try another player name.",
+                    placement: .inline, reading: .combined, identifier: "fst.rivals.findRival.empty"
+                )
+                showState(empty)
             } else {
-                content = resultRows(results)
+                showResults(results)
             }
-        case let .failed(message):
-            let symbol = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
-            symbol.tintColor = BrandUIColors.gold
-            symbol.setContentHuggingPriority(.required, for: .horizontal)
-            let text = UKLabel("Player search unavailable: \(message)", color: BrandUIColors.gold)
-            let line = UIStackView(arrangedSubviews: [symbol, text])
-            line.spacing = 8
-            line.alignment = .top
-            content = Self.stacked([line, retryButton()], padding: 16)
+        case let .failed(issue):
+            let status = UKServiceStatusInlineView(
+                issue, scope: "find-rival-search", fallbackTitle: "Player search unavailable"
+            ) { [weak self] in self?.scheduleSearch() }
+            status.accessibilityIdentifier = "fst.rivals.findRival.error"
+            showState(Self.inset(status, vertical: 16))
         }
-        content.translatesAutoresizingMaskIntoConstraints = false
-        resultsCard.addSubview(content)
-        content.ukPin(to: resultsCard)
     }
 
-    private func retryButton() -> UIView {
-        var configuration = UIButton.Configuration.plain()
-        configuration.baseForegroundColor = BrandUIColors.textPrimary
-        configuration.title = "Retry Search"
-        let button = UIButton(configuration: configuration)
-        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    private func showResults(_ results: [PlayerSearchResult]) {
+        resultsGroup.setRows(results.map(resultRow))
+        stateHost.isHidden = true
+        resultsGroup.isHidden = false
+    }
+
+    private func resultRow(_ player: PlayerSearchResult) -> UIView {
+        let symbol = UIImageView(image: UIImage(systemName: "person.crop.circle"))
+        symbol.tintColor = BrandUIColors.textPrimary
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        symbol.adjustsImageSizeForAccessibilityContentSizeCategory = true
+        symbol.contentMode = .scaleAspectFit
+        symbol.setContentHuggingPriority(.required, for: .horizontal)
+        symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+        symbol.isAccessibilityElement = false
+        let label = UKLabel(player.displayName, wrapsToLayoutWidth: true)
+        let row = UIStackView(arrangedSubviews: [symbol, label])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let button = UIButton(type: .system)
+        button.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
+            row.topAnchor.constraint(equalTo: button.topAnchor),
+            row.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        button.accessibilityLabel = "View rivalry with \(player.displayName)"
+        button.accessibilityIdentifier = "fst.rivals.findRival.result.\(player.accountId)"
         button.addAction(UIAction { [weak self] _ in
-            self?.retry += 1
-            self?.scheduleSearch()
+            self?.searchController.searchBar.searchTextField.resignFirstResponder()
+            self?.navigator?.push(.rivalDetail(rivalId: player.accountId, name: player.displayName, scope: nil))
         }, for: .primaryActionTriggered)
         return button
     }
 
-    private func resultRows(_ results: [PlayerSearchResult]) -> UIView {
-        let stack = UIStackView()
-        stack.axis = .vertical
-        for (index, player) in results.enumerated() {
-            if index > 0 { stack.addArrangedSubview(UKHairlineView()) }
-            var configuration = UIButton.Configuration.plain()
-            configuration.title = player.displayName
-            configuration.image = UIImage(systemName: "person.crop.circle")
-            configuration.imagePadding = 8
-            configuration.baseForegroundColor = BrandUIColors.textPrimary
-            configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
-            let button = UIButton(configuration: configuration)
-            button.contentHorizontalAlignment = .leading
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            button.accessibilityLabel = "View rivalry with \(player.displayName)"
-            button.accessibilityIdentifier = "fst.rivals.findRival.result.\(player.accountId)"
-            button.addAction(UIAction { [weak self] _ in
-                self?.navigator?.push(.rivalDetail(rivalId: player.accountId, name: player.displayName, scope: nil))
-            }, for: .primaryActionTriggered)
-            stack.addArrangedSubview(button)
-        }
-        return stack
+    private func showState(_ view: UIView) {
+        stateHost.subviews.forEach { $0.removeFromSuperview() }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        stateHost.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: stateHost.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: stateHost.trailingAnchor),
+            view.topAnchor.constraint(equalTo: stateHost.topAnchor),
+            view.bottomAnchor.constraint(equalTo: stateHost.bottomAnchor),
+        ])
+        stateHost.isHidden = false
+        resultsGroup.isHidden = true
     }
 
-    private static func centred(_ view: UIView, minHeight: CGFloat, vertical: CGFloat = 16) -> UIView {
+    private static func centred(_ view: UIView, vertical: CGFloat) -> UIView {
         let holder = UIView()
         view.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(view)
-        var constraints = [
+        NSLayoutConstraint.activate([
             view.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             view.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor, constant: 16),
             view.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
             view.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
             holder.heightAnchor.constraint(greaterThanOrEqualTo: view.heightAnchor, constant: vertical * 2),
-        ]
-        if minHeight > 0 { constraints.append(holder.heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight)) }
-        NSLayoutConstraint.activate(constraints)
+        ])
         return holder
     }
 
-    private static func stacked(_ views: [UIView], padding: CGFloat = 16) -> UIView {
-        let stack = UIStackView(arrangedSubviews: views)
-        stack.axis = .vertical
-        stack.spacing = 12
-        stack.alignment = .fill
-        stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding)
-        return stack
+    private static func inset(_ view: UIView, vertical: CGFloat) -> UIView {
+        let holder = UIView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 16),
+            view.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
+            view.topAnchor.constraint(equalTo: holder.topAnchor, constant: vertical),
+            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -vertical),
+        ])
+        return holder
     }
 }
 #endif
