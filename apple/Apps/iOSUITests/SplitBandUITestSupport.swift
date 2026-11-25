@@ -128,12 +128,14 @@ enum SplitBandUITestSupport {
     ///
     /// - Parameters:
     ///   - app: A loaded Compete hub.
+    ///   - checkLeadingPane: Optional measurement of the hub immediately after Full Rankings opens.
     ///   - nestedBack: Resolves the native Back for a depth-pushed page. iPad resolves
     ///     it from the trailing navigation bar; physical Duo resolves the system
     ///     `BackButton` without using application-origin coordinates.
     @MainActor
     static func assertCompeteViewAllKeepsHubAndNestedRivals(
         in app: XCUIApplication,
+        checkLeadingPane: ((CGRect) throws -> Void)? = nil,
         nestedBack: (CGRect) throws -> XCUIElement?
     ) throws {
         let hub = app.navigationBars["Compete"]
@@ -159,6 +161,7 @@ enum SplitBandUITestSupport {
         XCTAssertTrue(rankings.waitForExistence(timeout: 15), "Full Rankings loads in the trailing pane")
         assertInTrailingPane(rankings)
         XCTAssertTrue(hub.exists, "Compete stays mounted beside Full Rankings")
+        try checkLeadingPane?(trailing.frame)
         XCTAssertTrue(rootBack.waitForExistence(timeout: 5), "Full Rankings has root Back")
         let originalRankingsFrame = rankings.frame
         let playerRows = app.buttons.matching(identifier: "fst.rankings.row.fixture-player-1")

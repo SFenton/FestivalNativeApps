@@ -338,7 +338,17 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         try auditCompete(standard, size: "physical Duo wide")
         recordPhysicalDuoCompete(standard, hinge: hinge, phase: "wide-large")
 
-        try SplitBandUITestSupport.assertCompeteViewAllKeepsHubAndNestedRivals(in: standard) { _ in
+        try SplitBandUITestSupport.assertCompeteViewAllKeepsHubAndNestedRivals(
+            in: standard, checkLeadingPane: { trailing in
+                let card = standard.descendants(matching: .any)["fst.compete.leaderboard-card.Solo_Guitar"].firstMatch
+                let window = standard.windows.firstMatch.frame
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                    card.exists && abs(card.frame.minX - window.minX) <= 1
+                        && abs(card.frame.maxX - trailing.minX) <= 1
+                }, "Opening Full Rankings must fill Compete's measured pane before any pose change: card \(card.frame), board \(trailing)")
+                self.recordPhysicalDuoCompete(standard, hinge: hinge, phase: "cold-leading-pane")
+            }
+        ) { _ in
             let back = standard.buttons["BackButton"].firstMatch
             return back.waitForExistence(timeout: FestivalApp.budget(5)) ? back : nil
         }
