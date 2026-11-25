@@ -106,9 +106,9 @@ final class UKBackgroundJourneyTests: XCTestCase {
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
-    /// The resting rail darkens moving artwork without covering or replacing it.
+    /// The native rail and page receive one window backdrop, including when a split opens.
     @MainActor
-    func testPhysicalDuoRestingRailTintsAnimatedArtwork() throws {
+    func testPhysicalDuoRailSharesWindowArtworkAcrossSplit() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
             && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
@@ -124,11 +124,17 @@ final class UKBackgroundJourneyTests: XCTestCase {
             "FST_FIXTURE_SCENARIO": "art-rail",
             "FST_DEBUG_BACKGROUND_PROBE": "1",
             "FST_DEBUG_STILL_BACKGROUND": "0",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_DEBUG_ROUTE": "rivals",
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_UI_TEST_RESET_VISUALS": "1",
-            "FST_DEBUG_TAB": "songs",
         ])
-        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO", "-fst.accessibility.lessTransparency", "NO"]
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.accessibility.reduceMotion", "NO",
+            "-fst.accessibility.lessTransparency", "NO",
+            "-fst.accessibility.moreContrast", "NO",
+        ]
         app.launch()
         defer {
             app.terminate()
@@ -139,25 +145,174 @@ final class UKBackgroundJourneyTests: XCTestCase {
         let window = app.windows.firstMatch
         let profile = app.buttons["fst.shell.profile"]
         let songs = app.buttons.matching(NSPredicate(format: "label == %@", "Songs")).firstMatch
+        let rival = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "fst.rivals.row."
+        )).firstMatch
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
             let artwork = self.state(probe)
             return window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
                 && artwork["raw"].map { $0.hasSuffix("/white.png") || $0.hasSuffix("/ice.png") } == true
                 && artwork["moving"] == "1"
-                && profile.isHittable && songs.isHittable && abs(profile.frame.midX - songs.frame.midX) < 2
+                && profile.isHittable && songs.isHittable && rival.isHittable
+                && abs(profile.frame.midX - songs.frame.midX) < 2
         }, "The flat physical rail must be painted over the moving light-cover fixture")
         XCTAssertFalse(app.descendants(matching: .any)["fst.shell.drawer"].exists)
-        let railLeadingControl = min(songs.frame.minX, profile.frame.minX) - window.frame.minX
-        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window.frame)
-        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.frame.width))
-        let inside = CGRect(x: railLeadingControl - 8, y: window.frame.height / 2, width: 6, height: 60)
-        let outside = inside.offsetBy(dx: -20, dy: 0)
-        let art = try XCTUnwrap(pixels.meanLuminance(in: outside))
-        let backed = try XCTUnwrap(pixels.meanLuminance(in: inside))
-        XCTAssertGreaterThan(art, 35, "Page sample must contain artwork")
-        XCTAssertLessThan(backed, art * 0.90, "The rail must tint the art relative to the adjacent content")
-        XCTAssertGreaterThan(backed, art * 0.40, "The backing must remain translucent")
-        SongsUITestSupport.record(app, name: "duo-resting-rail-over-art")
+        let closed = try railPaint(
+            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
+            phase: "duo-rail-art-closed"
+        )
+        assertSharedRailPaint(closed, phase: "closed")
+
+        rival.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true), "Rival Detail opens beside Rivals")
+        let open = try railPaint(
+            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
+            phase: "duo-rail-art-split"
+        )
+        assertSharedRailPaint(open, phase: "split")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            self.state(probe)["raw"] != open.raw
+        }, "The carousel must advance while the split is open")
+        _ = settled(probe)
+        let moved = try railPaint(
+            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
+            phase: "duo-rail-art-split-next-cover"
+        )
+        assertSharedRailPaint(moved, phase: "split next cover")
+        let pageDelta = moved.pageRed - open.pageRed
+        let railDelta = moved.railRed - open.railRed
+        XCTAssertGreaterThan(abs(pageDelta), 3, "The distinct fixture cover must move through the page")
+        XCTAssertGreaterThan(abs(railDelta), 3, "The same cover movement must reach the rail")
+        XCTAssertGreaterThan(pageDelta * railDelta, 0, "The rail and page must receive the same cover change")
+        XCTAssertEqual(moved.views, closed.views, "Opening a split must not rebuild the backdrop")
+        XCTAssertEqual(moved.plays, closed.plays, "Opening a split must not restart the carousel")
+
+        let close = app.buttons[SplitBandUITestSupport.rootBackID]
+        XCTAssertTrue(close.waitForExistence(timeout: 5) && close.isHittable)
+        close.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Back closes the split")
+        let restored = try railPaint(
+            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
+            phase: "duo-rail-art-restored"
+        )
+        assertSharedRailPaint(restored, phase: "restored")
+    }
+
+    /// Opaque accessibility leaves the same solid backing under the rail and content.
+    @MainActor
+    func testPhysicalDuoRailKeepsOpaqueAccessibilityPresentation() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_FIXTURE_SCENARIO": "art-rail",
+            "FST_DEBUG_BACKGROUND_PROBE": "1",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_DEBUG_ROUTE": "rivals",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
+        ])
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            "-fst.accessibility.lessTransparency", "YES",
+            "-fst.accessibility.moreContrast", "YES",
+        ]
+        app.launch()
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        let probe = try probe(in: app)
+        let window = app.windows.firstMatch
+        let profile = app.buttons["fst.shell.profile"]
+        let songs = app.buttons.matching(NSPredicate(format: "label == %@", "Songs")).firstMatch
+        let rival = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "fst.rivals.row."
+        )).firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 951, height: 669)
+                && profile.isHittable && songs.isHittable && rival.isHittable
+        }, "The AX5 rail controls and artwork page must remain reachable")
+        XCTAssertNotEqual(state(probe)["moving"], "1", "Opaque presentation must not animate artwork")
+        XCTAssertGreaterThanOrEqual(profile.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(songs.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(rival.frame.height, 43.5)
+        let screen = window.frame
+        let covering = try FestivalApp.snapshotNodes(in: app) { node in
+            node.identifier != "fst.debug.backgroundProbe"
+                && node.elementType == .image
+                && node.frame.width >= screen.width * 0.9
+                && node.frame.height >= screen.height * 0.9
+        }
+        XCTAssertTrue(covering.isEmpty, "opaque artwork remains decorative and outside the accessibility tree")
+        let paint = try railPaint(
+            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
+            phase: "duo-rail-art-opaque-ax5"
+        )
+        XCTAssertLessThan(paint.page, 40, "Reduce Transparency must remove the light cover from the page")
+        XCTAssertLessThan(paint.rail, 48, "Reduce Transparency must remove the light cover from the rail")
+        XCTAssertLessThan(
+            abs(paint.rail - paint.page), 20,
+            "The opaque window backing must not have a separate rail shade"
+        )
+    }
+
+    private struct RailPaint {
+        let raw: String
+        let page: Double
+        let rail: Double
+        let pageRed: Double
+        let railRed: Double
+        let plays: String
+        let views: String
+    }
+
+    /// Measures adjacent paint from one still screenshot on each side of the rail edge.
+    @MainActor
+    private func railPaint(
+        in app: XCUIApplication, probe: XCUIElement, window: CGRect,
+        songs: XCUIElement, profile: XCUIElement, phase: String
+    ) throws -> RailPaint {
+        let state = state(probe)
+        let leadingControl = min(songs.frame.minX, profile.frame.minX) - window.minX
+        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.width))
+        let railFrame = CGRect(
+            x: leadingControl - 8, y: window.height / 2, width: 6, height: 60
+        )
+        let pageFrame = railFrame.offsetBy(dx: -20, dy: 0)
+        let page = try XCTUnwrap(pixels.meanLuminance(in: pageFrame))
+        let rail = try XCTUnwrap(pixels.meanLuminance(in: railFrame))
+        let pageRed = try XCTUnwrap(pixels.meanChannel(in: pageFrame, channel: 0))
+        let railRed = try XCTUnwrap(pixels.meanChannel(in: railFrame, channel: 0))
+        SongsUITestSupport.record(app, name: phase)
+        return RailPaint(
+            raw: state["raw"] ?? "none", page: page, rail: rail,
+            pageRed: pageRed, railRed: railRed,
+            plays: state["plays"] ?? "", views: state["views"] ?? ""
+        )
+    }
+
+    /// The native rail's one translucent material may adjust luminance, but not add a second
+    /// full-height tint over the window's already-dimmed artwork.
+    private func assertSharedRailPaint(
+        _ paint: RailPaint, phase: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertGreaterThan(paint.page, 35, "\(phase): page sample must contain artwork", file: file, line: line)
+        let relative = paint.rail / paint.page
+        XCTAssertGreaterThan(relative, 0.78, "\(phase): the rail must not double-tint the art", file: file, line: line)
+        XCTAssertLessThan(relative, 1.22, "\(phase): the rail must not form a naked bright seam", file: file, line: line)
     }
     #endif
 
@@ -223,6 +378,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
+
         XCTAssertTrue(sawSong, "the backdrop never took a song cover")
         var sawCarousel = false
         while Date() < deadline, !sawCarousel {
@@ -235,5 +391,29 @@ final class UKBackgroundJourneyTests: XCTestCase {
         // the pause and resume only; it must not run away.
         let finalPlays = Int(state(probe)["plays"] ?? "") ?? 0
         XCTAssertLessThanOrEqual(finalPlays - (Int(playsAtSong) ?? 0), 3)
+    }
+}
+
+extension ButtonFillPixels {
+    /// The mean of one RGB channel in a screenshot region.
+    ///
+    /// - Parameters:
+    ///   - frame: The region in screenshot points.
+    ///   - channel: Zero for red, one for green, or two for blue.
+    /// - Returns: The channel mean (0–255), or nil for an empty region.
+    func meanChannel(in frame: CGRect, channel: Int) -> Double? {
+        guard (0...2).contains(channel) else { return nil }
+        let minX = max(Int((frame.minX * scale).rounded(.up)), 0)
+        let maxX = min(Int((frame.maxX * scale).rounded(.down)), width) - 1
+        let minY = max(Int((frame.minY * scale).rounded(.up)), 0)
+        let maxY = min(Int((frame.maxY * scale).rounded(.down)), height) - 1
+        guard minX < maxX, minY < maxY else { return nil }
+        var total = 0
+        for y in minY...maxY {
+            for x in minX...maxX {
+                total += Int(pixels[(y * width + x) * 4 + channel])
+            }
+        }
+        return Double(total) / Double((maxX - minX + 1) * (maxY - minY + 1))
     }
 }

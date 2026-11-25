@@ -26,7 +26,7 @@
 |---|---|
 | `art-error` / `art-skip` | 404-only art / valid→bad→valid catalogue art |
 | `art-white` | One pure-white cover + unavailable solo score (contrast worst case) |
-| `art-rail` | Two distinct light covers for measuring the Duo resting rail during carousel playback |
+| `art-rail` | Two distinct light covers for measuring Duo rail/page continuity and cover movement during carousel playback |
 | `shop-error` / `shop-empty` / `shop-single` | Shop 503 / validated empty feed / one offer (distinct: a 503 must never look empty) |
 
 Combine `shop-single` with `fixture-syncing` to verify that a settled player
