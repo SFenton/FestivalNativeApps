@@ -19,7 +19,8 @@ final class UKPageTopScrollEdge {
     /// - Parameters:
     ///   - scrollView: The page's scroll view.
     ///   - host: The full page view, including the area behind floating chrome.
-    init(scrollView: UIScrollView, in host: UIView) {
+    ///   - content: A direct subview above the scrim when its pinned content must stay opaque.
+    init(scrollView: UIScrollView, in host: UIView, below content: UIView? = nil) {
         sharedFrame = nil
         shared = false
         scrim.isUserInteractionEnabled = false
@@ -29,7 +30,11 @@ final class UKPageTopScrollEdge {
             UIColor.black.withAlphaComponent(0).cgColor,
         ]
         scrim.layer.addSublayer(gradient)
-        host.addSubview(scrim)
+        if let content {
+            host.insertSubview(scrim, belowSubview: content)
+        } else {
+            host.addSubview(scrim)
+        }
         if #available(iOS 26.0, *) {
             Self.update(scrollView)
             settingsObserver = UKAccessibilityObserver { [weak scrollView] in

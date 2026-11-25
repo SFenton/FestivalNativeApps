@@ -396,7 +396,12 @@ extension UKSongsViewController {
 
     /// The live unobscured top used by section landing, pin tracking and row fades.
     private var sectionPinInset: CGFloat {
-        SongsScrollChrome.pinInset(
+        // On Duo's vertical rail UIKit slides the bar's content without moving its frame.
+        // The adjusted inset follows that motion and is also the collection's native pin line.
+        if ukWindowLayout.sectionChrome.isVerticalBar {
+            return max(0, collectionView.adjustedContentInset.top)
+        }
+        return SongsScrollChrome.pinInset(
             adjustedContentInset: collectionView.adjustedContentInset.top,
             drawnNavigationBottom: drawnNavigationBottom
         )
@@ -445,12 +450,14 @@ extension UKSongsViewController {
     func updateScrollChrome() {
         quickLinks?.scrollViewDidScroll()
         guard presented.isList, groups != nil else {
+            sectionLandingAnchor = nil
             updatePinnedHeading(section: nil)
             Self.updateRowSectionFades(
                 in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
             )
             return
         }
+        preserveSectionLandingDuringCollapse()
         let adjustedInset = collectionView.adjustedContentInset.top
         let scrolled = collectionView.contentOffset.y + adjustedInset > 1
         guard scrolled else {
@@ -461,19 +468,20 @@ extension UKSongsViewController {
             return
         }
         let visibleTop = collectionView.contentOffset.y + sectionPinInset
+        let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
         let kind = UKSongsSectionHeaderView.kind
         let pinned = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
             .compactMap { collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0) }
             .filter { $0.frame.minY <= visibleTop + 0.5 && $0.frame.maxY > visibleTop }
             .max { $0.indexPath.section < $1.indexPath.section }
         guard let pinned else {
-            updatePinnedHeading(section: nil)
+            updatePinnedHeading(section: nil, visibleTop: clipTop)
             Self.updateRowSectionFades(
                 in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
             )
             return
         }
-        updatePinnedHeading(section: pinned.indexPath.section)
+        updatePinnedHeading(section: pinned.indexPath.section, visibleTop: clipTop)
         let edge = pinned.frame.maxY
         Self.updateRowSectionFades(
             in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop, scrollOffset: visibleTop
@@ -482,12 +490,36 @@ extension UKSongsViewController {
 
     /// Marks only the boundary supplementary currently at the pin line as the
     /// established pinned heading while the compositional layout moves both titles.
-    private func updatePinnedHeading(section: Int?) {
+    private func updatePinnedHeading(section: Int?, visibleTop: CGFloat? = nil) {
         for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UKSongsSectionHeaderView.kind) {
-            let header = collectionView.supplementaryView(
+            guard let header = collectionView.supplementaryView(
                 forElementKind: UKSongsSectionHeaderView.kind, at: indexPath
-            ) as? UKSongsSectionHeaderView
-            header?.setPinned(indexPath.section == section)
+            ) as? UKSongsSectionHeaderView else { continue }
+            let pinned = indexPath.section == section
+            let obscured = visibleTop.map { header.frame.maxY <= $0 + 0.5 } ?? false
+            header.setPinned(pinned, obscured: !pinned && obscured)
+        }
+    }
+
+    /// A forward drag can contract Duo chrome faster than the list advances. Do not reveal
+    /// the previous section solely because that newly exposed viewport grew upwards.
+    private func preserveSectionLandingDuringCollapse() {
+        guard let anchor = sectionLandingAnchor else { return }
+        let inset = sectionPinInset
+        let offset = collectionView.contentOffset.y
+        let visibleTop = offset + inset
+        let reversing = collectionView.isDragging
+            && collectionView.panGestureRecognizer.velocity(in: collectionView).y > 0
+        guard ukWindowLayout.sectionChrome.isVerticalBar, !reversing,
+              inset <= anchor.inset + 0.5, offset + anchor.inset >= anchor.headerTop - 0.5,
+              visibleTop < anchor.headerTop + anchor.inset else {
+            sectionLandingAnchor = nil
+            return
+        }
+        guard inset < anchor.inset else { return }
+        sectionLandingAnchor?.inset = inset
+        if visibleTop < anchor.headerTop - 0.5 {
+            collectionView.contentOffset.y = anchor.headerTop - inset
         }
     }
 
@@ -572,6 +604,7 @@ extension UKSongsViewController {
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
     func jumpToSection(id: AnyHashable) {
         guard let groups, let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        sectionLandingAnchor = nil
         jumpGeneration &+= 1
         let generation = jumpGeneration
         let viewport = collectionView.bounds.height
@@ -615,13 +648,18 @@ extension UKSongsViewController {
             collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom
         )
+        let inset = sectionPinInset
         guard let y = SongsScrollChrome.landingContentOffset(
             headerMinY: frame.minY,
-            pinInset: sectionPinInset,
+            pinInset: inset,
             landingOffset: SongsScrollChrome.landingOffset,
             minimumOffset: minimum,
             maximumOffset: maximum
         ) else { return false }
+        if ukWindowLayout.sectionChrome.isVerticalBar, y > minimum,
+           abs(y + inset - frame.minY) <= 0.5 {
+            sectionLandingAnchor = (frame.minY, inset)
+        }
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         updateScrollChrome()
         return true

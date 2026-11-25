@@ -31,6 +31,12 @@ The web has no drag section index. Native indexes reuse its section order and ac
 
 ## Canonical implementation
 
+On UIKit's Duo vertical rail, the adjusted top inset tracks the live section pin line
+even when the navigation bar's frame does not move. If the inset contracts during an
+exact landing, hold the target above the preceding section until the list advances
+or the user drags back. A new jump or user drag cancels pending jump corrections.
+Headings wholly above the live pin line do not paint or take accessibility focus.
+
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
 | Landing and active line | `apple/Sources/FestivalCore/QuickLinks.swift` `QuickLinks` | `android/app/src/main/java/com/festivalscoretracker/android/core/quicklinks/QuickLinks.kt` `QuickLinks` | `windows/Festival.Core/Domain/QuickLinks.cs` `QuickLinks` |

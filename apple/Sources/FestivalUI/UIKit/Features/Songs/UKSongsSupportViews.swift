@@ -49,8 +49,11 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
     /// Keeps the pinned heading discoverable under the established UIKit test/accessibility
     /// identifier while retaining the group's identifier for its in-list state.
-    func setPinned(_ pinned: Bool) {
+    func setPinned(_ pinned: Bool, obscured: Bool = false) {
         accessibilityIdentifier = pinned ? "fst.songs.section-bar" : listIdentifier
+        accessibilityElementsHidden = obscured
+        isAccessibilityElement = !obscured
+        alpha = obscured ? 0 : 1
     }
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {

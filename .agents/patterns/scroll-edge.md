@@ -63,6 +63,9 @@ the bottom of the folded Duo navigation bar. Select the hard style through
 Draw the R6 legibility scrim using `TopEdgeScrim`'s opacity and safe-area cap across
 the whole page, including its horizontal safe areas. It takes no touches or
 accessibility focus and does not change insets or the board's bottom fade.
+UIKit Songs places this decorative scrim above the artwork but behind the list.
+The native edge and row masks still act on scrolling content; the opaque purple
+section plate and white heading do not darken when the Duo navigation title collapses.
 The Band Detail, Songs and Settings scrim journeys check the painted fade and
 preserve the first row's action. See [HIG Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
 for the recommendation to use the effect only behind floating controls.

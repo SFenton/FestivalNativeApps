@@ -380,6 +380,7 @@ extension UKSongsViewController {
         let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         if key != lastSnapshotKey || layoutChanged {
+            sectionLandingAnchor = nil
             let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
             // A filter can change both membership and the content of surviving cells.
@@ -493,6 +494,14 @@ extension UKSongsViewController {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateScrollChrome()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        jumpGeneration &+= 1
+    }
+
+    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         updateScrollChrome()
     }
 }

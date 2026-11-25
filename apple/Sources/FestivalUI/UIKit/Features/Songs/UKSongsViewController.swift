@@ -121,6 +121,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
     var jumpGeneration = 0
+    var sectionLandingAnchor: (headerTop: CGFloat, inset: CGFloat)?
     nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     nonisolated(unsafe) var presetObserver: NSObjectProtocol?
 
@@ -180,7 +181,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             view.addSubview(proxy)
         }
         view.addSubview(indexView)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view)
+        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view, below: gate)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
         #if DEBUG
         installSongsReflowTraceIfEnabled()
@@ -233,6 +234,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         lastSongGridFoldBand = gridBand
         lastNoticeFoldReserve = noticeReserve
         let layoutChanged = widthChanged || noticeWidthChanged || gridBandChanged
+        if layoutChanged { sectionLandingAnchor = nil }
         if presented.isList, refreshSongLayout(animated: layoutChanged) {
             if layoutChanged { reconfigureRows() }
         } else if widthChanged || noticeWidthChanged {
