@@ -1522,6 +1522,18 @@ class MockServiceTests(unittest.TestCase):
         with urlopen(self.base + "/api/songs") as response:
             self.assertEqual(json.load(response)["count"], 2)
 
+    def test_rail_artwork_fixture_serves_two_distinct_light_covers(self):
+        """A pair of loadable covers lets the resting-rail journey exercise motion."""
+        with urlopen(self.base + "/api/songs?scenario=art-rail") as response:
+            catalogue = json.load(response)
+        self.assertEqual(catalogue["count"], 2)
+        covers = []
+        for song in catalogue["songs"]:
+            with urlopen(self.base + song["albumArt"]) as response:
+                self.assertEqual(response.headers.get_content_type(), "image/png")
+                covers.append(response.read())
+        self.assertEqual(len(set(covers)), 2)
+
     def test_initial_white_failure_recovers_without_changing_publication(self):
         """First-run catalogue 503 must not hide the next same-generation white art."""
         with FixtureServer(

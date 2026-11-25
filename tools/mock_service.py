@@ -1233,20 +1233,20 @@ def fixture_png(width: int, height: int, rows: list[bytes]) -> bytes:
     ) + chunk(b"IEND", b"")
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def fixture_artwork(name: str) -> bytes:
     """Generate original, deterministic PNG artwork without bundled album art.
 
     Args:
-        name: One of the three synthetic fixture artwork identifiers.
+        name: One of the synthetic fixture artwork identifiers.
 
     Returns:
-        128-by-128 RGBA PNG bytes for a branded motif or a pure-white cover.
+        128-by-128 RGBA PNG bytes for a branded motif or a light cover.
 
     Raises:
         ValueError: For names not in the fixture allowlist.
     """
-    if name not in ("pulse", "orbit", "white"):
+    if name not in ("pulse", "orbit", "white", "ice"):
         raise ValueError(f"Unknown fixture artwork: {name}")
     rows = []
     for y in range(128):
@@ -1254,6 +1254,8 @@ def fixture_artwork(name: str) -> bytes:
         for x in range(128):
             if name == "white":
                 row.extend((255, 255, 255, 255))
+            elif name == "ice":
+                row.extend((216, 240, 255, 255))
             else:
                 accent = ((x + y) // 16) % 2 if name == "pulse" else ((x - y) // 18) % 2
                 row.extend((26 + 20 * accent, 8 + (x * 55 // 127), 48 + (y * 70 // 127), 255))
@@ -2257,7 +2259,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
                 "demo", "empty", "error", "shop-empty", "shop-error",
-                "shop-single", "art-error", "art-skip", "art-white"
+                "shop-single", "art-error", "art-skip", "art-white", "art-rail"
             ):
                 self._json(400, {"status": "unknown_fixture_scenario"})
                 return
@@ -2323,14 +2325,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.fixture.record_shop_read()
         elif path in (
             "/__fixture__/art/pulse.png", "/__fixture__/art/orbit.png",
-            "/__fixture__/art/white.png",
+            "/__fixture__/art/white.png", "/__fixture__/art/ice.png",
         ):
             self._art(path.split("/")[-1].removesuffix(".png"))
         elif path == "/api/songs":
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
                 "demo", "empty", "error", "shop-empty", "shop-error",
-                "shop-single", "art-error", "art-skip", "art-white"
+                "shop-single", "art-error", "art-skip", "art-white", "art-rail"
             ):
                 self._json(400, {"status": "unknown_fixture_scenario"})
                 return
@@ -2382,6 +2384,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     ],
                 }
                 etag = '"fst-fixture-art-skip-v1"'
+            elif scenarios[0] == "art-rail":
+                songs = {
+                    **DEMO_SONGS,
+                    "songs": [
+                        {**song, "albumArt": f"/__fixture__/art/{art}.png"}
+                        for song, art in zip(DEMO_SONGS["songs"], ("white", "ice"))
+                    ],
+                }
+                etag = '"fst-fixture-art-rail-v1"'
             elif scenarios[0] == "art-white":
                 songs = {
                     **DEMO_SONGS,

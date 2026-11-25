@@ -403,6 +403,7 @@ public enum FixtureScenario: String, Sendable {
     case artError = "art-error"
     case artSkip = "art-skip"
     case artWhite = "art-white"
+    case artRail = "art-rail"
 }
 
 /// Platform-neutral response shape that can be substituted by fixture transports.
