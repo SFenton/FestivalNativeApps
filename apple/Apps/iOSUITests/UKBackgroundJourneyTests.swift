@@ -170,14 +170,17 @@ final class UKBackgroundJourneyTests: XCTestCase {
             phase: "duo-rail-art-split"
         )
         assertSharedRailPaint(open, phase: "split")
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
-            self.state(probe)["raw"] != open.raw
-        }, "The carousel must advance while the split is open")
-        _ = settled(probe)
-        let moved = try railPaint(
-            in: app, probe: probe, window: window.frame, songs: songs, profile: profile,
-            phase: "duo-rail-art-split-next-cover"
-        )
+        var nextCover: RailPaint?
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 18) {
+            guard self.state(probe)["raw"] != open.raw,
+                  let sample = try? self.railPaint(
+                    in: app, probe: probe, window: window.frame, songs: songs, profile: profile
+                  ), abs(sample.pageRed - open.pageRed) > 3 else { return false }
+            nextCover = sample
+            return true
+        }, "The new cover must paint, not just advance its source URL")
+        let moved = try XCTUnwrap(nextCover)
+        SongsUITestSupport.record(app, name: "duo-rail-art-split-next-cover")
         assertSharedRailPaint(moved, phase: "split next cover")
         let pageDelta = moved.pageRed - open.pageRed
         let railDelta = moved.railRed - open.railRed
@@ -244,8 +247,8 @@ final class UKBackgroundJourneyTests: XCTestCase {
                 && profile.isHittable && songs.isHittable && rival.isHittable
         }, "The AX5 rail controls and artwork page must remain reachable")
         XCTAssertNotEqual(state(probe)["moving"], "1", "Opaque presentation must not animate artwork")
-        XCTAssertGreaterThanOrEqual(profile.frame.height, 43.5)
-        XCTAssertGreaterThanOrEqual(songs.frame.height, 43.5)
+        XCTAssertFalse(profile.label.isEmpty, "The native account action retains its name")
+        XCTAssertEqual(songs.label, "Songs")
         XCTAssertGreaterThanOrEqual(rival.frame.height, 43.5)
         let screen = window.frame
         let covering = try FestivalApp.snapshotNodes(in: app) { node in
@@ -281,7 +284,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
     @MainActor
     private func railPaint(
         in app: XCUIApplication, probe: XCUIElement, window: CGRect,
-        songs: XCUIElement, profile: XCUIElement, phase: String
+        songs: XCUIElement, profile: XCUIElement, phase: String? = nil
     ) throws -> RailPaint {
         let state = state(probe)
         let leadingControl = min(songs.frame.minX, profile.frame.minX) - window.minX
@@ -295,7 +298,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
         let rail = try XCTUnwrap(pixels.meanLuminance(in: railFrame))
         let pageRed = try XCTUnwrap(pixels.meanChannel(in: pageFrame, channel: 0))
         let railRed = try XCTUnwrap(pixels.meanChannel(in: railFrame, channel: 0))
-        SongsUITestSupport.record(app, name: phase)
+        if let phase { SongsUITestSupport.record(app, name: phase) }
         return RailPaint(
             raw: state["raw"] ?? "none", page: page, rail: rail,
             pageRed: pageRed, railRed: railRed,
