@@ -85,6 +85,12 @@ final class UKSongsFilterActions: UIView {
     private weak var overlayHost: UIView?
     private var overlayConstraints: [NSLayoutConstraint] = []
     private lazy var rightViewReserve = UKSongsFilterActionReserve(actions: self)
+    private lazy var accessibilityIconWidths = [sort, filter].map { button in
+        let width = button.widthAnchor.constraint(equalToConstant: 44)
+        // Let the stack collapse an unavailable action.
+        width.priority = UILayoutPriority(999)
+        return width
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -103,7 +109,9 @@ final class UKSongsFilterActions: UIView {
             configuration.image = UIImage(systemName: symbol)
             button.configuration = configuration
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            minimumWidth.priority = UILayoutPriority(999)
+            minimumWidth.isActive = true
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.showsLargeContentViewer = true
             stack.addArrangedSubview(button)
@@ -202,10 +210,10 @@ final class UKSongsFilterActions: UIView {
 
     /// Keep icon-only actions inside their 44 pt slots at accessibility sizes.
     ///
-    /// The native Large Content Viewer provides the uncapped visual fallback without
-    /// increasing the two controls' row width. Text and native text-field editing keep
-    /// their own Dynamic Type sizing.
+    /// Text and native text-field editing keep their own Dynamic Type sizing.
     private func refreshSymbolSizes() {
+        let fixedWidth = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        for width in accessibilityIconWidths { width.isActive = fixedWidth }
         for button in [sort, filter] {
             guard var configuration = button.configuration else { continue }
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(

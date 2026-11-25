@@ -96,10 +96,10 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             RecognizedText.showsWhole("Filter Songs", in: promptPaint.text),
             "Filter Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
         )
+        #if FST_UIKIT_PORT
+        let inlineActions = [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs")]
         var actionIndices: [Int] = []
-        for (identifier, label) in [
-            ("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs"),
-        ] {
+        for (identifier, label) in inlineActions {
             let actions = entries.indices.filter { entries[$0].identifier == identifier }
             XCTAssertEqual(actions.count, 1, "\(label) buttons at \(name)\n\(dump)")
             let actionIndex = try XCTUnwrap(actions.first)
@@ -112,6 +112,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             actionIndices.append(actionIndex)
         }
         XCTAssertEqual(actionIndices, actionIndices.sorted(), "Sort and Filter read out of order\n\(dump)")
+        #endif
 
         // At the bottom, inside the window, read after the bar and the rows above it.
         let frame = field.frame
@@ -169,7 +170,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(typed[typedField].frame.intersection(clearNode.frame).width, 0.5,
                                  "The editable region must not cover the separate Clear Search button")
         #endif
-        // VoiceOver skips unnamed containers; nothing it reads may come between. Images are
+        // VoiceOver skips unnamed containers; only inline actions may come between. Images are
         // left out: the iOS snapshot also lists views marked `accessibilityHidden(true)`,
         // such as the decorative magnifier at AX5 (testing/apple/accessibility.md), and the
         // hosted `SongsBottomFilterFieldAccessibilityTests` prove the field exposes no image.
@@ -179,7 +180,18 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         let betweenDump = between.map { node in
             "\(node.elementType.rawValue) id='\(node.identifier)' label='\(node.label)' \(node.frame)"
         }.joined(separator: "\n")
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(between.map(\.identifier), inlineActions.map(\.0),
+                       "Expected Field → Sort → Filter → Clear Search:\n\(betweenDump)")
+        if typeSize == Self.ax5 {
+            for action in between + [clearNode] {
+                XCTAssertEqual(action.frame.width, 44, accuracy: 0.5,
+                               "\(action.label) consumed editing width at AX5: \(action.frame)")
+            }
+        }
+        #else
         XCTAssertTrue(between.isEmpty, "between the field and Clear Search:\n\(betweenDump)")
+        #endif
         XCTAssertEqual(typed[typedField].value as? String, Self.query, "the field's value")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
 
@@ -206,6 +218,12 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         try SongsUITestSupport.performAuditRetryingTimeout(app, types, name: name, reset: { issues = [] }) { issue in
             guard let element = issue.element,
                   [Self.fieldID, Self.clearID].contains(element.identifier) else { return true }
+            if issue.auditType == .textClipped, element.identifier == Self.fieldID,
+               issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
+                // The actual placeholder and typed query are checked in both Large and AX5.
+                XCTContext.runActivity(named: issue.detailedDescription) { _ in }
+                return true
+            }
             issues.append("\(element.identifier): \(issue.compactDescription)\n\(issue.detailedDescription)")
             return true
         }

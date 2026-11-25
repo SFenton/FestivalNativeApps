@@ -794,6 +794,8 @@ final class UKSongsJourneyTests: XCTestCase {
         waitForDisplay("flat", angle: .pi)
         assertPair("flat")
         assertInlineActionPresentation("flat", labels: true)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "The initial flat anchor must be measured before editing")
+        let flatRestingField = app.searchFields["fst.songs.filter-field"].frame
         let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
             + app.buttons["fst.songs.filter"].frame.width
         let minimumLabelledFieldWidth = minimumLabelledEditableWidth + labelledActionWidth
@@ -826,7 +828,6 @@ final class UKSongsJourneyTests: XCTestCase {
 
         try reflow(to: .pi, phase: "flat-restored")
         assertInlineActionPresentation("flat-restored", labels: true)
-        let restoredRestingField = app.searchFields["fst.songs.filter-field"].frame
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
@@ -848,7 +849,7 @@ final class UKSongsJourneyTests: XCTestCase {
         clearTypedField(
             "flat-restored-typing",
             expectedLead: initialLeadLabel, expectedTrail: initialTrailLabel,
-            expectedRestingField: restoredRestingField
+            expectedRestingField: flatRestingField
         )
         assertInlineActionPresentation("flat-restored-cleared", labels: true)
     }

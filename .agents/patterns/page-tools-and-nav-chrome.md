@@ -69,11 +69,11 @@ interactive siblings of that field within the bar, while a decorative `rightView
 reserves their width plus a 44 pt trailing Clear target. The actions end before
 that reserve, so long text, the caret and UIKit's native Clear remain distinct;
 UIKit continues to own Clear's position and accessibility order.
-At accessibility text sizes, each icon-only action keeps a 44 pt hit target but
-uses the same capped body-symbol slot as native fixed page tools; a long press
-offers its title and full symbol through the Large Content Viewer. The Duo
-field's decorative magnifier uses that same bounded slot. This restores the
-native Dynamic Type placeholder and editing room without shrinking typed text.
+At accessibility text sizes, each icon-only action reserves a 44 pt width and
+uses the same capped body symbol as the fixed page tools. The Duo field's
+decorative magnifier and its separate 44 pt Clear button use that capped symbol
+size too. These widths leave room for the native Dynamic Type placeholder and
+typed text without shrinking the editable font.
 `UKSongsViewController+Chrome` restores that presentation after the search
 controller is attached and on page-tool layout, never on a private UIKit class.
 For Duo's custom field, `UKBottomSearchField` reports a new nonzero native

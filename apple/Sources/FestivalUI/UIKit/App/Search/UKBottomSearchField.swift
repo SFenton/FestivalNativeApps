@@ -81,9 +81,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         }, for: .editingChanged)
         clearButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         clearButton.tintColor = BrandUIColors.textMuted
-        clearButton.setContentHuggingPriority(.required, for: .horizontal)
         clearButton.accessibilityLabel = "Clear Search"
         clearButton.accessibilityIdentifier = clearIdentifier
+        refreshClearSymbol()
         clearButton.isHidden = true
         clearButton.addAction(UIAction { [weak self] _ in
             self?.text = ""
@@ -96,7 +96,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         glass.contentView.addSubview(stack)
         let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12)
         self.contentTrailing = contentTrailing
-        clearWidth = clearButton.widthAnchor.constraint(greaterThanOrEqualToConstant: GlobalSearchField.clearTarget)
+        clearWidth = clearButton.widthAnchor.constraint(equalToConstant: GlobalSearchField.clearTarget)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -117,7 +117,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             name: UIResponder.keyboardDidHideNotification, object: nil
         )
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
-            (field: UKBottomSearchField, _) in field.refreshIconSymbol()
+            (field: UKBottomSearchField, _) in
+            field.refreshIconSymbol()
+            field.refreshClearSymbol()
         }
     }
 
@@ -152,6 +154,14 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         )
         icon.invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    /// Keep the Clear glyph inside its target without borrowing native editing width.
+    private func refreshClearSymbol() {
+        clearButton.setPreferredSymbolConfiguration(
+            UIImage.SymbolConfiguration(pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)),
+            forImageIn: .normal
+        )
     }
 
     /// Updates the placeholder when the scope changes.
