@@ -47,9 +47,23 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.navigationBars["Rivals"].waitForExistence(timeout: FestivalApp.budget(20)), "Rivals opens")
+        let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(5)), "one named page gate opens")
+        XCTAssertEqual(app.activityIndicators.count, 1, "the hub has one busy control")
+        XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "section headings wait for the page gate")
 
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row.")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "Rivals lists a rival")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        let songHeading = app.staticTexts["Song Rivals"]
+        let leaderboardHeading = app.staticTexts["Leaderboard Rivals"]
+        XCTAssertTrue(songHeading.exists, "Song Rivals heads the first section")
+        XCTAssertTrue(leaderboardHeading.exists, "Leaderboard Rivals follows it")
+        XCTAssertLessThan(songHeading.frame.maxY, row.frame.minY, "the Song Rivals heading reads before its rows")
+        XCTAssertLessThan(
+            row.frame.minY, leaderboardHeading.frame.minY,
+            "Song Rivals finishes before the Leaderboard Rivals section"
+        )
         // Let the section's fade-in finish before reading pixels.
         sleep(UInt32(FestivalApp.budget(1)))
         let window = app.windows.firstMatch.frame
@@ -93,8 +107,11 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
         var issues: [String] = []
         let audit: XCUIAccessibilityAuditType = [.dynamicType, .textClipped, .hitRegion, .sufficientElementDescription, .contrast]
         let handler: (XCUIAccessibilityAuditIssue) throws -> Bool = { issue in
-            guard let element = issue.element, element.identifier.hasPrefix("fst.rivals.row."),
-                  element.frame.maxY <= frame.maxY + 1 else { return true }
+            guard let element = issue.element else { return true }
+            let isRivalRow = element.identifier.hasPrefix("fst.rivals.row.")
+                && element.frame.maxY <= frame.maxY + 1
+            let isSectionHeading = element.label == "Song Rivals" || element.label == "Leaderboard Rivals"
+            guard isRivalRow || isSectionHeading else { return true }
             issues.append("\(element.identifier) '\(element.label)': \(issue.compactDescription)")
             return true
         }
@@ -106,7 +123,7 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
             issues.removeAll()
             try app.performAccessibilityAudit(for: audit, handler)
         }
-        XCTAssertEqual(issues, [], "rival row audit issues at AX5")
+        XCTAssertEqual(issues, [], "Rivals section and row audit issues at AX5")
     }
 
     // MARK: - Recognition
