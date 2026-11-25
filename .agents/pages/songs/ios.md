@@ -32,7 +32,7 @@
 
 | Web | iPhone | Why |
 |---|---|---|
-| Filter field and Sort/Filter actions | iPhone and iPad: pinned `.searchable` "Filter Songs" field above the list; iPhone Duo: the field at the bottom of the page, trailing page in book pose only (owner, #333, #334). On every Apple touch layout, Sort and Filter stay in the field's trailing row, with visible labels only when its editable width remains sufficient (R31); Quick Links keeps its platform chrome placement and macOS keeps window-toolbar actions. Global search is the Search tab. Full-height system sheets apply immediately with Done. | HIG Search fields: an inline field above its list filters one view. HIG Toolbars groups related current-page actions; HIG Accessibility keeps their names and 44 pt targets. |
+| Filter field and Sort/Filter actions | iPhone and iPad: pinned "Filter Songs" field above the list. iPhone Duo: bottom field; in a usable book layout Songs puts the field leading and the separate actions trailing ([page tools R31](../../patterns/page-tools-and-nav-chrome.md)). Other poses keep Sort and Filter at the end of the field's row. Quick Links and Global Search keep their own placement. Native sheets apply immediately with Done. | [HIG Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields) keeps filtering adjacent to its list; [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) keeps interactive controls clear of the reserved regions. |
 | Row is a link with a trailing chevron in most lists | Card-style row **is** the tap target, no chevron | Apple HIG: card rows drop the disclosure indicator. Implemented as an invisible, stretched `NavigationLink` behind the visible glass card (`ZStack` + `.opacity(0)`), combined into one VoiceOver stop — a List row's automatic accessory only appears for a *visible* `NavigationLink` label |
 | Icons-off fallback to Lead even if hidden | First **visible/filtered** chart | Respect Settings |
 | Last Played hidden under Title | Toggle-controlled date under Title | Until Last Played sort ships |
@@ -40,6 +40,8 @@
 | Instrument selector always visible in Filter | Instrument section only when a player is selected | Matches web: without a profile Filter shows only General filters (issue #77) |
 
 ## Gotchas
+
+- **UIKit Duo book layout:** Songs opts into the two-pane row in [page tools R31](../../patterns/page-tools-and-nav-chrome.md). Global Search keeps its own field and scope together on the trailing pane; do not change its placement to match Songs.
 
 - Returning from a full-screen launch cover must keep the native inline Filter Songs field on a standard iPhone. UIKit does not treat an unknown hinge callback as a fold ([hinge-columns R4](../../patterns/hinge-columns.md)); the [HIG Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields) inline option keeps this list-local filter beside its content.
 - `TabView` retains a failed Songs view: its catalogue `.task` is keyed by the prepared publication revision **and visibility** and must retry when the tab returns, even if Settings already fetched a valid catalogue at the same generation. A cancelled older request must not overwrite the replacement with a late error.

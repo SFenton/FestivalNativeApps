@@ -11,7 +11,8 @@ import SwiftUI
 /// completely unfolded". So the column spans the full width (16 pt margins) unless an
 /// active fold divides the inner display (book pose), when it moves to the trailing
 /// page, a margin clear of the fold (HIG Designing for iPhone Duo: "use reserved-region
-/// APIs to keep important elements clear of the center").
+/// APIs to keep important elements clear of the center"). UIKit Songs can instead split
+/// the field and its actions between those panes (page tools R31).
 enum BottomSearchFieldPlacement {
     /// Standard gap between the field and the page or hinge edges (the rows' margin).
     nonisolated static let margin: CGFloat = 16
@@ -56,6 +57,30 @@ enum BottomSearchFieldPlacement {
             : container.maxX - hinge.minX + margin
         guard container.width - leading - margin >= minimumPageWidth else { return standard }
         return (leading: max(margin, leading), trailing: margin)
+    }
+
+    /// Fits a leading field and trailing actions across an active book fold.
+    ///
+    /// - Parameters:
+    ///   - container: The safe row frame in window points, excluding the rail.
+    ///   - hinge: The active fold in the same space.
+    ///   - minimumActionWidth: Width of the trailing actions at their smallest accessible size.
+    ///   - layoutDirection: The row's reading direction.
+    /// - Returns: The field's trailing inset and the maximum action width if both fit.
+    nonisolated static func bookActionSplit(
+        container: CGRect, hinge: CGRect?, minimumActionWidth: CGFloat, layoutDirection: LayoutDirection
+    ) -> (fieldTrailing: CGFloat, actionWidth: CGFloat)? {
+        guard let hinge, container.width > 2 * margin,
+              hinge.minY < container.maxY, hinge.maxY > container.minY,
+              let band = HingeColumns.band(
+                span: HorizontalSpan(container.insetBy(dx: margin, dy: 0)),
+                fold: hinge, gutter: hinge.width + 2 * margin,
+                minimumSide: min(minimumPageWidth, minimumActionWidth)
+              ) else { return nil }
+        let (field, actions) = layoutDirection == .leftToRight
+            ? (band.leadingWidth, band.trailingWidth) : (band.trailingWidth, band.leadingWidth)
+        guard field >= minimumPageWidth, actions >= minimumActionWidth else { return nil }
+        return (container.width - margin - field, actions)
     }
 
     /// Extra lift that keeps the bottom field above the software keyboard.

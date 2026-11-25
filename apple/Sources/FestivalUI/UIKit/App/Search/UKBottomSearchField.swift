@@ -24,6 +24,11 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onTopChange: ((CGFloat) -> Void)?
     /// Called after the native editable field lays out a new nonzero width.
     var onFieldWidthChange: ((CGFloat) -> Void)?
+    /// Smallest width of a companion action group, when it can occupy the other book pane.
+    var bookActionMinimumWidth: CGFloat?
+    /// Called with the measured trailing pane budget, or nil when the row is not split.
+    var onBookActionWidthChange: ((CGFloat?) -> Void)?
+    private(set) var bookActionWidth: CGFloat?
 
     /// `festivalGlassCapsule(.control, interactive: true)`, as the SwiftUI field.
     private let glass = UKGlassView(.control, capsule: true, interactive: true)
@@ -207,10 +212,18 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let view = host.view!
         guard let window = view.window else { return }
         let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
-        let padding = BottomSearchFieldPlacement.horizontalPadding(
-            container: container, hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
-            layoutDirection: view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
-        )
+        let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
+        let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let split = bookActionMinimumWidth.flatMap {
+            BottomSearchFieldPlacement.bookActionSplit(
+                container: container, hinge: hinge, minimumActionWidth: $0,
+                layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+            )
+        }
+        let padding = split.map { (leading: BottomSearchFieldPlacement.margin, trailing: $0.fieldTrailing) }
+            ?? BottomSearchFieldPlacement.horizontalPadding(
+                container: container, hinge: hinge, layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+            )
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
@@ -223,6 +236,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
         )
         if bottom?.constant != -bottomPadding { bottom?.constant = -bottomPadding }
+        if bookActionWidth != split?.actionWidth {
+            bookActionWidth = split?.actionWidth
+            onBookActionWidthChange?(bookActionWidth)
+        }
     }
 
     override func layoutSubviews() {

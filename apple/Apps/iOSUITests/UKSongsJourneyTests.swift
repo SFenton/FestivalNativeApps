@@ -63,7 +63,7 @@ final class UKSongsJourneyTests: XCTestCase {
     /// Checks R31's named 44 pt actions, with painted text as the compact/wide oracle.
     @MainActor
     private func assertInlineFilterActions(
-        in app: XCUIApplication, field: XCUIElement, wide: Bool, maximumIconWidth: CGFloat? = nil,
+        in app: XCUIApplication, field: XCUIElement, wide: Bool,
         file: StaticString = #filePath, line: UInt = #line
     ) {
         let sort = app.buttons["fst.songs.sort"]
@@ -91,13 +91,6 @@ final class UKSongsJourneyTests: XCTestCase {
             XCTAssertGreaterThan(filter.frame.width, 60, "Wide Filter Songs lost its text", file: file, line: line)
         } else {
             for (action, title) in [(sort, "Sort"), (filter, "Filter")] {
-                if let maximumIconWidth {
-                    XCTAssertLessThanOrEqual(
-                        action.frame.width, maximumIconWidth,
-                        "Narrow \(action.label) exceeded its pane budget",
-                        file: file, line: line
-                    )
-                }
                 let painted = RecognizedText.recognize(
                     action, label: title, frame: action.frame
                 )
@@ -606,15 +599,10 @@ final class UKSongsJourneyTests: XCTestCase {
         }
 
         @discardableResult
-        func assertInlineActionPresentation(
-            _ phase: String, labels: Bool, hingeX: CGFloat? = nil
-        ) -> CGRect {
+        func assertInlineActionPresentation(_ phase: String) -> CGRect {
             let field = app.searchFields["fst.songs.filter-field"]
             XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
-            // The physical Duo's body-SF-symbol button is 46.33 pt wide with insets.
-            assertInlineFilterActions(
-                in: app, field: field, wide: labels, maximumIconWidth: 48
-            )
+            assertInlineFilterActions(in: app, field: field, wide: true)
             let sort = app.buttons["fst.songs.sort"]
             let filter = app.buttons["fst.songs.filter"]
             let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
@@ -625,25 +613,65 @@ final class UKSongsJourneyTests: XCTestCase {
                     element.frame.maxX, railEdge + 0.1,
                     "\(phase): \(element.label) overlaps the Search rail \(element.frame) / \(search.frame)"
                 )
-                if let hingeX {
-                    XCTAssertGreaterThanOrEqual(
-                        element.frame.minX, hingeX + requiredHingeClearance,
-                        "\(phase): \(element.label) crosses the hinge gutter \(element.frame), fold=\(hingeX)"
-                    )
-                }
             }
+            assertPaintedActionLabels(phase)
+            return search.frame
+        }
 
+        func assertPaintedActionLabels(_ phase: String) {
             for (id, title) in [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter")] {
                 let button = app.buttons[id]
                 let painted = RecognizedText.recognize(button, label: title, frame: button.frame)
-                let showsTitle = RecognizedText.showsWhole(title, in: painted.text)
-                if labels {
-                    XCTAssertTrue(showsTitle, "\(phase): \(id) did not draw \(title): \(painted)")
-                } else {
-                    XCTAssertFalse(showsTitle, "\(phase): icon-only \(id) painted a title: \(painted)")
-                }
+                XCTAssertTrue(RecognizedText.showsWhole(title, in: painted.text),
+                              "\(phase): \(id) did not draw \(title): \(painted)")
             }
-            return search.frame
+        }
+
+        func assertBookActions(
+            _ phase: String, hingeX: CGFloat, flatActionWidth: CGFloat
+        ) {
+            let field = app.searchFields["fst.songs.filter-field"]
+            let sort = app.buttons["fst.songs.sort"]
+            let filter = app.buttons["fst.songs.filter"]
+            let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
+            XCTAssertTrue(search.exists && field.exists)
+            XCTAssertLessThanOrEqual(field.frame.maxX, hingeX - requiredHingeClearance)
+            XCTAssertEqual(field.label, "Filter Songs")
+            for (button, label) in [(sort, "Sort"), (filter, "Filter Songs")] {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertEqual(button.label, label)
+                assertTarget(button, "\(phase) \(label)")
+                XCTAssertGreaterThanOrEqual(button.frame.minX, hingeX + requiredHingeClearance)
+                XCTAssertLessThan(button.frame.maxX, search.frame.minX)
+                XCTAssertEqual(button.frame.midY, field.frame.midY, accuracy: 1)
+            }
+            XCTAssertGreaterThanOrEqual(filter.frame.minX - sort.frame.maxX, 7,
+                                        "\(phase): the buttons must have separate glass plates")
+            XCTAssertLessThanOrEqual(sort.frame.width + filter.frame.width, flatActionWidth + 12,
+                                     "\(phase): button widths should follow their content, not the pane")
+            assertPaintedActionLabels(phase)
+        }
+
+        func assertBookActionPaint(_ button: XCUIElement, active: Bool) throws -> Double {
+            let capture = button.screenshot()
+            let attachment = XCTAttachment(screenshot: capture)
+            attachment.name = "duo-book-\(button.identifier)-\(active ? "active" : "inactive")"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let image = try XCTUnwrap(capture.image.cgImage)
+            let frame = CGRect(origin: .zero, size: button.frame.size).insetBy(dx: 8, dy: 8)
+            let bitmap = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: button.frame.width))
+            let white = try XCTUnwrap(bitmap.fraction(in: frame) { red, green, blue in
+                min(red, green, blue) >= 235
+            })
+            XCTAssertGreaterThan(white, 0.02, "\(button.label) must paint white foreground")
+            let blue = try XCTUnwrap(bitmap.fraction(in: frame, matching: ButtonFillPixels.accentBlue))
+            if active {
+                XCTAssertGreaterThan(blue, 0.35, "\(button.label) must paint a blue filled plate")
+            } else {
+                XCTAssertLessThan(blue, 0.20, "\(button.label) must not paint a blue filled plate")
+            }
+            return blue
         }
 
         func typeAndMeasureNativeField(
@@ -664,7 +692,7 @@ final class UKSongsJourneyTests: XCTestCase {
             let clearFrame = clear.frame
             let sort = app.buttons["fst.songs.sort"]
             let filter = app.buttons["fst.songs.filter"]
-            let editableWidth = nativeField.width - sort.frame.width - filter.frame.width
+            let editableWidth = hingeX == nil ? nativeField.width - sort.frame.width - filter.frame.width : nativeField.width
             let attachment = XCTAttachment(string:
                 "\(phase): native-field=\(nativeField); clear=\(clearFrame); "
                     + "sort=\(sort.frame); filter=\(filter.frame); editable=\(editableWidth)"
@@ -684,7 +712,7 @@ final class UKSongsJourneyTests: XCTestCase {
                 RecognizedText.showsWhole(expectedPaint, in: reading.text),
                 "\(phase): the editable field did not paint \(expectedPaint): \(reading)"
             )
-            assertInlineActionsDoNotOverlap(filter, clear)
+            if hingeX == nil { assertInlineActionsDoNotOverlap(filter, clear) }
 
             let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
             XCTAssertTrue(search.waitForExistence(timeout: 5), "\(phase): Search rail action missing")
@@ -694,8 +722,8 @@ final class UKSongsJourneyTests: XCTestCase {
             )
             if let hingeX {
                 for element in [field, clear] {
-                    XCTAssertGreaterThanOrEqual(
-                        element.frame.minX, hingeX + requiredHingeClearance,
+                    XCTAssertLessThanOrEqual(
+                        element.frame.maxX, hingeX - requiredHingeClearance,
                         "\(phase): \(element.label) crosses the hinge gutter \(element.frame), fold=\(hingeX)"
                     )
                 }
@@ -794,8 +822,15 @@ final class UKSongsJourneyTests: XCTestCase {
         hinge.angle = .pi
         app.launch()
         waitForDisplay("flat", angle: .pi)
+        let sort = app.buttons["fst.songs.sort"]
+        let filter = app.buttons["fst.songs.filter"]
+        if sort.value as? String != "Title, ascending" {
+            sort.tap()
+            app.buttons["fst.songs.sort.reset"].tap()
+            app.buttons["fst.songs.sort.done"].tap()
+        }
         assertPair("flat")
-        assertInlineActionPresentation("flat", labels: true)
+        assertInlineActionPresentation("flat")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "The initial flat anchor must be measured before editing")
         let flatRestingField = app.searchFields["fst.songs.filter-field"].frame
         let labelledActionWidth = app.buttons["fst.songs.sort"].frame.width
@@ -815,21 +850,33 @@ final class UKSongsJourneyTests: XCTestCase {
 
         try reflow(to: .pi / 2, phase: "book") { window.frame.midX }
         let bookHinge = window.frame.midX
-        let bookField = typeAndMeasureNativeField("book-typing", hingeX: bookHinge)
-        assertInlineActionPresentation(
-            "book-typing", labels: bookField.width >= minimumLabelledFieldWidth, hingeX: bookHinge
-        )
+        let bookRestingField = app.searchFields["fst.songs.filter-field"].frame
+        assertBookActions("book", hingeX: bookHinge, flatActionWidth: labelledActionWidth)
+        let clearSortBlue = try assertBookActionPaint(sort, active: false)
+        _ = try assertBookActionPaint(filter, active: false)
+        sort.tap()
+        let descending = app.buttons["fst.songs.sort.direction.descending"]
+        XCTAssertTrue(descending.waitForExistence(timeout: 10))
+        descending.tap()
+        app.buttons["fst.songs.sort.done"].tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+            (sort.value as? String)?.contains("descending") == true
+        }, "Changing the native sort direction left the accessible value at \(String(describing: sort.value))")
+        let activeSortBlue = try assertBookActionPaint(sort, active: true)
+        XCTAssertGreaterThan(activeSortBlue - clearSortBlue, 0.30)
+        sort.tap()
+        app.buttons["fst.songs.sort.reset"].tap()
+        app.buttons["fst.songs.sort.done"].tap()
+        assertPair("book-sort-restored", hingeX: bookHinge)
+        _ = typeAndMeasureNativeField("book-typing", hingeX: bookHinge)
+        assertBookActions("book-typing", hingeX: bookHinge, flatActionWidth: labelledActionWidth)
+        dismissNativeSearchKey("book-typing")
         clearTypedField("book-typing", hingeX: bookHinge)
-        // The cleared AX frame covers the capsule. The native field keeps its
-        // measured leading edge and ends 12 pt inside the capsule without Clear.
-        let bookCapsule = app.searchFields["fst.songs.filter-field"].frame
-        let emptyBookFieldWidth = bookCapsule.maxX - 12 - bookField.minX
-        assertInlineActionPresentation(
-            "book", labels: emptyBookFieldWidth >= minimumLabelledFieldWidth, hingeX: bookHinge
-        )
+        XCTAssertEqual(app.searchFields["fst.songs.filter-field"].frame.minY, bookRestingField.minY, accuracy: 1)
+        assertBookActions("book-cleared", hingeX: bookHinge, flatActionWidth: labelledActionWidth)
 
         try reflow(to: .pi, phase: "flat-restored")
-        assertInlineActionPresentation("flat-restored", labels: true)
+        assertInlineActionPresentation("flat-restored")
         XCTAssertEqual(app.state, .runningForeground)
         XCTAssertEqual(lead.label, initialLeadLabel, "The flat-to-book reflow lost the leading card state")
         XCTAssertEqual(trail.label, initialTrailLabel, "The flat-to-book reflow lost the selected-band score")
@@ -842,7 +889,7 @@ final class UKSongsJourneyTests: XCTestCase {
             restoredField.width, minimumLabelledFieldWidth,
             "flat-restored-typing: the field cannot fit the labelled actions and editable width"
         )
-        let rail = assertInlineActionPresentation("flat-restored-typing", labels: true)
+        let rail = assertInlineActionPresentation("flat-restored-typing")
         XCTAssertLessThanOrEqual(
             app.buttons["fst.songs.filter-clear"].frame.maxX, rail.minX + 0.1,
             "Clear Search overlaps the rail: \(app.buttons["fst.songs.filter-clear"].frame) / \(rail)"
@@ -853,7 +900,68 @@ final class UKSongsJourneyTests: XCTestCase {
             expectedLead: initialLeadLabel, expectedTrail: initialTrailLabel,
             expectedRestingField: flatRestingField
         )
-        assertInlineActionPresentation("flat-restored-cleared", labels: true)
+        assertInlineActionPresentation("flat-restored-cleared")
+    }
+
+    /// Book pose keeps its pane order and separate native targets with AX5 and opaque chrome.
+    @MainActor
+    func testPhysicalDuoBookSongsActionsStayReachableAtAX5() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SONGS_HINGE_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the plain loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = wideBandApp(size: Self.ax5, pose: nil)
+        app.launchArguments += ["-fst.accessibility.lessTransparency", "YES"]
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        app.launch()
+
+        let window = app.windows.firstMatch
+        let field = app.searchFields["fst.songs.filter-field"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            abs(window.frame.width - 951) < 1 && abs(window.frame.height - 669) < 1
+                && abs(hinge.angle - .pi / 2) < 0.05 && field.exists
+        }, "Must use the physical book display, not a window override")
+        let sort = app.buttons["fst.songs.sort"]
+        let filter = app.buttons["fst.songs.filter"]
+        XCTAssertTrue(sort.isHittable && filter.isHittable)
+        XCTAssertEqual(field.label, "Filter Songs")
+        XCTAssertEqual(sort.label, "Sort")
+        XCTAssertEqual(filter.label, "Filter Songs")
+        for control in [field, sort, filter] { assertTarget(control, control.label) }
+        let fold = window.frame.midX
+        XCTAssertLessThanOrEqual(field.frame.maxX, fold - 11)
+        XCTAssertGreaterThanOrEqual(sort.frame.minX, fold + 11)
+        assertInlineActionsDoNotOverlap(sort, filter)
+        let expectedOrder = [field.identifier, sort.identifier, filter.identifier]
+        var order: [String] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if expectedOrder.contains(node.identifier) { order.append(node.identifier) }
+            node.children.forEach(walk)
+        }
+        walk(try app.snapshot())
+        XCTAssertEqual(order, expectedOrder)
+        let paint = RecognizedText.recognize(field, label: "Filter Songs", frame: field.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Filter Songs", in: paint.text), "\(paint)")
+        SongsUITestSupport.record(app, name: "duo-book-songs-ax5-opaque-actions")
+        filter.tap()
+        let done = app.buttons["fst.songs.filter.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isHittable)
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
@@ -1021,7 +1129,6 @@ final class UKSongsJourneyTests: XCTestCase {
         ]
         app.launch()
         defer { app.terminate() }
-
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
         let card = app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"]
@@ -1121,8 +1228,9 @@ final class UKSongsJourneyTests: XCTestCase {
             app.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
             app.launchEnvironment["FST_DEBUG_DUO_WINDOW"] = pose
         }
+        if !animatesReflow { app.launchArguments += ["-fst.songs.sortAscending", "YES"] }
         app.launchArguments += [
-            "-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES",
+            "-fst.songs.sortMode", "title",
             "-fst.accessibility.reduceMotion", animatesReflow ? "NO" : "YES", "-fst.settings.metadataScore", "YES",
             "-fst.settings.metadataPercentage", "YES", "-fst.settings.metadataPercentile", "NO",
             "-fst.settings.metadataStars", "NO", "-fst.settings.metadataSeason", "NO",

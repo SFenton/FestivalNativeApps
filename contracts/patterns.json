@@ -1047,6 +1047,14 @@
             "symbol": "BottomSearchFieldPlacement"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKBottomSearchField.swift",
+            "symbol": "UKBottomSearchField"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
+            "symbol": "UKSongsFilterActions"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchPlacement.swift",
             "symbol": "GlobalSearchFieldPlacement"
           },

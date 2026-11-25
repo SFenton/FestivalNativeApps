@@ -89,6 +89,35 @@ struct BottomSearchFieldPlacementTests {
         #expect(padding.leading == 475.5 + 16)
     }
 
+    @Test func bookActionsGetTheMeasuredTrailingPaneWithoutMovingGlobalSearch() throws {
+        let fold = CGRect(x: 450, y: 0, width: 32, height: 669)
+        let leftToRight = try #require(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: fold, minimumActionWidth: 96, layoutDirection: .leftToRight
+        ))
+        #expect(innerRow.maxX - leftToRight.fieldTrailing == fold.minX - 16)
+        #expect(leftToRight.actionWidth == innerRow.maxX - fold.maxX - 32)
+        let rightToLeft = try #require(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: fold, minimumActionWidth: 96, layoutDirection: .rightToLeft
+        ))
+        #expect(innerRow.minX + rightToLeft.fieldTrailing == fold.maxX + 16)
+        #expect(rightToLeft.actionWidth == fold.minX - innerRow.minX - 32)
+        #expect(BottomSearchFieldPlacement.horizontalPadding(container: innerRow, hinge: fold).leading == fold.maxX + 16)
+    }
+
+    @Test func bookActionsDoNotSplitWhenEitherPaneCannotFit() {
+        let fold = CGRect(x: 450, y: 0, width: 32, height: 669)
+        #expect(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: nil, minimumActionWidth: 96, layoutDirection: .leftToRight
+        ) == nil)
+        let narrowTrailing = CGRect(x: 0, y: 600, width: 609, height: 60)
+        let narrowLeading = CGRect(x: 219, y: 600, width: 648, height: 60)
+        for row in [narrowTrailing, narrowLeading] {
+            #expect(BottomSearchFieldPlacement.bookActionSplit(
+                container: row, hinge: fold, minimumActionWidth: 96, layoutDirection: .leftToRight
+            ) == nil)
+        }
+    }
+
     @Test func rightToLeftUsesTheTrailingLeftPage() {
         let fold = CGRect(x: 463.5, y: 0, width: 24, height: 669)
         let padding = BottomSearchFieldPlacement.horizontalPadding(

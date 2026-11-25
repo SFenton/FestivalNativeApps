@@ -66,23 +66,28 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 )
                 field.onChange = { [weak self] text in self?.setSearch(text) }
                 field.onTopChange = { [weak self] _ in self?.layoutChrome() }
-                field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
                 let actions = UKSongsFilterActions()
                 actions.onSort = { [weak self] in self?.presentSort() }
                 actions.onFilter = { [weak self] in self?.presentFilter() }
                 actions.install(in: field.field)
                 bottomFilterActions = actions
                 bottomField = field
-                field.onFieldWidthChange = { [weak self] _ in
+                field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
+                let updateActions: (CGFloat?) -> Void = { [weak self] _ in
                     guard let self else { return }
                     self.updateTools(pipeline: self.makePipeline())
                 }
+                field.onFieldWidthChange = updateActions
+                field.onBookActionWidthChange = updateActions
+                field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
                 bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
             }
             bottomField?.isHidden = false
+            bottomFilterActions?.isHidden = false
             bottomField?.refreshPlacement()
         } else {
             bottomField?.isHidden = true
+            bottomFilterActions?.isHidden = true
             bottomFade?.chromeTop = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
             systemFilterActions.install(in: searchController.searchBar)
@@ -720,34 +725,31 @@ extension UKSongsViewController {
             canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
             sortActive: sortCustomized, filterActive: filterActive
         )
-        if let bottomFilterActions {
-            if let field = bottomField?.field {
-                bottomFilterActions.install(in: field)
-                updateFilterActions(
-                    bottomFilterActions, in: field, preferLabels: labels,
-                    canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
-                    sortActive: sortCustomized, filterActive: filterActive
-                )
+        if let bottomFilterActions, let bottomField {
+            if bottomField.bookActionWidth != nil {
+                bottomFilterActions.install(beside: bottomField, in: view)
             } else {
-                bottomFilterActions.update(
-                    showLabels: false, canFilter: canFilter, sortValue: sortValue,
-                    filterValue: pipeline.filterAccessibilityValue,
-                    sortActive: sortCustomized, filterActive: filterActive
-                )
+                bottomFilterActions.install(in: bottomField.field)
             }
+            updateFilterActions(
+                bottomFilterActions, in: bottomField.field, preferLabels: labels,
+                canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
+                sortActive: sortCustomized, filterActive: filterActive, bookWidth: bottomField.bookActionWidth
+            )
         }
     }
 
     private func updateFilterActions(
         _ actions: UKSongsFilterActions, in field: UITextField, preferLabels: Bool,
         canFilter: Bool, sortValue: String, filterValue: String,
-        sortActive: Bool, filterActive: Bool
+        sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil
     ) {
         actions.update(
             showLabels: preferLabels, canFilter: canFilter, sortValue: sortValue,
             filterValue: filterValue, sortActive: sortActive, filterActive: filterActive
         )
-        if preferLabels, !actions.labelsFit(in: field) {
+        let labelsFit = bookWidth.map { actions.intrinsicContentSize.width <= $0 } ?? actions.labelsFit(in: field)
+        if preferLabels, !labelsFit {
             actions.update(
                 showLabels: false,
                 canFilter: canFilter, sortValue: sortValue, filterValue: filterValue,
