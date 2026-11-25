@@ -121,8 +121,10 @@ final class IPadShellJourneyTests: XCTestCase {
         )
         SongsUITestSupport.record(app, name: "settings-service-updating-inline-ipad")
 
-        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable,
+                      "The detail's Back must remain reachable beside the root drawer")
         XCTAssertEqual(back.label, "Back")
+        XCTAssertTrue(element(app, "fst.shell.drawer.open").isHittable)
         back.tap()
         XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
         appSettings.tap()

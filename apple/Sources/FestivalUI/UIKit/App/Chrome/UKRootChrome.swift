@@ -201,8 +201,7 @@ enum UKRootChrome {
     ///   - actions: The shell.
     ///   - drawer: Whether the page also gets the hamburger button (section roots).
     ///   - drawerSupplementsBack: Whether the drawer must preserve the display-edge
-    ///     item's Back. It joins page actions on the vertical rail and leads beside
-    ///     Back on a horizontal bar.
+    ///     item's Back. It joins page actions if a leading group would displace Back.
     ///   - pageItems: The page's own trailing actions, listed before the account group.
     ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
@@ -222,7 +221,8 @@ enum UKRootChrome {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
             }
         }
-        let drawerInPageGroup = drawer && drawerSupplementsBack && vertical
+        let hasCustomBack = item.leftBarButtonItem.map { $0 !== installation.drawer } ?? false
+        let drawerInPageGroup = drawer && drawerSupplementsBack && (vertical || hasCustomBack)
         if !drawer || !drawerSupplementsBack || drawerInPageGroup {
             removeSupplementalDrawer(from: item, installation: installation)
         }
@@ -231,11 +231,9 @@ enum UKRootChrome {
             let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
             if drawerSupplementsBack {
-                if vertical {
+                if drawerInPageGroup {
                     // A custom split Back is not the navigation controller's system
-                    // Back. A leading item group can therefore replace it in the
-                    // Duo rail; keep Back as the leading item and put the root
-                    // drawer in the independent page-action group instead.
+                    // Back. A leading item group can replace it even on the iPad bar.
                     if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
                     supplementalDrawer = button
                 } else {
