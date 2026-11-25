@@ -384,6 +384,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
         let notifications = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: FestivalApp.budget(15)),
+                      "The detail has no native Back on the display edge")
         for (name, control) in [
             ("Notifications", notifications),
             ("Profile", profile),
@@ -397,6 +400,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                       "Notifications lost its semantic name: '\(notifications.label)'")
         XCTAssertEqual(notifications.frame.midX, profile.frame.midX, accuracy: 1,
                        "The account actions do not form one native rail")
+        XCTAssertLessThan(back.frame.midY, notifications.frame.minY, "Back does not lead the vertical rail")
         let railAxis = (notifications.frame.midX + profile.frame.midX) / 2
         let accountFrames = [notifications.frame, profile.frame]
         func sharesAccountRail(_ control: XCUIElement) -> Bool {
@@ -424,6 +428,10 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             contextualMore.frame == notifications.frame || contextualMore.frame == profile.frame,
             "The contextual overflow shares an account control"
         )
+        XCTAssertLessThan(
+            accountFrames.map(\.maxY).max() ?? 0, contextualMore.frame.minY + 1,
+            "Contextual More is not below the account group"
+        )
 
         let tabTitles = ["Songs", "Suggestions", "Compete", "Settings", "Search"]
         func hittableTabs(_ title: String) -> [XCUIElement] {
@@ -441,6 +449,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             tabTitles.filter { !hittableTabs($0).isEmpty }.count, tabTitles.count,
             "Every tab remained expanded in the constrained vertical bar"
         )
+        for tab in tabTitles.flatMap(hittableTabs) {
+            XCTAssertGreaterThan(
+                tab.frame.minY, contextualMore.frame.maxY - 1,
+                "\(tab.label) appears before the contextual group"
+            )
+        }
         try recordPhysicalR30State(
             "compressed-tabs", in: app, hingeAngle: hinge.angle,
             detail: "selected tab \(selectedSong.label); hidden tab \(hiddenDestination)"
@@ -495,6 +509,14 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         try exposeContextualActions()
         XCTAssertEqual([notifications.frame, profile.frame], accountFrames,
                        "Opening contextual More moved the account group")
+        for (label, direct) in [("Notifications", notifications), ("Profile: Fixture Player 1", profile)] {
+            let duplicates = app.descendants(matching: .any).matching(NSPredicate(
+                format: "label == %@", label
+            )).allElementsBoundByIndex.filter {
+                $0.isHittable && $0.frame != direct.frame
+            }
+            XCTAssertTrue(duplicates.isEmpty, "\(label) appeared inside native contextual More")
+        }
         try recordPhysicalR30State(
             "contextual-more", in: app, hingeAngle: hinge.angle,
             detail: "Paths and Quick Links are semantic actions in the page group"

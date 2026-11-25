@@ -4,6 +4,20 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+/// The result of selecting a section, before UIKit has finished showing it.
+struct UKSectionSelection {
+    /// The stack that was selected before the action.
+    let previous: FestivalSection
+    /// The stack selected by the action.
+    let next: FestivalSection
+
+    /// The departing stack that keeps the existing reset-on-leave policy.
+    var resetAfterSelection: FestivalSection? {
+        guard previous != next, FestivalTabPolicy.resetsPathOnLeave(previous) else { return nil }
+        return previous
+    }
+}
+
 // MARK: - Tab bar delegate
 
 extension UKRootViewController: UITabBarControllerDelegate {
@@ -61,6 +75,7 @@ extension UKRootViewController {
     }
 
     private func applyTransition(_ transition: RootTabTransition, fromTabBar: Bool) {
+        var selection: UKSectionSelection?
         switch transition {
         case .none:
             break
@@ -73,7 +88,7 @@ extension UKRootViewController {
             if section == .shop {
                 openRoute(.shop)
             } else {
-                selectSection(section)
+                selection = selectSection(section)
             }
         case let .push(route):
             searchActive = false
@@ -82,6 +97,7 @@ extension UKRootViewController {
         shellState.searchActive = searchActive
         shellState.selectedSection = selected
         syncTabSelection()
+        resetDepartingStack(after: selection)
         updateFloatingTools()
         updateEdgeSwipe()
         drawerReload()
@@ -90,16 +106,28 @@ extension UKRootViewController {
     /// Changes the root section with web tab semantics.
     ///
     /// - Parameter next: Section chosen by a tab, flyout row or drawer item.
-    func selectSection(_ next: FestivalSection) {
-        guard stackFor(next) != nil else { return }
+    /// - Returns: The old and new selection, so the caller can reset the old path
+    ///   only after UIKit has moved the new stack on screen.
+    @discardableResult
+    func selectSection(_ next: FestivalSection) -> UKSectionSelection? {
+        guard stackFor(next) != nil else { return nil }
+        let selection = UKSectionSelection(previous: selected, next: next)
         if next == selected {
             stacks[next]?.popToRoot(animated: false)
-        } else if FestivalTabPolicy.resetsPathOnLeave(selected) {
-            stacks[selected]?.popToRoot(animated: false)
+        } else {
+            selected = next
+            shellState.selectedSection = next
+            publishSplitSelection()
         }
-        selected = next
-        shellState.selectedSection = next
-        publishSplitSelection()
+        return selection
+    }
+
+    /// Applies the existing path policy only after the destination tab is visible.
+    ///
+    /// - Parameter selection: The selection made by ``selectSection(_:)``.
+    private func resetDepartingStack(after selection: UKSectionSelection?) {
+        guard let departing = selection?.resetAfterSelection else { return }
+        stacks[departing]?.popToRoot(animated: false)
     }
 
     /// Publishes the active split's exact selection, including in-place replacements.
@@ -262,8 +290,9 @@ extension UKRootViewController: UKNavigating {
             return
         }
         let hidden = UKSettings.bool("fst.settings.hideShop", default: false)
+        var selection: UKSectionSelection?
         if selected != .songs {
-            selectSection(.songs)
+            selection = selectSection(.songs)
         }
         guard let songs = stackFor(.songs) else { return }
         songs.setPath(hidden ? [] : [.shop], animated: true)
@@ -273,6 +302,7 @@ extension UKRootViewController: UKNavigating {
         shellState.searchActive = false
         shellState.selectedSection = selected
         syncTabSelection()
+        resetDepartingStack(after: selection)
         updateFloatingTools()
         updateEdgeSwipe()
         drawerReload()

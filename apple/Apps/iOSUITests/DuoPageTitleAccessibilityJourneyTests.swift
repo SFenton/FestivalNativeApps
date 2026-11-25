@@ -250,7 +250,7 @@ final class DuoPageTitleAccessibilityJourneyTests: XCTestCase {
     /// - Returns: The growth floor.
     private static func minimumTitleGrowth(duoWindow: String?) -> CGFloat {
         if isDuo { return 1.05 }
-        if duoWindow == nil, UIDevice.current.userInterfaceIdiom == .phone {
+        if UIDevice.current.userInterfaceIdiom == .phone {
             return RecognizedText.minimumBarTitleGrowth
         }
         return RecognizedText.minimumGrowth

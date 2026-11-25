@@ -113,7 +113,8 @@ final class DuoPageTitleJourneyTests: XCTestCase {
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The same monogram identifies the selected player across the cover and both inner orientations.
-    /// The native Profile title is large at the top and minimizes on scroll.
+    /// The native Profile title keeps the compact vertical-bar presentation on scroll;
+    /// horizontal chrome retains its native large-title collapse.
     @MainActor
     func testPhysicalDuoProfileChromeKeepsTheAccountAndTitle() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -193,30 +194,30 @@ final class DuoPageTitleJourneyTests: XCTestCase {
                 let scroller = app.scrollViews["fst.player.available"]
                 XCTAssertTrue(scroller.waitForExistence(timeout: 20))
                 let title = titleElement(name, in: app)
+                let verticalBar = pose != "inner-portrait"
                 XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
-                    title.exists && title.frame.height >= 30
-                }, "\(pose): the resting title must paint in the native large-title area")
-                let largeFrame = title.frame
+                    title.exists && title.frame.height > 0
+                }, "\(pose): the native page title is not visible")
+                let restingFrame = title.frame
                 try assertFullTitle(name, in: app, tab: "profile-resting-\(pose)")
                 scroller.swipeUp()
-                if pose == "inner-portrait" {
+                if !verticalBar {
                     XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
-                        title.exists && title.frame.height > 0 && title.frame.height < largeFrame.height - 1
+                        title.exists && title.frame.height > 0 && title.frame.height < restingFrame.height - 1
                     }, "\(pose): the native Profile title must minimize to its inline line")
                     try assertFullTitle(name, in: app, tab: "profile-minimized-\(pose)")
                 } else {
-                    // The native vertical-bar layout minimizes the whole top title region.
                     XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
-                        !title.exists || title.frame.isEmpty
-                    }, "\(pose): the large title should scroll out with the native bar")
+                        title.exists && abs(title.frame.height - restingFrame.height) < 1
+                    }, "\(pose): the vertical bar lost its compact page title")
                     SongsUITestSupport.record(app, name: "duo-profile-minimized-\(pose)")
                 }
-                for _ in 0..<4 where !title.exists || title.frame.height < largeFrame.height - 1 {
+                for _ in 0..<4 where !title.exists || title.frame.height < restingFrame.height - 1 {
                     scroller.swipeDown()
                 }
                 XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
-                    title.exists && abs(title.frame.height - largeFrame.height) < 1
-                }, "\(pose): the native large title must return at the top")
+                    title.exists && abs(title.frame.height - restingFrame.height) < 1
+                }, "\(pose): the native title did not return to its resting presentation")
                 try assertFullTitle(name, in: app, tab: "profile-restored-\(pose)")
                 XCTAssertTrue(ShellUITestSupport.backButton(in: app).isHittable)
                 ShellUITestSupport.backButton(in: app).tap()
@@ -250,9 +251,10 @@ final class DuoPageTitleJourneyTests: XCTestCase {
                        "\(layout): Item Shop title \(shop) pt tall, Settings \(settings) pt", file: file, line: line)
         // A collapsed or inline title is one 17 pt line; the large title's line is ~41 pt.
         let inline = UIFont.systemFont(ofSize: 17, weight: .semibold).lineHeight
-        if environment["FST_DEBUG_DUO_WINDOW"] == "unfolded-portrait" {
+        if UIDevice.current.userInterfaceIdiom == .phone
+            || environment["FST_DEBUG_DUO_WINDOW"] != nil {
             XCTAssertLessThan(shop, inline * 1.5,
-                              "\(layout): Item Shop title \(shop) pt tall is not the leading inline title",
+                              "\(layout): Item Shop title \(shop) pt tall is not the native compact title",
                               file: file, line: line)
         } else {
             XCTAssertGreaterThan(shop, inline * 1.5,

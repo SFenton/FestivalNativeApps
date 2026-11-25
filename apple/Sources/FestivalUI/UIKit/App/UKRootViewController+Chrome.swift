@@ -384,7 +384,10 @@ extension UKRootViewController {
             if section == .shop {
                 openRoute(.shop)
             } else {
-                if selected != section { selectSection(section); syncAfterSelect() }
+                if selected != section {
+                    let selection = selectSection(section)
+                    syncAfterSelect(resetDeparting: selection)
+                }
                 stacks[section]?.popToRoot(animated: false)
             }
         case .chooseProfile:
@@ -396,9 +399,12 @@ extension UKRootViewController {
         }
     }
 
-    private func syncAfterSelect() {
+    private func syncAfterSelect(resetDeparting selection: UKSectionSelection? = nil) {
         shellState.selectedSection = selected
         syncTabSelection()
+        if let departing = selection?.resetAfterSelection {
+            stacks[departing]?.popToRoot(animated: false)
+        }
     }
 }
 #endif

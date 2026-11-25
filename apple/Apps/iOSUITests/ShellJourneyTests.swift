@@ -140,8 +140,8 @@ final class ShellJourneyTests: XCTestCase {
         )
     }
 
-    /// The folded Duo keeps the unread bell and selected identity on the native rail.
-    /// The lower-priority drawer action remains reachable through the system More menu.
+    /// The folded Duo keeps Back/Hamburger, the unread bell and selected identity on the
+    /// native rail before contextual More.
     @MainActor
     func testFoldedRailKeepsSelectedAccountVisible() throws {
         try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
@@ -151,29 +151,28 @@ final class ShellJourneyTests: XCTestCase {
         app.launch()
         let bell = app.buttons["fst.shell.notifications"]
         let profile = app.buttons["fst.shell.profile"]
+        let drawer = app.buttons["fst.shell.drawer.open"]
         let more = app.buttons["BottomOverflowBarButtonItem"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: 15))
         XCTAssertTrue(bell.waitForExistence(timeout: 15))
         XCTAssertTrue(profile.waitForExistence(timeout: 10))
         XCTAssertTrue(more.waitForExistence(timeout: 10))
         let unread = NSPredicate(format: "label == %@", "Notifications, 2 unread")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: unread, evaluatedWith: bell)], timeout: 15), .completed)
         XCTAssertEqual(profile.label, "Profile: Fixture Player 1")
-        XCTAssertTrue(bell.isHittable && profile.isHittable && more.isHittable)
+        XCTAssertTrue(drawer.isHittable && bell.isHittable && profile.isHittable && more.isHittable)
+        XCTAssertLessThan(drawer.frame.midY, bell.frame.midY)
         XCTAssertLessThan(bell.frame.midY, profile.frame.midY)
         XCTAssertLessThan(profile.frame.midY, more.frame.midY)
-        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists)
 
         bell.tap()
         let close = app.buttons["fst.notifications.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
-        more.tap()
-        let menu = app.buttons["Menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        menu.tap()
-        let drawer = app.descendants(matching: .any)["fst.shell.drawer"]
-        XCTAssertTrue(drawer.waitForExistence(timeout: 10))
+        drawer.tap()
+        let panel = app.descendants(matching: .any)["fst.shell.drawer"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 10))
     }
 
     /// Poll for an element to stop existing, since `XCTWaiter` has no

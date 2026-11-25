@@ -216,8 +216,8 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         cut?.cover != .overSplit && chromeWindowPage === root
     }
 
-    /// An open detail already owns native Back, so the root drawer joins it as a
-    /// supplemental leading system group on the display-edge item.
+    /// An open detail already owns native Back, so the root drawer becomes an
+    /// independent supplemental navigation group on the display-edge item.
     var chromeDrawerSupplementsBack: Bool {
         chromeShowsDrawer && cut?.selection != nil && geometry != nil
     }

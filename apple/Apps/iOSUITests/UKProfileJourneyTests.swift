@@ -169,6 +169,15 @@ final class UKProfileJourneyTests: XCTestCase {
         XCTAssertTrue((chart.value as? String)?.contains("total score") == true)
         let links = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(links.waitForExistence(timeout: 10))
+        let back = ShellUITestSupport.backButton(in: app)
+        let notifications = app.buttons["fst.shell.notifications"]
+        let profile = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(back.isHittable, "Profile's native Back is not visible on the display edge")
+        XCTAssertTrue(notifications.isHittable && profile.isHittable, "Profile hid an account action")
+        XCTAssertLessThan(back.frame.minY, min(notifications.frame.minY, profile.frame.minY),
+                          "Back must lead the account and page-action groups")
+        XCTAssertLessThan(max(notifications.frame.maxY, profile.frame.maxY), links.frame.minY,
+                          "Profile Quick Links must sit below the account group")
         links.tap()
         let leadLink = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR label == %@",

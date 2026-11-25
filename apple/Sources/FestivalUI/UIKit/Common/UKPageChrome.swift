@@ -12,6 +12,27 @@ private struct UKPageTitleMode {
     let keepsNativeModeOnOpenDuo: Bool
 }
 
+/// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
+/// scrolling, so its persistent compact title is native navigation chrome instead.
+enum UKPageTitlePolicy {
+    /// Resolves the native title display mode for a page.
+    ///
+    /// - Parameters:
+    ///   - mode: The page's requested mode.
+    ///   - floatsPageTools: Whether this window uses floating tools and leading titles.
+    ///   - keepsNativeMode: Whether an open-Duo page keeps its native horizontal mode.
+    ///   - chrome: The window's current section chrome.
+    /// - Returns: The mode the navigation item should keep.
+    static func displayMode(
+        _ mode: FestivalTitlePlacement.PageMode, floatsPageTools: Bool,
+        keepsNativeMode: Bool, chrome: DeviceLayout.SectionChrome
+    ) -> FestivalTitlePlacement.PageMode {
+        guard !chrome.isVerticalBar else { return .inline }
+        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepsNativeMode)
+        return placement.displayMode(for: mode)
+    }
+}
+
 // MARK: - Page scroll viewport
 
 /// Shared geometry for page scrollers that sit behind native bars.
@@ -81,13 +102,18 @@ extension UIViewController {
         guard let preference = objc_getAssociatedObject(navigationItem, &pageTitleModeKey) as? UKPageTitleMode else {
             return
         }
-        let keepNative = preference.keepsNativeModeOnOpenDuo && ukWindowLayout.pose == .unfolded
-        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
-        switch placement.displayMode(for: preference.mode) {
+        let layout = ukWindowLayout
+        let keepNative = preference.keepsNativeModeOnOpenDuo && layout.pose == .unfolded
+        let mode = UKPageTitlePolicy.displayMode(
+            preference.mode, floatsPageTools: floatsPageTools,
+            keepsNativeMode: keepNative, chrome: layout.sectionChrome
+        )
+        switch mode {
         case .automatic: navigationItem.largeTitleDisplayMode = .automatic
         case .inline: navigationItem.largeTitleDisplayMode = .never
         case .large: navigationItem.largeTitleDisplayMode = .always
         }
+        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
         navigationItem.style = placement.usesEditorRole ? .editor : .navigator
     }
 }

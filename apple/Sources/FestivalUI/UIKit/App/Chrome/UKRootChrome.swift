@@ -24,8 +24,8 @@ protocol UKChromeActions: AnyObject {
 
 // MARK: - Bar items
 
-/// Builds the shell's bar items: the hamburger button (leading), then the notifications
-/// bell and the profile button (trailing, avatar rightmost). The UIKit counterpart of
+/// Builds the shell's bar items: Back or hamburger, the notifications bell and profile
+/// button, then the page's contextual group. The UIKit counterpart of
 /// `FestivalRootChrome`, `FestivalRootTrailingItems`, `DrawerButton`,
 /// `NotificationsButton` and `RootProfileButton`; identifiers, labels and hints are the
 /// SwiftUI ones.
@@ -57,7 +57,7 @@ enum UKRootChrome {
         item.accessibilityLabel = "Open Navigation"
         item.accessibilityIdentifier = "fst.shell.drawer.open"
         assignIdentifier("fst.shell.drawer.open", to: item)
-        applyRailPlacement(highPriority: false, to: item, chrome: actions.chromeLayout.sectionChrome)
+        applyRailPlacement(highPriority: true, to: item, chrome: actions.chromeLayout.sectionChrome)
         return item
     }
 
@@ -201,8 +201,8 @@ enum UKRootChrome {
     ///   - actions: The shell.
     ///   - drawer: Whether the page also gets the hamburger button (section roots).
     ///   - drawerSupplementsBack: Whether the drawer must preserve the display-edge
-    ///     item's Back. It joins page actions if a leading group would displace Back.
-    ///   - pageItems: The page's own trailing actions, listed before the account group.
+    ///     item's Back in its own leading group.
+    ///   - pageItems: The page's own contextual actions.
     ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
     ///   - showsNotifications: Whether that group includes the bell.
@@ -221,31 +221,21 @@ enum UKRootChrome {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
             }
         }
-        let hasCustomBack = item.leftBarButtonItem.map { $0 !== installation.drawer } ?? false
-        let drawerInPageGroup = drawer && drawerSupplementsBack && (vertical || hasCustomBack)
-        if !drawer || !drawerSupplementsBack || drawerInPageGroup {
+        if !drawer || !drawerSupplementsBack {
             removeSupplementalDrawer(from: item, installation: installation)
         }
-        var supplementalDrawer: UIBarButtonItem?
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
             let layout = actions.chromeLayout
             if drawerSupplementsBack {
-                if drawerInPageGroup {
-                    // A custom split Back is not the navigation controller's system
-                    // Back. A leading item group can replace it even on the iPad bar.
-                    if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
-                    supplementalDrawer = button
-                } else {
-                    if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
-                    if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
-                    sync([button], in: installation.drawerGroup)
-                    installation.drawerGroup.menuRepresentation = button.menuRepresentation
-                    var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
-                    groups.append(installation.drawerGroup)
-                    if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
-                    item.leftItemsSupplementBackButton = true
-                }
+                if item.leftBarButtonItem === button { item.leftBarButtonItem = nil }
+                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+                sync([button], in: installation.drawerGroup)
+                installation.drawerGroup.menuRepresentation = button.menuRepresentation
+                var groups = item.leadingItemGroups.filter { $0 !== installation.drawerGroup }
+                groups.append(installation.drawerGroup)
+                if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
+                item.leftItemsSupplementBackButton = true
             } else if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
                showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
                 // UIKit reserves the leading slot before considering trailing priorities.
@@ -262,8 +252,7 @@ enum UKRootChrome {
         } else {
             clearDrawer(from: item, installation: installation)
         }
-        let page = (supplementalDrawer.map { [$0] } ?? [])
-            + installation.reconcile(pageItems, scope: forwardsPageItems ? "split" : "page")
+        let page = installation.reconcile(pageItems, scope: forwardsPageItems ? "split" : "page")
         for pageItem in page {
             applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
@@ -277,8 +266,8 @@ enum UKRootChrome {
             sync(page, in: installation.pageGroup)
             sync(account, in: installation.accountGroup)
             var groups: [UIBarButtonItemGroup] = []
-            if !page.isEmpty { groups.append(installation.pageGroup) }
             if !account.isEmpty { groups.append(installation.accountGroup) }
+            if !page.isEmpty { groups.append(installation.pageGroup) }
             if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
             if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
         } else {
@@ -423,6 +412,7 @@ private final class UKRootChromeInstallation {
         pageGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: representative)
         pageGroup.alwaysAvailable = true
         accountGroup.alwaysAvailable = true
+        drawerGroup.alwaysAvailable = true
     }
 
     /// Retains bar items by stable identifier. Split anchors never borrow a page's own

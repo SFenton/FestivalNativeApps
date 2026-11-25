@@ -97,9 +97,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertTrue(notifications.exists && notifications.isHittable, "Notifications left the rail")
             XCTAssertTrue(profile.exists && profile.isHittable, "Profile left the rail")
             XCTAssertTrue(more.exists && more.isHittable)
-            XCTAssertLessThan(bandSize.frame.midY, more.frame.midY)
-            XCTAssertLessThan(bandSize.frame.midY, notifications.frame.midY)
             XCTAssertLessThan(notifications.frame.midY, profile.frame.midY)
+            XCTAssertLessThan(profile.frame.midY, bandSize.frame.midY)
+            XCTAssertLessThan(bandSize.frame.midY, more.frame.midY)
 
             // The system may report the artwork's bounds instead of the full rail hit region.
             bandSize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -384,6 +384,16 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertEqual(action.label, "Band size: Duos")
             XCTAssertTrue(pane.contains(CGPoint(x: action.frame.midX, y: action.frame.midY)))
             XCTAssertLessThan(rootBack.firstMatch.frame.midY, action.frame.midY, "Back leads the Duo rail")
+            let notifications = app.buttons["fst.shell.notifications"]
+            let profile = app.buttons["fst.shell.profile"]
+            XCTAssertTrue(notifications.isHittable && profile.isHittable,
+                          "The split detail lost its account group")
+            XCTAssertLessThan(rootBack.firstMatch.frame.midY, min(notifications.frame.minY, profile.frame.minY),
+                              "Back must lead the split detail's account group")
+            XCTAssertLessThan(max(notifications.frame.maxY, profile.frame.maxY), action.frame.minY,
+                              "The detail's contextual group must follow the account group")
+            XCTAssertFalse(app.buttons["fst.shell.drawer.open"].isHittable,
+                           "The pushed detail paired the shell drawer with its tool group")
         }
         assertBandSizeRail(in: pane)
         #endif

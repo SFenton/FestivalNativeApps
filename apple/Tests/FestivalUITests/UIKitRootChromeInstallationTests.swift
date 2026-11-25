@@ -54,14 +54,18 @@ struct UIKitRootChromeInstallationTests {
 
         let groups = controller.navigationItem.trailingItemGroups
         try #require(groups.count == 2)
-        let page = groups[0]
-        let account = groups[1]
+        let account = groups[0]
+        let page = groups[1]
+        #expect(account.alwaysAvailable)
+        #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.notifications", "fst.shell.profile"])
         #expect(page.representativeItem != nil)
         #expect(page.representativeItem?.accessibilityIdentifier == "fst.shell.rail.page-actions")
         try #require(page.barButtonItems.count == 1)
         #expect(page.barButtonItems[0] === quickLinks)
-        #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
-                ["fst.shell.notifications", "fst.shell.profile"])
+        #expect(page.barButtonItems.allSatisfy {
+            !["fst.shell.notifications", "fst.shell.profile"].contains($0.accessibilityIdentifier ?? "")
+        })
         if #available(iOS 27.1, *) {
             #expect(controller.navigationItem.verticalBarCompressionBehavior == .prefersBarItems)
         }
@@ -70,6 +74,12 @@ struct UIKitRootChromeInstallationTests {
             #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
         }
         #expect(controller.navigationItem.centerItemGroups.count == 1)
+        #expect(controller.navigationItem.centerItemGroups[0].alwaysAvailable)
+        if #available(iOS 27.0, *) {
+            #expect(controller.navigationItem.centerItemGroups[0]
+                .barButtonItems
+                .allSatisfy { $0.visibilityPriority == .high })
+        }
     }
 
     @Test("Regenerating a page item updates its retained menu anchor")
@@ -81,8 +91,8 @@ struct UIKitRootChromeInstallationTests {
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [original])
         let originalGroups = controller.navigationItem.trailingItemGroups
         try #require(originalGroups.count == 2)
-        let originalPage = originalGroups[0]
-        let originalAccount = originalGroups[1]
+        let originalAccount = originalGroups[0]
+        let originalPage = originalGroups[1]
         let originalAccountItems = originalAccount.barButtonItems
         let replacement = pageItem(identifier: identifier, label: "Quick Links, Drums")
         let replacementAction = UIAction(title: "Open replacement") { _ in }
@@ -92,14 +102,14 @@ struct UIKitRootChromeInstallationTests {
 
         let refreshed = controller.navigationItem.trailingItemGroups
         try #require(refreshed.count == 2)
-        #expect(refreshed[0] === originalPage)
-        #expect(refreshed[1] === originalAccount)
-        try #require(refreshed[0].barButtonItems.count == 1)
-        #expect(refreshed[0].barButtonItems[0] === original)
+        #expect(refreshed[0] === originalAccount)
+        #expect(refreshed[1] === originalPage)
+        try #require(refreshed[1].barButtonItems.count == 1)
+        #expect(refreshed[1].barButtonItems[0] === original)
         #expect(original.accessibilityLabel == "Quick Links, Drums")
         #expect(original.primaryAction === replacementAction)
-        #expect(refreshed[1].barButtonItems.count == originalAccountItems.count)
-        #expect(zip(refreshed[1].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
+        #expect(refreshed[0].barButtonItems.count == originalAccountItems.count)
+        #expect(zip(refreshed[0].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
 
     @Test("Forwarded split tools keep root Back and Drawer on the Duo rail")
@@ -128,35 +138,69 @@ struct UIKitRootChromeInstallationTests {
         #expect(leading.navigationItem.trailingItemGroups.isEmpty)
         #expect((leading.navigationItem.rightBarButtonItems ?? []).isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
-        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
+        try #require(displayEdge.navigationItem.leadingItemGroups.count == 1)
+        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.drawer.open"])
         #expect(displayEdge.navigationItem.trailingItemGroups.count == 2)
         #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
-                ["fst.shell.drawer.open", "fst.song-detail.paths", "fst.quick-links.open"])
-        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
+        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.song-detail.paths", "fst.quick-links.open"])
+        #expect(displayEdge.navigationItem.trailingItemGroups
+            .flatMap(\.barButtonItems)
+            .allSatisfy { $0.accessibilityIdentifier != "fst.shell.drawer.open" })
 
         let pinned = pageItem(identifier: "fst.detail.pinned", label: "Pinned")
         UKRootChrome.installLeadingRailItems([pinned], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
+        #expect(displayEdge.navigationItem.leadingItemGroups.count == 2)
         #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.first === pinned)
         UKRootChrome.installLeadingRailItems([], on: displayEdge)
-        #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
+        #expect(displayEdge.navigationItem.leadingItemGroups.count == 1)
+        #expect(displayEdge.navigationItem.leadingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.drawer.open"])
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
 
-        let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last)
+        let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.last)
         let detailLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
         let detailMenu = UIMenu(title: "Detail sections", children: [])
         detailLinks.menu = detailMenu
         UKRootChrome.install(
             on: displayEdge, actions: actions, drawer: false, pageItems: [paths, detailLinks], forwardsPageItems: true
         )
-        #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.last === installedQuickLinks)
-        #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
+        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.last === installedQuickLinks)
+        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.song-detail.paths", "fst.quick-links.open"])
         #expect(installedQuickLinks.menu?.title == "Detail sections")
         #expect(quickLinks.menu?.title == "List sections")
         #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
+    }
+
+    @Test("The vertical bar keeps its compact native page title while horizontal chrome keeps its presentation")
+    func titlePolicyKeepsOneNativeTitle() {
+        for chrome in [DeviceLayout.SectionChrome.verticalBar(.leading), .verticalBar(.trailing)] {
+            for mode in [FestivalTitlePlacement.PageMode.automatic, .inline, .large] {
+                #expect(UKPageTitlePolicy.displayMode(
+                    mode, floatsPageTools: false, keepsNativeMode: false, chrome: chrome
+                ) == .inline)
+                #expect(UKPageTitlePolicy.displayMode(
+                    mode, floatsPageTools: true, keepsNativeMode: true, chrome: chrome
+                ) == .inline)
+            }
+        }
+        #expect(UKPageTitlePolicy.displayMode(
+            .large, floatsPageTools: true, keepsNativeMode: false, chrome: .tabBar
+        ) == .inline)
+        #expect(UKPageTitlePolicy.displayMode(
+            .large, floatsPageTools: true, keepsNativeMode: true, chrome: .tabBar
+        ) == .large)
+    }
+
+    @Test("Only Statistics resets after the new section is selected")
+    func sectionSelectionKeepsThePathResetPolicy() {
+        #expect(UKSectionSelection(previous: .statistics, next: .songs).resetAfterSelection == .statistics)
+        #expect(UKSectionSelection(previous: .songs, next: .statistics).resetAfterSelection == nil)
+        #expect(UKSectionSelection(previous: .songs, next: .songs).resetAfterSelection == nil)
     }
 
     @Test("Pinned page actions occupy their own leading group at standard priority")

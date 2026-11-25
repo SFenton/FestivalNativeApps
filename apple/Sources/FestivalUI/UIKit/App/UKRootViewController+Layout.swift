@@ -100,7 +100,8 @@ extension UKRootViewController {
     /// safe area omits: read from the frontmost page.
     private func windowSafeArea() -> UIEdgeInsets {
         var insets = view.safeAreaInsets
-        if let page = tabs.selectedViewController?.view {
+        let selectedView = searchActive ? searchNavigation?.view : stacks[selected]?.viewIfLoaded
+        if let page = selectedView {
             insets.left = max(insets.left, page.safeAreaInsets.left)
             insets.right = max(insets.right, page.safeAreaInsets.right)
         }
