@@ -47,6 +47,13 @@ Use the same file, pose, fixture set and command for the fixed checkout. Compare
 
 If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMeasureDuoProfileOrRankingsScroll` uses XCTest to set and restore the real hinge. Build the UIKit test app with optimization (`SWIFT_OPTIMIZATION_LEVEL=-O`) and Debug hooks, then run under the simulator lock. Supply `TEST_RUNNER_FST_FIXTURE_URL` (loopback), `TEST_RUNNER_FST_DUO_SCROLL_SURFACE` (`profile`, `leaderboards` or `compete`) and `TEST_RUNNER_FST_DUO_SCROLL_FILE` (a writable absolute host path). This variant records the app's TSV without a host GPU sample; neither variant substitutes for physical Release traces.
 
+### Retail scroll target
+
+- On a physical 120 Hz-capable display, measure **p95 time between presented app frames during active scrolling**: at least 95% of frame intervals should fit one 120 Hz refresh period (8.33 ms). Report the missed-refresh fraction and hitch time as well; p95 alone hides the worst frames. Do not average FPS across idle and scroll, or use app CPU, display-link callbacks, or a screen recording's encoding rate as a presentation measurement.
+- Aim for **6.94 ms of frame-producing work** on the critical path for headroom (the budget equivalent of 144 fps). It does not raise the panel refresh limit. Check app commit and render-server/GPU work separately from the measured presentation cadence; multi-buffered frame lifetime can span multiple refreshes even when pacing is correct. The decorative backdrop keeps its [separate 30 fps cap](../../controls/artwork-background/ios.md#power-and-frame-budget-issue-28).
+- For retail acceptance, preserve the signed Release's artwork and backend settings, profile the app during ordinary manual scrolls, and mark each surface's active intervals. Only allowlisted reads may occur; automated journeys stay on fixtures. Require exportable, app-attributed frame evidence for Profile and each Rankings entrance. An idle, incomplete, or unattributed recording is not a pass.
+- For USB recording, hold the physical device gate and attach `xctrace` to the running app PID. The minimal `--instrument "Core Animation FPS" --instrument "Frame Lifetimes"` combination can be used independently of the Animation Hitches template. Export `coreanimation-lifetime-interval` and `display-surface-swap`; join by swap ID and measure consecutive presentation timestamps on the active display. The template's one-second FPS estimate and event-to-presentation latency are different metrics.
+
 ### Definitions
 
 | Term | Meaning |
@@ -56,7 +63,7 @@ If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMe
 | **push / pop first** | Milliseconds from the call to the first display frame on which the stack has changed and the new top page's view is in the window |
 | **push / pop settled** | Milliseconds until the stack's transition coordinator is gone (animation finished) |
 | **cold first** | The first cycle's first-frame time; the percentiles use the remaining cycles |
-| **main p95 / turns >8 ms** | A run-loop turn is one wake-to-sleep of the main run loop; over 8 ms of main-thread CPU in a turn is a missed 120 Hz frame whatever the display link says |
+| **main p95 / turns >8 ms** | A run-loop turn is one wake-to-sleep of the main run loop; over 8 ms of main-thread CPU in a turn flags a risk to the 120 Hz budget, not proof of a missed presentation |
 
 ## Surfaces
 

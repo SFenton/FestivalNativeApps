@@ -48,6 +48,8 @@ Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimiz
 
 Neither report meets physical Release acceptance yet. Only the isolated probe was removed; the operator's signed follow-up app remains installed.
 
+**Retail follow-up (2026-11-25):** The same signed Release launched on the unfolded physical Duo with the public HTTPS backend, populated Songs and moving artwork. No fixture, Debug override or automated production interaction was used. Two exportable, app-targeted Core Animation captures (25 s and 45 s) matched 1,028 and 1,852 display swaps respectively, but neither had a confirmed active scroll interval. Do not treat idle artwork cadence as scroll FPS. D07 and D18 still need manual retail scroll traces against the [8.33 ms p95 presentation target](.agents/testing/apple/uikit-perf.md#retail-scroll-target); 6.94 ms is the internal headroom goal, not a 144 Hz display requirement.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
