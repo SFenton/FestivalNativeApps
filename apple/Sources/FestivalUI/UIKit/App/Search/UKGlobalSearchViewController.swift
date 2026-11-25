@@ -247,6 +247,7 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
         model.submit()
+        searchBar.searchTextField.resignFirstResponder()
     }
 
     func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
