@@ -49,7 +49,7 @@ final class UKSheetPathNavigator: UKNavigating {
 /// "Find Rival" search sheet (``FindRivalSheet``): a player search over the public account
 /// search (`GET /api/account/search`), debounced 250 ms, whose chosen result pushes that
 /// player's Rival Detail inside the sheet with no scope (Settings derive it).
-final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate {
+final class UKFindRivalViewController: UKFormViewController, UITextFieldDelegate {
     private enum Phase {
         case enterQuery
         case loading
@@ -58,7 +58,7 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
     }
 
     private let context: UKContext
-    private let searchController = UISearchController(searchResultsController: nil)
+    private let field = UISearchTextField()
     private let stateHost = UIView()
     private let resultsGroup = UKGroupSectionView(surface: .form)
     private var phase = Phase.enterQuery
@@ -76,31 +76,24 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit {
-        searchTask?.cancel()
-        NotificationCenter.default.removeObserver(self)
-    }
+    deinit { searchTask?.cancel() }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        configureSearch()
-        observeKeyboard()
-    }
+    override var scrollsAboveKeyboard: Bool { true }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if navigator == nil, let navigation = navigationController {
             navigator = UKSheetPathNavigator(navigation: navigation, context: context)
         }
-        if case .enterQuery = phase, searchController.searchBar.text?.isEmpty ?? true {
-            searchController.isActive = true
-            searchController.searchBar.searchTextField.becomeFirstResponder()
-        }
+        if case .enterQuery = phase, field.text?.isEmpty ?? true { field.becomeFirstResponder() }
     }
 
     override func build() {
         scroll.accessibilityIdentifier = "fst.rivals.findRival.form"
+        scroll.keyboardDismissMode = .none
         stack.spacing = 16
+        configureSearch()
+        stack.addArrangedSubview(field)
         stack.addArrangedSubview(stateHost)
         stack.addArrangedSubview(resultsGroup)
         render()
@@ -109,31 +102,24 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
     // MARK: Search field
 
     private func configureSearch() {
-        let bar = searchController.searchBar
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.hidesNavigationBarDuringPresentation = false
-        searchController.automaticallyShowsCancelButton = false
-        bar.delegate = self
-        bar.autocapitalizationType = .none
-        bar.autocorrectionType = .no
-        bar.returnKeyType = .search
-        bar.placeholder = "Find Rival"
-        let field = bar.searchTextField
+        field.delegate = self
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .search
+        field.placeholder = "Find Rival"
+        field.clearButtonMode = .whileEditing
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
         field.textColor = BrandUIColors.textPrimary
         field.accessibilityLabel = "Find Rival"
         field.accessibilityIdentifier = "fst.rivals.findRival.search"
-        navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = false
-        navigationItem.preferredSearchBarPlacement = .stacked
-        definesPresentationContext = true
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        field.addAction(UIAction { [weak self] _ in self?.queryChanged() }, for: .editingChanged)
     }
 
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        queryChanged()
-    }
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        searchBar.searchTextField.resignFirstResponder()
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
     }
 
     private func queryChanged() {
@@ -144,49 +130,32 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
         scheduleSearch()
     }
 
-    private func observeKeyboard() {
-        let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(keyboardWillChangeFrame(_:)),
-            name: UIResponder.keyboardWillChangeFrameNotification, object: nil
-        )
-        center.addObserver(
-            self, selector: #selector(keyboardWillChangeFrame(_:)),
-            name: UIResponder.keyboardWillHideNotification, object: nil
-        )
-    }
-
-    @objc private func keyboardWillChangeFrame(_ notification: Notification) {
-        let keyboardFrame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .null
-        let keyboard = view.convert(keyboardFrame, from: nil)
-        let overlap = max(0, scroll.frame.maxY - keyboard.minY)
-        scroll.contentInset.bottom = overlap
-        scroll.verticalScrollIndicatorInsets.bottom = overlap
-    }
-
     // MARK: Search
 
     private func scheduleSearch() {
         searchTask?.cancel()
-        let term = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let term = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard term.count >= 2 else { return }
         phase = .loading
         render()
+        let session = context.session
         searchTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            let next: Phase
             do {
                 try await Task.sleep(for: .milliseconds(250))
-                let response = try await self.context.session.client().searchPlayers(query: term)
+                let response = try await session.client().searchPlayers(query: term)
                 try Task.checkCancellation()
-                self.phase = .results(response.results)
+                next = .results(response.results)
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                self.phase = .failed(ServiceIssue(error))
+                next = .failed(ServiceIssue(error))
             }
+            guard let self else { return }
+            self.phase = next
             self.render()
         }
     }
@@ -236,8 +205,6 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
         symbol.adjustsImageSizeForAccessibilityContentSizeCategory = true
         symbol.contentMode = .scaleAspectFit
-        symbol.setContentHuggingPriority(.required, for: .horizontal)
-        symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
         symbol.isAccessibilityElement = false
         let label = UKLabel(player.displayName, wrapsToLayoutWidth: true)
         let row = UIStackView(arrangedSubviews: [symbol, label])
@@ -245,11 +212,15 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
         row.alignment = .center
         row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false
+        row.isUserInteractionEnabled = false
+        row.accessibilityElementsHidden = true
         let button = UIButton(type: .system)
         button.addSubview(row)
         NSLayoutConstraint.activate([
+            symbol.widthAnchor.constraint(equalToConstant: 24),
+            symbol.heightAnchor.constraint(equalTo: symbol.widthAnchor),
             row.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor),
+            row.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             row.topAnchor.constraint(equalTo: button.topAnchor),
             row.bottomAnchor.constraint(equalTo: button.bottomAnchor),
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -257,7 +228,7 @@ final class UKFindRivalViewController: UKFormViewController, UISearchBarDelegate
         button.accessibilityLabel = "View rivalry with \(player.displayName)"
         button.accessibilityIdentifier = "fst.rivals.findRival.result.\(player.accountId)"
         button.addAction(UIAction { [weak self] _ in
-            self?.searchController.searchBar.searchTextField.resignFirstResponder()
+            self?.field.resignFirstResponder()
             self?.navigator?.push(.rivalDetail(rivalId: player.accountId, name: player.displayName, scope: nil))
         }, for: .primaryActionTriggered)
         return button

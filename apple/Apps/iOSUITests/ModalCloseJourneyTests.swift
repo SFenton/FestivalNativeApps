@@ -10,7 +10,8 @@ import XCTest
 /// service on 8765 is never assumed).
 final class ModalCloseJourneyTests: XCTestCase {
     /// Loopback fixture origin for this class.
-    private static let fixtureOrigin = "http://127.0.0.1:18823"
+    private static let fixtureOrigin = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"]
+        ?? "http://127.0.0.1:18823"
 
     /// The fixture app, first-run guides off unless a test asks for them.
     ///
@@ -64,7 +65,7 @@ final class ModalCloseJourneyTests: XCTestCase {
     /// Replace the text in the Find Rival search field while it owns keyboard focus.
     @MainActor
     private func replaceFindRivalSearch(_ old: String, with new: String, in app: XCUIApplication) {
-        let field = app.searchFields["fst.rivals.findRival.search"]
+        let field = app.textFields["fst.rivals.findRival.search"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         if !field.hasFocus { field.tap() }
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + new)
@@ -126,7 +127,7 @@ final class ModalCloseJourneyTests: XCTestCase {
         closeWithSystemClose("fst.suggestions.filter.done", in: app, shot: "modal-close-suggestions-filter")
     }
 
-    /// Rivals: Find Rival.
+    /// Find Rival uses the system Close, which UIKit can move to the Duo window rail.
     @MainActor
     func testFindRivalClosesWithSystemClose() throws {
         continueAfterFailure = false
@@ -136,7 +137,20 @@ final class ModalCloseJourneyTests: XCTestCase {
         ])
         app.launch()
         tap("fst.rivals.findRival", in: app)
-        closeWithSystemClose("fst.rivals.findRival.close", in: app)
+        let identifier = "fst.rivals.findRival.close"
+        let search = app.textFields["fst.rivals.findRival.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        let close = app.buttons[identifier]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        if !app.navigationBars.buttons[identifier].exists {
+            let window = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(close.frame.midX, window.maxX - 80, "UIKit moved Close to the rail")
+        }
+        XCTAssertEqual(close.label, "Close")
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(close.exists)
     }
 
     /// Query cancellation, failure/retry, empty and result states remain explicit, and a
@@ -154,7 +168,7 @@ final class ModalCloseJourneyTests: XCTestCase {
         let bar = app.navigationBars["Find Rival"]
         XCTAssertTrue(bar.waitForExistence(timeout: 15))
         XCTAssertFalse(app.staticTexts["Find a Rival"].exists, "the task heading is duplicated")
-        let field = app.searchFields["fst.rivals.findRival.search"]
+        let field = app.textFields["fst.rivals.findRival.search"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertEqual(field.label, "Find Rival")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the field takes focus")
@@ -185,66 +199,107 @@ final class ModalCloseJourneyTests: XCTestCase {
         XCTAssertEqual(result.label, "View rivalry with Fixture Player 1")
         result.tap()
         XCTAssertTrue(app.buttons["fst.rival-detail.view-profile"].waitForExistence(timeout: 15))
-        XCTAssertFalse(app.navigationBars.buttons["fst.rivals.findRival.close"].exists,
-                       "a pushed destination uses Back inside the sheet, not another sheet")
+        XCTAssertFalse(field.isHittable, "a pushed result covers the search field")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening a result ends keyboard editing")
+        XCTAssertFalse(app.buttons["fst.rivals.findRival.close"].isHittable,
+                       "the pushed destination must not show the root sheet's Close")
     }
 
     /// On the folded Duo cover, the native search, cardless states and grouped result rows
     /// stay above the keyboard at AX5, with complete labels and 44 pt targets.
     @MainActor
     func testFindRivalFoldedDuoAX5FitsKeyboardAndAudits() throws {
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        let test = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            test["FST_DUO_SPLIT_TEST"] == "1" && (test["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated Duo simulator"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let orientation = device.orientation
+        let angle = hinge.angle
+        defer {
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        device.orientation = .portrait
+        hinge.angle = 0
         continueAfterFailure = false
         let app = fixtureApp([
             "FST_DEBUG_ROUTE": "rivals",
             "FST_DEBUG_PROFILE": "fixture-riv:Fixture Riv",
-            "FST_DEBUG_DUO_WINDOW_REMOTE": "1",
-            "FST_DEBUG_DUO_WINDOW": "folded",
         ])
         app.launchArguments += [
             "-UIPreferredContentSizeCategoryName",
             UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
         ]
         app.launch()
-        let window = app.staticTexts["fst.shell.debug.duo-window"]
-        let folded = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label BEGINSWITH %@", "folded "), object: window
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [folded], timeout: FestivalApp.budget(10)), .completed)
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            abs(hinge.angle) < 0.05 && window.frame.size == CGSize(width: 466, height: 678)
+        }, "Expected the real Duo cover display, not a synthetic size class")
         tap("fst.rivals.findRival", in: app)
 
-        let field = app.searchFields["fst.rivals.findRival.search"]
+        let field = app.textFields["fst.rivals.findRival.search"]
+        let form = app.collectionViews["fst.rivals.findRival.form"]
+        let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            keyboard.exists && form.frame.maxY <= keyboard.frame.minY + 1
+        }, "The scroll viewport ends above the keyboard")
         XCTAssertGreaterThanOrEqual(field.frame.height, 44)
+
+        func revealBottom(of element: XCUIElement) {
+            if element.frame.maxY > form.frame.maxY + 1 { form.swipeUp() }
+            XCTAssertTrue(keyboard.exists, "Scrolling the form must keep the keyboard open")
+            XCTAssertLessThanOrEqual(element.frame.maxY, form.frame.maxY + 1, element.identifier)
+        }
 
         field.typeText("busy")
         let failure = findRivalState("fst.rivals.findRival.error", in: app)
         XCTAssertTrue(failure.waitForExistence(timeout: 15))
-        XCTAssertLessThanOrEqual(failure.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         let retry = app.buttons["fst.service-status.retry"]
+        revealBottom(of: retry)
         XCTAssertTrue(retry.isHittable)
         XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
         XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        if !field.isHittable { form.swipeDown() }
 
         replaceFindRivalSearch("busy", with: "zzz-nobody", in: app)
         let empty = findRivalState("fst.rivals.findRival.empty", in: app)
         XCTAssertTrue(empty.waitForExistence(timeout: 15))
-        XCTAssertLessThanOrEqual(empty.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        XCTAssertTrue(empty.label.contains("Check the spelling or try another player name."))
+        revealBottom(of: empty)
+        if !field.isHittable { form.swipeDown() }
 
         replaceFindRivalSearch("zzz-nobody", with: "Fixture", in: app)
         let first = app.buttons["fst.rivals.findRival.result.fixture-player-1"]
         let second = app.buttons["fst.rivals.findRival.result.fixture-player-2"]
         XCTAssertTrue(first.waitForExistence(timeout: 15))
-        XCTAssertTrue(first.isHittable && second.isHittable)
+        XCTAssertTrue(first.isHittable)
         XCTAssertTrue(first.label.hasSuffix("Fixture Player 1"))
         XCTAssertTrue(second.label.hasSuffix("Fixture Player 2"))
         XCTAssertGreaterThanOrEqual(first.frame.height, 44)
         XCTAssertGreaterThanOrEqual(second.frame.height, 44)
         XCTAssertLessThan(first.frame.minY, second.frame.minY, "rows keep their result order")
-        XCTAssertLessThanOrEqual(second.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        revealBottom(of: second)
+        XCTAssertTrue(second.isHittable)
+        XCTAssertGreaterThanOrEqual(second.frame.minY, form.frame.minY - 1)
+        let visibleName = RecognizedText.lines(in: second.screenshot()).map(\.text).joined(separator: " ")
+        XCTAssertTrue(visibleName.contains("Fixture Player 2"), "The complete result name must paint: \(visibleName)")
+        let searchKey = keyboard.buttons["Search"]
+        XCTAssertTrue(searchKey.exists)
+        searchKey.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10))
         try app.performAccessibilityAudit(
             for: XCUIAccessibilityAuditType.all.subtracting(.contrast)
         )
+        #else
+        throw XCTSkip("Run on a simulator with XCTest hinge support")
+        #endif
     }
 
     /// Notifications (the bell shows only with a selected profile). `fixture-riv` has an
