@@ -112,6 +112,7 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
         ])
         app.launch()
         let show = app.buttons["fst.settings.whats-new"]
+        ShellUITestSupport.openSettingsTopic("version", showing: show, in: app)
         XCTAssertTrue(show.waitForExistence(timeout: FestivalApp.budget(8)), "Settings offers What's New replay")
         show.tap()
         let close = app.buttons["fst.whats-new.close"]

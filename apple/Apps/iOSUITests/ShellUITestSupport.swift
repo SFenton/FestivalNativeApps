@@ -14,6 +14,41 @@ enum ShellUITestSupport {
         ).firstMatch
     }
 
+    /// Open a Settings topic from the UIKit list; the SwiftUI reference keeps its inline controls.
+    @MainActor
+    static func openSettingsTopic(
+        _ topic: String, showing control: XCUIElement, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        #if FST_UIKIT_PORT
+        if !control.exists {
+            let row = app.buttons["fst.settings.topic.\(topic)"]
+            if !row.waitForExistence(timeout: FestivalApp.budget(2)) {
+                leaveSettingsTopic(in: app, file: file, line: line)
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(10)), file: file, line: line)
+            let scroll = app.scrollViews.containing(.button, identifier: row.identifier).firstMatch
+            for _ in 0..<6 where !row.isHittable { scroll.swipeUp() }
+            for _ in 0..<6 where !row.isHittable { scroll.swipeDown() }
+            XCTAssertTrue(row.isHittable, file: file, line: line)
+            row.tap()
+            XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(10)), file: file, line: line)
+        }
+        #endif
+    }
+
+    /// Return from a UIKit topic to the root list, whether it pushed or opened a split detail.
+    @MainActor
+    static func leaveSettingsTopic(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        #if FST_UIKIT_PORT
+        let splitBack = app.buttons[SplitBandUITestSupport.rootBackID]
+        let back = splitBack.exists ? splitBack : backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: FestivalApp.budget(10)), file: file, line: line)
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: FestivalApp.budget(5)), file: file, line: line)
+        #endif
+    }
+
     /// On-screen buttons titled `title` that are not in a navigation bar or the drawer.
     ///
     /// The Duo shows its tabs in a vertical bar that XCUITest does not report as a tab

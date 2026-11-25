@@ -99,6 +99,7 @@ final class ShellJourneyTests: XCTestCase {
         XCTAssertTrue(settings.isHittable)
         settings.tap()
         let instruments = app.descendants(matching: .any)["fst.settings.show-instrument-icons"].firstMatch
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: instruments, in: app)
         XCTAssertTrue(instruments.waitForExistence(timeout: 10))
         XCTAssertTrue(settings.isSelected)
         XCTAssertFalse(songs.isSelected)

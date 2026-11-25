@@ -278,6 +278,7 @@ final class SongDetailJourneyTests: XCTestCase {
         let setting = app.descendants(matching: .any).matching(
             identifier: "fst.settings.path-default-view"
         ).firstMatch
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: setting, in: app)
         XCTAssertTrue(setting.waitForExistence(timeout: 10))
         SongsUITestSupport.reveal(setting, in: app, scrollingUp: false)
         // Inline accordion: the header speaks "<choice>, Collapsed|Expanded" and expands
@@ -299,7 +300,7 @@ final class SongDetailJourneyTests: XCTestCase {
         option.tap()
         XCTAssertEqual(setting.value as? String, "\(changed), Expanded")
         XCTAssertTrue(option.isSelected)
-        XCTAssertTrue(app.navigationBars["Settings"].exists, "Choosing must not navigate away")
+        XCTAssertTrue(setting.exists, "Choosing must not navigate away")
 
         SongsUITestSupport.rootControl("Songs", app: app).tap()
         let song = app.buttons["fst.songs.row.fixture-pulse"]
@@ -330,6 +331,7 @@ final class SongDetailJourneyTests: XCTestCase {
             sidebar.tap()
         }
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: setting, in: app)
         SongsUITestSupport.reveal(setting, in: app, scrollingUp: false)
         if (setting.value as? String)?.hasSuffix(", Collapsed") == true { setting.tap() }
         app.buttons["fst.settings.path-default-view.\(original.lowercased())"].tap()

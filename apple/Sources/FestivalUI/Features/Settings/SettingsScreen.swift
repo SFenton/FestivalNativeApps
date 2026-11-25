@@ -309,6 +309,21 @@ struct SettingsScreen: View {
     /// - Parameter topic: The open topic.
     @ViewBuilder private func topicContent(_ topic: SettingsTopic) -> some View {
         switch topic {
+        case .appSettings:
+            SettingsSectionCard(topic.rowTitle, subtitle: topic.subtitle, titled: false) {
+                instrumentIconsRow
+                visualOrderRows
+                if feedbackEnabled { feedbackRows }
+            }
+        case .scoreAndPath:
+            SettingsSectionCard(topic.rowTitle, subtitle: topic.subtitle, titled: false) {
+                pathRows
+                invalidScoreRows
+            }
+        case .leaderboard:
+            SettingsSectionCard(topic.rowTitle, subtitle: topic.subtitle, titled: false) {
+                experimentalRanksRow
+            }
         case .songRowOrder:
             SettingsSectionCard(topic.rowTitle, subtitle: topic.subtitle, titled: false) {
                 if enableVisualOrder {

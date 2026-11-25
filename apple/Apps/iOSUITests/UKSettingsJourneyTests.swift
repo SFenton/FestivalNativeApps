@@ -17,12 +17,17 @@ final class UKSettingsJourneyTests: XCTestCase {
     // MARK: - Helpers
 
     @MainActor
-    private func launch(_ env: [String: String] = [:], largeText: Bool = false, arguments: [String] = []) -> XCUIApplication {
+    private func launch(
+        _ env: [String: String] = [:], topic: String? = nil, largeText: Bool = false, arguments: [String] = []
+    ) -> XCUIApplication {
         var environment = [
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "settings",
         ]
+        #if FST_UIKIT_PORT
+        if let topic { environment["FST_DEBUG_ROUTE"] = "settingsTopic:\(topic)" }
+        #endif
         environment.merge(env) { $1 }
         let app = FestivalApp.makeApp(environment)
         app.launchArguments += arguments
@@ -181,13 +186,55 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     // MARK: - Settings page
 
+    #if FST_UIKIT_PORT
+    /// Quick Links land on described topic rows without opening them. Compact Back and
+    /// split Back both return to the same list position, preserving the setting.
+    @MainActor
+    func testSettingsTopicQuickLinkLandsBeforeNativeDrillDown() throws {
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"], largeText: true)
+        defer { app.terminate() }
+        let links = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(links.waitForExistence(timeout: FestivalApp.budget(15)))
+        let split = element(app, "fst.settings.placeholder").exists
+        links.tap()
+        let link = FestivalApp.revealQuickLinkRow("leaderboard", label: "Leaderboard", in: app)
+        XCTAssertTrue(link.isHittable)
+        link.tap()
+        let row = app.buttons["fst.settings.topic.leaderboard"]
+        XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(row.isHittable)
+        XCTAssertEqual(row.label, "Leaderboard")
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        let painted = RecognizedText.lines(in: row.screenshot()).map(\.text).joined(separator: " ")
+        XCTAssertTrue(RecognizedText.showsWhole("Ranking options", in: painted), "Topic description: \(painted)")
+        let toggle = app.switches["fst.settings.experimental-ranks"]
+        XCTAssertFalse(toggle.exists, "Jumping to a topic must not open it")
+        XCTAssertFalse(row.isSelected)
+        let frame = row.frame
+        row.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(10)))
+        if split { XCTAssertTrue(row.isSelected) }
+        let original = try XCTUnwrap(toggle.value as? String)
+        let changed = original == "1" ? "0" : "1"
+        SongsUITestSupport.setSwitch(toggle, to: changed)
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        XCTAssertTrue(row.isHittable)
+        XCTAssertFalse(row.isSelected)
+        XCTAssertEqual(row.frame.minY, frame.minY, accuracy: 1)
+        row.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(toggle.value as? String, changed)
+        SongsUITestSupport.setSwitch(toggle, to: original)
+    }
+    #endif
+
     /// Settings uses the shared title scrim without adding a focus stop or covering its first switch.
     @MainActor
     func testSettingsTitleScrimKeepsFirstSwitchReachable() throws {
         let app = launch([
             "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
-        ])
+        ], topic: "appSettings")
         defer { app.terminate() }
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height > window.width, "Requires a phone or the Duo cover")
@@ -205,7 +252,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1")
     }
 
-    /// Adding the available Feedback actions keeps an open CHOpt choice and its selected state.
+    /// Adding the available Feedback actions leaves the open preferences' state in place.
     @MainActor
     func testFeedbackAvailabilityPreservesOpenPathChoice() async throws {
         try XCTSkipUnless(
@@ -231,12 +278,21 @@ final class UKSettingsJourneyTests: XCTestCase {
         let app = launch([
             "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
-        ], arguments: [
+        ], topic: "appSettings", arguments: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
-            "-fst.accessibility.reduceMotion", "YES", "-fst.settings.enableVisualOrder", "NO",
+            "-fst.accessibility.reduceMotion", "YES",
             "-fst.settings.pathDefaultView", "image",
         ])
         defer { app.terminate() }
+        #if FST_UIKIT_PORT
+        let order = app.switches["fst.settings.enable-visual-order"]
+        XCTAssertTrue(order.waitForExistence(timeout: FestivalApp.budget(10)))
+        let original = try XCTUnwrap(order.value as? String)
+        SongsUITestSupport.setSwitch(order, to: "1")
+        let score = element(app, "fst.settings.song-row-order.score")
+        XCTAssertTrue(score.waitForExistence(timeout: FestivalApp.budget(5)))
+        let position = score.value as? String
+        #else
         let choiceID = "fst.settings.path-default-view"
         let choice = element(app, choiceID)
         let image = app.buttons["\(choiceID).image"]
@@ -244,6 +300,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
         XCTAssertTrue(image.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertTrue(image.isSelected)
+        #endif
         let report = FeedbackJourney.row("bug", in: app)
         XCTAssertFalse(report.exists)
         let read = try await fixture()
@@ -254,12 +311,21 @@ final class UKSettingsJourneyTests: XCTestCase {
         let on = try await fixture("?features=on&reset=1")
         XCTAssertEqual(on.features, "on")
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        #if FST_UIKIT_PORT
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: order, in: app)
+        #endif
         XCTAssertTrue(report.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(FeedbackJourney.row("feature", in: app).exists)
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(order.value as? String, "1")
+        XCTAssertEqual(score.value as? String, position)
+        SongsUITestSupport.setSwitch(order, to: original)
+        #else
         XCTAssertEqual(choice.value as? String, "Image, Expanded")
         XCTAssertTrue(image.exists && image.isSelected)
         XCTAssertTrue(FeedbackJourney.scrollTo(image, in: app))
         SongsUITestSupport.record(app, name: "settings-chopt-choice-after-feedback-available")
+        #endif
     }
 
     /// Settings separators align with the switch labels, including the row revealed by a switch.
@@ -277,12 +343,15 @@ final class UKSettingsJourneyTests: XCTestCase {
         try XCTSkipUnless(bounds.width < 500 && bounds.height > bounds.width, "Requires a phone or the Duo cover")
 
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         XCTAssertTrue(icons.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(icons.isHittable && icons.isEnabled)
         try assertInsetSeparator(after: icons, in: window)
         SongsUITestSupport.record(app, name: "settings-separator-at-top")
 
         let filter = app.switches["fst.settings.filter-invalid-scores"]
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: filter, in: app)
         let leeway = app.sliders["fst.settings.leeway"]
         XCTAssertTrue(filter.exists)
         positionWrappedSetting(filter, in: app)
@@ -335,7 +404,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         let app = launch([
             "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off", "FST_DEBUG_FLAT_BACKDROP": "1",
             "FST_UI_TEST_CLEAR_PROFILE": "0", "FST_DEBUG_ANONYMOUS": "1",
-        ], arguments: [
+        ], topic: "scoreAndPath", arguments: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
             "-fst.accessibility.reduceMotion", "YES", "-fst.accessibility.moreContrast", "NO",
         ])
@@ -449,7 +518,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
 
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(15)))
-        navigateViaDrawer("settings", to: filter, in: app)
+        navigateViaDrawer("settings", to: filter, in: app, topic: "scoreAndPath")
         positionWrappedSetting(filter, in: app)
         SongsUITestSupport.setSwitch(filter, to: "1")
         XCTAssertTrue(slider.waitForExistence(timeout: FestivalApp.budget(5)))
@@ -458,14 +527,14 @@ final class UKSettingsJourneyTests: XCTestCase {
         verifySongs(fallback: false, phase: "maximum")
         try await verifyBoard(leeway: 5, phase: "maximum")
 
-        navigateViaDrawer("settings", to: filter, in: app)
+        navigateViaDrawer("settings", to: filter, in: app, topic: "scoreAndPath")
         positionWrappedSetting(filter, in: app)
         setLeewayEndpoint(slider, maximum: false)
         navigateViaDrawer("songs", to: song, in: app)
         verifySongs(fallback: true, phase: "minimum")
         try await verifyBoard(leeway: -5, phase: "minimum")
 
-        navigateViaDrawer("settings", to: filter, in: app)
+        navigateViaDrawer("settings", to: filter, in: app, topic: "scoreAndPath")
         positionWrappedSetting(filter, in: app)
         SongsUITestSupport.setSwitch(filter, to: "0")
         navigateViaDrawer("songs", to: song, in: app)
@@ -492,7 +561,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         let app = launch([
             "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off", "FST_DEBUG_FLAT_BACKDROP": "1",
             "FST_UI_TEST_CLEAR_PROFILE": "0", "FST_DEBUG_ANONYMOUS": "1",
-        ], arguments: [
+        ], topic: "scoreAndPath", arguments: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
             "-fst.accessibility.reduceMotion", "YES", "-fst.accessibility.moreContrast", "YES",
             "-fst.settings.filterInvalidScores", "YES",
@@ -535,13 +604,16 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     /// Switch between the mounted Settings and Songs destinations through their common drawer.
     @MainActor
-    private func navigateViaDrawer(_ destination: String, to target: XCUIElement, in app: XCUIApplication) {
+    private func navigateViaDrawer(
+        _ destination: String, to target: XCUIElement, in app: XCUIApplication, topic: String? = nil
+    ) {
         ShellUITestSupport.tapToolbarItem(
             "fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app
         )
         let link = app.buttons["fst.shell.drawer.\(destination)"]
         XCTAssertTrue(link.waitForExistence(timeout: FestivalApp.budget(5)))
         link.tap()
+        if let topic { ShellUITestSupport.openSettingsTopic(topic, showing: target, in: app) }
         XCTAssertTrue(target.waitForExistence(timeout: FestivalApp.budget(15)))
     }
 
@@ -577,7 +649,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     func testPathChoiceSpacingAndAccessibility() throws {
         let app = launch([
             "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off", "FST_DEBUG_FLAT_BACKDROP": "1",
-        ], arguments: [
+        ], topic: "scoreAndPath", arguments: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
             "-fst.settings.enableVisualOrder", "NO", "-fst.accessibility.reduceMotion", "YES",
         ])
@@ -692,7 +764,7 @@ final class UKSettingsJourneyTests: XCTestCase {
                           "The current value must draw as one whole word: \(lines)")
         }
 
-        let app = launch(flags, arguments: arguments)
+        let app = launch(flags, topic: "scoreAndPath", arguments: arguments)
         defer { app.terminate() }
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height > window.width, "Requires a phone or the Duo cover")
@@ -732,7 +804,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         assertChart("Text", in: app, checkpoint: "reopened")
         app.terminate()
 
-        let cold = launch(flags, arguments: arguments)
+        let cold = launch(flags, topic: "scoreAndPath", arguments: arguments)
         defer { cold.terminate() }
         let storedChoice = element(cold, choiceID)
         XCTAssertTrue(storedChoice.waitForExistence(timeout: FestivalApp.budget(15)))
@@ -745,7 +817,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     func testPathColumnGripReorderSurvivesColdLaunch() throws {
         let flags = ["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off", "FST_DEBUG_FLAT_BACKDROP": "1"]
         func start() -> XCUIApplication {
-            launch(flags, arguments: [
+            launch(flags, topic: "scoreAndPath", arguments: [
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
                 "-fst.settings.enableVisualOrder", "NO", "-fst.accessibility.reduceMotion", "YES",
             ])
@@ -875,7 +947,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
 
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(15)))
-        navigateViaDrawer("settings", to: toggle, in: app)
+        navigateViaDrawer("settings", to: toggle, in: app, topic: "appSettings")
         XCTAssertEqual(toggle.elementType, .switch)
         XCTAssertTrue(toggle.label.hasPrefix("Enable Independent Song Row Visual Order"))
         let originalState = try XCTUnwrap(toggle.value as? String)
@@ -888,7 +960,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         navigateViaDrawer("songs", to: song, in: app)
         assertSongOrder(scoreFirst: true, checkpoint: "before")
 
-        navigateViaDrawer("settings", to: toggle, in: app)
+        navigateViaDrawer("settings", to: toggle, in: app, topic: "appSettings")
         positionWrappedSetting(scoreRow, in: app)
         SongsUITestSupport.record(app, name: "settings-visual-order-before")
         moveToFirst(percentageRow, above: scoreRow)
@@ -899,7 +971,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         app.launch()
         assertSongOrder(scoreFirst: false, checkpoint: "cold")
 
-        navigateViaDrawer("settings", to: toggle, in: app)
+        navigateViaDrawer("settings", to: toggle, in: app, topic: "appSettings")
         XCTAssertEqual(toggle.value as? String, "1")
         SongsUITestSupport.reveal(toggle, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(toggle, to: "0")
@@ -907,7 +979,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         navigateViaDrawer("songs", to: song, in: app)
         assertSongOrder(scoreFirst: true, checkpoint: "switched-off")
 
-        navigateViaDrawer("settings", to: toggle, in: app)
+        navigateViaDrawer("settings", to: toggle, in: app, topic: "appSettings")
         SongsUITestSupport.setSwitch(toggle, to: "1")
         XCTAssertTrue(percentageRow.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertEqual(percentageRow.value as? String, "1 of 2", "Switching off must keep the saved custom order")
@@ -919,7 +991,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     /// Settings uses the app's blue tint without changing the native switch's spoken state.
     @MainActor
     func testEnabledInstrumentSwitchUsesAppTint() throws {
-        let app = launch(["FST_UI_TEST_RESET_SONG_CARDS": "1", "FST_UI_TEST_RESET_VISUALS": "1"])
+        let app = launch(["FST_UI_TEST_RESET_SONG_CARDS": "1", "FST_UI_TEST_RESET_VISUALS": "1"], topic: "appSettings")
         defer { app.terminate() }
         let toggle = app.switches["fst.settings.show-instrument-icons"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
@@ -934,7 +1006,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     func testWrappedSettingDescriptionKeepsNativeLeadingAndScales() throws {
         let description = "Display instrument icons on each song row showing which parts have leaderboard scores or FCs."
         func read(largeText: Bool) throws -> CGFloat {
-            let app = launch(["FST_UI_TEST_RESET_VISUALS": "1"], largeText: largeText)
+            let app = launch(["FST_UI_TEST_RESET_VISUALS": "1"], topic: "appSettings", largeText: largeText)
             defer { app.terminate() }
             let toggle = app.switches["fst.settings.show-instrument-icons"]
             XCTAssertTrue(toggle.waitForExistence(timeout: 15))
@@ -1012,7 +1084,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     /// A disabled setting communicates that state visually and ignores the same label tap that works when enabled.
     @MainActor
     func testShopHighlightLabelDimsAndDoesNotToggleWhileDisabled() throws {
-        let app = launch(["FST_UI_TEST_RESET_SONG_CARDS": "1", "FST_UI_TEST_RESET_VISUALS": "1"])
+        let app = launch(["FST_UI_TEST_RESET_SONG_CARDS": "1", "FST_UI_TEST_RESET_VISUALS": "1"], topic: "itemShop")
         defer { app.terminate() }
         let hide = app.switches["fst.settings.hide-shop"]
         let highlights = app.switches["fst.settings.shop-highlights"]
@@ -1066,11 +1138,14 @@ final class UKSettingsJourneyTests: XCTestCase {
             $0.frame.midX > window.maxX - 80 && $0.frame.width > 0
         })
         let toggle = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: toggle, in: app)
         XCTAssertTrue(toggle.waitForExistence(timeout: 15))
         XCTAssertTrue(toggle.isHittable)
         XCTAssertEqual(toggle.value as? String, "1")
         XCTAssertLessThanOrEqual(toggle.frame.maxX, railButton.frame.minX)
         let note = element(app, "fst.settings.path-column-order.note")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: note, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         XCTAssertEqual(note.label, "Note")
         XCTAssertEqual(note.value as? String, "1 of 5")
@@ -1094,18 +1169,23 @@ final class UKSettingsJourneyTests: XCTestCase {
     @MainActor
     func testSettingsRowsAreNamedStatefulAndLargeEnough() throws {
         let app = launch()
-        let toggles = [
-            "fst.settings.show-instrument-icons", "fst.settings.enable-visual-order", "fst.settings.filter-invalid-scores",
-            "fst.settings.experimental-ranks", "fst.settings.reduce-motion", "fst.settings.disable-artwork-animation",
-            "fst.settings.more-contrast", "fst.settings.less-transparency", "fst.settings.hide-shop", "fst.settings.shop-highlights",
+        let groups = [
+            ("appSettings", ["show-instrument-icons", "enable-visual-order"]),
+            ("scoreAndPath", ["filter-invalid-scores"]),
+            ("leaderboard", ["experimental-ranks"]),
+            ("accessibility", ["reduce-motion", "disable-artwork-animation", "more-contrast", "less-transparency"]),
+            ("itemShop", ["hide-shop", "shop-highlights"]),
         ]
-        XCTAssertTrue(app.switches[toggles[0]].waitForExistence(timeout: 20))
-        for id in toggles {
-            let toggle = app.switches[id]
-            SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
-            XCTAssertFalse(toggle.label.isEmpty, "\(id) has no label")
-            XCTAssertTrue(["0", "1"].contains(toggle.value as? String ?? ""), "\(id) has no on/off value")
-            XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.5, "\(id) target height")
+        for (topic, ids) in groups {
+            ShellUITestSupport.openSettingsTopic(topic, showing: app.switches["fst.settings.\(ids[0])"], in: app)
+            for id in ids {
+                let toggle = app.switches["fst.settings.\(id)"]
+                SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
+                XCTAssertFalse(toggle.label.isEmpty, "\(id) has no label")
+                XCTAssertTrue(["0", "1"].contains(toggle.value as? String ?? ""), "\(id) has no on/off value")
+                XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.5, "\(id) target height")
+            }
+            if topic != "itemShop" { ShellUITestSupport.leaveSettingsTopic(in: app) }
         }
         let hide = app.switches["fst.settings.hide-shop"]
         SongsUITestSupport.reveal(hide, in: app, scrollingUp: true)
@@ -1114,6 +1194,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertFalse(highlights.isEnabled, "Highlight Shop Items follows Hide Item Shop")
         SongsUITestSupport.setSwitch(hide, to: "0")
         XCTAssertTrue(highlights.isEnabled)
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         for id in ["fst.settings.licenses", "fst.settings.privacy-policy"] {
             let row = app.buttons[id]
             SongsUITestSupport.reveal(row, in: app, scrollingUp: false)
@@ -1128,10 +1209,12 @@ final class UKSettingsJourneyTests: XCTestCase {
     func testResetRestoresDefaultsAfterConfirmation() throws {
         let app = launch()
         let motion = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         XCTAssertTrue(motion.waitForExistence(timeout: 20))
         SongsUITestSupport.reveal(motion, in: app, scrollingUp: true)
         let original = motion.value as? String ?? "0"
         SongsUITestSupport.setSwitch(motion, to: "1")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         let reset = app.buttons["fst.settings.reset"]
         SongsUITestSupport.reveal(reset, in: app, scrollingUp: false)
         reset.tap()
@@ -1142,6 +1225,7 @@ final class UKSettingsJourneyTests: XCTestCase {
             confirmations.allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "fst.settings.reset" }
         )
         confirm.tap()
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         SongsUITestSupport.reveal(motion, in: app, scrollingUp: true)
         XCTAssertEqual(motion.value as? String, "0", "Reset restores Reduce Motion (was \(original))")
     }
@@ -1161,10 +1245,23 @@ final class UKSettingsJourneyTests: XCTestCase {
             "FST_UI_TEST_RESET_VISUALS": "1",
         ])
         defer { app.terminate() }
+        if isPad { WindowResize.fill(app) }
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width >= 720 && window.width > window.height,
                           "Requires a landscape iPad or unfolded landscape Duo")
         try assertSplitLicensesKeepsAccountControlsInSettings(in: app, window: window)
+        #if FST_UIKIT_PORT
+        let row = app.buttons["fst.settings.topic.appSettings"]
+        let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
+        XCTAssertTrue(row.isSelected)
+        let pane = element(app, "fst.split.trailing")
+        XCTAssertLessThanOrEqual(row.frame.maxX, pane.frame.minX)
+        XCTAssertGreaterThanOrEqual(icons.frame.minX, pane.frame.minX)
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        XCTAssertTrue(element(app, "fst.settings.placeholder").exists)
+        XCTAssertTrue(row.isHittable && !row.isSelected)
+        #endif
     }
 
     /// Reuse the Licenses routing assertions for a wide Settings split.
@@ -1194,11 +1291,15 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
         let reading = RecognizedText.recognize(note, label: note.label, frame: note.frame)
         XCTAssertTrue(RecognizedText.showsWhole(note.label, in: reading.text), "The entire note must fit in the detail pane")
-        let showIcons = app.switches["fst.settings.show-instrument-icons"]
-        XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
-        XCTAssertTrue(showIcons.isHittable)
-        XCTAssertEqual(pane.frame.minX - showIcons.frame.maxX, 33, accuracy: 3,
-                       "The Settings row ends at its card margin, not an inherited rail inset")
+        #if FST_UIKIT_PORT
+        let leadingRow = app.buttons["fst.settings.topic.appSettings"]
+        #else
+        let leadingRow = app.switches["fst.settings.show-instrument-icons"]
+        #endif
+        XCTAssertTrue(leadingRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(leadingRow.isHittable)
+        XCTAssertLessThanOrEqual(leadingRow.frame.maxX, pane.frame.minX,
+                                 "The Settings row stays inside its leading pane")
         XCTAssertEqual(rootBack.firstMatch.label, "Back")
         XCTAssertTrue(rootBack.firstMatch.isHittable)
         XCTAssertTrue(pane.frame.contains(CGPoint(
@@ -1290,6 +1391,39 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(updating.frame.minX, 0, accuracy: 6, "The value stacks at the leading edge at AX5 on a narrow pane")
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// On the real unfolded portrait display, a service update paints a complete value.
+    @MainActor
+    func testPhysicalDuoPortraitServiceUpdatePaintsOneLine() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && environment["FST_SERVICE_INFO_DISCOVERY_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let orientation = device.orientation
+        let angle = hinge.angle
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        let app = launch(topic: "serviceInfo", largeText: true)
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        let state = element(app, "fst.settings.service-info.state")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            app.windows.firstMatch.frame.size == CGSize(width: 669, height: 951)
+                && abs(hinge.angle - .pi) < 0.05 && state.exists && state.value as? String == "Updating"
+        }, "Expected the real inner portrait display with the discovery fixture")
+        XCTAssertEqual(state.elementType, .staticText)
+        XCTAssertTrue(state.label.hasPrefix("Leaderboard Service State, "))
+        XCTAssertEqual(RecognizedText.lines(in: state.screenshot(), matching: ["Updating"]).count, 1)
+        SongsUITestSupport.record(app, name: "settings-service-updating-duo-portrait-ax5")
+    }
+    #endif
+
     /// The trailing Settings placeholder reads its heading and complete instruction, not its icon.
     @MainActor
     func testWideSettingsPlaceholderScalesAndReadsInOrder() throws {
@@ -1308,6 +1442,56 @@ final class UKSettingsJourneyTests: XCTestCase {
     #endif
 
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The same Settings selection becomes a compact push and returns to the split.
+    @MainActor
+    func testPhysicalDuoSettingsTopicSurvivesChangingPaneShape() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let initialAngle = hinge.angle
+        let initialOrientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer {
+            app.terminate()
+            device.orientation = initialOrientation
+            hinge.angle = initialAngle
+        }
+        let window = app.windows.firstMatch
+        let placeholder = element(app, "fst.settings.placeholder")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 951, height: 669) && placeholder.exists
+        })
+        let row = app.buttons["fst.settings.topic.scoreAndPath"]
+        let path = app.buttons["fst.settings.path-default-view"]
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: path, in: app)
+        XCTAssertTrue(row.isSelected)
+        let original = try XCTUnwrap(path.value as? String)
+        recordPhysicalDuoSettings(in: app, hinge: hinge, phase: "score-path-book")
+
+        hinge.angle = 0
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 466, height: 678) && path.isHittable && !row.isHittable
+        })
+        XCTAssertEqual(path.value as? String, original)
+        XCTAssertTrue(ShellUITestSupport.backButton(in: app).isHittable)
+        SongsUITestSupport.record(app, name: "physical-duo-settings-score-path-cover")
+
+        hinge.angle = .pi
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 951, height: 669) && path.isHittable && row.isSelected
+        })
+        XCTAssertEqual(path.value as? String, original)
+        recordPhysicalDuoSettings(in: app, hinge: hinge, phase: "score-path-restored")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.isHittable && !row.isSelected)
+    }
+
     /// The real flat Duo keeps Settings' selected-account rail while the placeholder scales
     /// and Licenses Back restores it without a debug window.
     @MainActor
@@ -1405,9 +1589,9 @@ final class UKSettingsJourneyTests: XCTestCase {
                 revealInSettingsScroll(licenses, type: .button)
                 XCTAssertTrue(licenses.isHittable)
                 licenses.tap()
-                let showIcons = app.switches["fst.settings.show-instrument-icons"]
-                XCTAssertTrue(showIcons.waitForExistence(timeout: 10))
-                revealInSettingsScroll(showIcons, type: .switch)
+                let appSettings = app.buttons["fst.settings.topic.appSettings"]
+                XCTAssertTrue(appSettings.waitForExistence(timeout: 10))
+                revealInSettingsScroll(appSettings, type: .button)
                 self.recordPhysicalDuoSettings(
                     in: app, hinge: hinge, phase: "\(phase)-licenses-open"
                 )
@@ -1537,7 +1721,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     /// Close; Next moves to a second page with Back; Done on the last page closes it.
     @MainActor
     func testFirstRunReplayFromSettings() throws {
-        let app = launch()
+        let app = launch(topic: "firstRun")
         let show = app.buttons["fst.settings.first-run.shop"]
         XCTAssertTrue(show.waitForExistence(timeout: 20))
         SongsUITestSupport.reveal(show, in: app, scrollingUp: false)
@@ -1588,6 +1772,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(guides.isHittable)
         guides.tap()
         let show = app.buttons["fst.settings.first-run.songs"]
+        ShellUITestSupport.openSettingsTopic("firstRun", showing: show, in: app)
         let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: show)
         XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 10), .completed)
         XCTAssertEqual(show.label, "Show Songs guide")
@@ -1631,7 +1816,7 @@ final class UKSettingsJourneyTests: XCTestCase {
     /// Accessibility card passes a scoped accessibility audit.
     @MainActor
     func testSettingsAtAX5PassesAScopedAudit() throws {
-        let app = launch(largeText: true)
+        let app = launch(topic: "appSettings", largeText: true)
         let icons = app.switches["fst.settings.show-instrument-icons"]
         XCTAssertTrue(icons.waitForExistence(timeout: 25))
         XCTAssertGreaterThanOrEqual(icons.frame.height, 43.5)

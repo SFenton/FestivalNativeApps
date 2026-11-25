@@ -295,6 +295,9 @@ final class ShopJourneyTests: XCTestCase {
             app.buttons["fst.shell.drawer.\(section)"].tap()
         }
         func revealHideShop(_ hidden: XCUIElement) {
+            #if FST_UIKIT_PORT
+            ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
+            #else
             if textSize.isAccessibilityCategory {
                 ShellUITestSupport.tapToolbarItem(
                     "fst.quick-links.open", overflowLabels: ["Quick Links"], in: app
@@ -307,6 +310,7 @@ final class ShopJourneyTests: XCTestCase {
                     return
                 }
             }
+            #endif
             SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         }
 
@@ -712,6 +716,7 @@ final class ShopJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originalHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -765,6 +770,7 @@ final class ShopJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originalHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")

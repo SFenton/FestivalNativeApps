@@ -56,10 +56,10 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
         standard.terminate()
 
         let app = launchSettings(size: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue)
-        let window = app.windows.firstMatch.frame
-
         let toggle = app.switches[Self.switchID]
         XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(15)), "the switch shows")
+        let scroll = try settingsScroll(in: app)
+        let viewport = scroll.frame
         _ = try reveal(toggle, in: app)
         XCTAssertTrue(toggle.label.contains("Enable Independent Song Row Visual Order"), "'\(toggle.label)'")
         XCTAssertEqual(toggle.value as? String, "1", "the switch reads on")
@@ -72,9 +72,9 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
             XCTAssertEqual(element.label, item.label, "\(item.key) is named by its web label")
             XCTAssertEqual(element.value as? String, "\(index + 1) of \(Self.rows.count)", "\(item.key) position")
             XCTAssertGreaterThanOrEqual(frame.height, 44 - 0.5, "\(item.key) is at least 44 pt tall: \(frame)")
-            XCTAssertGreaterThan(frame.width, window.width * 0.6, "\(item.key) spans the list: \(frame)")
-            XCTAssertGreaterThanOrEqual(frame.minX, window.minX - 0.5, "\(item.key) starts on screen: \(frame)")
-            XCTAssertLessThanOrEqual(frame.maxX, window.maxX + 0.5, "\(item.key) ends on screen: \(frame)")
+            XCTAssertGreaterThan(frame.width, viewport.width * 0.6, "\(item.key) spans the list: \(frame)")
+            XCTAssertGreaterThanOrEqual(frame.minX, viewport.minX - 0.5, "\(item.key) starts in the list: \(frame)")
+            XCTAssertLessThanOrEqual(frame.maxX, viewport.maxX + 0.5, "\(item.key) ends in the list: \(frame)")
             if item.key == "intensity" {
                 record(app, name: "settings-visual-order-rows-ax5")
                 let height = try read(element, drawn: item.label, "Song Intensity, AX5")
@@ -112,7 +112,9 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", size]
         }
         app.launch()
-        XCTAssertTrue(app.switches[Self.switchID].waitForExistence(timeout: FestivalApp.budget(30)), "Settings loads")
+        let toggle = app.switches[Self.switchID]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: toggle, in: app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(30)), "Settings loads")
         return app
     }
 
@@ -120,6 +122,13 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private func row(_ key: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "\(Self.listID).\(key)").firstMatch
+    }
+
+    /// Finds the topic's scroller, not the independent root list in a split window.
+    @MainActor
+    private func settingsScroll(in app: XCUIApplication) throws -> XCUIElement {
+        let scroll = app.scrollViews.containing(.switch, identifier: Self.switchID).firstMatch
+        return try XCTUnwrap(scroll.exists ? scroll : nil, "Settings must expose the topic's scroll view")
     }
 
     /// Scroll an element into the middle of the screen, clear of the scroll-edge fades
@@ -132,16 +141,18 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) throws -> XCUIElement {
         XCTAssertTrue(element.waitForExistence(timeout: FestivalApp.budget(20)), "\(element.identifier) exists")
-        let window = app.windows.firstMatch.frame
-        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let scroll = try settingsScroll(in: app)
+        let viewport = scroll.frame
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
         for _ in 0..<30 {
             let frame = element.frame
-            if element.isHittable, frame.minY >= window.height * 0.2, frame.maxY <= window.height * 0.75 { break }
-            // Drag from the middle (never a row's grip: the rows' leading edge), at most
-            // 0.35 screen per drag, moving the element's centre towards the middle.
-            let offset = max(-window.height * 0.35, min(window.height * 0.35, window.height * 0.45 - frame.midY))
-            start.withOffset(CGVector(dx: window.width * 0.3, dy: 0))
-                .press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: window.width * 0.3, dy: offset)))
+            if element.isHittable, frame.minY >= viewport.minY + viewport.height * 0.2,
+               frame.maxY <= viewport.minY + viewport.height * 0.75 { break }
+            // Drag from the trailing half (never a row's leading grip), at most
+            // 0.35 viewport per drag, moving the element's centre towards the middle.
+            let desiredY = viewport.minY + viewport.height * 0.45
+            let offset = max(-viewport.height * 0.35, min(viewport.height * 0.35, desiredY - frame.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: offset)))
         }
         sleep(UInt32(FestivalApp.budget(1)))
         XCTAssertTrue(element.isHittable, "\(element.identifier) scrolls on screen: \(element.frame)")

@@ -1,19 +1,10 @@
 import UIKit
 import XCTest
 
-/// Accessibility of Settings where the Diagnostics section used to be (#496, for #374).
-///
-/// #374 removed the Debug-only Diagnostics section (Tap Diagnostics, Tap Telemetry) that sat
-/// between Accessibility and Item Shop on the iPhone Settings page, and its Quick Link. These
-/// journeys run the Debug build (the only build that ever showed it) and check what VoiceOver
-/// and large-text users now get across that join: the Quick Links sheet offers Accessibility
-/// directly followed by Item Shop, named and at least 44 pt tall; on the page, the Accessibility
-/// heading, its four switches, the Item Shop heading and its two switches read in that order,
-/// up to the Show Instruments heading, with nothing named Diagnostics or Tap between them;
-/// each switch is named by its title, has the switch role, an on/off value, and a 44×44 pt
-/// target (HIG Accessibility, Mobility: "iOS, iPadOS 44×44pt"); each title is a heading; the
-/// region passes a scoped `performAccessibilityAudit`. At AX5 the heading's glyphs and the
-/// rows grow by `RecognizedText.minimumGrowth` and the heading is drawn whole.
+/// Accessibility and Item Shop remain adjacent after the removal of Debug Diagnostics (#374).
+/// UIKit Quick Links lands on the disclosure row without opening it, and each topic's switches
+/// read in order, expose their state and have a 44×44 pt target. The inline fallback checks
+/// the same switches and their section headings. Both check growth and scoped audits at AX5.
 ///
 /// Needs `tools/mock_service.py` (plain or `--large-catalogue`) at `SongsUITestSupport.fixtureURL`
 /// (port 8765, or `FST_FIXTURE_URL`); listed in `apple-ci` `JOURNEYS`.
@@ -32,8 +23,6 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         let title: String
     }
 
-    /// Accessibility, then Item Shop (Diagnostics sat between them until #374), closed by the
-    /// next section's heading.
     /// 44 pt, less one pixel of tolerance off the pixel grid (as `PathsSwitchAccessibilityJourneyTests`).
     private static let minimumTarget: CGFloat = 43.67
 
@@ -63,13 +52,21 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
 
     /// Settings' Quick Links sections, plus the removed ones that must not come back, so an
     /// iOS 27 menu row without an identifier is still found by its spoken title (R6, #665).
-    static let quickLinkSections: [FestivalApp.QuickLinkSection] = [
-        ("app-settings", "App Settings"), ("accessibility", "Accessibility"), ("item-shop", "Item Shop"),
-        ("show-instruments", "Show Instruments"), ("show-metadata", "Show Instrument Metadata"),
-        ("version", "Festival Score Tracker Version"), ("service-info", "Service Info"),
-        ("first-run", "First Run Guides"), ("licenses", "Licenses"), ("privacy-policy", "Privacy Policy"),
-        ("reset", "Reset Settings"), ("diagnostics", "Diagnostics"), ("tap-telemetry", "Tap Telemetry"),
-    ]
+    static let quickLinkSections: [FestivalApp.QuickLinkSection] = {
+        var sections: [FestivalApp.QuickLinkSection] = [
+            ("app-settings", "App Settings"), ("accessibility", "Accessibility"), ("item-shop", "Item Shop"),
+            ("show-instruments", "Show Instruments"), ("show-metadata", "Show Instrument Metadata"),
+            ("version", "Festival Score Tracker Version"), ("service-info", "Service Info"),
+            ("first-run", "First Run Guides"), ("licenses", "Licenses"), ("privacy-policy", "Privacy Policy"),
+            ("reset", "Reset Settings"), ("diagnostics", "Diagnostics"), ("tap-telemetry", "Tap Telemetry"),
+        ]
+        #if FST_UIKIT_PORT
+        sections.insert(contentsOf: [
+            (id: "score-and-path", label: "Score and Path"), (id: "leaderboard", label: "Leaderboard"),
+        ], at: 1)
+        #endif
+        return sections
+    }()
 
     /// One region element as read from a snapshot.
     private struct Node {
@@ -92,9 +89,13 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = launchSettings(largeText: false)
         try assertQuickLinksJoin(app, size: "default")
+        #if FST_UIKIT_PORT
+        _ = try collectTopics(app, size: "default")
+        #else
         assertTitleTapToggles(app, id: "fst.settings.reduce-motion", size: "default")
         try auditRegion(app, size: "default")
-        _ = try collectRegion(app, size: "default")
+        _ = try collectRegion(app, size: "default", entries: Self.region)
+        #endif
         SongsUITestSupport.record(app, name: "settings-a11y-region-default")
     }
 
@@ -107,15 +108,23 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         let regular = launchSettings(largeText: false)
         try assertQuickLinksJoin(regular, size: "default")
         let smallHeading = headingReading(regular, size: "default")
-        let small = try collectRegion(regular, size: "default")
+        #if FST_UIKIT_PORT
+        let small = try collectTopics(regular, size: "default")
+        #else
+        let small = try collectRegion(regular, size: "default", entries: Self.region)
+        #endif
         regular.terminate()
 
         let app = launchSettings(largeText: true)
         try assertQuickLinksJoin(app, size: "AX5")
         let largeHeading = headingReading(app, size: "AX5")
+        #if FST_UIKIT_PORT
+        let large = try collectTopics(app, size: "AX5")
+        #else
         assertTitleTapToggles(app, id: "fst.settings.reduce-motion", size: "AX5")
         try auditRegion(app, size: "AX5")
-        let large = try collectRegion(app, size: "AX5")
+        let large = try collectRegion(app, size: "AX5", entries: Self.region)
+        #endif
         SongsUITestSupport.record(app, name: "settings-a11y-region-ax5")
 
         let smallLine = try XCTUnwrap(smallHeading.lineHeight, "No default reading of the Accessibility heading")
@@ -189,6 +198,7 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         )
         let screen = FestivalApp.nodes(in: root) { $0.elementType == .window }.first?.frame ?? root.frame
         let visible = all.filter { screen.contains($0.frame) }.sorted { $0.frame.minY < $1.frame.minY }
+        #if !FST_UIKIT_PORT
         XCTAssertEqual(
             Array(visible.prefix(3).map(\.id)), ["app-settings", "accessibility", "item-shop"],
             "Accessibility is not directly followed by Item Shop at \(size): \(visible.map(\.id))", file: file, line: line
@@ -198,18 +208,35 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         }
         XCTAssertEqual(visible.dropFirst().first?.label, "Accessibility", file: file, line: line)
         XCTAssertEqual(visible.dropFirst(2).first?.label, "Item Shop", file: file, line: line)
+        #endif
 
-        FestivalApp.quickLinkRow("accessibility", label: "Accessibility", in: app).tap()
+        let accessibility = FestivalApp.revealQuickLinkRow("accessibility", label: "Accessibility", in: app)
+        XCTAssertTrue(accessibility.isHittable, file: file, line: line)
+        accessibility.tap()
         let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Accessibility"), object: open)
         XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: FestivalApp.budget(10)), .completed,
                        "Quick Links did not land on Accessibility at \(size)", file: file, line: line)
         // Let the jump settle before measuring.
         RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
+        #if FST_UIKIT_PORT
+        let topics = try FestivalApp.snapshotNodes(in: app) {
+            $0.elementType == .button && $0.identifier.hasPrefix("fst.settings.topic.")
+        }.map(\.identifier)
+        let index = try XCTUnwrap(topics.firstIndex(of: "fst.settings.topic.accessibility"))
+        XCTAssertEqual(topics.dropFirst(index + 1).first, "fst.settings.topic.itemShop")
+        XCTAssertFalse(app.switches["fst.settings.reduce-motion"].exists, "Quick Links only scrolls the list")
+        #endif
     }
 
     /// Vision's reading of the on-screen Accessibility heading.
     @MainActor
     private func headingReading(_ app: XCUIApplication, size: String) -> RecognizedText.Reading {
+        #if FST_UIKIT_PORT
+        let heading = app.buttons["fst.settings.topic.accessibility"]
+        XCTAssertTrue(heading.isHittable && heading.label == "Accessibility")
+        XCTAssertGreaterThanOrEqual(heading.frame.height, Self.minimumTarget)
+        return RecognizedText.recognizeLine("Accessibility", in: heading)
+        #else
         let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility"))
             .allElementsBoundByIndex.first { $0.isHittable }
         guard let heading else {
@@ -222,7 +249,28 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
             "The Accessibility heading is not drawn whole at \(size): '\(reading.text ?? "nothing")'"
         )
         return reading
+        #endif
     }
+
+    #if FST_UIKIT_PORT
+    /// Check each topic's actual reading order, state and switches after opening it.
+    @MainActor
+    private func collectTopics(_ app: XCUIApplication, size: String) throws -> [String: Node] {
+        let motion = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
+        assertTitleTapToggles(app, id: motion.identifier, size: size)
+        try auditRegion(app, size: size)
+        let accessibility = try collectRegion(app, size: size, entries: Array(Self.region[1..<5]))
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+
+        let hideShop = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hideShop, in: app)
+        try auditRegion(app, size: size)
+        let shop = try collectRegion(app, size: size, entries: Array(Self.region[6..<8]))
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        return accessibility.merging(shop) { current, _ in current }
+    }
+    #endif
 
     // MARK: - Touch target
 
@@ -286,28 +334,31 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
     ///   - size: Label for failure messages.
     /// - Returns: The first reading of each region element, by key.
     @MainActor
-    private func collectRegion(_ app: XCUIApplication, size: String) throws -> [String: Node] {
+    private func collectRegion(
+        _ app: XCUIApplication, size: String, entries: [Entry]
+    ) throws -> [String: Node] {
         var order: [String] = []
         var seen: [String: Node] = [:]
         let window = app.windows.firstMatch
         for _ in 0..<16 {
-            let (nodes, removed) = try regionNodes(app)
+            let (allNodes, removed) = try regionNodes(app)
+            let nodes = allNodes.filter { node in entries.contains { $0.key == node.key } }
             XCTAssertEqual(removed, [], "The removed Diagnostics section reads at \(size)")
-            let indices = nodes.compactMap { node in Self.region.firstIndex { $0.key == node.key } }
+            let indices = nodes.compactMap { node in entries.firstIndex { $0.key == node.key } }
             XCTAssertEqual(indices, indices.sorted(), "Out of order at \(size): \(nodes.map(\.key))")
             for node in nodes where seen[node.key] == nil {
                 seen[node.key] = node
                 order.append(node.key)
             }
-            if seen["Show Instruments"] != nil { break }
+            if seen.count == entries.count { break }
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
                 forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             )
         }
         XCTContext.runActivity(named: "Region at \(size): \(order.map { seen[$0].map { "\($0.key) '\($0.label)' \($0.frame)" } ?? $0 })") { _ in }
-        XCTAssertEqual(order, Self.region.map(\.key), "Region reading order at \(size)")
+        XCTAssertEqual(order, entries.map(\.key), "Region reading order at \(size)")
 
-        for entry in Self.region {
+        for entry in entries {
             let node = try XCTUnwrap(seen[entry.key], "\(entry.key) never read at \(size)")
             switch entry.kind {
             case .heading:
@@ -321,9 +372,10 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
             }
         }
         // Highlight Shop Items is disabled exactly while the Item Shop is hidden.
-        let hidden = seen["fst.settings.hide-shop"]?.value == "1"
-        XCTAssertEqual(seen["fst.settings.shop-highlights"]?.isEnabled, !hidden,
-                       "Highlight Shop Items enabled state does not follow Hide Item Shop at \(size)")
+        if let hide = seen["fst.settings.hide-shop"] {
+            XCTAssertEqual(seen["fst.settings.shop-highlights"]?.isEnabled, hide.value != "1",
+                           "Highlight Shop Items enabled state does not follow Hide Item Shop at \(size)")
+        }
         return seen
     }
 
@@ -418,7 +470,9 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         }
         XCTContext.runActivity(named: "Contrast measured ≥ 4.5:1 at \(size): \(flagged.map(\.name))") { _ in }
         // Hand the region back to the reading-order walk with its heading on screen.
+        #if !FST_UIKIT_PORT
         let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility")).firstMatch
         SongsUITestSupport.reveal(heading, in: app, scrollingUp: false)
+        #endif
     }
 }

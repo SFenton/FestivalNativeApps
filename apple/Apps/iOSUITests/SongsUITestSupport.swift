@@ -73,6 +73,7 @@ enum SongsUITestSupport {
     static func showSelectedScoreMetadata(in app: XCUIApplication) {
         rootControl("Settings", app: app).tap()
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         XCTAssertTrue(icons.waitForExistence(timeout: 10))
         XCTAssertTrue(icons.isEnabled)
         reveal(icons, in: app, scrollingUp: false)
@@ -292,6 +293,7 @@ enum SongsUITestSupport {
     static func showFixtureShop(in app: XCUIApplication) throws -> String {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         let original = try XCTUnwrap(hidden.value as? String)
         setSwitch(hidden, to: "0")
@@ -310,6 +312,7 @@ enum SongsUITestSupport {
     ) {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         setSwitch(hidden, to: original)
     }

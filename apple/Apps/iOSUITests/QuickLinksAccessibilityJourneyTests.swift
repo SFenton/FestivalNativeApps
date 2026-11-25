@@ -19,13 +19,9 @@ final class QuickLinksAccessibilityJourneyTests: XCTestCase {
     private static let itemPrefix = "fst.quick-links.item."
 
     /// Settings' sections in page order, with the names VoiceOver reads.
-    private static let settingsSections: [(id: String, title: String)] = [
-        ("app-settings", "App Settings"), ("accessibility", "Accessibility"), ("item-shop", "Item Shop"),
-        ("show-instruments", "Show Instruments"), ("show-metadata", "Show Instrument Metadata"),
-        ("version", "Festival Score Tracker Version"), ("service-info", "Service Info"),
-        ("first-run", "First Run Guides"), ("licenses", "Licenses"), ("privacy-policy", "Privacy Policy"),
-        ("reset", "Reset Settings"),
-    ]
+    private static let settingsSections = SettingsAccessibilityJourneyTests.quickLinkSections.filter {
+        $0.id != "diagnostics" && $0.id != "tap-telemetry"
+    }
 
     /// Fixture Settings with no persisted profile, optionally at a Dynamic Type size.
     ///
@@ -92,7 +88,7 @@ final class QuickLinksAccessibilityJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(visible.count, 2, "Too few rows on screen", file: file, line: line)
         let expected = Array(Self.settingsSections.prefix(visible.count))
         XCTAssertEqual(visible.map(\.id), expected.map(\.id), "Rows in page order", file: file, line: line)
-        XCTAssertEqual(visible.map(\.label), expected.map(\.title), "Rows named by section", file: file, line: line)
+        XCTAssertEqual(visible.map(\.label), expected.map(\.label), "Rows named by section", file: file, line: line)
         XCTAssertEqual(visible.filter(\.selected).map(\.id), ["app-settings"], "Only the current section is selected",
                        file: file, line: line)
         for row in visible {

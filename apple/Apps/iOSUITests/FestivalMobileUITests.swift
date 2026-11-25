@@ -598,6 +598,7 @@ final class FestivalMobileUITests: XCTestCase {
         app.launch()
         rootControl("Settings", app: app).tap()
         let motion = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         XCTAssertTrue(motion.waitForExistence(timeout: 10))
         let original = try XCTUnwrap(motion.value as? String)
         XCTAssertTrue(["0", "1"].contains(original))
@@ -619,6 +620,7 @@ final class FestivalMobileUITests: XCTestCase {
         app.launch()
         rootControl("Settings", app: app).tap()
         let restored = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: restored, in: app)
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertEqual(restored.value as? String, changed)
         SongsUITestSupport.reveal(restored, in: app, scrollingUp: true)
@@ -646,6 +648,7 @@ final class FestivalMobileUITests: XCTestCase {
         let motion = app.switches["fst.settings.reduce-motion"]
         let disableArt = app.switches["fst.settings.disable-artwork-animation"]
         let opaque = app.switches["fst.settings.less-transparency"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         reveal(motion, in: app, scrollingUp: true)
         let originalMotion = try XCTUnwrap(motion.value as? String)
         setSwitch(motion, to: "0")
@@ -854,6 +857,7 @@ final class FestivalMobileUITests: XCTestCase {
     private func showSelectedScoreMetadata(in app: XCUIApplication) {
         rootControl("Settings", app: app).tap()
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         XCTAssertTrue(icons.waitForExistence(timeout: 10))
         XCTAssertTrue(icons.isEnabled)
         reveal(icons, in: app, scrollingUp: false)
@@ -967,6 +971,7 @@ final class FestivalMobileUITests: XCTestCase {
     private func showFixtureShop(in app: XCUIApplication) throws -> String {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         let original = try XCTUnwrap(hidden.value as? String)
         setSwitch(hidden, to: "0")
@@ -985,6 +990,7 @@ final class FestivalMobileUITests: XCTestCase {
     ) {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         setSwitch(hidden, to: original)
     }

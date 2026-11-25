@@ -85,6 +85,7 @@ final class ModalCloseJourneyTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20))
         let whatsNew = app.buttons["fst.settings.whats-new"]
+        ShellUITestSupport.openSettingsTopic("version", showing: whatsNew, in: app)
         SongsUITestSupport.reveal(whatsNew, in: app, scrollingUp: true)
         whatsNew.tap()
         closeWithSystemClose("fst.whats-new.close", in: app, shot: "modal-close-whats-new")

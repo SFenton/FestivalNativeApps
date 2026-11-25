@@ -11,11 +11,15 @@ enum FeedbackJourney {
     ///   - extra: More launch environment.
     /// - Returns: The configured, not-yet-launched app.
     static func fixtureApp(origin: String, _ extra: [String: String] = [:]) -> XCUIApplication {
-        FestivalApp.makeApp([
+        var environment = [
             "FST_API_BASE_URL": origin,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "settings",
-        ].merging(extra) { _, new in new })
+        ]
+        #if FST_UIKIT_PORT
+        environment["FST_DEBUG_ROUTE"] = "settingsTopic:appSettings"
+        #endif
+        return FestivalApp.makeApp(environment.merging(extra) { _, new in new })
     }
 
     /// Whether the fixture service answers its features read.

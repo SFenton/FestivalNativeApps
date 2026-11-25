@@ -97,6 +97,79 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
     }
 
+    /// Topics occupy the trailing pane and Back clears the selection. Service Info and
+    /// Version paint aligned values whenever their actual row width can hold both labels.
+    @MainActor
+    func testSettingsTopicsAndServiceValuesInFilledWindow() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["FST_SERVICE_INFO_DISCOVERY_TEST"] == "1",
+                          "Use mock_service.py --service-info-discovery")
+        let app = fixtureApp(profile: true)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = "settingsTopic:serviceInfo"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        XCTAssertTrue(WindowResize.fill(app), "Settings needs a filled iPad window")
+        let pane = element(app, SplitBandUITestSupport.paneID)
+        let back = app.buttons[SplitBandUITestSupport.rootBackID]
+        let appSettings = app.buttons["fst.settings.topic.appSettings"]
+        let state = app.staticTexts["fst.settings.service-info.state"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) { state.exists && state.value as? String == "Updating" })
+        XCTAssertTrue(pane.frame.contains(state.frame))
+        XCTAssertTrue(state.label.hasPrefix("Leaderboard Service State, "))
+        try assertInlineValue(
+            state, title: "Leaderboard Service State", detail: "Registered Player Band Discovery", value: "Updating"
+        )
+        SongsUITestSupport.record(app, name: "settings-service-updating-inline-ipad")
+
+        XCTAssertTrue(back.isHittable)
+        XCTAssertEqual(back.label, "Back")
+        back.tap()
+        XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
+        appSettings.tap()
+        XCTAssertTrue(appSettings.waitForSelection(timeout: 10))
+        let controls = app.switches["fst.settings.show-instrument-icons"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 10))
+        XCTAssertTrue(pane.frame.contains(controls.frame))
+        XCTAssertTrue(app.buttons["fst.shell.profile"].exists)
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+
+        let serviceVersion = app.staticTexts["fst.settings.service-version"]
+        ShellUITestSupport.openSettingsTopic("version", showing: serviceVersion, in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { serviceVersion.value as? String == "fixture" })
+        let order = pane.staticTexts.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "fst.settings.app-version")),
+                          try XCTUnwrap(order.firstIndex(of: "fst.settings.build")))
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "fst.settings.build")),
+                          try XCTUnwrap(order.firstIndex(of: serviceVersion.identifier)))
+        try assertInlineValue(serviceVersion, title: "Service Version", value: "fixture")
+        SongsUITestSupport.record(app, name: "settings-version-inline-ipad")
+    }
+
+    /// Checks the value's painted position, since the AX label alone cannot show wrapping.
+    @MainActor
+    private func assertInlineValue(
+        _ row: XCUIElement, title: String, detail: String? = nil, value: String
+    ) throws {
+        let frame = row.frame
+        let capture = row.screenshot()
+        let image = try XCTUnwrap(capture.image.cgImage)
+        let turned = (image.width > image.height) != (frame.width > frame.height)
+        let lines = RecognizedText.lines(
+            in: capture, orientation: turned ? .left : .up, matching: [title, detail, value].compactMap { $0 }
+        )
+        let captureHeight = turned ? capture.image.size.width : capture.image.size.height
+        let toRowPoints = frame.height / captureHeight
+        let leading = try XCTUnwrap(lines.first { $0.text == title })
+        let trailing = try XCTUnwrap(lines.first { $0.text == value })
+        let titleColumn = if let detail {
+            leading.frame.union(try XCTUnwrap(lines.first { $0.text == detail }).frame)
+        } else {
+            leading.frame
+        }
+        XCTAssertLessThan(titleColumn.maxX, trailing.frame.minX)
+        XCTAssertEqual(titleColumn.midY * toRowPoints, trailing.frame.midY * toRowPoints, accuracy: 5)
+    }
+
     /// With a player, the flyout adds the profile rows and its footer names the player.
     @MainActor
     func testFlyoutProfileRowsAndFooter() throws {
