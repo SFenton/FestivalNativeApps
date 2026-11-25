@@ -77,6 +77,8 @@ Agent decision (#344, 2026-10-07; owner may override with `/choose`): options we
 
 When both visible panes offer the same contextual tool, the rail's one instance acts on the frontmost detail. Updating it must not replace the leading page's own action or reinstall the drawer. On the Duo vertical rail, the root Back owns the leading slot; a drawer supplied by the list joins the independent page-action group instead of competing with Back in a native leading group. On horizontal bars the drawer can supplement Back in the leading group.
 
+In UIKit, the selected player's Statistics opened from a Full Rankings (instrument or combo) or solo song-board footer covers the split just like a Profile opened from a board row; native Back restores the same board and pager. **Supersedes:** treating that nested Statistics as a detail-pane page (owner request, IMG_0121). Its route, non-board entry behavior and macOS behavior are unchanged.
+
 ## Canonical implementation
 
 | Sub-behavior | Apple | Android | Windows |

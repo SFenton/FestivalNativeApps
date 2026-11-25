@@ -494,6 +494,49 @@ final class IPadShellJourneyTests: XCTestCase {
         return app
     }
 
+    /// The selected Rankings footer opens the same full-width Profile as another player's row.
+    @MainActor
+    func testCompeteRankingsFooterCoversAndRestoresTheSameSplit() throws {
+        let app = launchCompete()
+        XCTAssertTrue(WindowResize.fill(app))
+        let action = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        SongsUITestSupport.reveal(action, in: app, scrollingUp: true)
+        action.tap()
+        let pane = element(app, SplitBandUITestSupport.paneID)
+        let footer = app.buttons["fst.full-rankings.spotlight-open"]
+        let row = pane.buttons["fst.rankings.row.fixture-player-2"]
+        let profile = app.scrollViews["fst.player.available"]
+        let pager = element(app, "fst.full-rankings.page-info")
+        XCTAssertTrue(footer.waitForExistence(timeout: 15))
+        XCTAssertTrue(footer.isHittable)
+        XCTAssertTrue(footer.label.contains("Open your statistics"))
+        let boardFrame = pane.frame
+        let footerFrame = footer.frame
+        let page = pager.value as? String
+        XCTAssertNotNil(page)
+        var widths: [CGFloat] = []
+        for (opener, name) in [(row, "Fixture Player 2"), (footer, "Fixture Player 1")] {
+            XCTAssertTrue(opener.isHittable)
+            opener.tap()
+            XCTAssertTrue(profile.waitForExistence(timeout: 15))
+            SongsUITestSupport.assertPlayerTitle(name, in: app)
+            widths.append(profile.frame.width)
+            XCTAssertGreaterThan(profile.frame.width, boardFrame.width + 100)
+            XCTAssertFalse(action.isHittable)
+            XCTAssertFalse(footer.isHittable)
+            let back = ShellUITestSupport.backButton(in: app)
+            XCTAssertTrue(back.isHittable)
+            back.tap()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !profile.exists && footer.isHittable })
+            XCTAssertEqual(footer.frame.minY, footerFrame.minY, accuracy: 1)
+            XCTAssertEqual(footer.frame.width, footerFrame.width, accuracy: 1)
+            XCTAssertEqual(pager.value as? String, page)
+            XCTAssertTrue(app.buttons[SplitBandUITestSupport.rootBackID].isHittable)
+        }
+        XCTAssertEqual(widths[0], widths[1], accuracy: 1)
+    }
+
     /// Compete's rival rows (one per instrument card a rival appears on).
     @MainActor
     private func competeRivalRows(_ app: XCUIApplication) -> XCUIElementQuery {

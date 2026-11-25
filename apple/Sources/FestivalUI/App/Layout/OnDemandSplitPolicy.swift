@@ -155,6 +155,16 @@ enum OnDemandSplitPolicy {
         let detail: [AppRoute]
         /// The list page on top of the leading pane.
         let page: ListPage
+        /// The shell interpreting the detail routes.
+        private let renderer: Renderer
+
+        /// Creates the list and detail paths for the given renderer.
+        init(list: [AppRoute], detail: [AppRoute], page: ListPage, renderer: Renderer = .current) {
+            self.list = list
+            self.detail = detail
+            self.page = page
+            self.renderer = renderer
+        }
 
         /// The open item's route, if any.
         var selection: AppRoute? { detail.first }
@@ -163,6 +173,14 @@ enum OnDemandSplitPolicy {
         var cover: Cover {
             guard let selection else { return .none }
             if OnDemandSplitPolicy.isFullPage(selection) { return .overList }
+            if renderer == .uikit, detail.dropFirst().contains(.statistics) {
+                switch selection {
+                case .fullRankings, .fullComboRankings, .songLeaderboard:
+                    return .overSplit
+                default:
+                    break
+                }
+            }
             return detail.contains(where: OnDemandSplitPolicy.isFullPage) ? .overSplit : .none
         }
     }
@@ -245,11 +263,11 @@ enum OnDemandSplitPolicy {
         var owner = rootPage(of: section)
         for (index, route) in path.enumerated() {
             if let page = owner, page.accepts(route, renderer: renderer) {
-                return Cut(list: Array(path[..<index]), detail: Array(path[index...]), page: page)
+                return Cut(list: Array(path[..<index]), detail: Array(path[index...]), page: page, renderer: renderer)
             }
             owner = page(of: route)
         }
-        return owner.map { Cut(list: path, detail: [], page: $0) }
+        return owner.map { Cut(list: path, detail: [], page: $0, renderer: renderer) }
     }
 
     /// The section path after the leading pane's stack writes its path.
