@@ -141,6 +141,15 @@ An additional four-swipe Compete probe used a direct readiness notification rath
 
 With the system default, coasting stays at 120 Hz for about 0.6 s, then drops to 60 Hz for the rest while the list still moves. No frame in either arm was more than 1 ms late against its requested time, and main-thread CPU per gesture was unchanged within noise. The 60 Hz tail is Core Animation's rate choice when nothing asks for more, not a missed deadline. Power (GPU, render server, display) wasn't measured. The kit is cloned at `apple/build/perf/duo-coast120/`.
 
+**Custom vs native viewport edges (physical Duo, 2026-11-25).** Four blocks in old/native/native/old order compared `3a28913ee` with `a1cac6593`, with no display link or frame-rate hint added by the probe. Every block ran four native swipes at each Rankings entrance with the same moving artwork and signed fixture-only setup. The board was settled and the device thermally nominal at the start and end of all 32 gestures. Each drag confirmed the custom list-host mask was present on the old build and absent on the new one. Coasting p95 was **16.67 ms on every swipe**; both builds typically shifted from about 120 to 60 app presentations/s about 0.6 s after release. Six of the 16 preassigned before/after pairs matched release speed and travel within 5% as well as the viewport, range and starting offset (four Leaderboards, two Compete); the same pacing result holds in these pairs.
+
+| Entrance (8 swipes per build) | Coast intervals over 8.33 ms + 0.05 ms, old → native | Same-cell movement p95, old → native | Main CPU per whole swipe, old → native |
+|---|---:|---:|---:|
+| Leaderboards | 52.2% → 53.1% | 16.92 → 16.92 ms | 350 → 329 ms |
+| Compete | 52.1% → 52.3% | 16.88 → 16.96 ms | 311 → 305 ms |
+
+Movement and CPU are medians of per-swipe results. Movement is the time between distinct model positions of the same ranked cell sampled in `scrollViewDidScroll`, not optical scanout. The first 500 ms also had a median presentation p95 of 16.67 ms for both builds at both entrances. Rare long gaps remained on both builds; the worst coast gap moved in opposite directions between entrances. Leaderboards used less main CPU in both orders, but Compete's difference reversed. This is a native chrome simplification, not a demonstrated fix for D18. No retail installation was changed. Private capture IDs, in run order: `20261125-193926-4836ea`, `20261125-194302-ab0f1f`, `20261125-194611-8d670e`, `20261125-194915-d470e3`.
+
 **Local kit:** `apple/build/perf/duo-home-study/` holds the isolated signed device probe, XCTest runner, matching symbols, fixtures and `RUNBOOK.md`. `duo.py verify` is device-free; `duo.py run` measures presentation and `duo.py run --profile` samples CPU separately. Physical runs require the device window policy (not the simulator's full-screen compatibility setting). The trace must match both the launched PID and the installed scratch app's container. Production code, profile and retail installation are not replaced.
 
 ## Ownership boundaries
