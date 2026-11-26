@@ -183,7 +183,7 @@ final class UKCardView: UIView {
         surfaceAnimator?.stopAnimation(true)
         surfaceAnimator = nil
         let increasedContrast = UKAccessibility.systemIncreasedContrast(traitCollection)
-        if UKAccessibility.cardIsOpaque(traitCollection) {
+        if UKAccessibility.cardIsOpaque {
             blur.effect = nil
             tint.backgroundColor = BrandUIColors.cardBackground
             rim.setColors(top: BrandUIColors.borderSubtle, bottom: BrandUIColors.borderSubtle)

@@ -49,42 +49,11 @@ enum UKAccessibility {
         )
     }
 
-    /// Whether a material card is opaque for the given four accessibility inputs.
-    ///
-    /// - Parameters:
-    ///   - systemReduceTransparency: System Reduce Transparency.
-    ///   - systemIncreasedContrast: System Increase Contrast.
-    ///   - lessTransparency: The app's Reduce Transparency setting.
-    ///   - moreContrast: The app's Increase Contrast setting.
-    /// - Returns: Whether `cardBackground` and `borderSubtle` replace translucency.
-    static func cardIsOpaque(
-        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
-        lessTransparency: Bool, moreContrast: Bool
-    ) -> Bool {
+    /// Whether material cards draw opaque (`FestivalCardModifier`: Reduce Transparency
+    /// or the in-app toggles; system Increase Contrast only darkens the tint).
+    static var cardIsOpaque: Bool {
         UKBoardMaterialPolicy.cardIsOpaque(
             systemReduceTransparency: systemReduceTransparency,
-            systemIncreasedContrast: systemIncreasedContrast,
-            lessTransparency: lessTransparency, moreContrast: moreContrast
-        )
-    }
-
-    /// Whether material cards draw opaque for a view's current traits.
-    ///
-    /// - Parameter traits: The view's accessibility traits.
-    /// - Returns: The current four-setting surface decision.
-    static func cardIsOpaque(_ traits: UITraitCollection) -> Bool {
-        cardIsOpaque(
-            systemReduceTransparency: systemReduceTransparency,
-            systemIncreasedContrast: systemIncreasedContrast(traits),
-            lessTransparency: lessTransparency, moreContrast: moreContrast
-        )
-    }
-
-    /// Whether app-wide material consumers without a view trait collection draw opaque.
-    static var cardIsOpaque: Bool {
-        cardIsOpaque(
-            systemReduceTransparency: systemReduceTransparency,
-            systemIncreasedContrast: UIAccessibility.isDarkerSystemColorsEnabled,
             lessTransparency: lessTransparency, moreContrast: moreContrast
         )
     }

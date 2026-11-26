@@ -42,18 +42,20 @@ enum UKBoardMaterialPolicy {
         }
     }
 
-    /// Whether a board card uses the opaque accessibility fallback.
+    /// Whether a card uses the opaque accessibility fallback.
+    ///
+    /// System Increase Contrast is deliberately not an input: it keeps the material and
+    /// strengthens its tint (``UKCardView/tint(increasedContrast:)``), as SwiftUI's
+    /// `FestivalCardModifier` does.
     ///
     /// - Parameters:
     ///   - systemReduceTransparency: System Reduce Transparency.
-    ///   - systemIncreasedContrast: System Increase Contrast.
     ///   - lessTransparency: The app's Reduce Transparency setting.
     ///   - moreContrast: The app's Increase Contrast setting.
     /// - Returns: Whether translucent material is replaced by the solid card.
     static func cardIsOpaque(
-        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
-        lessTransparency: Bool, moreContrast: Bool
+        systemReduceTransparency: Bool, lessTransparency: Bool, moreContrast: Bool
     ) -> Bool {
-        systemReduceTransparency || systemIncreasedContrast || lessTransparency || moreContrast
+        systemReduceTransparency || lessTransparency || moreContrast
     }
 }

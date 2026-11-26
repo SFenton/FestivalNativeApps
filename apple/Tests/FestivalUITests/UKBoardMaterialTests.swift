@@ -75,25 +75,17 @@ struct UKBoardMaterialTests {
         ).isEmpty)
     }
 
-    @Test("Each of the four accessibility flags resolves to an opaque card")
-    func allAccessibilityFlagsUseOpaqueCards() {
-        let cases = [
-            (true, false, false, false),
-            (false, true, false, false),
-            (false, false, true, false),
-            (false, false, false, true),
-        ]
-        for (systemTransparency, systemContrast, appTransparency, appContrast) in cases {
+    @Test("Reduce Transparency and the in-app toggles resolve to an opaque card; system Increase Contrast does not")
+    func opaqueCardInputs() {
+        let cases = [(true, false, false), (false, true, false), (false, false, true)]
+        for (systemTransparency, appTransparency, appContrast) in cases {
             #expect(UKBoardMaterialPolicy.cardIsOpaque(
                 systemReduceTransparency: systemTransparency,
-                systemIncreasedContrast: systemContrast,
-                lessTransparency: appTransparency,
-                moreContrast: appContrast
+                lessTransparency: appTransparency, moreContrast: appContrast
             ))
         }
         #expect(!UKBoardMaterialPolicy.cardIsOpaque(
-            systemReduceTransparency: false, systemIncreasedContrast: false,
-            lessTransparency: false, moreContrast: false
+            systemReduceTransparency: false, lessTransparency: false, moreContrast: false
         ))
     }
 
