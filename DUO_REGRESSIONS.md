@@ -209,6 +209,28 @@ Same probe and device as the card A/B, card blur off, Rankings split, one round 
 - The parked row-cost candidate `82a3ddf29` (`experiment/duo-rankings-row-cost`) cut configure time from about 3.1 to 1.1 ms per call and was set aside because pacing did not move while the render server was the limit. It has not been measured with the card blur off.
 - One unexplained reading: with still artwork the scroll presented 110 frames/s with 8.6% of intervals at 16.7 ms, worse than with moving artwork (0.4%). Single run.
 
+### Row reuse fixes remove the Rankings hitches on the physical Duo (2026-11-26)
+
+Three probe builds of the same source, card blur off, Rankings split, installed in turn; four 8 s scroll windows per cell (`apple/build/perf/baked-device/captures/rowcost-20261126-0949/` and the `rowcost2-*` folder beside it; `rowcost_report.py`, `cpu_report.py`).
+
+| Scroll speed | Build | `GPU Rendering` hitches per window | Main-thread passes over 8 ms | Main-thread p95 ms |
+|---|---|---|---|---|
+| 450 pt/s | integration | 33–35 | 44 | 2.3 |
+| 450 pt/s | + row-cost (`776076fc2`) | 20–32 | 34 | 2.4 |
+| 450 pt/s | + row-cost + kept cell layout | 9, 0, 10, 0 | 7 | 2.2 |
+| 900 pt/s | integration | 72–75 | 92 | 12.3 |
+| 900 pt/s | + row-cost | 23–57 (two runs) | 55–78 | 7.4–9.2 |
+| 900 pt/s | + row-cost + kept cell layout | 5, 0, 1, 0 | 4 | 3.9 |
+| 1,800 pt/s | integration | 138–152 | 178 | 11.5 |
+| 1,800 pt/s | + row-cost | 45–78 | 118–119 | 9.0–9.1 |
+| 1,800 pt/s | + row-cost + kept cell layout | 1, 0, 0, 0 | 6 | 5.9 |
+
+- **The board grouping commit `618cd331e` added a per-reuse layout rebuild.** `UKLeaderboardRowCell.configure` has called `rebuildLayout(in:segment:)` unconditionally since that commit: eleven constraints deactivated and recreated and three views re-parented for every row scrolled in. In the profile of the row-cost build it was 642 ms of the 1,020 ms the cell provider cost per 16 s of scrolling. The commit is on the local integration branch only.
+- **Keeping the cell's layout across reuse, on top of the row-cost change, removes the stalls.** The cell provider falls from 1,387 ms (integration) to 461 ms per 16 s; main-thread busy runs of 6.5 ms or more fall from 159 to 24.
+- **What remains is in the first scroll pass after launch** (9 and 10 hitches in the first 450 pt/s window, none in the second), consistent with cells being created for the first time. Not investigated.
+- The share of frames over 8.33 ms in the render server varied between 5% and 23% across these runs with no hitches and no late intervals; it tracks the artwork on screen, not the build.
+- The kept-layout change is a probe patch; the product change and its tests are in progress on a task branch. Not yet measured: a finger, Profile, Songs.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
