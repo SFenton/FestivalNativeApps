@@ -64,16 +64,16 @@ final class BandsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "band-song-opened-song-detail")
     }
 
-    /// The pushed page's scrim darkens both edges without taking focus or member taps.
+    /// The pushed page's native header preserves member order and actions.
     @MainActor
-    func testBandDetailScrimExtendsUnderBothEdges() throws {
+    func testNativeBandDetailHeaderKeepsMembersReachable() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires a phone or the Duo cover")
         continueAfterFailure = false
         let app = openBandDetail(contentSize: .large, flatBackdrop: true)
         defer { app.terminate() }
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height > window.width, "Requires a portrait phone viewport")
-        try SongsUITestSupport.assertPageScrim(in: app, window: window)
+        SongsUITestSupport.record(app, name: "band-detail-native-header")
 
         let members = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.band.member."))
         XCTAssertEqual(members.allElementsBoundByIndex.map(\.label), [
@@ -735,7 +735,7 @@ final class BandsJourneyTests: XCTestCase {
     ///   - experimentalRanks: Settings › Experimental Ranks.
     ///   - teamKey: The fixture team to open; rank 1 has history and songs.
     ///   - lessTransparency: Settings › Less Transparency.
-    ///   - flatBackdrop: Use a neutral surface to measure the scrim independently of the art.
+    ///   - flatBackdrop: Use a neutral surface for the header capture.
     /// - Returns: The app on Band Detail with its members loaded.
     @MainActor
     private func openBandDetail(

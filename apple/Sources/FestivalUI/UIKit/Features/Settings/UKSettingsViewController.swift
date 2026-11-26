@@ -20,7 +20,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     private var didFade = false
     private var cardsByID: [String: UIView] = [:]
     private var linkRows: [AppRoute: UKSettingsLinkRow] = [:]
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var quickLinks: UKQuickLinks?
     private let quickLinksController = QuickLinksController()
     private var toggles: [() -> Void] = []
@@ -70,7 +70,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         super.viewDidLoad()
         ukSetPageTitle(topic?.pageTitle ?? "Settings")
         scrollView.delegate = self
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scrollView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         if isRootPage {
             let quick = UKQuickLinks(controller: quickLinksController, title: "Quick Links", sections: quickLinkSections())
             quick.attach(
@@ -140,7 +140,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
         quickLinks?.scrollViewDidScroll()
     }
 

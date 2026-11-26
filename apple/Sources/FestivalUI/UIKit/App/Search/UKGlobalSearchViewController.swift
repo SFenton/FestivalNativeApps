@@ -51,7 +51,6 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
     private let scopeControl = UISegmentedControl()
     private let resultsHost = UIView()
     private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
-    private lazy var bottomFade = UKBottomChromeFade(maskedView: resultsHost, scrollView: collection)
     private lazy var resultsBottomConstraint = resultsHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>?
     private let statusRegion = UILayoutGuide()
@@ -143,8 +142,6 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
         super.viewDidLayoutSubviews()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
-        bottomFade.chromeTop = bottomField == nil ? nil : resultsHost.bounds.height
-        bottomFade.layout()
         let layout = layoutProvider()
         let columnCount = WideColumns.count(layout: layout, width: resultsHost.safeAreaLayoutGuide.layoutFrame.width)
         let hinge = columnCount > 1 ? layout.splitHinge : nil

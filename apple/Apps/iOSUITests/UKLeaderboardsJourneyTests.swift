@@ -22,7 +22,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     @MainActor
     private func launch(tab: String? = nil, route: String? = nil, size: String? = nil) -> XCUIApplication {
         var env = [
-            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
         ]
         if let tab { env["FST_DEBUG_TAB"] = tab }

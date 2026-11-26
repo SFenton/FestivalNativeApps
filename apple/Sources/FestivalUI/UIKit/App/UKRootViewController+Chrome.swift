@@ -123,7 +123,7 @@ extension UKRootViewController {
         UKRootChrome.install(
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
             pageItems: chromeItems(for: stack),
-            forwardsPageItems: stack.usesSharedPageTopEdge,
+            forwardsPageItems: stack.showsSideBySidePages,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
         chromeControllers.add(owner)

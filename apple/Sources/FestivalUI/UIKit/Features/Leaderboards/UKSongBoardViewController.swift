@@ -41,7 +41,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     /// The session.
     var session: FestivalSession { context.session }
     private let observations = UKObservationBag()
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
 
     init(
@@ -92,7 +92,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         super.viewDidLoad()
         view.backgroundColor = .clear
         boardView.chrome.accessibilityIdentifier = "\(idPrefix).bottom-chrome"
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: boardView.collectionView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         ukInstallAccountItems()
         ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)
         titleSlot = UKPinnedTitleSlot(item: navigationItem)
@@ -119,11 +119,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         backgroundRegistration.viewWillAppear()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
     }
 
     override func viewDidDisappear(_ animated: Bool) {

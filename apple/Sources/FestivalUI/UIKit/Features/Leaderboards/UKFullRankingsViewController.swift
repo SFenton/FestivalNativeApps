@@ -46,7 +46,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var titleSlot: UKPinnedTitleSlot?
     private var titleView: UIView?
     private var titleKey: String?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var lastSelectedID: String??
     private var lastFitKey = ""
     private var selectedRowHeight: CGFloat = 0
@@ -158,7 +158,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         ukInstallAccountItems()
         ukSetPageTitle(pageTitle, mode: .inline)
         setContentScrollView(boardView.collectionView, for: .top)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: boardView.collectionView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
         #if DEBUG
         if ProcessInfo.processInfo.environment["FST_DEBUG_RANKINGS_VIEWPORT"] == "1" {
@@ -205,11 +205,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         // The native rail's top inset can adjust the hidden scroll view by one bar height.
         // Put the same rows back in place before the incoming page is drawn.
         list.setContentOffset(position.offset, animated: false)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
     }
 
     override func viewDidDisappear(_ animated: Bool) {

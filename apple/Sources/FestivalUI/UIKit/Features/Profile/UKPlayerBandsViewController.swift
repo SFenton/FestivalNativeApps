@@ -52,7 +52,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private lazy var pagerHost = ukPadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
     private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>?
-    private var bottomFade: UKBottomChromeFade?
+    private var bottomEdge: UKScrollEdge?
 
     private var requestKey: RequestKey { RequestKey(accountId: accountId, group: group, page: page) }
 
@@ -99,22 +99,11 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        bottomFade?.layout()
-        updateChromeTop()
         let inset = pagerHost.isHidden ? 0 : pagerHost.bounds.height - Self.rowGap
         if collection.contentInset.bottom != inset {
             collection.contentInset.bottom = inset
             collection.verticalScrollIndicatorInsets.bottom = inset
         }
-    }
-
-    private func updateChromeTop() {
-        guard !pagerHost.isHidden else {
-            bottomFade?.chromeTop = nil
-            return
-        }
-        let top = gate.contentView.convert(pagerHost.bounds, from: pagerHost).minY
-        if bottomFade?.chromeTop != top { bottomFade?.chromeTop = top }
     }
 
     // MARK: Build
@@ -167,7 +156,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { collection, indexPath, id in
             collection.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
         }
-        bottomFade = UKBottomChromeFade(maskedView: gate.contentView, scrollView: collection)
+        bottomEdge = UKScrollEdge(scrollView: collection, bottomOverlays: pagerHost)
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {

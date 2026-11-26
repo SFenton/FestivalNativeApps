@@ -68,7 +68,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private var cardGrid: UKProfileColumnGrid?
     private var bandGrid: UKProfileColumnGrid?
     private var barTitleView: UKSongBarTitleView?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var needsInitialOffset = true
 
     // Seams
@@ -172,7 +172,6 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             needsInitialOffset = false
         }
         measureHeroTitle()
-        pageTopScrollEdge?.layout()
         quickLinks.scrollViewDidScroll()
     }
 
@@ -437,7 +436,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         loadingFill?.removeFromSuperview()
         loadingFill = nil
         scrollView.isHidden = false
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scrollView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         rebuildContent()
         shopTaskKey = ShopTaskKey(publicationRevision: session.publicationRevision, hidden: hideShop, contentShown: true)
         ukPageToolsDidChange()

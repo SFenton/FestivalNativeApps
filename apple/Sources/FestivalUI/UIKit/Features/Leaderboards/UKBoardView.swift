@@ -40,7 +40,7 @@ final class UKBoardHostCell: UKSelfSizingCell {
 /// The scaffold of a paginated board (Full Rankings, Band Rankings, the song boards, Score
 /// History): a list of header views and group-card rows in a collection view under a
 /// ``UKReloadGate``, with bottom chrome (the player's footer and the pager) pinned over
-/// the bottom edge that the rows fade out beneath (``UKBottomChromeFade``).
+/// the bottom edge above the scrolling rows.
 ///
 /// Rows are one ``UKLeaderboardRowCell`` for every board, laid out in `columns` columns
 /// (row-major pairs in wide landscape, pattern `wide-columns`), each column one group
@@ -63,7 +63,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     let chrome = UIStackView()
     private let listHost = UIView()
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
-    private var bottomFade: UKBottomChromeFade!
+    private var bottomEdge: UKScrollEdge?
     private var heads: [String: UIView] = [:]
     private var headOrder: [String] = []
     private var rows: [String: UKLeaderboardRow] = [:]
@@ -166,7 +166,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             chrome.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
             chrome.bottomAnchor.constraint(equalTo: bottom),
         ])
-        bottomFade = UKBottomChromeFade(maskedView: listHost, scrollView: collectionView)
+        bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: chrome)
         configureDataSource()
         layoutObservation = UKObservation { [weak self] in
             let latest = shell?.layout ?? .standardPhone
@@ -349,7 +349,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             collectionView.layoutIfNeeded()
             restoreEnd()
         }
-        bottomFade.layout()
     }
 
     private var endOffset: CGFloat {
@@ -387,12 +386,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             // Keep that row above the fade without moving a board scrolled elsewhere.
             if keepsEnd { restoreEnd() }
             onChromeChange?()
-        }
-        if chrome.arrangedSubviews.isEmpty {
-            bottomFade.chromeTop = nil
-        } else {
-            let top = listHost.convert(CGPoint(x: 0, y: chrome.bounds.minY), from: chrome).y
-            bottomFade.chromeTop = top
         }
     }
 

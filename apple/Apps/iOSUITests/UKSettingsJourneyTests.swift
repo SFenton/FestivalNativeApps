@@ -228,9 +228,9 @@ final class UKSettingsJourneyTests: XCTestCase {
     }
     #endif
 
-    /// Settings uses the shared title scrim without adding a focus stop or covering its first switch.
+    /// The first switch remains a named, operable target below the native header.
     @MainActor
-    func testSettingsTitleScrimKeepsFirstSwitchReachable() throws {
+    func testNativeSettingsHeaderKeepsFirstSwitchReachable() throws {
         let app = launch([
             "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
@@ -244,7 +244,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(toggle.label.hasPrefix("Show Instrument Icons"))
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
         XCTAssertEqual(toggle.value as? String, "1")
-        try SongsUITestSupport.assertPageScrim(in: app, window: window)
+        SongsUITestSupport.record(app, name: "settings-native-header")
 
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "0")

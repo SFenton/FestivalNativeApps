@@ -77,7 +77,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     private var lastSelectedID: String??
     private var lastLayoutKey = ""
     private var lastGateKey: String?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -165,7 +165,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             return card.convert(card.bounds, to: scroll)
         }, element: { [weak self] id in self?.cards[id] })
         setContentScrollView(scroll, for: .top)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scroll, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scroll)
         quickLinks.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
         // The bar button's spoken value follows the active section.
         observations.observe { [weak self] in
@@ -208,7 +208,6 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
         if overviewWidth > 0 {
             let key = "\(Int(overviewWidth))|\(columnsCount)|\(traitCollection.preferredContentSizeCategory.rawValue)"
             if key != lastLayoutKey {

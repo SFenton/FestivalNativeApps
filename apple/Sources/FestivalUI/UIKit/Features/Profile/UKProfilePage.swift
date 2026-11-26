@@ -26,7 +26,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     private(set) var quickLinkViews: [(section: QuickLinkSection, view: UIView)] = []
     /// Window layout and observation helpers.
     let observations = UKObservationBag()
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var stateView: UIView?
     private var centreOffset: NSLayoutConstraint?
     private var widthConstraint: NSLayoutConstraint?
@@ -64,7 +64,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scrollView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -115,7 +115,6 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
         updateMargins()
         columnDidLayout()
         quickLinks?.scrollViewDidScroll()

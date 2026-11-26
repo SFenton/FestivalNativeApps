@@ -41,7 +41,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     private var shownSignature: AnyHashable?
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
     private weak var registeredContentScrollView: UIScrollView?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
 
     /// The session the page reads.
     var session: FestivalSession { context.session }
@@ -125,7 +125,6 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         refreshContentScrollView()
-        pageTopScrollEdge?.layout()
         if needsInitialOffset, let registeredContentScrollView,
            UKPageScrollViewport.placeAtInitialTop(registeredContentScrollView) {
             needsInitialOffset = false
@@ -375,11 +374,10 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         guard active !== registeredContentScrollView || (active == nil && pageTopScrollEdge != nil) else { return }
         registeredContentScrollView = active
         needsInitialOffset = true
-        pageTopScrollEdge?.remove()
         pageTopScrollEdge = nil
         setContentScrollView(active)
         if let active {
-            pageTopScrollEdge = UKPageTopScrollEdge(scrollView: active, in: view)
+            pageTopScrollEdge = UKScrollEdge(scrollView: active)
         }
     }
 

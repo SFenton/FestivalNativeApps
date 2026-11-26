@@ -287,9 +287,9 @@ final class UKSongsJourneyTests: XCTestCase {
         #endif
     }
 
-    /// Songs keeps the shared title scrim across the window without obstructing its first row.
+    /// The native header leaves the first song named, reachable and actionable.
     @MainActor
-    func testSongsTitleScrimKeepsFirstRowReachable() throws {
+    func testNativeSongsHeaderKeepsFirstRowReachable() throws {
         continueAfterFailure = false
         let app = fixtureApp(size: UIContentSizeCategory.large.rawValue)
         app.launchEnvironment["FST_DEBUG_FLAT_BACKDROP"] = "1"
@@ -308,7 +308,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.label.hasPrefix("Fixture Orbit"))
         XCTAssertTrue(orbit.isHittable && orbit.isEnabled)
         assertTarget(orbit, "Fixture Orbit")
-        try SongsUITestSupport.assertPageScrim(in: app, window: window)
+        SongsUITestSupport.record(app, name: "songs-native-header")
 
         orbit.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
         let intensity = app.descendants(matching: .any)["fst.song-detail.intensity"]

@@ -85,7 +85,9 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
                 field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
                 actions.install(beside: field, in: view, split: false)
-                bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
+            }
+            if bottomEdge == nil, let bottomField, let bottomFilterActions {
+                bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: bottomField, bottomFilterActions)
             }
             bottomField?.isHidden = false
             bottomFilterActions?.isHidden = false
@@ -93,7 +95,7 @@ extension UKSongsViewController: UISearchResultsUpdating {
         } else {
             bottomField?.isHidden = true
             bottomFilterActions?.isHidden = true
-            bottomFade?.chromeTop = nil
+            bottomEdge = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
             installSystemFilterPlacement()
         }
@@ -450,8 +452,6 @@ extension UKSongsViewController {
 
     func layoutChrome() {
         if let field = bottomField, !field.isHidden {
-            let fadeTop = bottomContainer.convert(field.bounds, from: field).minY
-            if bottomFade?.chromeTop != fadeTop { bottomFade?.chromeTop = fadeTop }
             let inset = max(0, view.bounds.maxY - view.convert(field.bounds, from: field).minY - view.safeAreaInsets.bottom)
             if collectionView.contentInset.bottom != inset {
                 collectionView.contentInset.bottom = inset

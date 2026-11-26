@@ -107,15 +107,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
-            "symbol": "UKPageTopScrollEdge"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
-            "symbol": "UKModalTopEdgeFade"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
-            "symbol": "UKBottomChromeFade"
+            "symbol": "UKScrollEdge"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
@@ -191,7 +183,7 @@
         {
           "id": "apple-edge-effect",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "scrollEdgeEffect(Style|Hidden)|\\.topEdgeEffect\\.style\\s*=",
+          "regex": "scrollEdgeEffect(Style|Hidden)|\\.(top|bottom)EdgeEffect\\.style\\s*=|UIScrollEdgeElementContainerInteraction\\s*\\(",
           "allow": [
             "apple/Sources/FestivalUI/Common/Chrome/PageChrome.swift",
             "apple/Sources/FestivalUI/Design/ModalTopEdgeFade.swift",
@@ -4764,7 +4756,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
-            "symbol": "UKPageTopScrollEdge"
+            "symbol": "UKScrollEdge"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift",

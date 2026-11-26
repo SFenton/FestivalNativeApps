@@ -1031,26 +1031,6 @@ enum SongsUITestSupport {
         )
     }
 
-    /// Checks that a page on the uniform fixture backdrop fades across both sides of the window.
-    @MainActor
-    static func assertPageScrim(
-        in app: XCUIApplication, window: CGRect, file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        let image = try XCTUnwrap(app.screenshot().image.cgImage, file: file, line: line)
-        let scaleX = CGFloat(image.width) / window.width
-        let scaleY = CGFloat(image.height) / window.height
-        let bytes = try bitmapPixels(image)
-        func red(at x: CGFloat, _ y: CGFloat) -> Int {
-            let index = (Int(y * scaleY) * image.width + Int(x * scaleX)) * 4
-            return Int(bytes[index])
-        }
-        for x in [CGFloat(12), window.width - 12] {
-            let top = red(at: x, 24), middle = red(at: x, 50), below = red(at: x, 154)
-            XCTAssertGreaterThan(below - top, 10, "Scrim reaches x=\(x): \(top), \(middle), \(below)", file: file, line: line)
-            XCTAssertGreaterThan(middle, top, "The scrim fades instead of drawing a flat plate at \(x)", file: file, line: line)
-        }
-    }
-
     /// Decode one native screenshot into opaque RGBA bytes for visual assertions.
     ///
     /// - Parameter image: Screenshot or cropped screenshot on the current simulator.

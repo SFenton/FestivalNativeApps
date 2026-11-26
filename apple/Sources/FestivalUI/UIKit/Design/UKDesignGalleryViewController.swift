@@ -14,7 +14,6 @@ import UIKit
 final class UKDesignGalleryViewController: UIViewController, UKModalScrollProviding {
     private let scroll = UIScrollView()
     private let stack = UIStackView()
-    private var fade: UKModalTopEdgeFade?
     private var accordion: UKAccordionView<Bool>?
     private let only: Set<String>?
 
@@ -55,11 +54,6 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
         ])
         buildSections()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        fade?.layout()
     }
 
     // MARK: Sections
@@ -326,13 +320,18 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
             rows.widthAnchor.constraint(equalTo: list.frameLayoutGuide.widthAnchor),
             host.heightAnchor.constraint(equalToConstant: 160),
         ])
-        add("Bottom chrome fade", host, id: "fade")
-        bottomFade = UKBottomChromeFade(maskedView: host, scrollView: list)
-        bottomFadeHost = host
+        let footer = UKLabel("Footer", style: .headline)
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(footer)
+        NSLayoutConstraint.activate([
+            footer.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            footer.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        add("Native bottom scroll edge", host, id: "fade")
+        bottomEdge = UKScrollEdge(scrollView: list, bottomOverlays: footer)
     }
 
-    private var bottomFade: UKBottomChromeFade?
-    private weak var bottomFadeHost: UIView?
+    private var bottomEdge: UKScrollEdge?
 
     private func addSheetButton() {
         var configuration = UIButton.Configuration.filled()
@@ -350,10 +349,6 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
         add("Sheet", button, id: "sheet")
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if let host = bottomFadeHost { bottomFade?.chromeTop = host.bounds.height - 1 }
-    }
 }
 
 /// Sheet content for the gallery: a list that scrolls under the transparent header.

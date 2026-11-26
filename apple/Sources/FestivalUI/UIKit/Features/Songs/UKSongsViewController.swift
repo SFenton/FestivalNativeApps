@@ -90,7 +90,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     // MARK: Views
 
     let listContainer = UIView()
-    let bottomContainer = UIView()
     var lastPlacement: SongsFilterFieldPlacement?
     var quickLinksKey: [String] = []
     var teleporting = false
@@ -105,8 +104,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var navigationBannerTrailing: NSLayoutConstraint?
     var statusView: UIView?
     weak var statusFieldLimit: NSLayoutConstraint?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
-    var bottomFade: UKBottomChromeFade?
+    private var pageTopScrollEdge: UKScrollEdge?
+    var bottomEdge: UKScrollEdge?
     var bottomField: UKBottomSearchField?
     let systemFilterActions = UKSongsFilterActions()
     var bottomFilterActions: UKSongsFilterActions?
@@ -170,11 +169,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         gate.contentView.addSubview(listContainer)
         listContainer.frame = gate.contentView.bounds
         listContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        listContainer.addSubview(bottomContainer)
-        bottomContainer.frame = listContainer.bounds
-        bottomContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        bottomContainer.addSubview(collectionView)
-        collectionView.frame = bottomContainer.bounds
+        listContainer.addSubview(collectionView)
+        collectionView.frame = listContainer.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         for proxy in [refreshAnchor, refreshMarker] {
             proxy.isUserInteractionEnabled = false
@@ -182,7 +178,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             view.addSubview(proxy)
         }
         view.addSubview(indexView)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view, below: gate)
+        pageTopScrollEdge = UKScrollEdge(scrollView: collectionView)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
         #if DEBUG
         installSongsReflowTraceIfEnabled()
@@ -219,8 +215,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutNavigationNotice(in: ukWindowLayout)
-        pageTopScrollEdge?.layout()
-        bottomFade?.layout()
         layoutChrome()
         let width = collectionView.bounds.width
         let widthChanged = width != lastLayoutWidth

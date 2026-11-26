@@ -80,7 +80,6 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private var stripKey = ""
 
     var ukModalScrollView: UIScrollView? { scroll }
-    var ukModalFadingView: UIView { formPanes.leadingContent }
 
     /// Creates the form.
     ///

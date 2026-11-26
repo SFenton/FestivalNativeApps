@@ -52,7 +52,6 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var placeholder: UIViewController?
     private var applyingPath = false
     private var accessibilityObserver: UKAccessibilityObserver?
-    private var sharedPageTopEdge: UKPageTopScrollEdge?
     private var animatingPaneChange = false
     private var paneAnimationGeneration = 0
     #if DEBUG
@@ -89,9 +88,6 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        sharedPageTopEdge = UKPageTopScrollEdge.shared(in: view) { [weak self] in
-            self?.sharedHeaderFrame ?? .zero
-        }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.view.setNeedsLayout() }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
@@ -216,8 +212,8 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         !isDetailOpen && cut?.cover != .overSplit && chromeWindowPage === root
     }
 
-    /// A real side-by-side split uses one edge scrim behind both pane headers.
-    var usesSharedPageTopEdge: Bool {
+    /// Both side-by-side panes can contribute items to the shared header.
+    var showsSideBySidePages: Bool {
         geometry != nil && trailing != nil && cut?.cover != .overSplit
     }
 
@@ -400,20 +396,6 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         super.viewDidLayoutSubviews()
         if !applyWindowShape(), !animatingPaneChange { applyFrames(animated: false) }
         if !animatingPaneChange { applyPageSafeAreas() }
-        sharedPageTopEdge?.setSharedVisible(usesSharedPageTopEdge)
-        sharedPageTopEdge?.layout()
-    }
-
-    /// The shared header's free display span, excluding the native vertical rail.
-    private var sharedHeaderFrame: CGRect {
-        guard let span = host.stackLayout.uikitFreeSpan(rightToLeft: rightToLeft) else { return view.bounds }
-        let windowFrame = view.convert(view.bounds, to: nil)
-        let lower = max(view.bounds.minX, span.lowerBound - windowFrame.minX)
-        let upper = min(view.bounds.maxX, span.upperBound - windowFrame.minX)
-        return CGRect(
-            x: lower, y: view.bounds.minY,
-            width: max(0, upper - lower), height: view.bounds.height
-        )
     }
 
     /// Removes the window rail inset that UIKit passes to pages at the divider.

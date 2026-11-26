@@ -6,21 +6,11 @@ import UIKit
 
 // MARK: - Scroll provider
 
-/// A sheet page that has a scroll view whose offset drives the top edge fade under the
-/// modal header (``ModalTopEdgeFadeModifier``).
+/// Identifies the content scrolling beneath a sheet's navigation bar.
 @MainActor
 protocol UKModalScrollProviding: UIViewController {
     /// The page's main scroll view (a collection or table view is one), or nil.
     var ukModalScrollView: UIScrollView? { get }
-    /// The pane that scrolls under the header, excluding any fixed siblings.
-    var ukModalFadingView: UIView { get }
-    /// Use zero when the content takes over the ramp below its own pinned headings.
-    var ukModalRampOverride: CGFloat? { get }
-}
-
-extension UKModalScrollProviding {
-    var ukModalFadingView: UIView { view }
-    var ukModalRampOverride: CGFloat? { nil }
 }
 
 // MARK: - Sheet navigation controller
@@ -38,7 +28,8 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
     private let closeIdentifier: String
     private let closeAction: (() -> Void)?
     private let sheetTitle: String?
-    private var fades: [ObjectIdentifier: UKModalTopEdgeFade] = [:]
+    private weak var headerScrollView: UIScrollView?
+    private var headerEdge: UKScrollEdge?
     private var backdrop: UIView?
     private var observer: UKAccessibilityObserver?
     private var registeredCoverage = false
@@ -141,7 +132,7 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
             registeredCoverage = true
             FestivalSheetCoverage.shared.begin()
         }
-        installFade(for: topViewController)
+        registerHeaderScrollView(for: topViewController)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -155,27 +146,22 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
         }
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        fades.values.forEach { $0.layout() }
-    }
-
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         configureFixedHeader(viewController.navigationItem)
         viewController.view.backgroundColor = viewController.view.backgroundColor ?? .clear
+        registerHeaderScrollView(for: viewController)
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
-        installFade(for: viewController)
+        registerHeaderScrollView(for: viewController)
     }
 
-    private func installFade(for controller: UIViewController?) {
-        guard let provider = controller as? any UKModalScrollProviding, let scroll = provider.ukModalScrollView,
-              fades[ObjectIdentifier(provider)] == nil else { return }
-        let fade = UKModalTopEdgeFade(maskedView: provider.ukModalFadingView, scrollView: scroll)
-        fade.rampOverride = provider.ukModalRampOverride
-        fades[ObjectIdentifier(provider)] = fade
-        fade.layout()
+    private func registerHeaderScrollView(for controller: UIViewController?) {
+        let scroll = (controller as? any UKModalScrollProviding)?.ukModalScrollView
+        guard scroll !== headerScrollView else { return }
+        headerScrollView = scroll
+        controller?.setContentScrollView(scroll, for: .top)
+        headerEdge = scroll.flatMap { UKScrollEdge(scrollView: $0) }
     }
 }
 

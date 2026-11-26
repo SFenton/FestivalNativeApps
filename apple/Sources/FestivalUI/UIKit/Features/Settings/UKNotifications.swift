@@ -31,7 +31,6 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
     private var startsAtCoverPinLine = false
 
     var ukModalScrollView: UIScrollView? { collection }
-    var ukModalRampOverride: CGFloat? { 0 }
 
     /// Creates the page.
     ///
