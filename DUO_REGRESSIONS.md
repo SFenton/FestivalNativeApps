@@ -106,6 +106,8 @@ Actual iPad simulator, iOS 27.3, 1210 × 834 pt, selected synthetic profile, Lea
 
 Private replay artifacts: `sim-next-perf/sim-rankings-diagnostics.patch` against `3af2cf05e`, `sim-instrumentation-manifest.json` with source/runner hashes, and the `ab-probe` loopback-only runner. The iPad fixture SHA-256 is `f427e5fa80fc60284691313289d42cb026f84e03509445aa1e5e8f5e8a187897`. Keep the isolated fixture routing and simulator bundle ID; do not apply the diagnostic overlay to a distributable app.
 
+**Coverage:** With a player selected, `FestivalTabPolicy.sections` exposes Leaderboards and Rivals in the regular-width iPad sidebar, not the phone's Compete tab. The separate Compete-only Duo run could not obtain an exclusive simulator window. An XCTest hinge launcher compiled, but did not run. No Compete numbers, direct GPU timings or new physical-device measurements are included here.
+
 | Change in one arm | First-fling CPU, ms/callback | Steady CPU, ms/callback | Interpretation |
 |---|---:|---:|---|
 | System default → prefer 120 Hz | 2.91 → 2.93 | 2.03 → 2.00 | All arms had 16.67 ms p95 link intervals. The simulator did not exercise a faster cadence. |
