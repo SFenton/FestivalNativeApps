@@ -770,6 +770,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
             "symbol": "UKGroupSectionView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "symbol": "UKBoardMaterialDecorationView"
           }
         ],
         "android": [
@@ -1846,6 +1850,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
             "symbol": "UKLeaderboardColumnSlot"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "symbol": "UKBoardView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "symbol": "UKBoardMaterialDecorationView"
           }
         ],
         "android": [
