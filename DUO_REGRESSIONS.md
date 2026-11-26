@@ -165,6 +165,31 @@ D07 and D18 stay open. The next physical step is a perceptual and traced A/B on 
 
 **Local kit:** `apple/build/perf/duo-home-study/` holds the isolated signed device probe, XCTest runner, matching symbols, fixtures and `RUNBOOK.md`. `duo.py verify` is device-free; `duo.py run` measures presentation and `duo.py run --profile` samples CPU separately. Physical runs require the device window policy (not the simulator's full-screen compatibility setting). The trace must match both the launched PID and the installed scratch app's container. Production code, profile and retail installation are not replaced.
 
+### Card material A/B on the physical Duo (2026-11-26)
+
+One signed optimized probe built from the baked-card prototype (`t3/baked-card-material-prototype`, `1d2c0f43f`, not merged), unfolded inner display, 951 × 669 pt, live service with real artwork, backdrop as shipped (30 fps). Three launches per page and round: shipped card, baked card (`FST_DEBUG_BAKED_CARD_MATERIAL=1`), card blur off (`FST_DEBUG_NO_CARD_BLUR=1`). Two rounds; each launch has one idle window and two 8 s programmatic scrolls at 900 pt/s, read from frame lifetimes. Kit and captures: `apple/build/perf/baked-device/` (`duo_ab.py`, `captures/ab-1/report.txt`).
+
+| Page, window | Measure | Shipped | Baked | Blur off |
+|---|---|---|---|---|
+| Rankings split, scrolling | Frames over 8.33 ms in the render server, per window | 27–33% | 14–24% | 1–8% |
+| Rankings split, scrolling | Render p50 / p95 ms | 7.76 / 9.97 | 7.39 / 9.15 | 5.38 / 8.11 |
+| Rankings split, scrolling | `Complex Layer Tree` hitches, four windows | 81 (700 ms) | 60 (500 ms) | 10 (83 ms) |
+| Rankings split, scrolling | `GPU Rendering` hitches, four windows | 227 (1,900 ms) | 226 (1,892 ms) | 224 (1,876 ms) |
+| Rankings split, idle | Frames over 8.33 ms, per round | 21%, 11% | 5%, 0% | 0%, 0% |
+| Profile, scrolling | Frames over 8.33 ms, per window | 19–23% | 14–20% | 7–14% |
+| Profile, scrolling | Presented intervals over 8.33 ms | 3.4% | 1.3% | 0.2% |
+| Profile, scrolling | Main-thread CPU per window, ms | 728–843 | 1,784–1,956 | 789–832 |
+| Profile, scrolling | Hitches, four windows | 4 (21 ms) | 15 (185 ms) | 0 |
+
+- **The baked card recovers part of the render time, not all of it.** On Rankings it removes about half of the over-budget frames that turning the blur off removes, and nearly all of them at idle. On Profile the gain is smaller.
+- **About 225 `GPU Rendering` hitches per Rankings arm do not depend on the card material.** They are there with the card blur off, and Profile has almost none. Their cause is not identified; the live-blurred pager chrome over scrolling rows and the second pane are untested candidates.
+- **On Profile the baked card more than doubles main-thread work while scrolling** (one geometry update per visible card per frame, at 120 Hz) and adds hitches up to 37.5 ms. Rankings, with one card per column, shows no such cost.
+- **This driver does not reproduce the report.** Every arm presented 115–120 frames/s with at most 3.4% of intervals over budget, while the operator's finger trace on retail ran at 80 Hz. The run compares render cost between arms; it does not show whether the stutter is gone.
+- Limits: two rounds; artwork differs per launch; the idle window is held at 120 Hz by the probe's own display link; Profile idle shows a render p95 near 90 ms in all three arms, unexplained.
+- **Debug launch routes do not hold on the physical Duo.** `FST_DEBUG_TAB` and `FST_DEBUG_ROUTE` reach the process (the drawer and profile switches apply) but the app shows Songs; the same build honours them on the simulator. The probe copy re-applies them 2.5 s after launch. Cause unknown.
+
+D07 and D18 stay open.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
