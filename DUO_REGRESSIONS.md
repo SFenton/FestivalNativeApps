@@ -130,6 +130,17 @@ Median time from navigation to the painted-row hit-test marker was 1.73 s on Lea
 
 An additional four-swipe Compete probe used a direct readiness notification rather than polling the accessibility marker before issuing the gesture. Its two first-hit gestures still started 1.61–1.67 s after the marker, with the gate already fully opaque; that capture was also thermally fair. This does not test finger input during the reveal. The crossed timing arms cannot be reported as equivalent or as proof that the reveal is inexpensive.
 
+**Holding 120 Hz while coasting (2026-11-25, capture `20261125-184000-49db30`, thermal nominal).** The same probe logged the actual finger release. On cycles 1, 4, 6 and 7, it requested 80–120 Hz (preferred 120) with an empty `CADisplayLink` from release until deceleration ended. Swipes released at about 330 pt/s and travelled about 390 pt on both arms. Contact lasted about 0.22 s; its slow intervals were only the first two of each gesture (the display ramping up from idle). Coasting lasted 1.9 s:
+
+| Entrance | Coasting arm | Presented frames/s | p95 | Over 8.33 ms |
+|---|---|---:|---:|---:|
+| Leaderboards | system default | 76 | 16.67 ms | 54.6% |
+| Leaderboards | hold 120 Hz | 117 | 8.34 ms | 1.0% |
+| Compete | system default | 76 | 16.67 ms | 52.6% |
+| Compete | hold 120 Hz | 113 | 8.34 ms | 2.5% |
+
+With the system default, coasting stays at 120 Hz for about 0.6 s, then drops to 60 Hz for the rest while the list still moves. No frame in either arm was more than 1 ms late against its requested time, and main-thread CPU per gesture was unchanged within noise. The 60 Hz tail is Core Animation's rate choice when nothing asks for more, not a missed deadline. Power (GPU, render server, display) wasn't measured. The kit is cloned at `apple/build/perf/duo-coast120/`.
+
 **Local kit:** `apple/build/perf/duo-home-study/` holds the isolated signed device probe, XCTest runner, matching symbols, fixtures and `RUNBOOK.md`. `duo.py verify` is device-free; `duo.py run` measures presentation and `duo.py run --profile` samples CPU separately. Physical runs require the device window policy (not the simulator's full-screen compatibility setting). The trace must match both the launched PID and the installed scratch app's container. Production code, profile and retail installation are not replaced.
 
 ## Ownership boundaries
