@@ -3,6 +3,83 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+// MARK: - Column material decoration
+/// One decoration behind the rows section. It owns exactly one material per populated
+/// column and re-derives their frames from item attributes during layout invalidations,
+/// not during `scrollViewDidScroll`.
+@MainActor
+final class UKBoardMaterialDecorationView: UICollectionReusableView {
+    static let reuseIdentifier = "UKBoardMaterialDecorationView"
+    private(set) var materials: [UKCardView] = []
+    private var decorationFrame: CGRect?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        clipsToBounds = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func apply(_ layoutAttributes: UICollectionViewLayoutAttributes) {
+        super.apply(layoutAttributes)
+        decorationFrame = layoutAttributes.frame
+        refreshMaterials()
+    }
+
+    /// Re-reads the column item attributes after a self-sizing invalidation settles.
+    func refreshMaterials() {
+        guard let board = owningBoard() else {
+            materials.forEach { $0.isHidden = true }
+            return
+        }
+        guard let decorationFrame else { return }
+        let columns = board.materialColumns()
+        while materials.count < columns.count {
+            let card = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
+            card.isUserInteractionEnabled = false
+            card.isAccessibilityElement = false
+            card.accessibilityElementsHidden = true
+            card.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(card)
+            materials.append(card)
+        }
+        while materials.count > columns.count {
+            materials.removeLast().removeFromSuperview()
+        }
+        for (index, material) in materials.enumerated() {
+            guard index < columns.count else {
+                material.isHidden = true
+                continue
+            }
+            let column = columns[index]
+            material.isHidden = false
+            material.frame = column.frame.offsetBy(
+                dx: -decorationFrame.minX, dy: -decorationFrame.minY
+            )
+            material.rimTopGradientHeight = column.firstRowHeight
+        }
+        board.materialDecorationDidApply(materialCount: columns.count)
+    }
+
+    /// Brings all column cards' effects, tints and rims in together.
+    func fadeInSurfaces() {
+        materials.filter { !$0.isHidden }.forEach { $0.fadeInSurface() }
+    }
+
+    private func owningBoard() -> UKBoardView? {
+        var view: UIView? = superview
+        while let candidate = view {
+            if let board = candidate as? UKBoardView { return board }
+            view = candidate.superview
+        }
+        return nil
+    }
+}
+
 // MARK: - Host cell
 
 /// A self-sizing cell that hosts one arbitrary view (a board's title, count, status or
@@ -78,6 +155,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     private var gatePageBottom: NSLayoutConstraint!
     private var gateChromeTop: NSLayoutConstraint!
     private var loadingAboveChrome = false
+    private var debugAppliedMaterialCount = 0
+    #if DEBUG
+    private let materialProbe = UIView()
+    private let probesMaterials = ProcessInfo.processInfo.environment["FST_DEBUG_BOARD_MATERIALS"] == "1"
+    #endif
 
     /// Columns of rows; change through ``setColumns(_:)``.
     private(set) var columns = 1
@@ -94,7 +176,15 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         didSet { collectionView.collectionViewLayout.invalidateLayout() }
     }
     /// Every row is its own card (Score History) instead of a segment of one group card.
-    var separateCards = false
+    var separateCards = false {
+        didSet {
+            guard separateCards != oldValue else { return }
+            debugAppliedMaterialCount = 0
+            collectionView.collectionViewLayout.invalidateLayout()
+            reconfigureRows()
+            updateMaterialProbe()
+        }
+    }
     /// Space between groups in the rows section, not between parts of a grouped card.
     var rowSpacing: CGFloat = 0 {
         didSet { collectionView.collectionViewLayout.invalidateLayout() }
@@ -128,9 +218,14 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             retainsFrame: retainsFrame
         )
         let layoutBox = LayoutBox()
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout { section, environment in
+        let layout = UICollectionViewCompositionalLayout { section, environment in
             layoutBox.board?.makeSection(section, environment: environment)
-        })
+        }
+        layout.register(
+            UKBoardMaterialDecorationView.self,
+            forDecorationViewOfKind: UKBoardMaterialDecorationView.reuseIdentifier
+        )
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
         layoutBox.board = self
         backgroundColor = .clear
@@ -151,6 +246,17 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         chrome.alignment = .fill
         chrome.translatesAutoresizingMaskIntoConstraints = false
         addSubview(chrome)
+        #if DEBUG
+        if probesMaterials {
+            materialProbe.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            materialProbe.isAccessibilityElement = true
+            materialProbe.accessibilityIdentifier = "fst.debug.board-materials"
+            materialProbe.accessibilityLabel = "Board material count"
+            materialProbe.accessibilityTraits = .staticText
+            materialProbe.isUserInteractionEnabled = false
+            addSubview(materialProbe)
+        }
+        #endif
         let bottom = safeAreaLayoutGuide.bottomAnchor
         gatePageBottom = gate.bottomAnchor.constraint(equalTo: bottomAnchor)
         gateChromeTop = gate.bottomAnchor.constraint(equalTo: chrome.topAnchor)
@@ -198,7 +304,13 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
                 ) as! UKLeaderboardRowCell
                 if let row = rows[item.id] {
                     let index = rowIndex[item.id] ?? 0
-                    cell.configure(row, segment: separateCards ? FestivalGroupSegment(isFirst: true, isLast: true) : .position(index: index, count: rowOrder.count, columns: columns))
+                    cell.configure(
+                        row,
+                        segment: separateCards
+                            ? FestivalGroupSegment(isFirst: true, isLast: true)
+                            : .position(index: index, count: rowOrder.count, columns: columns),
+                        grouped: !separateCards
+                    )
                 }
                 return cell
             }
@@ -239,7 +351,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         snapshot.reconfigureItems((headItems + rowItemsList + tailItems).filter { existing.contains($0) })
         // Diffing against estimated heights can clamp the old offset before the result fits.
         restoringHeadOffset = keepingHeadUnderBar != nil
-        dataSource.apply(snapshot, animatingDifferences: false)
+        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+            self?.refreshMaterialDecorations()
+        }
+        debugAppliedMaterialCount = 0
+        updateMaterialProbe()
         if let keepingHeadUnderBar {
             collectionView.layoutIfNeeded()
             scrollPastHead(keepingHeadUnderBar, onlyIfVisible: true)
@@ -260,7 +376,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         columns = next
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(\.isRow))
-        dataSource.apply(snapshot, animatingDifferences: false)
+        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+            self?.refreshMaterialDecorations()
+        }
         collectionView.collectionViewLayout.invalidateLayout()
     }
 
@@ -268,7 +386,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     func reconfigureRows() {
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource.apply(snapshot, animatingDifferences: false)
+        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+            self?.refreshMaterialDecorations()
+        }
     }
 
     // MARK: Layout
@@ -293,6 +413,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         let section = NSCollectionLayoutSection(group: group)
         section.contentInsets = isRows ? rowsInsets : (index == 2 ? tailInsets : headInsets)
         section.interGroupSpacing = isRows ? rowSpacing : 0
+        if isRows && !separateCards {
+            section.decorationItems = [
+                .background(elementKind: UKBoardMaterialDecorationView.reuseIdentifier)
+            ]
+        }
         return section
     }
 
@@ -344,6 +469,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         if let columnsProvider, bounds.width > 0 { setColumns(columnsProvider(bounds.width)) }
         updateChromeInset()
         onLayout?()
+        refreshMaterialDecorations()
+        updateMaterialProbe()
         // Measure the refitted rows before restoring the end, even if the chrome didn't resize.
         if keepsEnd {
             collectionView.layoutIfNeeded()
@@ -498,8 +625,36 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         for indexPath in collectionView.indexPathsForVisibleItems {
             guard !retainingHead || dataSource.sectionIdentifier(for: indexPath.section) != .head,
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
-            UKFadeIn.fadeIn(cell, staggerIndex: 0)
+            if !separateCards, let row = cell as? UKLeaderboardRowCell {
+                row.fadeInContent()
+            } else {
+                UKFadeIn.fadeIn(cell, staggerIndex: 0)
+            }
         }
+        if !separateCards { materialDecorations().forEach { $0.fadeInSurfaces() } }
+    }
+
+    /// The final card spans of the rows section, empty for separate-card boards.
+    func materialColumns() -> [UKBoardMaterialColumn] {
+        guard !separateCards, !rowOrder.isEmpty else { return [] }
+        return UKBoardMaterialPolicy.columns(
+            rowCount: rowOrder.count, columns: columns
+        ).compactMap { range in
+            guard let first = collectionView.layoutAttributesForItem(
+                at: IndexPath(item: range.first, section: 1)
+            ), let last = collectionView.layoutAttributesForItem(
+                at: IndexPath(item: range.last, section: 1)
+            ) else { return nil }
+            return UKBoardMaterialColumn(
+                frame: first.frame.union(last.frame), firstRowHeight: first.frame.height
+            )
+        }
+    }
+
+    /// Records the decoration's actual reusable-view material count for Debug tests.
+    func materialDecorationDidApply(materialCount: Int) {
+        debugAppliedMaterialCount = materialCount
+        updateMaterialProbe()
     }
 
     private func updateGateBottom() {
@@ -511,5 +666,40 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             setNeedsLayout()
         }
     }
+
+    private func materialDecorations() -> [UKBoardMaterialDecorationView] {
+        collectionView.subviews.compactMap { $0 as? UKBoardMaterialDecorationView }
+    }
+
+    private func refreshMaterialDecorations() {
+        materialDecorations().forEach { $0.refreshMaterials() }
+    }
+
+    private func updateMaterialProbe() {
+        #if DEBUG
+        guard probesMaterials else { return }
+        let rowMaterials = collectionView.visibleCells.compactMap { $0 as? UKLeaderboardRowCell }
+            .filter(\.ownsMaterial).count
+        materialProbe.accessibilityValue = [
+            "\(columns)", "\(debugAppliedMaterialCount)", "\(rowMaterials)",
+            "\(liveBackdropLayerCount())",
+        ].joined(separator: "/")
+        bringSubviewToFront(materialProbe)
+        #endif
+    }
+
+    #if DEBUG
+    private func liveBackdropLayerCount() -> Int {
+        guard let window else { return 0 }
+        var pending = [window.layer]
+        var count = 0
+        while let layer = pending.popLast() {
+            guard !layer.isHidden else { continue }
+            if NSStringFromClass(type(of: layer)) == "UICABackdropLayer" { count += 1 }
+            pending.append(contentsOf: layer.sublayers ?? [])
+        }
+        return count
+    }
+    #endif
 }
 #endif

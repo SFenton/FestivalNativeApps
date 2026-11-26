@@ -39,6 +39,17 @@ enum DebugAnimationOverride {
         #endif
     }()
 
+    /// True when `FST_DEBUG_NO_CARD_BLUR=1` (Debug only): card material keeps its
+    /// tint and rim but deliberately submits no backdrop blur, so a device session can
+    /// price the remaining `UICABackdropLayer` work. Release: false.
+    static let noCardBlur: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["FST_DEBUG_NO_CARD_BLUR"] == "1"
+        #else
+        false
+        #endif
+    }()
+
     /// True when `FST_DEBUG_FLAT_BACKDROP=1` (Debug only): the backdrop is a flat
     /// mid-gray field, dimmed like artwork, so window captures can compare the darkening
     /// layered over it (scrims, materials) region by region, e.g. both panes of a split.

@@ -194,44 +194,32 @@ struct UKLeaderboardRow {
     var onTap: (() -> Void)?
 }
 
-/// The one collection-view cell every leaderboard board uses: a segment of the board's
-/// group card (``UKCardView`` with a ``FestivalGroupSegment``), a hairline above all but
-/// the first row, the selected-player band, and the row's content view.
+/// The one collection-view cell every leaderboard board uses: flat grouped-row content,
+/// a hairline above all but the first row and the selected-player band. Grouped boards
+/// are backed by one ``UKCardView`` per column in ``UKBoardMaterialDecorationView``;
+/// `separateCards` boards still retain one card in each row.
 final class UKLeaderboardRowCell: UKSelfSizingCell {
     /// Reuse identifier.
     static let reuseIdentifier = "UKLeaderboardRowCell"
 
-    private let card = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
+    private var card: UKCardView?
     private let band = UIView()
     private let hairline = UKHairlineView(leadingInset: UKLeaderboardMetrics.horizontalPadding)
     private var content: UIView?
     private var kind: UKLeaderboardRow.Kind?
-    private var bandTop: NSLayoutConstraint!
+    private var layoutConstraints: [NSLayoutConstraint] = []
     private var contentTop: NSLayoutConstraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        card.clipsContent = true
-        card.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(card)
         band.backgroundColor = UKLeaderboardMetrics.playerFill
         band.translatesAutoresizingMaskIntoConstraints = false
+        band.layer.cornerCurve = .continuous
+        band.clipsToBounds = true
         band.isHidden = true
-        card.contentView.addSubview(band)
         hairline.translatesAutoresizingMaskIntoConstraints = false
-        card.contentView.addSubview(hairline)
-        bandTop = band.topAnchor.constraint(equalTo: card.contentView.topAnchor)
-        NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor), card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.topAnchor.constraint(equalTo: contentView.topAnchor), card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            band.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor), band.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
-            bandTop, band.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor),
-            hairline.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
-            hairline.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
-            hairline.topAnchor.constraint(equalTo: card.contentView.topAnchor),
-        ])
     }
 
     @available(*, unavailable)
@@ -239,7 +227,9 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        contentView.layer.removeAllAnimations()
         contentView.alpha = 1
+        contentView.transform = .identity
         layer.removeAllAnimations()
         alpha = 1
         transform = .identity
@@ -261,37 +251,96 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
         didSet { content?.alpha = isHighlighted ? 0.55 : 1 }
     }
 
+    /// Whether this reusable cell owns a material, which grouped board cells must not do.
+    var ownsMaterial: Bool { card != nil }
+
     /// Fills the cell.
     ///
     /// - Parameters:
     ///   - row: The row's model.
     ///   - segment: This row's place in its column's group card.
-    func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
-        card.segment = segment
-        card.isHidden = row.bare
+    ///   - grouped: The board material is supplied by a column decoration.
+    func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment, grouped: Bool) {
+        let container: UIView
+        if !grouped && !row.bare {
+            let material: UKCardView
+            if let card {
+                material = card
+            } else {
+                material = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
+                material.clipsContent = true
+                contentView.addSubview(material)
+                NSLayoutConstraint.activate([
+                    material.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                    material.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+                    material.topAnchor.constraint(equalTo: contentView.topAnchor),
+                    material.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+                ])
+                card = material
+            }
+            material.segment = segment
+            container = material.contentView
+        } else {
+            card?.removeFromSuperview()
+            card = nil
+            container = contentView
+        }
+
         hairline.isHidden = segment.isFirst || row.bare
         band.isHidden = !row.isSelectedBand
-        let container = row.bare ? contentView : card.contentView
         if kind != row.kind || content?.superview !== container {
             content?.removeFromSuperview()
             let made = row.make()
-            made.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(made)
-            let top = made.topAnchor.constraint(equalTo: container.topAnchor)
-            contentTop = top
-            NSLayoutConstraint.activate([
-                made.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                made.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                top, made.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
             content = made
             kind = row.kind
         }
+        rebuildLayout(in: container, segment: segment)
         let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
         contentTop?.constant = separator
-        bandTop.constant = separator
         if let content { row.apply(content) }
         content?.alpha = 1
+    }
+
+    /// Fades flat grouped-row paint without fading an effect view or its ancestor.
+    func fadeInContent() {
+        UKFadeIn.fadeIn(contentView)
+    }
+
+    private func rebuildLayout(in container: UIView, segment: FestivalGroupSegment) {
+        NSLayoutConstraint.deactivate(layoutConstraints)
+        layoutConstraints.removeAll()
+        contentTop = nil
+        band.removeFromSuperview()
+        hairline.removeFromSuperview()
+        content?.removeFromSuperview()
+        guard let content else { return }
+
+        container.insertSubview(band, at: 0)
+        container.insertSubview(hairline, aboveSubview: band)
+        container.addSubview(content)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let radius = UKLeaderboardMetrics.cardRadius
+        var maskedCorners: CACornerMask = []
+        if segment.isFirst { maskedCorners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
+        if segment.isLast { maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
+        band.layer.cornerRadius = radius
+        band.layer.maskedCorners = maskedCorners
+        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
+        let contentTop = content.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
+        let bandTop = band.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
+        layoutConstraints = [
+            band.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            band.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            bandTop, band.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            hairline.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hairline.topAnchor.constraint(equalTo: container.topAnchor),
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            contentTop, content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(layoutConstraints)
+        self.contentTop = contentTop
     }
 }
 

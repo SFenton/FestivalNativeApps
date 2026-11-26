@@ -10,6 +10,8 @@ import UIKit
 final class UKRimView: UIView {
     private let gradient = CAGradientLayer()
     private let ring = CALayer()
+    private var topColor = UIColor.white.cgColor
+    private var bottomColor = UIColor.white.cgColor
     /// Corner radius; ignored while ``isCapsule``.
     var cornerRadius: CGFloat = 16 { didSet { setNeedsLayout() } }
     /// Whether the radius is half the shorter side.
@@ -17,6 +19,8 @@ final class UKRimView: UIView {
     /// How far the border extends past the top and bottom edges, so a group card's inner
     /// edges draw no line (`FestivalSegmentRim`).
     var overhang: (top: CGFloat, bottom: CGFloat) = (0, 0) { didSet { setNeedsLayout() } }
+    /// The first row's height when this rim surrounds one multi-row group card.
+    var topGradientHeight: CGFloat? { didSet { setNeedsLayout() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -38,7 +42,9 @@ final class UKRimView: UIView {
 
     /// Sets the rim's colours, top to bottom (equal colours draw a solid rim).
     func setColors(top: UIColor, bottom: UIColor) {
-        gradient.colors = [top.cgColor, bottom.cgColor]
+        topColor = top.cgColor
+        bottomColor = bottom.cgColor
+        updateGradient()
     }
 
     override func layoutSubviews() {
@@ -50,7 +56,18 @@ final class UKRimView: UIView {
             x: 0, y: -overhang.top, width: bounds.width, height: bounds.height + overhang.top + overhang.bottom
         )
         ring.cornerRadius = isCapsule ? min(ring.bounds.width, ring.bounds.height) / 2 : cornerRadius
+        updateGradient()
         CATransaction.commit()
+    }
+
+    private func updateGradient() {
+        if let topGradientHeight, topGradientHeight > 0, topGradientHeight < bounds.height {
+            gradient.colors = [topColor, bottomColor, bottomColor]
+            gradient.locations = [0, NSNumber(value: Double(topGradientHeight / bounds.height)), 1]
+        } else {
+            gradient.colors = [topColor, bottomColor]
+            gradient.locations = nil
+        }
     }
 }
 
@@ -80,6 +97,12 @@ final class UKCardView: UIView {
     var isCapsule: Bool { didSet { applyShape() } }
     /// Clips ``contentView`` to the card's corners (flush rows in a group card).
     var clipsContent = false { didSet { contentView.clipsToBounds = clipsContent; applyShape() } }
+    /// Restrains the rim's top-light gradient to the first row of a multi-row group.
+    var rimTopGradientHeight: CGFloat? {
+        get { rim.topGradientHeight }
+        set { rim.topGradientHeight = newValue }
+    }
+    private var surfaceAnimator: UIViewPropertyAnimator?
 
     /// Creates a card.
     ///
@@ -157,8 +180,10 @@ final class UKCardView: UIView {
     }
 
     private func applySurface() {
+        surfaceAnimator?.stopAnimation(true)
+        surfaceAnimator = nil
         let increasedContrast = UKAccessibility.systemIncreasedContrast(traitCollection)
-        if UKAccessibility.cardIsOpaque {
+        if UKAccessibility.cardIsOpaque(traitCollection) {
             blur.effect = nil
             tint.backgroundColor = BrandUIColors.cardBackground
             rim.setColors(top: BrandUIColors.borderSubtle, bottom: BrandUIColors.borderSubtle)
@@ -179,6 +204,34 @@ final class UKCardView: UIView {
             tint.backgroundColor = BrandUIColors.surfaceFrosted
             rim.setColors(top: BrandUIColors.glassBorder, bottom: BrandUIColors.glassBorder)
         }
+        if DebugAnimationOverride.noCardBlur { blur.effect = nil }
+        tint.alpha = 1
+        rim.alpha = 1
+    }
+
+    /// Brings the material up without changing the opacity of this view or of any
+    /// ancestor of its `UIVisualEffectView`: only the effect, tint and rim transition.
+    func fadeInSurface() {
+        guard UKFadeIn.isEnabled, !UKAccessibility.reduceMotion else {
+            applySurface()
+            return
+        }
+        let effect = blur.effect
+        surfaceAnimator?.stopAnimation(true)
+        blur.effect = nil
+        tint.alpha = 0
+        rim.alpha = 0
+        let animator = UKFadeIn.animator()
+        surfaceAnimator = animator
+        animator.addAnimations { [weak self] in
+            self?.blur.effect = effect
+            self?.tint.alpha = 1
+            self?.rim.alpha = 1
+        }
+        animator.addCompletion { [weak self] _ in
+            self?.surfaceAnimator = nil
+        }
+        animator.startAnimation()
     }
 
     /// The iOS tint over the material (``RowCardStyle/tint(increasedContrast:)``).

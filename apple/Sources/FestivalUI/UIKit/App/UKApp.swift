@@ -13,6 +13,7 @@ public enum UKApp {
         // Settings lane: the Notifications and What's New sheets, first-run carousels, launch What's New.
         UKSettingsRegistration.install()
         #if DEBUG
+        UKAccessibilityTestBridge.startIfRequested()
         MainThreadStallMonitor.startIfRequested()
         ScrollFlingStressRunner.startIfRequested()
         ScrollCostAutorun.startIfRequested()

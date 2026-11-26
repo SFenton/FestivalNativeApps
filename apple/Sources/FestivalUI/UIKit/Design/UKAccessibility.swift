@@ -49,9 +49,45 @@ enum UKAccessibility {
         )
     }
 
-    /// Whether material cards draw opaque (`FestivalCardModifier`: Reduce Transparency
-    /// or the in-app toggles; system Increase Contrast only darkens the tint).
-    static var cardIsOpaque: Bool { systemReduceTransparency || lessTransparency || moreContrast }
+    /// Whether a material card is opaque for the given four accessibility inputs.
+    ///
+    /// - Parameters:
+    ///   - systemReduceTransparency: System Reduce Transparency.
+    ///   - systemIncreasedContrast: System Increase Contrast.
+    ///   - lessTransparency: The app's Reduce Transparency setting.
+    ///   - moreContrast: The app's Increase Contrast setting.
+    /// - Returns: Whether `cardBackground` and `borderSubtle` replace translucency.
+    static func cardIsOpaque(
+        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
+        lessTransparency: Bool, moreContrast: Bool
+    ) -> Bool {
+        UKBoardMaterialPolicy.cardIsOpaque(
+            systemReduceTransparency: systemReduceTransparency,
+            systemIncreasedContrast: systemIncreasedContrast,
+            lessTransparency: lessTransparency, moreContrast: moreContrast
+        )
+    }
+
+    /// Whether material cards draw opaque for a view's current traits.
+    ///
+    /// - Parameter traits: The view's accessibility traits.
+    /// - Returns: The current four-setting surface decision.
+    static func cardIsOpaque(_ traits: UITraitCollection) -> Bool {
+        cardIsOpaque(
+            systemReduceTransparency: systemReduceTransparency,
+            systemIncreasedContrast: systemIncreasedContrast(traits),
+            lessTransparency: lessTransparency, moreContrast: moreContrast
+        )
+    }
+
+    /// Whether app-wide material consumers without a view trait collection draw opaque.
+    static var cardIsOpaque: Bool {
+        cardIsOpaque(
+            systemReduceTransparency: systemReduceTransparency,
+            systemIncreasedContrast: UIAccessibility.isDarkerSystemColorsEnabled,
+            lessTransparency: lessTransparency, moreContrast: moreContrast
+        )
+    }
 
     /// Whether a scroll-edge fade draws a hard edge (`ScrollEdgeHardEdge`).
     ///
@@ -92,6 +128,35 @@ final class UKAccessibilityObserver {
 
     deinit { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
 }
+
+#if DEBUG
+/// Debug-only Darwin bridge for a UI test to exercise a live accessibility setting
+/// without replacing the mounted board with the Settings controller.
+@MainActor
+enum UKAccessibilityTestBridge {
+    static let lessTransparencyOff = "com.sfenton.festivalscoretracker.test.less-transparency-off"
+    static let lessTransparencyOn = "com.sfenton.festivalscoretracker.test.less-transparency-on"
+    private static var started = false
+
+    /// Installs the bridge when `FST_UI_TEST_ACCESSIBILITY_BRIDGE=1`.
+    static func startIfRequested() {
+        guard ProcessInfo.processInfo.environment["FST_UI_TEST_ACCESSIBILITY_BRIDGE"] == "1",
+              !started else { return }
+        started = true
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        for name in [lessTransparencyOff, lessTransparencyOn] {
+            CFNotificationCenterAddObserver(center, nil, { _, _, name, _, _ in
+                let notification = name?.rawValue as String?
+                Task { @MainActor in
+                    guard let notification else { return }
+                    let value = notification == UKAccessibilityTestBridge.lessTransparencyOn
+                    UKSettingsStore.set(value, forKey: "fst.accessibility.lessTransparency")
+                }
+            }, name as CFString, nil, .deliverImmediately)
+        }
+    }
+}
+#endif
 
 // MARK: - Accent colours
 
