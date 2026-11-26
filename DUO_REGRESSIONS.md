@@ -231,6 +231,22 @@ Three probe builds of the same source, card blur off, Rankings split, installed 
 - The share of frames over 8.33 ms in the render server varied between 5% and 23% across these runs with no hitches and no late intervals; it tracks the artwork on screen, not the build.
 - The kept-layout change is a probe patch; the product change and its tests are in progress on a task branch. Not yet measured: a finger, Profile, Songs.
 
+### Which other pages stall while scrolling (2026-11-26)
+
+Physical Duo, unfolded, probe with card blur off and both row reuse fixes, 900 pt/s programmatic scroll, one launch per page with two 8 s windows (`apple/build/perf/baked-device/captures/pages-1/`, `pages-cpu/`).
+
+| Page | Main-thread ms per window | Passes over 8 ms | `GPU Rendering` / `Complex Layer Tree` hitches per window | Intervals over 8.33 ms |
+|---|---|---|---|---|
+| Songs, no player | 2,924–2,947 | 57, 75 | 30, 42 / 6, 9 | 3.4% |
+| Songs, player selected | 2,715–2,722 | 48, 50 | 20, 28 / 20, 27 | 3.4% |
+| Song Detail | 715–733 | 0, 1 | 0 / 0 | 1.8% |
+| Profile | 872–913 | 0, 0 | 0 / 0 (one 16.7 ms frame) | 1.3% |
+
+- **Leaderboard pages share the fix.** Instrument Rankings, band rankings and song leaderboards all draw `UKLeaderboardRowCell` through `UKBoardView`; only Instrument Rankings was measured.
+- **Songs stalls for different reasons.** The main thread is about 40% busy while it scrolls (6,115 ms per 15.4 s in the profile, 156 busy runs of 6.5 ms or more, median 10 ms). Per scroll event, `UKSongsViewController.updateScrollChrome` costs 684 ms, of which 347 ms updates every visible row's section fade (`UKSongRowCell.updateSectionFade`, `UKPinnedHeaderEdgeFade.updateRow`, `UKEdgeFadeMask.apply(stops:)` 175 ms) and reads accessibility and settings values on the way (`UKAccessibility.hardEdge` 89 ms, `UKSettings.bool` 74 ms). Building rows costs 465 + 261 ms in the two cell providers (`UKSongRowCell.configure` 236 ms, `prepareForReuse` 121 ms, artwork tiles about 320 ms, `UKRowPulseBorderView.layoutSubviews` 143 ms). Layout is 2,930 ms of the 4,303 ms commit.
+- Song Detail and Profile build their content once and show no stalls.
+- Not measured: Shop, Suggestions, Search, Compete, Notifications, a player's bands. Single runs.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
