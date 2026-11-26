@@ -190,6 +190,25 @@ One signed optimized probe built from the baked-card prototype (`t3/baked-card-m
 
 D07 and D18 stay open.
 
+### Rankings `GPU Rendering` hitches are row-entry stalls on the main thread (2026-11-26)
+
+Same probe and device as the card A/B, card blur off, Rankings split, one round per arm (`apple/build/perf/baked-device/captures/hitch-3/`, `cpu-1/`; `hitch_probe.py`).
+
+| Arm | Travel per 8 s window, pt | `GPU Rendering` hitches | Main-thread passes over 8 ms |
+|---|---|---|---|
+| 450 pt/s | 3,385–3,506 | 41, 42 | 43, 46 |
+| 900 pt/s | 7,133–7,447 | 80, 82 | 87, 89 |
+| 1,800 pt/s | 13,726–14,019 | 140, 150 | 160, 167 |
+| 900 pt/s, still artwork | 7,210–7,470 | 66, 77 | 74, 88 |
+| 900 pt/s, no backdrop | 7,234–7,501 | 83, 93 | 86, 95 |
+
+- **One hitch per 85–95 pt scrolled, whatever the speed** (a row is about 49 pt). None at idle, none on Profile, which builds its content once and had no pass over 8 ms.
+- **Not the artwork and not the card material.** Still artwork and no backdrop leave the count unchanged, as blurred, baked and blur-off cards did.
+- **Each hitch follows a main-thread stall.** In a Time Profiler pass at 900 pt/s, 87 and 83 main-thread busy runs of 6.5 ms or more (median 12–13 ms, maximum 18 ms) sat beside 88 and 79 hitches; 136 of the 167 hitch frames were presented 15–30 ms after such a run ended, against a fifth of other frames. Instruments types the frame `GPU Rendering` ("waiting on GPU and VSync"), but the late frame starts on the main thread.
+- **Where the time goes.** Of 2,040 ms of main-thread samples in one 7.5 s scroll window, 1,686 ms is the Core Animation commit, 1,328 ms of it layout. Inside that, the board's cell provider takes 735 ms (`UKLeaderboardRowCell.configure` 690 ms, of which `UKRankingRowView.apply` 344 ms and `UKMarqueeLabel.refresh` 128 ms) and self-sizing (`preferredLayoutAttributesFitting`) 97 ms.
+- The parked row-cost candidate `82a3ddf29` (`experiment/duo-rankings-row-cost`) cut configure time from about 3.1 to 1.1 ms per call and was set aside because pacing did not move while the render server was the limit. It has not been measured with the card blur off.
+- One unexplained reading: with still artwork the scroll presented 110 frames/s with 8.6% of intervals at 16.7 ms, worse than with moving artwork (0.4%). Single run.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
