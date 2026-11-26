@@ -42,6 +42,7 @@ Examples::
     python3 tools/apple_perf.py mac --trace 'Time Profiler' --top 25
     python3 tools/apple_perf.py ipad --tab songs --stress
     python3 tools/apple_perf.py ipad --device iphone27 --probe --fling --tab leaderboards
+    python3 tools/apple_perf.py frame-lifetimes lifetimes.xml --swaps swaps.xml --per-second 70
 """
 
 from __future__ import annotations
@@ -73,6 +74,8 @@ DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
 DEFAULT_OUT = APPLE_DIR / "DerivedData" / "perf"
 #: Stalls at or above this many milliseconds count as failures.
 STALL_THRESHOLD_MS = 100.0
+#: One refresh period of the 120 Hz retail scroll target, in ms.
+FRAME_BUDGET_120_MS = 1000 / 120
 #: ``MainThreadStallMonitor`` counters written by ``SongsScrollStress``.
 STRESS_START = "songs.stress.start"
 STRESS_END = "songs.stress.end"
@@ -360,6 +363,173 @@ def cmd_profile_window(args: argparse.Namespace) -> int:
     """Read one exported CPU table and print phase-specific weighted rankings as JSON."""
     print(json.dumps(profile_window(args.xml.read_text(), args.pid, args.start_ns,
                                     args.end_ns, args.main_only, args.top), indent=2))
+    return 0
+
+
+def read_trace_table(xml_text: str) -> list[dict[str, str | None]]:
+    """Rows of one exported Instruments table as ``{column mnemonic: value}``.
+
+    Instruments writes a value once and refers to it afterwards (``id`` / ``ref``); an empty column is a
+    ``sentinel``. A value is the element's text, or its ``fmt`` attribute for a formatted label.
+
+    Args:
+        xml_text: ``xctrace export --xpath`` output holding one table.
+
+    Returns:
+        One dict per row; an empty column is None.
+
+    Raises:
+        ValueError: No schema, or a reference to an unknown id.
+    """
+    root = ET.fromstring(xml_text)
+    columns = [node.text for node in root.findall(".//schema/col/mnemonic")]
+    if not columns:
+        raise ValueError("No Instruments table schema in the export.")
+    ids = {e.attrib["id"]: e for e in root.iter() if "id" in e.attrib}
+
+    def value(e: ET.Element) -> str | None:
+        ref = e.get("ref")
+        if ref is not None:
+            if ref not in ids:
+                raise ValueError(f"Unknown Instruments XML reference: {ref}")
+            e = ids[ref]
+        if e.tag == "sentinel":
+            return None
+        return (e.text or "").strip() or e.get("fmt")
+
+    return [dict(zip(columns, (value(e) for e in row))) for row in root.iter("row")]
+
+
+def frame_presentations(lifetimes: list[dict[str, str | None]]) -> list[dict]:
+    """Displayed app frames of a ``coreanimation-lifetime-interval`` table, in presentation order.
+
+    A frame's lifetime ends when it reaches the display, so ``start + duration`` is its presentation time.
+    Use this instead of joining ``display-surface-swap`` by swap ID: that export drops rows in bursts (about
+    2% of frames on the physical Duo captures), and each dropped burst reads as a 33-108 ms gap that never
+    happened.
+
+    Args:
+        lifetimes: ``read_trace_table`` rows of the lifetime table.
+
+    Returns:
+        ``{"presented_ns", "swap_id", "render_ms", "hitch_ms", "hitch_type", "note"}`` per frame that has a
+        swap ID, one per distinct presentation time, sorted by it. ``render_ms`` is None where the render
+        server reported none.
+    """
+    frames = {}
+    for row in lifetimes:
+        if not row.get("swap-id") or row.get("start") is None or row.get("duration") is None:
+            continue
+        presented = int(row["start"]) + int(row["duration"])
+        frames[presented] = {
+            "presented_ns": presented, "swap_id": row["swap-id"],
+            "render_ms": int(row["render-duration"]) / 1e6 if row.get("render-duration") else None,
+            "hitch_ms": int(row["hitch-duration"]) / 1e6 if row.get("hitch-duration") else 0.0,
+            "hitch_type": row.get("type-label"), "note": row.get("narrative"),
+        }
+    return [frames[key] for key in sorted(frames)]
+
+
+def missing_swap_rows(lifetimes: list[dict[str, str | None]], swaps: list[dict[str, str | None]]) -> dict:
+    """How many frame lifetimes have no row in the ``display-surface-swap`` export.
+
+    Args:
+        lifetimes: Lifetime table rows.
+        swaps: Swap table rows.
+
+    Returns:
+        ``{"frames", "missing", "longest_burst"}``; bursts are runs of consecutive swap IDs.
+    """
+    known = {row.get("swap-id") for row in swaps}
+    ordered = sorted((int(row["swap-id"]) for row in lifetimes if row.get("swap-id")))
+    missing = longest = run = 0
+    for swap_id in ordered:
+        if str(swap_id) in known:
+            run = 0
+        else:
+            missing += 1
+            run += 1
+            longest = max(longest, run)
+    return {"frames": len(ordered), "missing": missing, "longest_burst": longest}
+
+
+def _nearest_rank(values: list[float], fraction: float) -> float:
+    """Nearest-rank percentile of a non-empty sorted list."""
+    return values[max(0, -(-int(fraction * len(values) * 1000) // 1000) - 1)]
+
+
+def summarize_frames(frames: list[dict], start_ns: int | None = None, end_ns: int | None = None,
+                     budget_ms: float = FRAME_BUDGET_120_MS) -> dict:
+    """Presentation cadence, render-server cost and hitches of the frames in one window.
+
+    Intervals are between consecutive presented frames inside the window, never across its edges. The
+    cadence histogram keys each interval by the nearest multiple of a 240 Hz tick, so 8.3 / 12.5 / 16.7 ms
+    read as the panel's 120 / 80 / 60 Hz modes. A slower cadence is the system's choice unless frames also
+    carry hitch time; render time over the budget says the render server could not finish a 120 Hz frame.
+
+    Args:
+        frames: ``frame_presentations`` output.
+        start_ns: Inclusive trace-relative start; None is the first frame.
+        end_ns: Exclusive trace-relative end; None is after the last frame.
+        budget_ms: One refresh period of the target rate.
+
+    Returns:
+        Counts, interval and render percentiles in ms, the cadence histogram and every hitch row.
+    """
+    window = [f for f in frames if (start_ns is None or f["presented_ns"] >= start_ns)
+              and (end_ns is None or f["presented_ns"] < end_ns)]
+    gaps = sorted((b["presented_ns"] - a["presented_ns"]) / 1e6 for a, b in zip(window, window[1:]))
+    render = sorted(f["render_ms"] for f in window if f["render_ms"] is not None)
+    tick = 1000 / 240
+    cadence = Counter(f"{round(gap / tick) * tick:.1f}" for gap in gaps)
+    result: dict = {"frames": len(window), "intervals": len(gaps), "budget_ms": round(budget_ms, 3)}
+    if gaps:
+        seconds = (window[-1]["presented_ns"] - window[0]["presented_ns"]) / 1e9
+        result.update({
+            "frames_per_s": round(len(gaps) / seconds, 1) if seconds else None,
+            "interval_p50_ms": round(_nearest_rank(gaps, 0.5), 2),
+            "interval_p95_ms": round(_nearest_rank(gaps, 0.95), 2),
+            "interval_p99_ms": round(_nearest_rank(gaps, 0.99), 2), "interval_max_ms": round(gaps[-1], 2),
+            "intervals_over_budget": sum(gap > budget_ms + 0.05 for gap in gaps),
+            "cadence_ms": dict(sorted(cadence.items(), key=lambda item: float(item[0]))),
+        })
+    if render:
+        result.update({
+            "render_p50_ms": round(_nearest_rank(render, 0.5), 2),
+            "render_p95_ms": round(_nearest_rank(render, 0.95), 2), "render_max_ms": round(render[-1], 2),
+            "render_over_budget": sum(value > budget_ms for value in render), "render_frames": len(render),
+        })
+    hitches = [f for f in window if f["hitch_ms"] > 0 or f["hitch_type"]]
+    result["hitch_ms"] = round(sum(f["hitch_ms"] for f in hitches), 2)
+    result["hitches"] = [{"at_ns": f["presented_ns"], "hitch_ms": round(f["hitch_ms"], 2), "type": f["hitch_type"],
+                          "render_ms": None if f["render_ms"] is None else round(f["render_ms"], 2)}
+                         for f in hitches]
+    return result
+
+
+def cmd_frame_lifetimes(args: argparse.Namespace) -> int:
+    """Print presentation, render and hitch summaries of an exported frame-lifetime table as JSON."""
+    lifetimes = read_trace_table(args.xml.read_text())
+    frames = frame_presentations(lifetimes)
+    if not frames:
+        raise ValueError("No displayed frames (rows with a swap ID) in that table.")
+    report: dict = {}
+    if args.swaps:
+        report["swap_export"] = missing_swap_rows(lifetimes, read_trace_table(args.swaps.read_text()))
+    if args.window:
+        report["windows"] = {label: summarize_frames(frames, int(start), int(end))
+                             for label, start, end in args.window}
+    else:
+        report["trace"] = summarize_frames(frames)
+    if args.per_second:
+        first, last = frames[0]["presented_ns"] // 10**9, frames[-1]["presented_ns"] // 10**9
+        report["seconds"] = {}
+        for second in range(first, last + 1):
+            summary = summarize_frames(frames, second * 10**9, (second + 1) * 10**9)
+            if summary["frames"] >= args.per_second:
+                summary.pop("hitches")
+                report["seconds"][str(second)] = summary
+    print(json.dumps(report, indent=2))
     return 0
 
 
@@ -768,6 +938,17 @@ def main(argv: list[str] | None = None) -> int:
     window.add_argument("--main-only", action="store_true")
     window.add_argument("--top", type=int, default=20)
     window.set_defaults(func=cmd_profile_window)
+
+    lifetimes = sub.add_parser(
+        "frame-lifetimes",
+        help="Presentation cadence, render-server time and hitches from an exported coreanimation-lifetime-interval XML")
+    lifetimes.add_argument("xml", type=Path)
+    lifetimes.add_argument("--swaps", type=Path, help="display-surface-swap XML: report rows the export dropped")
+    lifetimes.add_argument("--window", nargs=3, action="append", metavar=("LABEL", "START_NS", "END_NS"),
+                           help="Trace-relative window (repeatable); default is the whole trace")
+    lifetimes.add_argument("--per-second", type=int, metavar="MIN_FRAMES",
+                           help="Also summarize each second that presented at least this many frames")
+    lifetimes.set_defaults(func=cmd_frame_lifetimes)
 
     build = sub.add_parser("build", help="Build a target in a flavour")
     build.add_argument("target", choices=["mac", "ipad"])
