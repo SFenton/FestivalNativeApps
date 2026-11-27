@@ -119,6 +119,7 @@ final class UKArtworkTileView: UIView {
         imageView.image = nil
         imageView.isHidden = true
         placeholder.isHidden = true
+        UIKitLayoutCostProbe.record(.artworkSpinnerStart)
         spinner.isHidden = false
         spinner.startAnimating()
     }

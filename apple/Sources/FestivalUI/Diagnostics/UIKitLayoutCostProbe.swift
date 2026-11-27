@@ -22,6 +22,7 @@ enum UIKitLayoutCostProbe {
         case songRowSubviewAdd
         case songRowSubviewRemove
         case songPreferredHeightMatch
+        case artworkSpinnerStart
         case songPulseLayout
         case songsChromeUpdate
         case songsVisibleRowCheck
@@ -59,6 +60,7 @@ enum UIKitLayoutCostProbe {
         var songRowSubviewAdds = 0
         var songRowSubviewRemoves = 0
         var songPreferredHeightMatches = 0
+        var artworkSpinnerStarts = 0
         var songPulseLayouts = 0
         var songPulseLayoutNanoseconds: UInt64 = 0
         var songsChromeUpdates = 0
@@ -140,6 +142,7 @@ enum UIKitLayoutCostProbe {
             "songs_row_builds=\(values.songRowLayoutBuilds)",
             "songs_subview_adds=\(values.songRowSubviewAdds)",
             "songs_subview_removes=\(values.songRowSubviewRemoves)",
+            "artwork_spinner_starts=\(values.artworkSpinnerStarts)",
             "songs_pulse_layouts=\(values.songPulseLayouts)",
             "songs_pulse_ms=\(milliseconds(values.songPulseLayoutNanoseconds))",
             "songs_chrome_updates=\(values.songsChromeUpdates)",
@@ -201,6 +204,8 @@ enum UIKitLayoutCostProbe {
             values.songRowSubviewRemoves += 1
         case .songPreferredHeightMatch:
             values.songPreferredHeightMatches += 1
+        case .artworkSpinnerStart:
+            values.artworkSpinnerStarts += 1
         case .songPulseLayout:
             values.songPulseLayouts += 1
             values.songPulseLayoutNanoseconds += nanoseconds

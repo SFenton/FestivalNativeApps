@@ -117,6 +117,16 @@ struct PerfProbeTests {
     }
 
     #if os(iOS)
+    @Test func uikitArtworkSpinnerCounterResetsWithTheProbe() {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        UIKitLayoutCostProbe.record(.artworkSpinnerStart)
+        UIKitLayoutCostProbe.record(.artworkSpinnerStart)
+        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=2"))
+        UIKitLayoutCostProbe.reset()
+        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
+    }
+
     @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {
         let root = CALayer()
         root.bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
