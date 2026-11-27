@@ -27,7 +27,7 @@ The registry only lists behaviors the native apps have already needed to share. 
 | [surface-materials](surface-materials.md) | Liquid Glass vs material vs opaque surfaces; cards, rows and custom controls |
 | [page-tools-and-nav-chrome](page-tools-and-nav-chrome.md) | Where page actions, search, Quick Links, the bell and Profile live on each platform |
 | [modal-shell](modal-shell.md) | Shared sheet and dialog container: header, Close, detents, top fade, dismissal |
-| [leaderboard-row](leaderboard-row.md) | Leaderboard and score rows: height, columns, name marquee, pinned player row and pager |
+| [leaderboard-row](leaderboard-row.md) | Leaderboard and score rows: height, columns, contained name, pinned player row and pager |
 | [load-transition](load-transition.md) | Fade out, spinner, fade in on page or modal load and reload; graph card list swaps; staggered row fade-in |
 | [accordion](accordion.md) | In-place expand/collapse (disclosure groups, switch reveals, selector panels): open then fade in, fade out then close; Reduce Motion and VoiceOver state |
 | [reflow-motion](reflow-motion.md) | Layout reflows (split pane open/close, column changes, rewraps): moved content glides, arriving and leaving content fades; never a reload; instant under Reduce Motion |
@@ -37,6 +37,7 @@ The registry only lists behaviors the native apps have already needed to share. 
 | [chart-date-axis](chart-date-axis.md) | Date labels on history bar charts: centred on their bar, visible bars only |
 | [song-leaderboard-header](song-leaderboard-header.md) | Song-scoped leaderboards (instrument or band size): song-first header, bar title after scroll, song album-art backdrop |
 | [song-header](song-header.md) | Song page headers: shared art + title/artist block, full-width one-line marquee, pinned bar song title |
+| [row-text](row-text.md) | UIKit list/card text: tail ellipsis at standard size, full wrapping at accessibility sizes, no row marquee; song headers excepted |
 | [view-all-cta](view-all-cta.md) | The full-width purple "View all" button below a card's rows: look, placement, copy and accessible name |
 | [back-keeps-place](back-keeps-place.md) | Back to a cached page: no reload, no movement or replayed fade-in, focus back on the opener |
 | [songs-profile-panel](songs-profile-panel.md) | Wide Songs rows with a selected player or band: song left, that profile's one-line score cards right |

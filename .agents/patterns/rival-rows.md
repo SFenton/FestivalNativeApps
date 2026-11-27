@@ -31,8 +31,9 @@ trailing delta as the SwiftUI row, then fits the two pills into the remaining
 width. `UKRivalsPageViewController` keeps the column inside the horizontal safe
 area, including when Compete mounts it in its load gate. This keeps the Duo
 rail from covering the row or taking space intended for the rank badge.
-Single-line marquee labels use their native label's intrinsic height rather
-than rounding the font height to whole points. Hub rows use the shared
+UIKit row names, song titles and artists use [row-text](row-text.md): one
+native label line at standard size with tail truncation and full accessibility
+wrapping at AX sizes. SwiftUI/macOS keeps its `MarqueeText` row lines. Hub rows use the shared
 deemphasized text color for the trailing chevron.
 
 | Sub-behavior | Apple | Android | Windows |

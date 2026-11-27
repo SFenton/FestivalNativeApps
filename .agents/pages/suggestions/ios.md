@@ -49,7 +49,10 @@ Source: `FortniteFestivalWeb/src/pages/suggestions/SuggestionsPage.tsx`, `.../su
 - Rows rebuilt by the `LazyVStack` draw already decoded covers in their first frame (`FestivalSession.cachedArtwork(raw:maxPixels:)` read in `ArtworkTile.init`), so they skip the spinner and the second layout pass when the async lookup returns.
 - The cover is decorative: `ArtworkTile` hides itself in every state, so the combined row button reads title, artist · year, stars and instrument only (`PowerSavingAccessibilityTests`, #403).
 - `SuggestionsAccessibilityJourneyTests` (iPhone, in apple-ci's journeys, #403) loads a row's cover, scrolls until the `LazyVStack` releases the row and back, then checks the rebuilt cached-cover row at the default size and AX5: one button named title then artist · year with no artwork words, read after its card heading, a ≥ 44×44 pt hittable frame, title glyphs > 1.35× at AX5 with title and subtitle inside the row, and `performAccessibilityAudit` (`.all` at default, all but contrast at AX5). No issue may land on the row; other flagged text outside the scroll-edge ramp and bottom chrome must render ≥ 4.5:1. Default-size audits flag the row subtitles' contrast although they render ~17.9:1 (white `.caption` on the dark card), so measure, never accept by type.
-- A static `MarqueeText` draws its sizing `Text` directly (two texts per marquee instead of three); the overlay track exists only while it scrolls.
+- UIKit suggestion rows use `UKRowLabel` for title and artist, as well as
+  tail-truncating rival-name badges, under [row-text](../../patterns/row-text.md):
+  standard rows have no scrolling track; AX rows wrap with their existing row
+  growth. SwiftUI/macOS keeps its static `MarqueeText` sizing and scrolling track.
 - What remains per incoming card is SwiftUI building its five rows and the glass card at once (~20 ms on the Debug simulator with XCUITest accessibility on). XCUITest swipes also add 55–75 ms accessibility snapshots, so judge hitches on a device with Instruments, not from a `drive` trace.
 
 ## IDs

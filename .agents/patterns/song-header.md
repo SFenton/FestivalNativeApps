@@ -4,6 +4,10 @@
 
 Status: **current**, 2026-10-07. Provenance: #315, #342, #542.
 
+UIKit's 2026-11-27 row-text decision does not apply to this pattern: title and
+artist in the in-page song identity and the compact pinned song title continue to
+marquee. List and card text follows [row-text](row-text.md) instead.
+
 ## Intent
 
 A song page names its song once, the same way everywhere, at full width, like the web's `SongInfoHeader`. The title and artist each sit on one line that fills the width beside the album art, so a title never wraps early into a narrow column or stops early with empty space to its right. A line that does not fit scrolls (marquee) inside its column; a line that fits stays still. When the header scrolls under the bar, a compact copy (small art and the title) takes the bar's title slot.
