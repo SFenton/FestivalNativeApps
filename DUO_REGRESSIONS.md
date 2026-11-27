@@ -326,6 +326,25 @@ Physical Duo, unfolded, probe with card blur off and both row reuse fixes, 900 p
 - Song Detail and Profile build their content once and show no stalls.
 - Not measured: Shop, Suggestions, Search, Compete, Notifications, a player's bands. Single runs.
 
+### Device check of the row-mask and clock changes; rims, marquee cap and album art priced (2026-11-27)
+
+Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 8 s windows per launch (`apple/build/perf/baked-device/captures/next-11271014/`). "Before" is the probe built before `aa08246fa`; "after" is `710352aa9`. The rim, marquee and album-art arms are probe-only environment switches in the ignored device tree, not product code. Hitch counts on the same build were higher than on 2026-11-26, so compare only within this session.
+
+| Songs | `Complex Layer Tree` hitches per window | `GPU Rendering` hitches per window | Passes over 8 ms per window | GPU while scrolling | Frames per second at rest |
+|---|---|---|---|---|---|
+| No player, before | 18, 6, 16, 12 | 34, 19, 31, 22 | 71, 66, 67, 64 | 66% | 56, 57 |
+| No player, after | 12, 8, 13, 13 | 17, 5, 31, 15 | 54, 43, 72, 63 | 65% | 55, 68 |
+| Player selected, before | 19, 30, 25, 21 | 28, 21, 23, 29 | 48, 49, 48, 49 | 66% | 56, 53 |
+| Player selected, after | 13, 10, 14, 12 | 40, 32, 26, 32 | 46, 43, 47, 48 | 67% | 58, 56 |
+
+- **Row masks only under the heading: a gain with a player selected, none measurable without.** `Complex Layer Tree` hitches roughly halved with a player (24 to 12 per window). The profile charges `updateScrollChrome` 508 ms per 15.4 s, down from 684 ms on 2026-11-26 (row fades 164 ms, down from 347 ms). GPU while scrolling did not move.
+- **The shared 30 fps clock did not change what the device composites at rest.** Songs still presents about 56 frames a second at rest, in gaps of 1, 2, 3 and 4 refreshes. With the artwork off, the two Item Shop pulses on screen run at a clean 29 frames a second and 0.4% GPU; Profile, with artwork and no pulse, runs at 37. So each animation holds 30 on its own and the render server does not put them on the same refreshes even though they start on one grid. Open.
+- **Songs still stalls on the main thread, and the stall is a new row.** Time Profiler, 15.4 s of scrolling: 5,866 ms of main thread; 142 passes of 6.5 ms or more (10.5 ms mean), 140 of which dequeue a cell, about 4 ms per new cell against about 0.35 ms on Rankings. Inside them: self-sizing checks and the layout re-solve they trigger (about 400 ms of 1,492 ms; the layout estimates 60 and 72 pt), `UKSongRowView.configure` 142 ms, `UKRowPulseBorderView.layoutSubviews` 126 ms, `prepareForReuse` 109 ms, trait propagation 120 ms, label drawing 116 ms. `GPU Rendering` hitch counts follow the passes over 8 ms across every arm of this session.
+- **Card rims cost 6–8 points of GPU while scrolling Rankings and Profile, and cause Songs' `Complex Layer Tree` hitches.** Rims hidden: Rankings 50.6% to 42.5% scrolling and 35% to 30% at rest; Profile 49.7% to 43.5%; Songs GPU unchanged, but `Complex Layer Tree` hitches fell from 12, 8, 13, 13 to 0, 1, 0, 7 per window. Those Songs runs came last and had more main-thread stalls (79–96 passes over 8 ms), which explains their extra `GPU Rendering` hitches.
+- **A marquee capped at 30 halves Rankings' GPU at rest; a cap at 60 does not help.** Uncapped: 120 frames a second and 35% GPU at rest. Capped at 30: 38 frames a second and 16%, scrolling unchanged at 50%. Capped at 60: 63 frames a second and 31% at rest, and 61% while scrolling against 50% uncapped. Songs showed no overflowing marquee in this pose.
+- **Album art in Songs rows is not a GPU cost and is a small main-thread one.** Hiding the tile, or clipping the image instead of its container, left GPU while scrolling at 64–67%. Art-related main-thread stacks are about 190 ms of 5,866 ms; downloads (634 ms) and decodes (118 ms) run off the main thread, and covers are decoded at 132 px for a 44 pt tile. Never loading covers, or loading them without the spinner, cut passes over 8 ms from 59–72 to 22–56 per window and `GPU Rendering` hitches from 14–25 to 2–14: a new row's pass sits at the 8 ms line, so the spinner start and the later image swap push some over. Songs has no prefetch, so every cover starts loading when its row appears.
+- Intervals over 8.33 ms ranged from 0.2% to 4.5% across arms without following any of them; do not rank arms by it from two launches.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
