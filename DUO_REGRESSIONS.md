@@ -345,6 +345,24 @@ Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 
 - **Album art in Songs rows is not a GPU cost and is a small main-thread one.** Hiding the tile, or clipping the image instead of its container, left GPU while scrolling at 64–67%. Art-related main-thread stacks are about 190 ms of 5,866 ms; downloads (634 ms) and decodes (118 ms) run off the main thread, and covers are decoded at 132 px for a 44 pt tile. Never loading covers, or loading them without the spinner, cut passes over 8 ms from 59–72 to 22–56 per window and `GPU Rendering` hitches from 14–25 to 2–14: a new row's pass sits at the 8 ms line, so the spinner start and the later image swap push some over. Songs has no prefetch, so every cover starts loading when its row appears.
 - Intervals over 8.33 ms ranged from 0.2% to 4.5% across arms without following any of them; do not rank arms by it from two launches.
 
+### Songs row appearance cost, on the physical Duo (2026-11-27)
+
+`b73d5d740`, `8f015aa9a`, `a7c19d036`: the layout's estimated row height is the measured one, a reused row with the same shape updates in place, the Item Shop pulse view exists only on Shop rows, and the per-frame chrome pass resolves its accessibility policy once. Same conditions as the section above; "before" is `710352aa9`, alternating order, two launches per build (`apple/build/perf/baked-device/captures/row-11271130/`).
+
+| Songs | Passes over 8 ms per window | Main-thread pass p95 | Hitch time per launch | `GPU Rendering` hitches per window | `Complex Layer Tree` hitches per window |
+|---|---|---|---|---|---|
+| No player, before | 74, 71, 80, 76 | 8.0–8.5 ms | 471, 592 ms | 20, 25, 32, 30 | 13, 8, 16, 9 |
+| No player, after | 24, 10, 19, 7 | 5.4–5.7 ms | 204, 75 ms | 20, 7, 11, 2 | 3, 1, 4, 0 |
+| Player selected, before | 48, 48, 48, 47 | 3.7–4.2 ms | 742, 692 ms | 37, 30, 34, 32 | 14, 17, 13, 14 |
+| Player selected, after | 15, 7, 15, 10 | 3.1–4.0 ms | 104, 142 ms | 9, 3, 9, 6 | 1, 1, 5, 1 |
+
+- **Long passes fell from 142 to 31 in the profile** (15.4 s of scrolling), and those left create cells for the first time (`UKSongRowCell.init`, `UKRowPulseBorderView.init`); the second window of each launch, where cells are reused, has 7–10 passes over 8 ms.
+- A pass without a new row still costs 2.6 ms, and the main thread is 35% busy while Songs scrolls (5,441 ms per 15.4 s). `UKSongsViewController.updateScrollChrome` is 515 ms of that and `UKRowPulseBorderView.layoutSubviews` 158 ms.
+- GPU while scrolling is unchanged at 63–67%.
+- **No visual change found.** Before and after stills match pixel for pixel outside the status-bar clock: Songs with and without a player and the Shop grid, at the default text size and AX5, on the iPad simulator and the Duo simulator's cover display (animated backdrop off, fixture service). Not compared pixel for pixel: the unfolded two-column grid and Item Shop rows (checked by eye on device screenshots over moving artwork), Shop in list mode, and rows mid-scroll.
+- With a player selected, whether the scores had finished loading 17 s after launch varied between launches on both builds; the two "after" launches differ in that and agree in their numbers.
+- Hosted iOS unit tests 45 of 45, shared Swift tests 862. The task that wrote the change could not boot a simulator, so its own simulator measurements, journeys and screenshots were not run; the journeys have still not been run on this change.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
