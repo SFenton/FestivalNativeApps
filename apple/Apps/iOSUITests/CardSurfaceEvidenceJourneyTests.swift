@@ -38,11 +38,10 @@ final class CardSurfaceEvidenceJourneyTests: XCTestCase {
     }
 
     private enum Arm: Equatable {
-        case beforeBlur, afterNoBlur, opaqueNoBlur
+        case afterNoBlur, opaqueNoBlur
 
         var name: String {
             switch self {
-            case .beforeBlur: "before-card-blur"
             case .afterNoBlur: "after-no-blur"
             case .opaqueNoBlur: "after-opaque"
             }
@@ -86,16 +85,13 @@ final class CardSurfaceEvidenceJourneyTests: XCTestCase {
         }
 
         for surface in Surface.allCases {
-            for arm in [Arm.beforeBlur, .afterNoBlur, .opaqueNoBlur] {
+            for arm in [Arm.afterNoBlur, .opaqueNoBlur] {
                 let app = FestivalApp.makeApp([
                     "FST_API_BASE_URL": "http://127.0.0.1:8765",
                     "FST_UI_TEST_CLEAR_PROFILE": "1",
                     "FST_UI_TEST_RESET_SONG_CARDS": "1",
                     "FST_DEBUG_KEEP_FADES": "0",
                 ].merging(surface.environment) { $1 })
-                if arm == .beforeBlur {
-                    app.launchEnvironment["FST_DEBUG_CARD_BLUR"] = "1"
-                }
                 if arm == .opaqueNoBlur {
                     app.launchArguments += ["-fst.accessibility.lessTransparency", "YES"]
                 }

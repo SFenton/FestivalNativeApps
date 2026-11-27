@@ -82,10 +82,7 @@ final class UKRimView: UIView {
 final class UKCardView: UIView {
     /// Where the card's content goes; sits above the fill and under the rim.
     let contentView = UIView()
-    private let tint: UIView
-    #if DEBUG
-    private let blurDebugSurface: UKCardBlurDebugSurface?
-    #endif
+    private let tint = UIView()
     private let rim = UKRimView()
     private var observer: UKAccessibilityObserver?
 
@@ -102,13 +99,6 @@ final class UKCardView: UIView {
         get { rim.topGradientHeight }
         set { rim.topGradientHeight = newValue }
     }
-    private var fillView: UIView {
-        #if DEBUG
-        if let blurDebugSurface { return blurDebugSurface }
-        #endif
-        return tint
-    }
-
     /// Creates a card.
     ///
     /// - Parameters:
@@ -119,24 +109,17 @@ final class UKCardView: UIView {
         self.cornerRadius = cornerRadius
         self.segment = segment
         self.isCapsule = capsule
-        #if DEBUG
-        let blurDebugSurface = DebugAnimationOverride.cardBlur ? UKCardBlurDebugSurface() : nil
-        self.blurDebugSurface = blurDebugSurface
-        tint = blurDebugSurface?.tint ?? UIView()
-        #else
-        tint = UIView()
-        #endif
         super.init(frame: .zero)
-        fillView.isUserInteractionEnabled = false
-        fillView.clipsToBounds = true
-        fillView.layer.cornerCurve = .continuous
-        for view in [fillView, contentView, rim] {
+        tint.isUserInteractionEnabled = false
+        tint.clipsToBounds = true
+        tint.layer.cornerCurve = .continuous
+        for view in [tint, contentView, rim] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         contentView.layer.cornerCurve = .continuous
         NSLayoutConstraint.activate(
-            [fillView, contentView, rim].flatMap { view in
+            [tint, contentView, rim].flatMap { view in
                 [view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
                  view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor)]
             }
@@ -154,7 +137,7 @@ final class UKCardView: UIView {
         super.layoutSubviews()
         if isCapsule {
             let radius = min(bounds.width, bounds.height) / 2
-            fillView.layer.cornerRadius = radius
+            tint.layer.cornerRadius = radius
             contentView.layer.cornerRadius = radius
         }
     }
@@ -169,10 +152,10 @@ final class UKCardView: UIView {
         if first { mask.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
         if last { mask.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
         corners = mask
-        fillView.layer.maskedCorners = corners
+        tint.layer.maskedCorners = corners
         contentView.layer.maskedCorners = corners
         if !isCapsule {
-            fillView.layer.cornerRadius = cornerRadius
+            tint.layer.cornerRadius = cornerRadius
             contentView.layer.cornerRadius = clipsContent ? cornerRadius : 0
         }
         rim.isCapsule = isCapsule
@@ -197,9 +180,6 @@ final class UKCardView: UIView {
     ///   translucent and strengthens its tint.
     func applySurface(increasedContrast: Bool) {
         let opaque = UKAccessibility.cardIsOpaque
-        #if DEBUG
-        blurDebugSurface?.setBlurEnabled(!opaque)
-        #endif
         if opaque {
             tint.backgroundColor = BrandUIColors.cardBackground
             rim.setColors(top: BrandUIColors.borderSubtle, bottom: BrandUIColors.borderSubtle)

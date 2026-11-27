@@ -39,17 +39,6 @@ enum DebugAnimationOverride {
         #endif
     }()
 
-    /// True when `FST_DEBUG_CARD_BLUR=1` (Debug only): temporarily restores the
-    /// pre-comparison backdrop blur for one-binary device tracing. The shipping card is
-    /// tint + rim only. Remove this switch after the device comparison. Release: false.
-    static let cardBlur: Bool = {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["FST_DEBUG_CARD_BLUR"] == "1"
-        #else
-        false
-        #endif
-    }()
-
     /// True when `FST_DEBUG_FLAT_BACKDROP=1` (Debug only): the backdrop is a flat
     /// mid-gray field, dimmed like artwork, so window captures can compare the darkening
     /// layered over it (scrims, materials) region by region, e.g. both panes of a split.

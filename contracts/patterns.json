@@ -856,11 +856,10 @@
           "regex": "\\b(?:UIVisualEffectView|UIBlurEffect)\\b",
           "allow": [
             "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
-            "apple/Sources/FestivalUI/UIKit/Design/UKGlassSurface.swift",
-            "apple/Sources/FestivalUI/UIKit/Design/UKCardBlurDebug.swift"
+            "apple/Sources/FestivalUI/UIKit/Design/UKGlassSurface.swift"
           ],
           "debt": [],
-          "message": "UIKit content cards are flat translucent tints with no backdrop blur; only UKSheet, the glass implementation and the temporary Debug comparison path may use visual-effect views (surface-materials R1, owner 2026-11-26)."
+          "message": "UIKit content cards are flat translucent tints with no backdrop blur; only UKSheet and the glass implementation may use visual-effect views (surface-materials R1, owner 2026-11-26)."
         },
         {
           "id": "apple-raw-material-background",
