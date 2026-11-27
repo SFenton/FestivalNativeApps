@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import io
 import json
@@ -229,6 +230,35 @@ LONG_TITLE = (
     "Fixture Pulse: An Extraordinarily Long Synthetic Encore Title "
     "That Keeps Going Well Past Any Navigation Bar"
 )
+LONG_ROW_NAME = (
+    "Synthetic Player With An Extraordinarily Long Display Name "
+    "That Fills Every Available Row Column"
+)
+
+
+def _with_long_row_text(value, *, titles: bool = True):
+    """Copy a synthetic response and widen its visible row strings.
+
+    Args:
+        value: Fixture JSON object.
+        titles: Also replace title fields (catalogue, rival songs and notifications).
+
+    Returns:
+        A deep copy with synthetic long display names and optional long titles.
+    """
+    result = copy.deepcopy(value)
+    pending = [result]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if isinstance(item.get("displayName"), str):
+                item["displayName"] = LONG_ROW_NAME
+            if titles and isinstance(item.get("title"), str):
+                item["title"] = LONG_TITLE
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return result
 
 
 def _ranking_entry(rank: int, account_id: str, display_name: str) -> dict:
@@ -799,6 +829,7 @@ class FixtureServer(ThreadingHTTPServer):
         large_rankings: bool = False,
         large_catalogue: bool = False,
         long_titles: bool = False,
+        long_row_text: bool = False,
         service_info_discovery: bool = False,
         shop_dense: bool = False,
         song_leaderboard_paging: bool = False,
@@ -823,6 +854,7 @@ class FixtureServer(ThreadingHTTPServer):
             large_catalogue: Append 108 synthetic `fixture-song-{n}` songs (#, A–Z) to the
                 demo catalogue; their Lead charts serve the generic fixture leaderboard.
             long_titles: Retitle `fixture-pulse` with ``LONG_TITLE`` (wider than any bar).
+            long_row_text: Widen synthetic song, player and rival row text for truncation captures.
             service_info_discovery: Serve ``SERVICE_INFO_DISCOVERY`` (an update in the
                 registered-band discovery phase) instead of the idle Service Info body.
             shop_dense: Add a third synthetic Shop offer for grid-density measurement.
@@ -852,6 +884,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.large_rankings = large_rankings
         self.large_catalogue = large_catalogue
         self.long_titles = long_titles
+        self.long_row_text = long_row_text
         self.service_info_discovery = service_info_discovery
         self.shop_dense = shop_dense
         self.song_leaderboard_paging = song_leaderboard_paging
@@ -873,6 +906,7 @@ class FixtureServer(ThreadingHTTPServer):
             "largeRankings": large_rankings,
             "largeCatalogue": large_catalogue,
             "longTitles": long_titles,
+            "longRowText": long_row_text,
             "serviceInfoDiscovery": service_info_discovery,
             "shopDense": shop_dense,
             "songLeaderboardPaging": song_leaderboard_paging,
@@ -1654,6 +1688,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 if (player["displayName"].casefold().startswith(term) if len(term) <= 2
                     else term in player["displayName"].casefold())
             ]
+            if self.fixture.long_row_text:
+                matches = _with_long_row_text(matches, titles=False)
             self._json(200, {"results": matches[:limit]})
         elif path == "/api/bands/search":
             self._band_search(query)
@@ -1875,6 +1911,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 _band_ranking_entry(rank)
                 for rank in range(start + 1, min(start + page_size, total) + 1)
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "bandType": band_type, "rankBy": rank_by, "page": page,
                 "pageSize": page_size, "totalTeams": total, "entries": entries,
@@ -2041,12 +2079,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_pagination"})
                 return
             start = (page - 1) * page_size
+            entries = [
+                _combo_ranking_entry(rank, account_id, display_name)
+                for rank, (account_id, display_name) in enumerate(roster[start:start + page_size], start=start + 1)
+            ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "comboId": combo, "rankBy": rank_by, "page": page, "pageSize": page_size, "totalAccounts": total,
-                "entries": [
-                    _combo_ranking_entry(rank, account_id, display_name)
-                    for rank, (account_id, display_name) in enumerate(roster[start:start + page_size], start=start + 1)
-                ],
+                "entries": entries,
             })
         elif match := PLAYER_INSTRUMENT_RANKING.fullmatch(path):
             instrument, account_id = match.group(1), match.group(2)
@@ -2120,6 +2161,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 for rank, (account_id, display_name)
                 in enumerate(roster[start:start + page_size], start=start + 1)
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "instrument": instrument, "rankBy": rank_by, "page": page,
                 "pageSize": page_size, "totalAccounts": total, "entries": entries,
@@ -2450,7 +2493,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 rows = DEMO_SONGS["songs"] + LARGE_CATALOGUE_SONGS
                 songs = {**DEMO_SONGS, "count": len(rows), "songs": rows}
                 etag = '"fst-fixture-large-catalogue-v1"'
-            elif self.fixture.long_titles:
+            elif self.fixture.long_titles or self.fixture.long_row_text:
                 rows = [
                     {**song, "title": LONG_TITLE} if song["songId"] == "fixture-pulse" else song
                     for song in DEMO_SONGS["songs"]
@@ -2635,6 +2678,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 }
                 for rank in ranks
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries)
             if jumping:
                 for entry in entries:
                     entry["score"] += 100
@@ -2695,7 +2740,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _rival_detail_body(token, rival_id, scenario))
+            body = _rival_detail_body(token, rival_id, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := RIVALS_LIST.fullmatch(path):
             account_id, token = match.groups()
             if query:
@@ -2719,7 +2765,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _rivals_list_body(token, scenario))
+            body = _rivals_list_body(token, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := LEADERBOARD_RIVALS_DETAIL.fullmatch(path):
             account_id, instrument, rival_id = match.groups()
             rank_bys = query.get("rankBy", ["totalscore"])
@@ -2737,10 +2784,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(
-                200,
-                _leaderboard_rival_detail_body(instrument, rank_bys[0], rival_id, scenario),
-            )
+            body = _leaderboard_rival_detail_body(instrument, rank_bys[0], rival_id, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := LEADERBOARD_RIVALS_LIST.fullmatch(path):
             account_id, instrument = match.groups()
             rank_bys = query.get("rankBy", ["totalscore"])
@@ -2758,7 +2803,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _leaderboard_rivals_body(instrument, rank_bys[0], scenario))
+            body = _leaderboard_rivals_body(instrument, rank_bys[0], scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         else:
             self._json(404, {"status": "not_found"})
 
@@ -2862,6 +2908,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             for band in BAND_SEARCH_CANDIDATES
             if any(member_term in member["displayName"].casefold() for member in band["members"])
         ][:int(sizes[0])]
+        if self.fixture.long_row_text:
+            results = _with_long_row_text(results, titles=False)
         self._json(200, {
             "query": terms[0], "normalizedQuery": term, "bandType": None, "comboId": None,
             "rankBy": "adjusted", "page": 1, "pageSize": int(sizes[0]),
@@ -2949,6 +2997,10 @@ def main() -> None:
         help="retitle fixture-pulse wider than any bar for pinned-title width journeys",
     )
     parser.add_argument(
+        "--long-row-text", action="store_true",
+        help="widen synthetic song, player and rival rows for native truncation captures",
+    )
+    parser.add_argument(
         "--service-info-discovery", action="store_true",
         help="serve an updating Service Info body in the registered-band discovery phase",
     )
@@ -3000,6 +3052,7 @@ def main() -> None:
         large_rankings=args.large_rankings,
         large_catalogue=args.large_catalogue,
         long_titles=args.long_titles,
+        long_row_text=args.long_row_text,
         service_info_discovery=args.service_info_discovery,
         shop_dense=args.shop_dense,
         song_leaderboard_paging=args.song_leaderboard_paging,

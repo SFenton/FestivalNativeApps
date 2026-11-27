@@ -53,6 +53,7 @@ class MockServiceTests(unittest.TestCase):
             "largeRankings": False,
             "largeCatalogue": False,
             "longTitles": False,
+            "longRowText": False,
             "serviceInfoDiscovery": False,
             "shopDense": False,
             "songLeaderboardPaging": False,
@@ -464,6 +465,35 @@ class MockServiceTests(unittest.TestCase):
                     self.assertEqual(titles[song["songId"]], song["title"])
             with urlopen(base + "/api/leaderboard/fixture-pulse/Solo_Guitar?top=25") as response:
                 self.assertGreaterEqual(len(json.load(response)["entries"]), 20)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_long_row_text_mode_widens_catalogue_rankings_search_and_rivals(self):
+        """`--long-row-text` supplies synthetic overflow for native row captures."""
+        server = FixtureServer(("127.0.0.1", 0), FixtureHandler, long_row_text=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urlopen(base + "/api/songs") as response:
+                catalogue = json.load(response)
+            pulse = next(song for song in catalogue["songs"] if song["songId"] == "fixture-pulse")
+            self.assertGreater(len(pulse["title"]), 80)
+
+            with urlopen(base + "/api/rankings/Solo_Guitar?page=1&pageSize=3") as response:
+                rankings = json.load(response)
+            self.assertGreater(len(rankings["entries"][0]["displayName"]), 80)
+
+            with urlopen(base + "/api/account/search?q=Fixture&limit=2") as response:
+                players = json.load(response)
+            self.assertGreater(len(players["results"][0]["displayName"]), 80)
+
+            with urlopen(base + "/api/player/fixture-player-1/rivals/all") as response:
+                rivals = json.load(response)
+            self.assertGreater(len(rivals["above"][0]["displayName"]), 80)
+            self.assertGreater(len(rivals["below"][0]["displayName"]), 80)
         finally:
             server.shutdown()
             server.server_close()
