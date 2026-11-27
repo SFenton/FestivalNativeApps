@@ -8,6 +8,12 @@ import UIKit
 @MainActor
 @Suite("UIKit layout reuse", .serialized)
 struct UIKitLayoutReuseTests {
+    @MainActor
+    private final class PageState {
+        var page = 1
+        var applications = 0
+    }
+
     @Test("A fit label never rasterizes and an overflow reuse keeps its bitmap")
     func marqueeFitOverflowFitReuse() throws {
         UIKitLayoutCostProbe.beginTesting()
@@ -41,18 +47,47 @@ struct UIKitLayoutReuseTests {
         #expect(label.accessibilityLabel == label.text)
         #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 1)
 
-        label.frame.size.width = 80
-        label.debugRefresh(mayScroll: true)
-        #expect(label.debugBitmap === bitmap)
-        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 1)
-
-        label.font = .boldSystemFont(ofSize: label.font.pointSize)
+        label.frame.size.width = 120
         label.debugRefresh(mayScroll: true)
         #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 2)
 
+        label.frame.size.width = 80
+        label.debugRefresh(mayScroll: true)
+        #expect(label.debugBitmap !== bitmap)
+        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 3)
+
+        label.font = .boldSystemFont(ofSize: label.font.pointSize)
+        label.debugRefresh(mayScroll: true)
+        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 4)
+
         label.textColor = .red
         label.debugRefresh(mayScroll: true)
-        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 3)
+        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 5)
+
+        label.text = String(repeating: "Changed overflow ", count: 12)
+        label.debugRefresh(mayScroll: true)
+        #expect(UIKitLayoutCostProbe.snapshot.marqueeBitmapBuilds == 6)
+    }
+
+    @Test("Reduce Motion keeps an overflowing name static")
+    func marqueeReduceMotionStaysStatic() {
+        let key = "fst.accessibility.reduceMotion"
+        let oldValue = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let oldValue {
+                UserDefaults.standard.set(oldValue, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        let label = UKMarqueeLabel(String(repeating: "Overflowing ", count: 20))
+        label.frame = CGRect(x: 0, y: 0, width: 80, height: 44)
+        label.debugRefresh(mayScroll: true)
+
+        #expect(label.debugShowsStaticText)
+        #expect(!label.debugShowsTrack)
+        #expect(label.debugBitmap == nil)
     }
 
     @Test("Equal font and color assignments keep one overflow bitmap")
@@ -92,21 +127,25 @@ struct UIKitLayoutReuseTests {
             }
         }
         let light = UKMarqueeLabel.RenderKey(
-            text: "A title", font: font, color: color, traits: traits(style: .light, scale: 2)
+            text: "A title", font: font, color: color, width: 180, traits: traits(style: .light, scale: 2)
         )
         let identical = UKMarqueeLabel.RenderKey(
-            text: "A title", font: font, color: color, traits: traits(style: .light, scale: 2)
+            text: "A title", font: font, color: color, width: 180, traits: traits(style: .light, scale: 2)
         )
         let dark = UKMarqueeLabel.RenderKey(
-            text: "A title", font: font, color: color, traits: traits(style: .dark, scale: 2)
+            text: "A title", font: font, color: color, width: 180, traits: traits(style: .dark, scale: 2)
         )
         let highScale = UKMarqueeLabel.RenderKey(
-            text: "A title", font: font, color: color, traits: traits(style: .light, scale: 3)
+            text: "A title", font: font, color: color, width: 180, traits: traits(style: .light, scale: 3)
+        )
+        let wider = UKMarqueeLabel.RenderKey(
+            text: "A title", font: font, color: color, width: 240, traits: traits(style: .light, scale: 2)
         )
 
         #expect(light == identical)
         #expect(light != dark)
         #expect(light != highScale)
+        #expect(light != wider)
     }
 
     @Test("A ranking row keeps its structure while values, emphasis and widths change")
@@ -225,6 +264,231 @@ struct UIKitLayoutReuseTests {
         slot.template = "#123,456"
         let updated = try #require(slot.debugWidthConstraint)
         #expect(updated !== original)
+    }
+
+    @Test("A same-shape reused cell updates page paint, segment and pressed state without layout replacement")
+    func leaderboardCellKeepsLayoutAcrossSegmentAndPageChanges() throws {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let cell = UKLeaderboardRowCell()
+        let state = PageState()
+        let row = UKLeaderboardRow(
+            kind: .ranking,
+            make: {
+                let label = UILabel()
+                label.translatesAutoresizingMaskIntoConstraints = false
+                return label
+            },
+            apply: {
+                let label = $0 as! UILabel
+                label.text = "Page \(state.page)"
+                label.accessibilityLabel = label.text
+                state.applications += 1
+            },
+            isSelectedBand: true
+        )
+        let first = FestivalGroupSegment(isFirst: true, isLast: false)
+        cell.configure(row, segment: first, grouped: true)
+        let constraints = cell.debugLayoutConstraints
+        let content = try #require(cell.debugContent as? UILabel)
+        #expect(constraints.count == 11)
+        #expect(cell.debugContainer === cell.contentView)
+        #expect(cell.debugMaterial == nil)
+        #expect(cell.debugHairlineIsHidden)
+        #expect(!cell.debugBandIsHidden)
+        #expect(cell.debugContentTop?.constant == 0)
+        #expect(cell.debugBandTop?.constant == 0)
+        #expect(cell.debugBandMaskedCorners == [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        #expect(UIKitLayoutCostProbe.snapshot.leaderboardCellLayoutBuilds == 1)
+
+        state.page = 2
+        let unselected = UKLeaderboardRow(
+            kind: row.kind, make: row.make, apply: row.apply, isSelectedBand: false
+        )
+        cell.isHighlighted = true
+        let segments: [(FestivalGroupSegment, Bool, CACornerMask)] = [
+            (
+                FestivalGroupSegment(isFirst: false, isLast: false), false, []
+            ),
+            (
+                FestivalGroupSegment(isFirst: false, isLast: true), false,
+                [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            ),
+            (
+                FestivalGroupSegment(isFirst: true, isLast: true), true,
+                [
+                    .layerMinXMinYCorner, .layerMaxXMinYCorner,
+                    .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+                ]
+            ),
+        ]
+        for (segment, hidesHairline, corners) in segments {
+            cell.configure(unselected, segment: segment, grouped: true)
+            #expect(cell.debugContent === content)
+            #expect(cell.debugLayoutConstraints.count == constraints.count)
+            for (before, after) in zip(constraints, cell.debugLayoutConstraints) {
+                #expect(before === after)
+            }
+            #expect(cell.debugHairlineIsHidden == hidesHairline)
+            #expect(cell.debugBandIsHidden)
+            #expect(cell.debugBandMaskedCorners == corners)
+            let separator = hidesHairline ? 0 : FestivalLeadingHairline.height
+            #expect(cell.debugContentTop?.constant == separator)
+            #expect(cell.debugBandTop?.constant == separator)
+            #expect(content.text == "Page 2")
+            #expect(abs(content.alpha - 0.55) < 0.001)
+        }
+        cell.isHighlighted = false
+        #expect(content.alpha == 1)
+        #expect(state.applications == 4)
+        #expect(UIKitLayoutCostProbe.snapshot.leaderboardCellConfigures == 4)
+        #expect(UIKitLayoutCostProbe.snapshot.leaderboardCellLayoutBuilds == 1)
+    }
+
+    @Test("A leaderboard cell rebuilds only for a new kind, content or material container")
+    func leaderboardCellRebuildsWhenItsLayoutInputsChange() throws {
+        let cell = UKLeaderboardRowCell()
+        func row(_ kind: UKLeaderboardRow.Kind, bare: Bool = false) -> UKLeaderboardRow {
+            UKLeaderboardRow(kind: kind, make: { UIView() }, apply: { _ in }, bare: bare)
+        }
+        let middle = FestivalGroupSegment(isFirst: false, isLast: false)
+
+        cell.configure(row(.ranking), segment: middle, grouped: true)
+        let groupedContent = try #require(cell.debugContent)
+        let groupedConstraints = cell.debugLayoutConstraints
+        #expect(!cell.ownsMaterial)
+
+        cell.configure(row(.ranking), segment: middle, grouped: false)
+        let separateContent = try #require(cell.debugContent)
+        let separateConstraints = cell.debugLayoutConstraints
+        let material = try #require(cell.debugMaterial)
+        #expect(cell.ownsMaterial)
+        #expect(separateContent !== groupedContent)
+        #expect(separateConstraints[0] !== groupedConstraints[0])
+        #expect(cell.debugContainer === material.contentView)
+
+        cell.configure(row(.ranking), segment: middle, grouped: false)
+        #expect(cell.debugContent === separateContent)
+        for (before, after) in zip(separateConstraints, cell.debugLayoutConstraints) {
+            #expect(before === after)
+        }
+
+        for (index, kind) in [UKLeaderboardRow.Kind.song, .songBand, .history].enumerated() {
+            let previous = try #require(cell.debugContent)
+            let constraints = cell.debugLayoutConstraints
+            cell.configure(row(kind), segment: middle, grouped: true)
+            let replacement = try #require(cell.debugContent)
+            #expect(replacement !== previous, "kind \(index)")
+            #expect(cell.debugLayoutConstraints[0] !== constraints[0], "kind \(index)")
+            #expect(!cell.ownsMaterial, "kind \(index)")
+        }
+
+        cell.configure(row(.history), segment: middle, grouped: false)
+        let cardedContent = try #require(cell.debugContent)
+        let cardedConstraints = cell.debugLayoutConstraints
+        #expect(cell.ownsMaterial)
+
+        cell.configure(row(.history, bare: true), segment: middle, grouped: false)
+        #expect(cell.debugContent !== cardedContent)
+        #expect(cell.debugLayoutConstraints[0] !== cardedConstraints[0])
+        #expect(cell.debugHairlineIsHidden)
+        #expect(!cell.ownsMaterial)
+
+        let retained = try #require(cell.debugContent)
+        let retainedConstraints = cell.debugLayoutConstraints
+        retained.removeFromSuperview()
+        cell.configure(row(.history, bare: true), segment: middle, grouped: false)
+        #expect(cell.debugContent !== retained)
+        #expect(cell.debugLayoutConstraints[0] !== retainedConstraints[0])
+    }
+
+    @Test("A reused cell measures Large, AX5 and Large again as its row width changes")
+    func leaderboardCellRetainsLayoutAcrossDynamicTypeAndWidthChanges() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 500))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let cell = UKLeaderboardRowCell()
+        child.view.addSubview(cell)
+        let model = UKRankingRowView.Model(
+            rank: 123, name: "A name that wraps into the row's full available width",
+            songs: "10 / 20", spokenSongs: "10 of 20 songs", rating: "999,999",
+            bayesian: "99.9%", showsChevron: true, columns: rankingColumns(rating: "999,999"),
+            identifier: "fst.test.ranking.reused"
+        )
+        let row = UKLeaderboardRow(
+            kind: .ranking,
+            make: { UKRankingRowView() },
+            apply: { ($0 as? UKRankingRowView)?.apply(model) }
+        )
+        child.updateTraitsIfNeeded()
+
+        func height(_ width: CGFloat) -> CGFloat {
+            let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+            attributes.size = CGSize(width: width, height: 48)
+            return cell.preferredLayoutAttributesFitting(attributes).size.height
+        }
+
+        cell.configure(row, segment: FestivalGroupSegment(isFirst: true, isLast: true), grouped: true)
+        let constraints = cell.debugLayoutConstraints
+        let content = try #require(cell.debugContent as? UKRankingRowView)
+        let largeWide = height(360)
+        let largeNarrow = height(220)
+        #expect(largeNarrow >= largeWide)
+        #expect(!content.debugIsStacked)
+
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        child.updateTraitsIfNeeded()
+        cell.configure(row, segment: FestivalGroupSegment(isFirst: true, isLast: true), grouped: true)
+        let ax5Wide = height(360)
+        let ax5Narrow = height(220)
+        #expect(content.debugIsStacked)
+        #expect(ax5Wide > largeWide)
+        #expect(ax5Narrow >= ax5Wide)
+
+        child.traitOverrides.preferredContentSizeCategory = .large
+        child.updateTraitsIfNeeded()
+        cell.configure(row, segment: FestivalGroupSegment(isFirst: true, isLast: true), grouped: true)
+        #expect(!content.debugIsStacked)
+        #expect(height(360) == largeWide)
+        #expect(content.accessibilityLabel?.contains("A name that wraps") == true)
+        #expect(content.accessibilityTraits.contains(.button))
+        #expect(cell.debugContent === content)
+        for (before, after) in zip(constraints, cell.debugLayoutConstraints) {
+            #expect(before === after)
+        }
+    }
+
+    @Test("Accessibility text and width changes replace column constraints in place")
+    func columnSlotTracksDynamicTypeAndWidthPlan() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let slot = UKColumnSlot(
+            content: UKLabel("0", style: .body, weight: .semibold, monospacedDigit: true),
+            style: .body, bold: true, minimumWidth: 40
+        )
+        child.view.addSubview(slot)
+        slot.template = "#123"
+        child.updateTraitsIfNeeded()
+        let large = try #require(slot.debugWidthConstraint)
+
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        child.updateTraitsIfNeeded()
+        #expect(slot.debugWidthConstraint == nil)
+
+        child.traitOverrides.preferredContentSizeCategory = .large
+        child.updateTraitsIfNeeded()
+        let restored = try #require(slot.debugWidthConstraint)
+        #expect(restored !== large)
+
+        slot.template = "#123,456"
+        #expect(slot.debugWidthConstraint !== restored)
     }
 
     private func rankingModel(columns: LeaderboardRowColumns) -> UKRankingRowView.Model {
