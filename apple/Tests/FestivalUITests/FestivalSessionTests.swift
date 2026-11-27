@@ -409,9 +409,9 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     #expect(counts.peak <= 2, "Only \(counts.peak) artwork requests ran together")
 }
 
-/// A bounded queue drops stale items instead of retaining a fling's old downloads.
+/// A full queue keeps the nearest rows it already holds and refuses the farther ones.
 @MainActor
-@Test func sessionArtworkPrefetchQueuePrefersTheNewestItems() async throws {
+@Test func sessionArtworkPrefetchQueueKeepsTheNearestItems() async throws {
     let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
     let transport = DelayedArtworkTransport(
         data: try Data(contentsOf: png), delay: .milliseconds(40)
@@ -426,21 +426,23 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     )
     let owner = UUID()
     let paths = (0..<6).map { "/__fixture__/art/queue-\($0).png" }
-    for raw in paths {
-        _ = session.prefetchArtwork(
+    let handles = paths.map { raw in
+        session.prefetchArtwork(
             raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner
         )
     }
+    #expect(handles.map { $0 != nil } == [true, true, true, false, false, false])
     await waitForArtwork {
-        [paths[0], paths[4], paths[5]].allSatisfy {
+        [paths[0], paths[1], paths[2]].allSatisfy {
             session.cachedArtwork(raw: $0, maxPixels: 132) != nil
         }
     }
     let counts = await transport.snapshot()
     #expect(counts.requests == 3)
     #expect(session.cachedArtwork(raw: paths[0], maxPixels: 132) != nil)
-    #expect(session.cachedArtwork(raw: paths[4], maxPixels: 132) != nil)
-    #expect(session.cachedArtwork(raw: paths[5], maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: paths[1], maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: paths[2], maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: paths[5], maxPixels: 132) == nil)
 }
 
 /// Low Data Mode and an inactive scene both use the existing no-load policy.

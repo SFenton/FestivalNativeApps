@@ -698,35 +698,34 @@ extension FestivalSession {
 
     /// Start one bounded thumbnail prefetch without drawing or persisting artwork.
     ///
-    /// Cached covers do not create a request. A full queue drops its oldest queued
-    /// cover, so a fast fling favors the native prefetch window rather than retaining
-    /// stale downloads behind the cursor.
+    /// Cached covers do not create a request. A full queue refuses the new request and
+    /// keeps what it holds: a look-ahead asks nearest row first, so the queued covers
+    /// are the ones about to appear, and the caller asks again for the refused one on
+    /// its next pass. Covers that fall behind the window leave through cancellation.
     ///
     /// - Parameters:
     ///   - raw: Public artwork path from a validated song.
     ///   - maxPixels: Exact decoded edge used by the eventual tile.
     ///   - policy: The same ``ArtworkPlaybackPolicy`` resolved for visible thumbnails.
     ///   - owner: Stable identity for the list that owns this request.
-    /// - Returns: A handle for item-level cancellation, or nil for cached/blocked work.
+    /// - Returns: A handle for item-level cancellation, or nil for cached, blocked or
+    ///   refused (queue full) work.
     @discardableResult
     func prefetchArtwork(
         raw: String, maxPixels: Int, policy: ArtworkPlaybackPolicy, owner: UUID
     ) -> ArtworkPrefetchHandle? {
         guard policy.mayLoad, (1...2048).contains(maxPixels),
               cachedArtwork(raw: raw, maxPixels: maxPixels) == nil else { return nil }
+        let starts = artworkPrefetchTasks.count < artworkPrefetchConcurrency
+        guard starts || artworkPrefetchQueue.count < artworkPrefetchQueueLimit else { return nil }
         let handle = ArtworkPrefetchHandle()
         let request = ArtworkPrefetchRequest(
             owner: owner, key: ThumbnailKey(raw: raw, maxPixels: maxPixels)
         )
         artworkPrefetchRequests[handle] = request
-        if artworkPrefetchTasks.count < artworkPrefetchConcurrency {
+        if starts {
             startArtworkPrefetch(handle, request: request)
         } else {
-            if artworkPrefetchQueue.count >= artworkPrefetchQueueLimit,
-               let oldest = artworkPrefetchQueue.first {
-                artworkPrefetchQueue.removeFirst()
-                artworkPrefetchRequests[oldest] = nil
-            }
             artworkPrefetchQueue.append(handle)
         }
         return handle
