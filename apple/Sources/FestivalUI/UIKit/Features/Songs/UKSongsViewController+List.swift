@@ -100,19 +100,23 @@ extension UKSongsViewController {
             return section
         }
         let columns = max(1, songColumns)
-        let groupSize = NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(72))
+        let estimatedHeight = estimatedSongRowHeight(section: index, columns: columns)
+        let rowHeight = NSCollectionLayoutDimension.estimated(estimatedHeight)
+        let groupSize = NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: rowHeight)
         let group: NSCollectionLayoutGroup
         if columns == 2, let band = songGridFoldBand {
             let items = [band.leadingWidth, band.trailingWidth].map {
                 NSCollectionLayoutItem(
-                    layoutSize: NSCollectionLayoutSize(widthDimension: .absolute($0), heightDimension: .estimated(72))
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .absolute($0), heightDimension: rowHeight)
                 )
             }
             group = .horizontal(layoutSize: groupSize, subitems: items)
             group.interItemSpacing = .fixed(band.gap)
         } else {
             let item = NSCollectionLayoutItem(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(72))
+                layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: rowHeight
+                )
             )
             group = .horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
             group.interItemSpacing = .fixed(SongGridPolicy.spacing)
@@ -130,6 +134,32 @@ extension UKSongsViewController {
             section.supplementariesFollowContentInsets = false
         }
         return section
+    }
+
+    private func estimatedSongRowHeight(section: Int, columns: Int) -> CGFloat {
+        guard case let .loaded(payload) = state,
+              let snapshot = dataSource?.snapshot(),
+              snapshot.sectionIdentifiers.indices.contains(section) else { return 72 }
+        let sectionID = snapshot.sectionIdentifiers[section]
+        let ids = snapshot.itemIdentifiers(inSection: sectionID).compactMap { item -> String? in
+            if case let .song(id) = item { return id }
+            return nil
+        }
+        guard !ids.isEmpty else { return 72 }
+        let rowContext = makeRowContext(pipeline: makePipeline(), payload: payload)
+        var height: CGFloat = 0
+        for (offset, id) in ids.prefix(min(columns, ids.count)).enumerated() {
+            guard let song = songsById[id] else { continue }
+            var input = rowInput(for: song, context: rowContext)
+            input.profilePanelFoldBand = profilePanelFoldBand
+            let width = cellWidth(at: IndexPath(item: offset, section: section))
+            guard width > 0 else { continue }
+            height = max(
+                height,
+                rowHeightMeasurer.height(input: input, width: width, traits: collectionView.traitCollection)
+            )
+        }
+        return height > 0 ? height : 72
     }
 
     func configureDataSource() {

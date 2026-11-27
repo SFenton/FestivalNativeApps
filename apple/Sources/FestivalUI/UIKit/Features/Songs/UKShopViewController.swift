@@ -258,6 +258,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private let rowHeightMeasurer = UKSongRowHeightMeasurer()
     private var dataSource: UICollectionViewDiffableDataSource<ShopSection, ShopItem>!
     private var gate: UKReloadGate!
 
@@ -486,7 +487,9 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
             }
             let layout = self.offerLayout
             let grid = layout.mode == .grid
-            let height: NSCollectionLayoutDimension = grid ? .fractionalWidth(1 / CGFloat(layout.columns)) : .estimated(72)
+            let height: NSCollectionLayoutDimension = grid
+                ? .fractionalWidth(1 / CGFloat(layout.columns))
+                : .estimated(self.estimatedOfferHeight(layout))
             let gutter = grid ? ShopGridPolicy.spacing : WideColumns.spacing
             let group: NSCollectionLayoutGroup
             if let fold = layout.fold, grid {
@@ -546,6 +549,27 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     // MARK: Cells
 
     private var snapshotValue: Snapshot? { if case let .loaded(snapshot) = state { snapshot } else { nil } }
+
+    private func estimatedOfferHeight(_ layout: OfferLayout) -> CGFloat {
+        guard let snapshot = snapshotValue, let offer = offers.first else { return 72 }
+        let row = ShopRowPolicy.row(
+            for: offer, catalogue: snapshot.songsById,
+            hidden: hideShop, highlightingDisabled: disableHighlights, reservesBag: !isAX
+        )
+        var input = UKSongRowInput(song: row.song, instrument: nil, session: session)
+        input.highContrast = UKAccessibility.moreContrast || traitCollection.accessibilityContrast == .high
+        input.shopOffer = row.decoration
+        input.fieldOrder = UKSettings.songRowMetadataOrder()
+        let columns = CGFloat(layout.columns)
+        let widths = layout.fold?.widths
+            ?? [(layout.width - (columns - 1) * WideColumns.spacing) / columns]
+        let heights = widths.filter { $0 > 0 }.map {
+            rowHeightMeasurer.height(
+                input: input, width: $0, traits: traitCollection, shopLinkBelow: isAX
+            )
+        }
+        return heights.max() ?? 72
+    }
 
     private func configureRow(_ cell: UKSongRowCell, songId: String, index: Int) {
         guard let snapshot = snapshotValue, let offer = offers.first(where: { $0.songId == songId }) else { return }

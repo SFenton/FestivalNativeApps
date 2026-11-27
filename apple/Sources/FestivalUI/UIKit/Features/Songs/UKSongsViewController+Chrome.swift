@@ -519,27 +519,33 @@ extension UKSongsViewController {
         let visibleTop = collectionView.contentOffset.y + sectionPinInset
         let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
         let kind = UKSongsSectionHeaderView.kind
-        let pinned = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
-            .compactMap {
-                #if DEBUG
-                UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
-                #endif
-                return collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0)
+        let supplementaries = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
+        var pinned: UICollectionViewLayoutAttributes?
+        for indexPath in supplementaries {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
+            #endif
+            guard let candidate = collectionView.layoutAttributesForSupplementaryElement(
+                ofKind: kind, at: indexPath
+            ),
+                candidate.frame.minY <= visibleTop + 0.5,
+                candidate.frame.maxY > visibleTop else { continue }
+            if pinned.map({ candidate.indexPath.section > $0.indexPath.section }) ?? true {
+                pinned = candidate
             }
-            .filter { $0.frame.minY <= visibleTop + 0.5 && $0.frame.maxY > visibleTop }
-            .max { $0.indexPath.section < $1.indexPath.section }
+        }
         guard let pinned else {
-            updatePinnedHeading(section: nil, visibleTop: clipTop)
+            updatePinnedHeading(section: nil, visibleTop: clipTop, supplementaries: supplementaries)
             Self.updateRowSectionFades(
                 in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
             )
             return
         }
-        updatePinnedHeading(section: pinned.indexPath.section, visibleTop: clipTop)
-        let edge = pinned.frame.maxY
-        let fade = PinnedHeaderEdgeFade.height(
-            hardEdge: UKAccessibility.hardEdge(collectionView.traitCollection)
+        updatePinnedHeading(
+            section: pinned.indexPath.section, visibleTop: clipTop, supplementaries: supplementaries
         )
+        let edge = pinned.frame.maxY
+        let fade = PinnedHeaderEdgeFade.height(hardEdge: scrollChromeUsesHardEdge)
         Self.updateRowSectionFades(
             in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop,
             fadeDepth: PinnedHeaderEdgeFade.depth(scrollOffset: visibleTop, fade: fade)
@@ -548,8 +554,13 @@ extension UKSongsViewController {
 
     /// Marks only the boundary supplementary currently at the pin line as the
     /// established pinned heading while the compositional layout moves both titles.
-    private func updatePinnedHeading(section: Int?, visibleTop: CGFloat? = nil) {
-        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UKSongsSectionHeaderView.kind) {
+    private func updatePinnedHeading(
+        section: Int?, visibleTop: CGFloat? = nil, supplementaries: [IndexPath]? = nil
+    ) {
+        let paths = supplementaries ?? collectionView.indexPathsForVisibleSupplementaryElements(
+            ofKind: UKSongsSectionHeaderView.kind
+        )
+        for indexPath in paths {
             #if DEBUG
             UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
             #endif
@@ -560,6 +571,13 @@ extension UKSongsViewController {
             let obscured = visibleTop.map { header.frame.maxY <= $0 + 0.5 } ?? false
             header.setPinned(pinned, obscured: !pinned && obscured)
         }
+    }
+
+    func refreshScrollChromePolicy() {
+        let next = UKAccessibility.hardEdge(collectionView.traitCollection)
+        guard next != scrollChromeUsesHardEdge else { return }
+        scrollChromeUsesHardEdge = next
+        updateScrollChrome()
     }
 
     /// A forward drag can contract Duo chrome faster than the list advances. Do not reveal

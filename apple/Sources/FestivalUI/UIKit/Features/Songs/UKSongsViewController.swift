@@ -111,8 +111,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var bottomFilterActions: UKSongsFilterActions?
     var inlineFilterRow: UKSongsInlineSearchRow?
     let searchController = UISearchController(searchResultsController: nil)
+    let rowHeightMeasurer = UKSongRowHeightMeasurer()
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
     var searchDrawerAccessibility: UKAccessibilityObserver?
+    var scrollChromeAccessibility: UKAccessibilityObserver?
+    var scrollChromeUsesHardEdge = false
     lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     let observations = UKObservationBag()
     var quickLinks: UKQuickLinks?
@@ -180,6 +183,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.addSubview(indexView)
         pageTopScrollEdge = UKScrollEdge(scrollView: collectionView)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
+        refreshScrollChromePolicy()
+        scrollChromeAccessibility = UKAccessibilityObserver { [weak self] in
+            self?.refreshScrollChromePolicy()
+        }
         #if DEBUG
         installSongsReflowTraceIfEnabled()
         #endif
@@ -252,6 +259,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             collectionView.collectionViewLayout.invalidateLayout()
             reconfigureRows()
         }
+        if previous?.accessibilityContrast != traitCollection.accessibilityContrast {
+            refreshScrollChromePolicy()
+        }
     }
 
     // MARK: Views
@@ -323,6 +333,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     private func settingsMayHaveChanged() {
+        refreshScrollChromePolicy()
         let loaded = SongsSettings.load()
         let order = UKSettings.songRowMetadataOrder()
         let orderChanged = order != metadataOrder
