@@ -2,12 +2,70 @@
 import Foundation
 import Testing
 import UIKit
+import FestivalCore
 import FestivalDesign
 @testable import FestivalUI
+
+private actor UKArtworkPrefetchFixtureTransport: HTTPTransport {
+    private let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        HTTPResult(
+            status: 200, data: data, headers: ["Content-Type": "image/png"]
+        )
+    }
+}
 
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
+    @Test("A tile configured after prefetch draws immediately without an artwork spinner")
+    func prefetchedTileShowsItsCachedImageWithoutSpinning() async throws {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+            _ in UIColor.systemPurple.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let transport = UKArtworkPrefetchFixtureTransport(data: data)
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!, transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client }, artwork: ArtworkCache(transport: transport)
+        )
+        let raw = "/__fixture__/art/prefetched-tile.png"
+        let policy = ArtworkPlaybackPolicy(
+            activeScene: true, visiblePage: true, reduceMotion: false,
+            disableAnimation: false, reduceTransparency: false, saveData: false,
+            lowPower: false, artCount: 1
+        )
+        #expect(session.prefetchArtwork(
+            raw: raw, maxPixels: 132, policy: policy, owner: UUID()
+        ) != nil)
+        for _ in 0..<100 {
+            if session.cachedArtwork(raw: raw, maxPixels: 132) != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(session.cachedArtwork(raw: raw, maxPixels: 132) != nil)
+
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let tile = UKArtworkTileView(size: 44)
+        tile.configure(raw: raw, session: session)
+        let spinner = try #require(descendants(of: tile).compactMap {
+            $0 as? UIActivityIndicatorView
+        }.first)
+        let shown = descendants(of: tile).compactMap { $0 as? UIImageView }
+            .first { !$0.isHidden && $0.image != nil }
+        #expect(shown != nil)
+        #expect(!spinner.isAnimating && spinner.isHidden)
+        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
+        #expect(!tile.isAccessibilityElement && tile.accessibilityElementsHidden)
+    }
+
     @Test("The shipping card is tint, content and rim without an effect view")
     func shippingStructureHasNoEffectView() {
         let card = UKCardView()

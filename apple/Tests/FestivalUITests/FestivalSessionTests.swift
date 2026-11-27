@@ -113,6 +113,64 @@ actor ArtworkPoolTransport: HTTPTransport {
     }
 }
 
+/// Measure and delay fixture artwork work without making a production request.
+private actor DelayedArtworkTransport: HTTPTransport {
+    private struct State {
+        var requests = 0
+        var active = 0
+        var peak = 0
+        var cancellations = 0
+    }
+
+    private let data: Data
+    private let delay: Duration
+    private var state = State()
+
+    init(data: Data, delay: Duration = .milliseconds(25)) {
+        self.data = data
+        self.delay = delay
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        state.requests += 1
+        state.active += 1
+        state.peak = max(state.peak, state.active)
+        do {
+            try await Task.sleep(for: delay)
+        } catch {
+            state.active -= 1
+            state.cancellations += 1
+            throw error
+        }
+        state.active -= 1
+        return HTTPResult(
+            status: 200, data: data, headers: ["Content-Type": "image/png"]
+        )
+    }
+
+    func snapshot() -> (requests: Int, active: Int, peak: Int, cancellations: Int) {
+        (state.requests, state.active, state.peak, state.cancellations)
+    }
+}
+
+private func allowedArtworkPolicy(
+    activeScene: Bool = true, saveData: Bool = false
+) -> ArtworkPlaybackPolicy {
+    ArtworkPlaybackPolicy(
+        activeScene: activeScene, visiblePage: true, reduceMotion: false,
+        disableAnimation: false, reduceTransparency: false, saveData: saveData,
+        lowPower: false, artCount: 1
+    )
+}
+
+@MainActor
+private func waitForArtwork(_ condition: @MainActor () async -> Bool) async {
+    for _ in 0..<200 {
+        if await condition() { return }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
 /// An explicit Settings refresh invalidates the old page and updates observation.
 @MainActor
 @Test func sessionPublishesRolloverAndNeverReturnsOldSongs() async throws {
@@ -211,6 +269,183 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
             raw: "/__fixture__/art/pulse.png", maxPixels: 2049
         )
     }
+}
+
+/// Prefetch fills the synchronous tile key and joins a tile's visible prepare.
+@MainActor
+@Test func sessionPrefetchFillsCacheAndCoalescesWithVisibleArtwork() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let data = try Data(contentsOf: png)
+    let transport = DelayedArtworkTransport(data: data, delay: .milliseconds(80))
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "/__fixture__/art/prefetched.png"
+    let owner = UUID()
+    let handle = try #require(session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner
+    ))
+
+    let visible = Task {
+        try await session.preparedArtwork(raw: raw, maxPixels: 132)
+    }
+    try await Task.sleep(for: .milliseconds(5))
+    session.cancelArtworkPrefetch(handle)
+    let result = try await visible.value
+    await waitForArtwork {
+        session.cachedArtwork(raw: raw, maxPixels: 132) != nil
+    }
+    #expect((1...132).contains(result.image.width))
+    #expect((1...132).contains(session.cachedArtwork(raw: raw, maxPixels: 132)?.width ?? 0))
+    #expect(session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner
+    ) == nil, "A decoded cover never creates another request")
+    let counts = await transport.snapshot()
+    #expect(counts.requests == 1, "The prefetch and visible tile share one load")
+}
+
+/// Item and owner cancellation leave no late thumbnail after a prefetch is no longer useful.
+@MainActor
+@Test func sessionArtworkPrefetchHonorsCancellation() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = DelayedArtworkTransport(
+        data: try Data(contentsOf: png), delay: .seconds(2)
+    )
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "/__fixture__/art/cancelled.png"
+    let handle = try #require(session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
+    ))
+    await waitForArtwork { await transport.snapshot().active == 1 }
+    session.cancelArtworkPrefetch(handle)
+    await waitForArtwork { await transport.snapshot().cancellations == 1 }
+    #expect(session.cachedArtwork(raw: raw, maxPixels: 132) == nil)
+}
+
+/// The session never runs prefetches above its configured worker bound.
+@MainActor
+@Test func sessionArtworkPrefetchHonorsConcurrencyCap() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = DelayedArtworkTransport(
+        data: try Data(contentsOf: png), delay: .milliseconds(40)
+    )
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport),
+        artworkPrefetchConcurrency: 2, artworkPrefetchQueueLimit: 8
+    )
+    let owner = UUID()
+    let paths = (0..<6).map { "/__fixture__/art/cap-\($0).png" }
+    for raw in paths {
+        #expect(session.prefetchArtwork(
+            raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner
+        ) != nil)
+    }
+    await waitForArtwork {
+        paths.allSatisfy { session.cachedArtwork(raw: $0, maxPixels: 132) != nil }
+    }
+    let counts = await transport.snapshot()
+    #expect(counts.requests == paths.count)
+    #expect(counts.peak <= 2, "Only \(counts.peak) artwork requests ran together")
+}
+
+/// A bounded queue drops stale items instead of retaining a fling's old downloads.
+@MainActor
+@Test func sessionArtworkPrefetchQueuePrefersTheNewestItems() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = DelayedArtworkTransport(
+        data: try Data(contentsOf: png), delay: .milliseconds(40)
+    )
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport),
+        artworkPrefetchConcurrency: 1, artworkPrefetchQueueLimit: 2
+    )
+    let owner = UUID()
+    let paths = (0..<6).map { "/__fixture__/art/queue-\($0).png" }
+    for raw in paths {
+        _ = session.prefetchArtwork(
+            raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner
+        )
+    }
+    await waitForArtwork {
+        [paths[0], paths[4], paths[5]].allSatisfy {
+            session.cachedArtwork(raw: $0, maxPixels: 132) != nil
+        }
+    }
+    let counts = await transport.snapshot()
+    #expect(counts.requests == 3)
+    #expect(session.cachedArtwork(raw: paths[0], maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: paths[4], maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: paths[5], maxPixels: 132) != nil)
+}
+
+/// Low Data Mode and an inactive scene both use the existing no-load policy.
+@MainActor
+@Test func sessionArtworkPrefetchHonorsSharedPolicy() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = DelayedArtworkTransport(data: try Data(contentsOf: png))
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let owner = UUID()
+    let blocked = [
+        allowedArtworkPolicy(saveData: true),
+        allowedArtworkPolicy(activeScene: false),
+    ]
+    for (index, policy) in blocked.enumerated() {
+        let raw = "/__fixture__/art/blocked-\(index).png"
+        #expect(session.prefetchArtwork(
+            raw: raw, maxPixels: 132, policy: policy, owner: owner
+        ) == nil)
+        #expect(session.cachedArtwork(raw: raw, maxPixels: 132) == nil)
+    }
+    #expect(await transport.snapshot().requests == 0)
+}
+
+/// A publication rollover cancels prefetch work and clears the matching decoded key.
+@MainActor
+@Test func sessionArtworkPrefetchClearsOnPublicationChange() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = DelayedArtworkTransport(
+        data: try Data(contentsOf: png), delay: .seconds(2)
+    )
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: PublicationTransitionTransport()
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    try await session.observe(publicationId: 7)
+    let raw = "/__fixture__/art/publication.png"
+    _ = session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
+    )
+    await waitForArtwork { await transport.snapshot().active == 1 }
+    try await session.observe(publicationId: 8)
+    await waitForArtwork { await transport.snapshot().cancellations == 1 }
+    #expect(session.cachedArtwork(raw: raw, maxPixels: 132) == nil)
 }
 
 /// The fixture-only publication check must refill art before reporting publication eight.

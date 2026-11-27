@@ -16,6 +16,11 @@ private final class DecodedArtwork: NSObject {
     }
 }
 
+/// One cancellable request in the session's bounded artwork-prefetch queue.
+struct ArtworkPrefetchHandle: Hashable {
+    fileprivate let id = UUID()
+}
+
 /// No selected result can silently fall back to an anonymous score card.
 enum SelectedPlayerLoadState: Equatable {
     case none
@@ -43,6 +48,18 @@ final class FestivalSession {
     let artwork: ArtworkCache
     @ObservationIgnored
     private let thumbnails = NSCache<NSString, DecodedArtwork>()
+    @ObservationIgnored
+    private let artworkPrefetchConcurrency: Int
+    @ObservationIgnored
+    private let artworkPrefetchQueueLimit: Int
+    @ObservationIgnored
+    private var thumbnailLoads: [ThumbnailKey: ThumbnailLoad] = [:]
+    @ObservationIgnored
+    private var artworkPrefetchRequests: [ArtworkPrefetchHandle: ArtworkPrefetchRequest] = [:]
+    @ObservationIgnored
+    private var artworkPrefetchQueue: [ArtworkPrefetchHandle] = []
+    @ObservationIgnored
+    private var artworkPrefetchTasks: [ArtworkPrefetchHandle: Task<Void, Never>] = [:]
     @ObservationIgnored
     private var sourceArtworkPaths: [String] = []
     @ObservationIgnored
@@ -82,6 +99,8 @@ final class FestivalSession {
     /// - Parameters:
     ///   - factory: Provider for a production or fixture-backed client.
     ///   - artwork: In-process artwork store, injectable for hosted tests.
+    ///   - artworkPrefetchConcurrency: Maximum simultaneous decoded-thumbnail prefetches.
+    ///   - artworkPrefetchQueueLimit: Oldest queued prefetches are dropped past this bound.
     ///   - selectionStorage: App-only identity store; nil in hosted tests.
     ///   - debugSelectedPlayer: An already-validated identity to select **in memory
     ///     only**, bypassing `selectionStorage` entirely. Used by
@@ -99,6 +118,8 @@ final class FestivalSession {
     init(
         factory: @escaping @Sendable () throws -> FestivalAPI,
         artwork: ArtworkCache = ArtworkCache(),
+        artworkPrefetchConcurrency: Int = 4,
+        artworkPrefetchQueueLimit: Int = 24,
         selectionStorage: UserDefaults? = nil,
         debugSelectedPlayer: SelectedPlayerIdentity? = nil,
         debugSelectedBand: SelectedBandIdentity? = nil,
@@ -107,6 +128,8 @@ final class FestivalSession {
         self.factory = factory
         self.liveConnection = liveConnection
         self.artwork = artwork
+        self.artworkPrefetchConcurrency = max(1, artworkPrefetchConcurrency)
+        self.artworkPrefetchQueueLimit = max(1, artworkPrefetchQueueLimit)
         self.selectionStorage = selectionStorage
         thumbnails.totalCostLimit = 24_000_000
         if let debugSelectedBand, (try? debugSelectedBand.validate()) != nil {
@@ -498,21 +521,20 @@ final class FestivalSession {
         if let cached = thumbnails.object(forKey: key) {
             return (cached.image, true)
         }
-        let client = try client()
-        guard let url = try await client.artworkURL(raw) else {
-            throw FestivalAPIError.invalidArtwork
+        let thumbnailKey = ThumbnailKey(raw: raw, maxPixels: maxPixels)
+        let waiter = UUID()
+        let load = acquireThumbnailLoad(thumbnailKey, publicationRevision: startedAt)
+        load.waiters.insert(waiter)
+        return try await withTaskCancellationHandler {
+            defer { releaseThumbnailWaiter(waiter, key: thumbnailKey, load: load) }
+            let result = try await load.task.value
+            try Task.checkCancellation()
+            return (result.image, result.fromMemory)
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.releaseThumbnailWaiter(waiter, key: thumbnailKey, load: load)
+            }
         }
-        let payload = try await artwork.load(url)
-        let prepared = try await ArtworkDecoding.prepare(
-            payload.data, maxPixels: maxPixels
-        )
-        try Task.checkCancellation()
-        guard publicationRevision == startedAt else { throw CancellationError() }
-        thumbnails.setObject(
-            DecodedArtwork(image: prepared.image), forKey: key,
-            cost: prepared.image.width * prepared.image.height * 4
-        )
-        return (prepared.image, payload.fromMemory)
     }
 
     /// Load a chart under the same observable publication as the catalogue.
@@ -634,11 +656,185 @@ final class FestivalSession {
                 shopError = nil
                 sourceArtworkPaths.removeAll()
                 artworkPaths.removeAll()
+                cancelAllArtworkPrefetches()
+                cancelThumbnailLoads()
                 thumbnails.removeAllObjects()
                 await artwork.clearForPublicationChange()
                 return
             }
         }
         self.publicationId = publicationId
+    }
+}
+
+// MARK: - Thumbnail loading and prefetch
+
+extension FestivalSession {
+    private struct ThumbnailResult: @unchecked Sendable {
+        let image: CGImage
+        let fromMemory: Bool
+    }
+
+    private final class ThumbnailLoad: @unchecked Sendable {
+        let task: Task<ThumbnailResult, Error>
+        var waiters: Set<UUID> = []
+
+        init(task: Task<ThumbnailResult, Error>) {
+            self.task = task
+        }
+    }
+
+    private struct ThumbnailKey: Hashable {
+        let raw: String
+        let maxPixels: Int
+    }
+
+    private struct ArtworkPrefetchRequest {
+        let owner: UUID
+        let key: ThumbnailKey
+    }
+
+    /// Start one bounded thumbnail prefetch without drawing or persisting artwork.
+    ///
+    /// Cached covers do not create a request. A full queue drops its oldest queued
+    /// cover, so a fast fling favors the native prefetch window rather than retaining
+    /// stale downloads behind the cursor.
+    ///
+    /// - Parameters:
+    ///   - raw: Public artwork path from a validated song.
+    ///   - maxPixels: Exact decoded edge used by the eventual tile.
+    ///   - policy: The same ``ArtworkPlaybackPolicy`` resolved for visible thumbnails.
+    ///   - owner: Stable identity for the list that owns this request.
+    /// - Returns: A handle for item-level cancellation, or nil for cached/blocked work.
+    @discardableResult
+    func prefetchArtwork(
+        raw: String, maxPixels: Int, policy: ArtworkPlaybackPolicy, owner: UUID
+    ) -> ArtworkPrefetchHandle? {
+        guard policy.mayLoad, (1...2048).contains(maxPixels),
+              cachedArtwork(raw: raw, maxPixels: maxPixels) == nil else { return nil }
+        let handle = ArtworkPrefetchHandle()
+        let request = ArtworkPrefetchRequest(
+            owner: owner, key: ThumbnailKey(raw: raw, maxPixels: maxPixels)
+        )
+        artworkPrefetchRequests[handle] = request
+        if artworkPrefetchTasks.count < artworkPrefetchConcurrency {
+            startArtworkPrefetch(handle, request: request)
+        } else {
+            if artworkPrefetchQueue.count >= artworkPrefetchQueueLimit,
+               let oldest = artworkPrefetchQueue.first {
+                artworkPrefetchQueue.removeFirst()
+                artworkPrefetchRequests[oldest] = nil
+            }
+            artworkPrefetchQueue.append(handle)
+        }
+        return handle
+    }
+
+    /// Cancel one prefetched item that left the collection view's prefetch window.
+    ///
+    /// - Parameter handle: Request returned by ``prefetchArtwork(raw:maxPixels:policy:owner:)``.
+    func cancelArtworkPrefetch(_ handle: ArtworkPrefetchHandle) {
+        artworkPrefetchQueue.removeAll { $0 == handle }
+        if let task = artworkPrefetchTasks[handle] {
+            task.cancel()
+        } else {
+            artworkPrefetchRequests[handle] = nil
+        }
+    }
+
+    /// Cancel every queued or active prefetch owned by one list.
+    ///
+    /// - Parameter owner: The list identity supplied when requests were started.
+    func cancelArtworkPrefetches(owner: UUID) {
+        let handles = artworkPrefetchRequests.compactMap { handle, request in
+            request.owner == owner ? handle : nil
+        }
+        for handle in handles {
+            cancelArtworkPrefetch(handle)
+        }
+    }
+
+    private func acquireThumbnailLoad(
+        _ key: ThumbnailKey, publicationRevision: Int
+    ) -> ThumbnailLoad {
+        if let existing = thumbnailLoads[key] { return existing }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            let client = try self.client()
+            guard let url = try await client.artworkURL(key.raw) else {
+                throw FestivalAPIError.invalidArtwork
+            }
+            let payload = try await self.artwork.load(url)
+            let prepared = try await ArtworkDecoding.prepare(
+                payload.data, maxPixels: key.maxPixels
+            )
+            try Task.checkCancellation()
+            guard self.publicationRevision == publicationRevision else {
+                throw CancellationError()
+            }
+            self.thumbnails.setObject(
+                DecodedArtwork(image: prepared.image),
+                forKey: Self.thumbnailKey(raw: key.raw, maxPixels: key.maxPixels),
+                cost: prepared.image.width * prepared.image.height * 4
+            )
+            return ThumbnailResult(image: prepared.image, fromMemory: payload.fromMemory)
+        }
+        let load = ThumbnailLoad(task: task)
+        thumbnailLoads[key] = load
+        return load
+    }
+
+    private func releaseThumbnailWaiter(
+        _ waiter: UUID, key: ThumbnailKey, load: ThumbnailLoad
+    ) {
+        guard thumbnailLoads[key] === load, load.waiters.remove(waiter) != nil else { return }
+        if load.waiters.isEmpty {
+            thumbnailLoads[key] = nil
+            load.task.cancel()
+        }
+    }
+
+    private func startArtworkPrefetch(
+        _ handle: ArtworkPrefetchHandle, request: ArtworkPrefetchRequest
+    ) {
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.preparedArtwork(
+                    raw: request.key.raw, maxPixels: request.key.maxPixels
+                )
+            } catch {
+                guard !Task.isCancelled else {
+                    self.finishArtworkPrefetch(handle)
+                    return
+                }
+                Self.log.error("Artwork thumbnail prefetch failed: \(error.localizedDescription)")
+            }
+            self.finishArtworkPrefetch(handle)
+        }
+        artworkPrefetchTasks[handle] = task
+    }
+
+    private func finishArtworkPrefetch(_ handle: ArtworkPrefetchHandle) {
+        artworkPrefetchTasks[handle] = nil
+        artworkPrefetchRequests[handle] = nil
+        while artworkPrefetchTasks.count < artworkPrefetchConcurrency,
+              let next = artworkPrefetchQueue.first {
+            artworkPrefetchQueue.removeFirst()
+            guard let request = artworkPrefetchRequests[next] else { continue }
+            startArtworkPrefetch(next, request: request)
+        }
+    }
+
+    private func cancelAllArtworkPrefetches() {
+        artworkPrefetchTasks.values.forEach { $0.cancel() }
+        artworkPrefetchTasks.removeAll()
+        artworkPrefetchQueue.removeAll()
+        artworkPrefetchRequests.removeAll()
+    }
+
+    private func cancelThumbnailLoads() {
+        thumbnailLoads.values.forEach { $0.task.cancel() }
+        thumbnailLoads.removeAll()
     }
 }

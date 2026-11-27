@@ -23,7 +23,8 @@ enum UKSongsItem: Hashable {
 /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
 /// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
 /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
-final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding {
+final class UKSongsViewController:
+    UIViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UKPageToolsProviding {
     // MARK: State
 
     let context: UKContext
@@ -123,10 +124,13 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var tasks: [Task<Void, Never>] = []
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
+    let artworkPrefetchOwner = UUID()
+    var artworkPrefetches: [IndexPath: ArtworkPrefetchHandle] = [:]
     var jumpGeneration = 0
     var sectionLandingAnchor: (headerTop: CGFloat, inset: CGFloat)?
     nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     nonisolated(unsafe) var presetObserver: NSObjectProtocol?
+    nonisolated(unsafe) var artworkPolicyObservers: [NSObjectProtocol] = []
 
     // MARK: Init
 
@@ -146,6 +150,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let presetObserver { NotificationCenter.default.removeObserver(presetObserver) }
+        artworkPolicyObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: Lifecycle
@@ -199,6 +204,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
         background.viewWillAppear()
         quickLinks?.didAppear()
+        artworkPolicyMayHaveChanged()
         restartTasks()
         installFilterPlacement()
         #if DEBUG
@@ -211,6 +217,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         isVisible = false
         UKRefreshCommands.shared.unregister(self)
         quickLinks?.willDisappear()
+        cancelSongArtworkPrefetches()
         cancelTasks()
     }
 
@@ -269,6 +276,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func buildViews() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
+        collectionView.prefetchDataSource = self
         collectionView.alwaysBounceVertical = true
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
@@ -302,11 +310,24 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             guard let self else { return }
             let key = [self.session.publicationRevision, self.session.selectionRevision]
             if key != self.lastTaskKey {
+                self.cancelSongArtworkPrefetches()
                 self.lastTaskKey = key
                 self.restartTasks()
             }
             self.publicationMayHaveChanged()
         }
+        observations.observe { [weak self] in
+            self?.artworkPolicyMayHaveChanged()
+        }
+        artworkPolicyObservers = UKThumbnailArtworkPolicy.notifications
+            .filter { $0 != UKSettings.didChange }
+            .map { name in
+                NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.artworkPolicyMayHaveChanged() }
+                }
+            }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsMayHaveChanged() } }
@@ -333,6 +354,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     private func settingsMayHaveChanged() {
+        artworkPolicyMayHaveChanged()
         refreshScrollChromePolicy()
         let loaded = SongsSettings.load()
         let order = UKSettings.songRowMetadataOrder()

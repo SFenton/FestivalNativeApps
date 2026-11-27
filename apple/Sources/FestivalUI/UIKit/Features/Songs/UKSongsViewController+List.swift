@@ -380,6 +380,7 @@ extension UKSongsViewController {
             collectionView.isHidden = false
             applySnapshot(pipeline: pipeline)
         default:
+            cancelSongArtworkPrefetches()
             collectionView.isHidden = true
             installStatusView()
             indexView.isHidden = true
@@ -412,6 +413,7 @@ extension UKSongsViewController {
         let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         if key != lastSnapshotKey || layoutChanged {
+            cancelSongArtworkPrefetches()
             sectionLandingAnchor = nil
             let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
@@ -515,6 +517,46 @@ extension UKSongsViewController {
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         if case .song? = dataSource.itemIdentifier(for: indexPath) { return true }
         return false
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]
+    ) {
+        let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
+        guard policy.mayLoad else { return }
+        let edge = ArtworkTile.decodedEdge(for: 44)
+        for indexPath in indexPaths {
+            guard artworkPrefetches[indexPath] == nil,
+                  case let .song(songID)? = dataSource.itemIdentifier(for: indexPath),
+                  let raw = songsById[songID]?.albumArt, !raw.isEmpty,
+                  let handle = session.prefetchArtwork(
+                    raw: raw, maxPixels: edge, policy: policy, owner: artworkPrefetchOwner
+                  ) else { continue }
+            artworkPrefetches[indexPath] = handle
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]
+    ) {
+        for indexPath in indexPaths {
+            guard let handle = artworkPrefetches.removeValue(forKey: indexPath) else { continue }
+            session.cancelArtworkPrefetch(handle)
+        }
+    }
+
+    /// Stop this page's queued or active prefetches after its membership changes.
+    func cancelSongArtworkPrefetches() {
+        session.cancelArtworkPrefetches(owner: artworkPrefetchOwner)
+        artworkPrefetches.removeAll()
+    }
+
+    /// Re-evaluate collection prefetch against the shared artwork visibility policy.
+    func artworkPolicyMayHaveChanged() {
+        let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
+        if !policy.mayLoad {
+            cancelSongArtworkPrefetches()
+        }
     }
 
     func collectionView(

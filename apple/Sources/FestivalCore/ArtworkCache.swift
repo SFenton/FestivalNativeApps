@@ -8,9 +8,20 @@ public struct ArtworkPayload: Sendable {
 
 /// Process-lifetime image cache that never persists album art across cold starts.
 public actor ArtworkCache {
-    private struct Download {
+    private final class Download: @unchecked Sendable {
         let token: UUID
         let task: Task<Data, Error>
+        var waiters: Set<UUID> = []
+
+        /// Create one byte request shared by every concurrent decoded size.
+        ///
+        /// - Parameters:
+        ///   - token: Identity of this in-flight request.
+        ///   - task: Network task, cancelled only after its final waiter leaves.
+        init(token: UUID, task: Task<Data, Error>) {
+            self.token = token
+            self.task = task
+        }
     }
 
     private let transport: any HTTPTransport
@@ -90,22 +101,35 @@ public actor ArtworkCache {
             download = Download(token: UUID(), task: task)
             inFlight[url] = download
         }
-        do {
+        let waiter = UUID()
+        download.waiters.insert(waiter)
+        return try await withTaskCancellationHandler {
+            defer { releaseWaiter(waiter, url: url, download: download) }
             let data = try await download.task.value
             guard generation == observedGeneration else { throw CancellationError() }
             try Task.checkCancellation()
             images.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
             remember(data, for: url)
-            if inFlight[url]?.token == download.token {
-                inFlight[url] = nil
-            }
             return ArtworkPayload(data: data, fromMemory: false)
-        } catch {
-            if inFlight[url]?.token == download.token {
-                inFlight[url] = nil
+        } onCancel: {
+            Task { [weak self, download] in
+                await self?.releaseWaiter(waiter, url: url, download: download)
             }
-            throw error
         }
+    }
+
+    /// Release one decoded-size consumer; cancel bytes only after the final consumer leaves.
+    ///
+    /// - Parameters:
+    ///   - waiter: Consumer identity registered in ``load(_:)``.
+    ///   - url: Exact artwork URL.
+    ///   - download: The shared request the waiter joined.
+    private func releaseWaiter(_ waiter: UUID, url: URL, download: Download) {
+        guard inFlight[url]?.token == download.token,
+              download.waiters.remove(waiter) != nil else { return }
+        guard download.waiters.isEmpty else { return }
+        inFlight[url] = nil
+        download.task.cancel()
     }
 
     /// Keep recent validated art strongly across backgrounding; NSCache alone may evict it.
