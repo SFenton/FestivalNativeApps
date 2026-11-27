@@ -361,6 +361,8 @@ Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 
 - GPU while scrolling is unchanged at 63–67%.
 - **No visual change found.** Before and after stills match pixel for pixel outside the status-bar clock: Songs with and without a player and the Shop grid, at the default text size and AX5, on the iPad simulator and the Duo simulator's cover display (animated backdrop off, fixture service). Not compared pixel for pixel: the unfolded two-column grid and Item Shop rows (checked by eye on device screenshots over moving artwork), Shop in list mode, and rows mid-scroll.
 - With a player selected, whether the scores had finished loading 17 s after launch varied between launches on both builds; the two "after" launches differ in that and agree in their numbers.
+- **At 1,800 pt/s the gain is larger** (one launch per build, `captures/sweep-11271154/`): passes over 8 ms per window 105, 111 to 28, 19 without a player and 95, 93 to 32, 19 with one; hitch time per launch 643 to 104 ms and 1,471 to 242 ms; pass p95 with a player 11.5 to 6.9 ms.
+- **Other pages are unchanged on the same build** (one launch each): Rankings 15 and 5 passes over 8 ms and 49.6% GPU while scrolling, Profile 0 and 48.6%, Song Detail 1 and 46.3%.
 - Hosted iOS unit tests 45 of 45, shared Swift tests 862. The task that wrote the change could not boot a simulator, so its own simulator measurements, journeys and screenshots were not run; the journeys have still not been run on this change.
 
 ## Ownership boundaries
