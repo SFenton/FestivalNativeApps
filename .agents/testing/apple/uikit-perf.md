@@ -15,6 +15,8 @@ Per surface, per round, per app (the app order alternates each round so neither 
 5. **Host sampler** (`tools/perf_sampler.py`, 4 Hz): the Mac GPU's utilisation (IOAccelerator; the simulator renders on the Mac GPU, so this is its only GPU signal), the simulator render server's (`backboardd`) cumulative CPU, and the app process's CPU and RSS. The report matches the samples to each run's `t0`/`t1` wall-clock window.
 6. **Navigation scenarios** (`[nav]` section, `FST_PERF_NAV=<route tokens separated by ;>`): instead of scrolling, the app pushes the route and pops it `FST_PERF_NAV_CYCLES` (default 6) times through hooks each root registers (`PerfNavigationHooks`: the SwiftUI root's `paths`, the port's `UKNavigating`), watching the front `UINavigationController` (a `NavigationStack` is one) with the same rule in both apps.
 
+- **Layer census:** `FST_PERF_LAYER_CENSUS=1` or `uikit_perf.py --layer-census` walks the key window's layer tree once at the end of the idle window and once at the end of each scroll window. It is Debug-only and compiled out of Release; the off path does no traversal. The numeric `FSTPERF` fields are `layers_total`, `layers_visible`, `layers_masked`, `masked_area_pt2`, `layers_rasterized`, `layers_group_opacity`, `layers_shadow_no_path`, `layers_animating`, `rim_masks` and `rim_masked_area_pt2`. Masks count as layer-tree nodes; masked area is the masked layer's local bounds in points squared. The rim fields isolate the `UKRimView` subtree so a card-rim mask change is measurable without changing the rim. `uikit_perf_report.py` carries every field into the scroll table.
+
 Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Release` with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG`. The current checkout builds UIKit; the `--swiftui-reference` checkout must have a clean `apple/` tree at `e9d633cd302dbd8bec32f3fd2f13f56b51907f5d`. Each build has its own probe DerivedData; the two apps have the same bundle ID and install sequentially. Without a reference the tool measures UIKit only. A true Release build ignores `FST_DEBUG_*`/`FST_PERF_*`; never ship a probe.
 
 ### Named-scroll diagnostics (D07/D18 ad hoc use)
@@ -143,7 +145,7 @@ Medians over rounds (`n` = runs behind the cell; a scroll cell has two runs per 
 
 ## Pure-logic tests
 
-`apple/Tests/FestivalUITests/PerfProbeTests.swift` (report math, percentiles, `HitchTally`, config parsing, result lines) and `tools/tests/test_uikit_perf.py` (surfaces file, run plan, launch environment, sampler and report parsing, table rendering).
+`apple/Tests/FestivalUITests/PerfProbeTests.swift` (report math, percentiles, `HitchTally`, config parsing, result lines and the synthetic Debug layer-tree census) and `tools/tests/test_uikit_perf.py` (surfaces file, run plan, launch environment, sampler and report parsing, table rendering).
 
 ## Last measured
 

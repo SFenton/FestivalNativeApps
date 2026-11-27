@@ -402,8 +402,9 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                       "\(phase): the title did not paint as 'Lead Rankings': \(reading.text ?? "nothing")")
     }
 
-    /// Measures one named scroller on the real Duo inner display using the in-app
-    /// display-link probe. The runner reads the file without querying UI mid-run.
+    /// Measures one named Songs, profile or Rankings scroller on the real Duo inner
+    /// display using the in-app display-link probe. The runner reads the file without
+    /// querying UI mid-run.
     @MainActor
     func testMeasureDuoProfileOrRankingsScroll() throws {
         let test = ProcessInfo.processInfo.environment
@@ -423,6 +424,10 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let route: String
         let tab: String
         switch surface {
+        case "songs", "songs-selected":
+            scrollID = "fst.songs.list"
+            route = ""
+            tab = "songs"
         case "profile":
             scrollID = "fst.player.available"
             route = "statistics"
@@ -453,13 +458,18 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": tab,
-            "FST_DEBUG_ROUTE": route,
             "FST_PERF_AUTORUN": "12",
             "FST_PERF_FILE": path,
             "FST_PERF_NAME": surface,
             "FST_PERF_SCROLL_ID": scrollID,
         ]
-        if surface != "leaderboards" { environment["FST_DEBUG_PROFILE"] = "fixture-player-1:FixturePlayer" }
+        if !route.isEmpty { environment["FST_DEBUG_ROUTE"] = route }
+        if !["leaderboards", "songs"].contains(surface) {
+            environment["FST_DEBUG_PROFILE"] = "fixture-player-1:FixturePlayer"
+        }
+        if test["FST_PERF_LAYER_CENSUS"] == "1" {
+            environment["FST_PERF_LAYER_CENSUS"] = "1"
+        }
         let app = FestivalApp.makeApp(environment)
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
                                 "-fst.accessibility.reduceMotion", "NO"]
@@ -471,7 +481,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         let scroll = element(scrollID, in: app)
         XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(8)), "No ready \(surface) scroller")
         let frame = scroll.frame
-        if surface != "profile" {
+        if ["leaderboards", "compete"].contains(surface) {
             let overview = surface == "compete" ? "Compete" : "Leaderboards"
             XCTAssertTrue(app.navigationBars[overview].exists, "Check the actual rankings entrance")
             let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))

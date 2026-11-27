@@ -109,6 +109,9 @@ targets:
     sources:
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+      - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
+      - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
+      - path: Tests/FestivalUITests/PerfProbeTests.swift
     dependencies:
       - target: FestivalMobile
       - package: FestivalApple
@@ -148,6 +151,10 @@ targets:
       - path: Apps/iOSUITests/RivalDetailFrozenAccessibilityJourneyTests.swift
       - path: Apps/iOSUITests/SongsUITestSupport.swift
       - path: Apps/iOSUITests/FeedbackUITestSupport.swift
+      # Shared pinned-heading row-mask and Notifications accessibility journeys.
+      - path: Apps/iOSUITests/SongsChromeJourneyTests.swift
+      - path: Apps/iOSUITests/ScrollEdgeFadeAccessibilityJourneyTests.swift
+      - path: Apps/iOSUITests/NotificationsAccessibilityJourneyTests.swift
       # Issue #565: a filed report closes its form, then the sent alert shows.
       - path: Apps/iOSUITests/FeedbackSentJourneyTests.swift
       # Issue #432 Songs Filter accessibility journey (no profile), run on iPad too.
