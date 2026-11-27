@@ -248,6 +248,26 @@ The product change (`6d782c4d8`, `19c755dff`, tests `563ba604e`) built as a prob
 - The Duo simulator at 60 Hz, four fresh installs: main-thread p95 5.54 → 1.71 ms, turns over 8 ms 4 → 0, main-thread CPU 853 → 560 ms per window (medians). A first scroll pass creates seven more cells at 0.33–0.37 ms each, which is why the first window keeps a few slow turns.
 - Still not measured: a finger. D18 stays open until one confirms it.
 
+### The tint-only card as product code, on the physical Duo (2026-11-26)
+
+The merged integration build (row reuse plus the card without backdrop blur), one binary: the shipped card against the temporary Debug switch `FST_DEBUG_CARD_BLUR=1` that restores the old blurred card. Unfolded, 900 pt/s programmatic scroll, two launches per cell with two 8 s windows each (`apple/build/perf/baked-device/captures/cardblur-20261126-2103/` for Songs, `cardblur-20261126-2125b/` for Rankings and Profile; `blur_run.sh`).
+
+| Page | Card | Scroll fps | Intervals over 8.33 ms | Render over 8.33 ms | Render p50 ms |
+|---|---|---|---|---|---|
+| Songs | blurred (Debug switch) | 115.5 | 4.0% | 50.5% | 8.34 |
+| Songs | tint only (shipped) | 118.5 | 1.3% | 23.0% | 5.84 |
+| Profile | blurred (Debug switch) | 115.8 | 3.7% | 21.4% | 6.32 |
+| Profile | tint only (shipped) | 118.2 | 1.5% | 17.3% | 7.08 |
+| Rankings split | blurred (Debug switch) | 119.8 | 0.1% | 23.6% | 7.38 |
+| Rankings split | tint only (shipped) | 119.5 | 0.4% | 18.7% | 7.38 |
+
+- **The tint-only card is cheaper on every page, most on Songs.** Songs halves its share of slow render-server frames and presents two thirds fewer late intervals.
+- **Rankings and Profile gained less here than in the first A/B** (`ab-1`: Rankings 27–33% → 1–8%, Profile 19–23% → 7–14%). The blurred arm reproduces; the unblurred arm is higher in this session. The render-over-8.33 ms share has moved by this much between sessions before with no code change, so treat the single figures as indicative.
+- In the first session one Rankings and one Profile launch of the tint-only arm recorded no scroll window, and the surviving Rankings launch was misaligned with its trace (6.6 s slack), so those two pages were repeated; the table uses the repeat. Launches that record no scroll are a kit problem on the device, not yet explained.
+- Songs still loses about 32–36 ms of hitch time per second in both arms: its main-thread work is unchanged by the card.
+- Profile at rest still shows a render p95 near 85–94 ms in three of four launches of either card; unexplained.
+- Not measured: a finger. D07 and D18 stay open until one confirms them.
+
 ### Which other pages stall while scrolling (2026-11-26)
 
 Physical Duo, unfolded, probe with card blur off and both row reuse fixes, 900 pt/s programmatic scroll, one launch per page with two 8 s windows (`apple/build/perf/baked-device/captures/pages-1/`, `pages-cpu/`).
