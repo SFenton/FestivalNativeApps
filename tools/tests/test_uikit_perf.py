@@ -87,6 +87,10 @@ class RunPlanTests(unittest.TestCase):
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_FILE"], "/o/r.tsv")
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_NAME"], "Settings")
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_SECONDS"], "8")
+        census = uikit_perf.launch_env(
+            surface, Path("/o/r.tsv"), 12, "http://127.0.0.1:9", layer_census=True
+        )
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_LAYER_CENSUS"], "1")
 
     def test_live_launch_sets_no_base_url_and_a_surface_can_override_defaults(self):
         surface = uikit_perf.Surface("S", {"FST_UI_TEST_CLEAR_PROFILE": "0"})

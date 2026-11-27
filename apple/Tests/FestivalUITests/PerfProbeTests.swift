@@ -80,6 +80,9 @@ struct PerfProbeTests {
         #expect(config?.scrollID == nil)
         #expect(config?.navRoutes == [] && config?.navCycles == 6)
         #expect(config?.file == nil && config?.name == "surface")
+        #if DEBUG
+        #expect(config?.layerCensus == false)
+        #endif
     }
 
     @Test func configReadsEveryKey() {
@@ -88,6 +91,7 @@ struct PerfProbeTests {
             "FST_PERF_SPEED": "450", "FST_PERF_AXIS": "horizontal", "FST_PERF_SCROLL_ID": "fst.player.available",
             "FST_PERF_NAV": "leaderboards;rivals",
             "FST_PERF_NAV_CYCLES": "0",
+            "FST_PERF_LAYER_CENSUS": "1",
         ])
         #expect(config?.file == "/tmp/x.tsv" && config?.name == "Songs")
         #expect(config?.seconds == 0.5)  // clamped
@@ -95,6 +99,9 @@ struct PerfProbeTests {
         #expect(config?.scrollID == "fst.player.available")
         #expect(config?.navRoutes == ["leaderboards", "rivals"])
         #expect(config?.navCycles == 1)  // clamped
+        #if DEBUG
+        #expect(config?.layerCensus == true)
+        #endif
     }
 
     @Test func actualScrollTravelExcludesClippedDistance() {
@@ -110,6 +117,38 @@ struct PerfProbeTests {
     }
 
     #if os(iOS)
+    @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {
+        let root = CALayer()
+        root.bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let child = CALayer()
+        child.bounds = CGRect(x: 0, y: 0, width: 100, height: 80)
+        child.opacity = 0.5
+        child.shouldRasterize = true
+        child.shadowOpacity = 0.25
+        let grandchild = CALayer()
+        grandchild.bounds = CGRect(x: 0, y: 0, width: 80, height: 40)
+        let mask = CALayer()
+        mask.bounds = child.bounds
+        child.mask = mask
+        child.addSublayer(grandchild)
+        child.add(CABasicAnimation(keyPath: "opacity"), forKey: "pulse")
+        root.addSublayer(child)
+
+        let value = LayerTreeCensus.snapshot(root: root)
+        #expect(value.total == 4)
+        #expect(value.visible == 4)
+        #expect(value.masks == 1 && value.maskedArea == 8_000)
+        #expect(value.rasterized == 1 && value.groupOpacity == 1)
+        #expect(value.shadowsWithoutPath == 1 && value.runningAnimations == 1)
+        #expect(value.rimMasks == 0 && value.rimMaskedArea == 0)
+
+        let rim = UKRimView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        rim.layoutIfNeeded()
+        let rimValue = LayerTreeCensus.snapshot(root: rim.layer)
+        #expect(rimValue.rimMasks == 1)
+        #expect(rimValue.rimMaskedArea == 20_000)
+    }
+
     @Test func moverCountsOnlyCommittedOffsetTravelOnBothAxes() {
         let vertical = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         vertical.contentInsetAdjustmentBehavior = .never

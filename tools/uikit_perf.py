@@ -176,7 +176,7 @@ def run_paths(out: Path, round_number: int, app: str, name: str) -> tuple[Path, 
 
 
 def launch_env(surface: Surface, result: Path, settle: float, base_url: str | None, seconds: float = 8.0,
-               speed: float = 900.0) -> dict[str, str]:
+               speed: float = 900.0, layer_census: bool = False) -> dict[str, str]:
     """The ``SIMCTL_CHILD_`` environment of one measured launch.
 
     Args:
@@ -186,6 +186,7 @@ def launch_env(surface: Surface, result: Path, settle: float, base_url: str | No
         base_url: Fixture service origin, or None for the public service.
         seconds: Length of each idle and scroll run.
         speed: Scroll speed in points per second.
+        layer_census: Whether to request an end-of-window Debug layer census.
 
     Returns:
         Environment entries for ``simctl launch``.
@@ -198,6 +199,8 @@ def launch_env(surface: Surface, result: Path, settle: float, base_url: str | No
         "FST_PERF_AUTORUN": f"{settle:g}", "FST_PERF_FILE": str(result), "FST_PERF_NAME": surface.name,
         "FST_PERF_SECONDS": f"{seconds:g}", "FST_PERF_SPEED": f"{speed:g}",
     })
+    if layer_census:
+        env["FST_PERF_LAYER_CENSUS"] = "1"
     return {f"SIMCTL_CHILD_{k}": v for k, v in env.items()}
 
 
@@ -341,7 +344,7 @@ def simctl(*args: str, env: dict[str, str] | None = None, check: bool = True) ->
 
 
 def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, out: Path, settle: float,
-            base_url: str | None, seconds: float) -> bool:
+            base_url: str | None, seconds: float, layer_census: bool) -> bool:
     """One measured run: fresh install, sampler, launch, wait for the app's last line.
 
     Args:
@@ -353,6 +356,7 @@ def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, o
         settle: Settle seconds.
         base_url: Fixture origin or None.
         seconds: Seconds per idle or scroll run.
+        layer_census: Whether each completed window reports its layer tree.
 
     Returns:
         Whether the app finished its run in time.
@@ -367,7 +371,8 @@ def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, o
                                 "--executable", app.executable, "--out", str(samples)])
     ok = False
     try:
-        env = {**ios_sim._env(), **launch_env(surface, result, settle, base_url, seconds)}
+        env = {**ios_sim._env(), **launch_env(surface, result, settle, base_url, seconds,
+                                               layer_census=layer_census)}
         simctl("launch", udid, app.bundle_id, env=env)
         deadline = time.time() + run_budget(surface, settle, seconds)
         while time.time() < deadline:
@@ -403,7 +408,8 @@ def run_all(args: argparse.Namespace, surfaces: list[Surface], out: Path) -> int
         for round_number in range(1, args.rounds + 1):
             for surface in surfaces:
                 for key in app_order(round_number, apps):
-                    if not run_one(udid, APPS[key], surface, round_number, out, args.settle, base_url, args.seconds):
+                    if not run_one(udid, APPS[key], surface, round_number, out, args.settle, base_url,
+                                   args.seconds, args.layer_census):
                         failures += 1
     return 1 if failures else 0
 
@@ -431,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--settle", type=float, default=DEFAULT_SETTLE, help="seconds before each measurement")
     parser.add_argument("--seconds", type=float, default=8.0, help="seconds per idle and scroll run")
     parser.add_argument("--no-build", action="store_true", help="measure the existing optimized builds")
+    parser.add_argument("--layer-census", action="store_true",
+                        help="append Debug layer-tree counts to each idle and scroll window")
     parser.add_argument("--live", action="store_true", help="keyless public service instead of the fixture service")
     parser.add_argument("--report", type=Path, help="only print the report of this results folder")
     args = parser.parse_args(argv)

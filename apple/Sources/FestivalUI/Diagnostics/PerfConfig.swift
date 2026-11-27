@@ -17,6 +17,7 @@ import Foundation
 /// | `FST_PERF_NAV=<routes>` | `;`-separated `FST_DEBUG_ROUTE` tokens: measure push and pop of each instead of scrolling |
 /// | `FST_PERF_NAV_CYCLES` | Push/pop cycles per route (default 6: one cold, five warm) |
 /// | `FST_PERF_UIKIT_COSTS=1` | Add opt-in numeric marquee/row counts and timing to each UIKit perf window |
+/// | `FST_PERF_LAYER_CENSUS=1` | Add an end-of-window Debug layer-tree census |
 struct PerfConfig: Equatable {
     /// Seconds to wait after launch before the first measurement.
     var settle: Double
@@ -36,6 +37,10 @@ struct PerfConfig: Equatable {
     var navRoutes: [String]
     /// Push/pop cycles per route.
     var navCycles: Int
+    #if DEBUG
+    /// Whether each completed window records its key window's layer tree.
+    var layerCensus: Bool
+    #endif
 
     /// Parses the environment.
     ///
@@ -52,6 +57,9 @@ struct PerfConfig: Equatable {
         scrollID = environment["FST_PERF_SCROLL_ID"].flatMap { $0.isEmpty ? nil : $0 }
         navRoutes = (environment["FST_PERF_NAV"] ?? "").split(separator: ";").map { String($0) }
         navCycles = environment["FST_PERF_NAV_CYCLES"].flatMap(Int.init).map { max($0, 1) } ?? 6
+        #if DEBUG
+        layerCensus = environment["FST_PERF_LAYER_CENSUS"] == "1"
+        #endif
     }
 }
 

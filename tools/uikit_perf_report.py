@@ -32,6 +32,11 @@ SCROLL_COLUMNS = [
     ("p95_ms", "main p95 ms", "%.2f"), ("over8", "turns >8 ms", "%.0f"), ("main_ms", "main CPU ms", "%.0f"),
     ("cpu_ms", "process CPU ms", "%.0f"), ("render_ms", "render server CPU ms", "%.0f"),
     ("gpu_pct", "Mac GPU %", "%.0f"), ("mem_mb", "memory MB", "%.1f"), ("peak_mb", "peak MB", "%.1f"),
+    ("layers_total", "layers", "%.0f"), ("layers_visible", "visible", "%.0f"),
+    ("layers_masked", "masks", "%.0f"), ("masked_area_pt2", "masked pt2", "%.0f"),
+    ("layers_rasterized", "rasterized", "%.0f"), ("layers_group_opacity", "group opacity", "%.0f"),
+    ("layers_shadow_no_path", "shadow no path", "%.0f"), ("layers_animating", "animations", "%.0f"),
+    ("rim_masks", "rim masks", "%.0f"), ("rim_masked_area_pt2", "rim pt2", "%.0f"),
 ]
 LAUNCH_COLUMNS = [
     ("first_content_ms", "first content ms", "%.0f"), ("ready_ms", "launch code ms", "%.0f"),

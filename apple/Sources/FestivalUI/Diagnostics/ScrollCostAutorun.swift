@@ -48,7 +48,7 @@ public enum ScrollCostAutorun {
                 let summary = await driver.run(scrolling: scrolling)
                 output.write(
                     name: config.name, kind: kind,
-                    summary: appendingUIKitCosts(to: summary ?? driver.noScrollSummary())
+                    summary: appendingWindowDetails(to: summary ?? driver.noScrollSummary(), config: config)
                 )
             }
         } else {
@@ -63,6 +63,19 @@ public enum ScrollCostAutorun {
     private static func appendingUIKitCosts(to summary: String) -> String {
         let costs = UIKitLayoutCostProbe.summary
         return costs.isEmpty ? summary : summary + " " + costs
+    }
+
+    /// Adds Debug-only opt-in details after a completed idle or scroll window.
+    private static func appendingWindowDetails(to summary: String, config: PerfConfig) -> String {
+        var result = appendingUIKitCosts(to: summary)
+        if config.layerCensus {
+            if let window = ScrollCostDriver.keyWindow() {
+                result += " " + LayerTreeCensus.summary(root: window.layer)
+            } else {
+                result += " layer_census_error=no_key_window"
+            }
+        }
+        return result
     }
 
     /// The cold launch as one line: when the process reached `startIfRequested`, when content first appeared, and what the
