@@ -28,14 +28,14 @@ final class UKRowPulseBorderView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Sets the tone and whether the owning surface permits motion.
-    func configure(tone: ShopStatusTone, cornerRadius: CGFloat, allowsMotion: Bool = true) {
+    func configure(tone: ShopStatusTone?, cornerRadius: CGFloat, allowsMotion: Bool = true) {
         guard tone != self.tone || cornerRadius != radius || allowsMotion != self.allowsMotion else { return }
         self.tone = tone
         radius = cornerRadius
         self.allowsMotion = allowsMotion
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        border.borderColor = Self.color(tone).cgColor
+        border.borderColor = tone.map { Self.color($0).cgColor }
         CATransaction.commit()
         setNeedsLayout()
         replan()
@@ -52,13 +52,15 @@ final class UKRowPulseBorderView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let next = bounds.insetBy(dx: -1, dy: -1)
+        guard border.frame != next || border.cornerRadius != radius + 1 else { return }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.songPulseLayout)
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        border.frame = bounds.insetBy(dx: -1, dy: -1)
+        border.frame = next
         border.cornerRadius = radius + 1
         CATransaction.commit()
     }
@@ -105,7 +107,7 @@ final class UKSongRowCell: UICollectionViewCell {
 
     let card = UKCardView(cornerRadius: 12)
     let row = UKSongRowView()
-    private let pulse = UKRowPulseBorderView()
+    private var pulse: UKRowPulseBorderView?
     private let contrastRim = UIView()
     private var songId = ""
     private let rowProxy = UKRowAccessibilityView()
@@ -138,6 +140,8 @@ final class UKSongRowCell: UICollectionViewCell {
     private let linkButton = UIButton(type: .system)
     private static let linkHeight: CGFloat = 44
     private static let linkGap: CGFloat = 4
+    /// Height reserved outside the card for an AX Shop link.
+    static let shopLinkBelowHeight = linkHeight + linkGap
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -154,9 +158,7 @@ final class UKSongRowCell: UICollectionViewCell {
         contrastRim.layer.borderColor = BrandUIColors.textPrimary.cgColor
         contrastRim.isUserInteractionEnabled = false
         contrastRim.isHidden = true
-        pulse.isHidden = true
         card.addSubview(contrastRim)
-        card.addSubview(pulse)
         contentView.addSubview(rowProxy)
         invalidButton.isHidden = true
         invalidButton.addAction(UIAction { [weak self] _ in
@@ -212,11 +214,18 @@ final class UKSongRowCell: UICollectionViewCell {
         let tone: ShopStatusTone?
         if let offer = input.shopOffer { tone = offer.pulseTone } else { tone = input.inShop ? ShopStatusTone(highlight: input.shopHighlight) : nil }
         if let tone {
+            let pulse = pulse ?? {
+                let view = UKRowPulseBorderView()
+                card.addSubview(view)
+                self.pulse = view
+                return view
+            }()
             pulse.configure(tone: tone, cornerRadius: 12)
             pulse.isHidden = false
             contrastRim.isHidden = true
         } else {
-            pulse.isHidden = true
+            pulse?.configure(tone: nil, cornerRadius: 12)
+            pulse?.isHidden = true
             contrastRim.isHidden = !input.highContrast
         }
         setNeedsLayout()
@@ -224,6 +233,8 @@ final class UKSongRowCell: UICollectionViewCell {
     }
 
     override func prepareForReuse() {
+        pulse?.configure(tone: nil, cornerRadius: 12)
+        pulse?.isHidden = true
         super.prepareForReuse()
         onOpen = nil
         onInvalidScore = nil
@@ -247,7 +258,7 @@ final class UKSongRowCell: UICollectionViewCell {
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
+        let below = shopLink?.below == true ? Self.shopLinkBelowHeight : 0
         attributes.size.height = row.height(forWidth: layoutAttributes.size.width) + below
         #if DEBUG
         if abs(attributes.size.height - layoutAttributes.size.height) < 0.5 {
@@ -260,7 +271,7 @@ final class UKSongRowCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         edgeFade.layout()
-        let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
+        let below = shopLink?.below == true ? Self.shopLinkBelowHeight : 0
         card.frame = CGRect(x: 0, y: 0, width: contentView.bounds.width, height: contentView.bounds.height - below)
         row.frame = card.bounds
         row.layoutIfNeeded()
@@ -272,7 +283,9 @@ final class UKSongRowCell: UICollectionViewCell {
             linkButton.frame = CGRect(x: 0, y: card.frame.maxY + Self.linkGap, width: contentView.bounds.width, height: Self.linkHeight)
         }
         contrastRim.frame = card.bounds
-        pulse.frame = card.bounds
+        if pulse?.isHidden == false, pulse?.frame != card.bounds {
+            pulse?.frame = card.bounds
+        }
         rebuildAccessibility()
     }
 

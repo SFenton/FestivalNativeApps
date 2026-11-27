@@ -345,6 +345,74 @@ struct UIKitLayoutReuseTests {
         #expect(UIKitLayoutCostProbe.snapshot.leaderboardCellLayoutBuilds == 1)
     }
 
+    @Test("A same-shape Songs reuse keeps its paint tree and preferred height")
+    func songsCellReusesItsRowHierarchy() throws {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let firstSong = try songsReuseFixture(id: "fixture-first", title: "Fixture One")
+        let secondSong = try songsReuseFixture(id: "fixture-second", title: "Fixture Two")
+        let traits = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .large
+            mutable.displayScale = 3
+        }
+        var input = UKSongRowInput(song: firstSong, session: session)
+        input.inShop = true
+        input.allowsArtwork = false
+        let cell = UKSongRowCell()
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        attributes.size = CGSize(width: 360, height: 72)
+
+        cell.configure(input, width: 360, traits: traits)
+        let firstHeight = cell.preferredLayoutAttributesFitting(attributes).size.height
+        let firstTree = viewTreeIdentifiers(cell)
+        let beforeAdds = UIKitLayoutCostProbe.snapshot.songRowSubviewAdds
+        let beforeRemoves = UIKitLayoutCostProbe.snapshot.songRowSubviewRemoves
+
+        cell.prepareForReuse()
+        input.song = secondSong
+        cell.configure(input, width: 360, traits: traits)
+        attributes.size.height = firstHeight
+        let secondHeight = cell.preferredLayoutAttributesFitting(attributes).size.height
+
+        #expect(secondHeight == firstHeight)
+        #expect(viewTreeIdentifiers(cell) == firstTree)
+        #expect(UIKitLayoutCostProbe.snapshot.songRowSubviewAdds == beforeAdds)
+        #expect(UIKitLayoutCostProbe.snapshot.songRowSubviewRemoves == beforeRemoves)
+        #expect(UIKitLayoutCostProbe.snapshot.songRowLayoutBuilds == 1)
+        #expect(UIKitLayoutCostProbe.snapshot.songPreferredHeightMatches >= 1)
+    }
+
+    @Test("Songs estimates retain AX5 wrapping and the below-card Shop link")
+    func songsEstimateIncludesWrappedShopLinkHeight() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let song = try songsReuseFixture(
+            id: "fixture-wrapping-shop",
+            title: "A deliberately long fixture title that wraps for accessibility"
+        )
+        let traits = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            mutable.displayScale = 3
+        }
+        var input = UKSongRowInput(song: song, session: session)
+        input.shopOffer = SongRowShopOffer(highlight: .new, navigable: true, reservesBag: false)
+        input.allowsArtwork = false
+        let measurer = UKSongRowHeightMeasurer()
+        let estimated = measurer.height(
+            input: input, width: 280, traits: traits, shopLinkBelow: true
+        )
+        let cell = UKSongRowCell()
+        cell.configure(input, width: 280, traits: traits)
+        cell.shopLink = UKSongRowCell.ShopLink(
+            label: "Fixture Shop", identifier: "fst.test.shop", action: {}, below: true
+        )
+        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        attributes.size = CGSize(width: 280, height: estimated)
+
+        #expect(cell.preferredLayoutAttributesFitting(attributes).size.height == estimated)
+        #expect(estimated > UKSongRowCell.shopLinkBelowHeight)
+    }
+
     @Test("A leaderboard cell rebuilds only for a new kind, content or material container")
     func leaderboardCellRebuildsWhenItsLayoutInputsChange() throws {
         let cell = UKLeaderboardRowCell()
@@ -497,6 +565,22 @@ struct UIKitLayoutReuseTests {
             rating: "9,999", bayesian: "8.5%", showsChevron: true,
             columns: columns, identifier: "fst.test.ranking.row"
         )
+    }
+
+    private func songsReuseFixture(id: String, title: String) throws -> Song {
+        try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"\(id)","title":"\(title)","artist":"Fixture Artist","year":2026,"durationSeconds":180}
+        """.utf8))
+    }
+
+    private func viewTreeIdentifiers(_ root: UIView) -> Set<ObjectIdentifier> {
+        var result = [ObjectIdentifier(root)]
+        var pending = root.subviews
+        while let view = pending.popLast() {
+            result.append(ObjectIdentifier(view))
+            pending.append(contentsOf: view.subviews)
+        }
+        return Set(result)
     }
 
     private func rankingColumns(rating: String) -> LeaderboardRowColumns {

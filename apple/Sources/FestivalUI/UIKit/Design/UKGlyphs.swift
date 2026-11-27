@@ -177,9 +177,9 @@ final class UKStarRatingView: UIView {
 /// layouts. Spoken as "Difficulty 4 of 7"; a non-finite level shows "Difficulty
 /// unavailable" text.
 final class UKDifficultyMeterView: UIView {
-    private let level: Double
-    private let raw: Bool
-    private let filled: Int
+    private var level: Double
+    private var raw: Bool
+    private var filled: Int
     private var unavailable: UILabel?
 
     /// Creates the meter.
@@ -213,6 +213,23 @@ final class UKDifficultyMeterView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates meter paint without replacing the seven-bar view.
+    ///
+    /// - Parameters:
+    ///   - level: Numeric difficulty from the song model.
+    ///   - raw: Whether the level is on the 0-6 raw scale.
+    /// - Returns: Whether the existing view can keep its finite or unavailable shape.
+    @discardableResult
+    func configure(level: Double, raw: Bool) -> Bool {
+        guard level.isFinite == self.level.isFinite else { return false }
+        self.level = level
+        self.raw = raw
+        filled = DifficultyMeter.filledBars(level: level, raw: raw)
+        accessibilityLabel = level.isFinite ? DifficultyMeter.accessibilityLabel(level: level, raw: raw) : nil
+        setNeedsDisplay()
+        return true
+    }
 
     override func draw(_ rect: CGRect) {
         guard level.isFinite, let context = UIGraphicsGetCurrentContext() else { return }
