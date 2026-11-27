@@ -17,6 +17,19 @@ import Testing
     #expect(ShopPulseClock.elapsed(period: 2, at: before) == 1.5)
 }
 
+/// Distinct planning instants join one 30 fps media-time grid without changing their values.
+@Test func decorationBeginsOnOneThirtyFpsGrid() {
+    let planned = [100.011, 100.014]
+    let aligned = planned.map(DecorationFrameClock.beginTime)
+    #expect(planned == [100.011, 100.014])
+    #expect(aligned[0] == aligned[1])
+    for index in planned.indices {
+        let steps = aligned[index] / DecorationFrameClock.frameDuration
+        #expect(abs(steps.rounded() - steps) < 1e-9)
+        #expect(abs(aligned[index] - planned[index]) < DecorationFrameClock.frameDuration)
+    }
+}
+
 /// The row border keyframes reproduce the former 30 fps `TimelineView` curve.
 @Test func shopPulseKeyframesSampleTheRowCurveAt30fps() {
     let frames = ShopPulseClock.keyframes(period: ShopRowPulseBorder.period) {
@@ -31,6 +44,14 @@ import Testing
     }
     #expect(breathe.count == 91)
     #expect(abs(breathe[45] - ShopStatusTone.peakOpacity) < 1e-9)
+    for (period, samples) in [
+        (ShopRowPulseBorder.period, frames.count),
+        (ShopStatusTone.period, breathe.count),
+        (CarouselSlotPlan.motionDuration, CarouselSlotPlan.keyframeFractions(duration: CarouselSlotPlan.motionDuration).count),
+        (CarouselSlotPlan.fadeDuration, CarouselSlotPlan.keyframeFractions(duration: CarouselSlotPlan.fadeDuration).count),
+    ] {
+        #expect(abs(period / Double(samples - 1) - DecorationFrameClock.frameDuration) < 1e-9)
+    }
 }
 
 /// A centred stroke's outer edge sits half a line outside the frame, as SwiftUI's

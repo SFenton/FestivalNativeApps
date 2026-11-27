@@ -67,7 +67,7 @@ struct CarouselSlotPlan: Equatable {
     /// Frame-rate ceiling for the drift and crossfade. The pan moves well under a
     /// point per frame at 30 fps, so ProMotion rates add GPU work but no visible
     /// smoothness to a decorative layer under Liquid Glass.
-    static let preferredFramesPerSecond: Float = 30
+    static let preferredFramesPerSecond: Float = Float(DecorationFrameClock.framesPerSecond)
 
     /// Pose at the planning instant (the resting value when nothing runs).
     let pose: CarouselSlotPose
@@ -428,7 +428,7 @@ final class CarouselSlotView: PlatformLayerHostView {
     ) {
         animation.calculationMode = .discrete
         animation.duration = duration
-        animation.beginTime = mediaNow - elapsed
+        animation.beginTime = DecorationFrameClock.beginTime(mediaNow - elapsed)
         animation.fillMode = .backwards
         let fps = CarouselSlotPlan.preferredFramesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(

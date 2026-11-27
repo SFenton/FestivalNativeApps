@@ -18,7 +18,7 @@ import AppKit
 /// waking the app: no per-row `TimelineView`, no SwiftUI update per frame.
 enum ShopPulseClock {
     /// Frame-rate ceiling, as the former `TimelineView(.animation(minimumInterval: 1/30))`.
-    static let framesPerSecond: Float = 30
+    static let framesPerSecond: Float = Float(DecorationFrameClock.framesPerSecond)
 
     /// Seconds into the current cycle at an instant.
     ///
@@ -234,8 +234,9 @@ final class ShopPulseView: PlatformLayerHostView {
         animation.duration = key.period
         animation.repeatCount = .infinity
         animation.isRemovedOnCompletion = false
-        animation.beginTime = CACurrentMediaTime()
-            - ShopPulseClock.elapsed(period: key.period, at: Date())
+        animation.beginTime = DecorationFrameClock.beginTime(
+            CACurrentMediaTime() - ShopPulseClock.elapsed(period: key.period, at: Date())
+        )
         let fps = ShopPulseClock.framesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: fps, preferred: fps)
         shapeLayer.add(animation, forKey: "pulse")
