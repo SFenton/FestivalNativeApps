@@ -117,6 +117,7 @@ struct PerfProbeTests {
     }
 
     #if os(iOS)
+    #if DEBUG
     @Test func uikitArtworkSpinnerCounterResetsWithTheProbe() {
         UIKitLayoutCostProbe.beginTesting()
         defer { UIKitLayoutCostProbe.endTesting() }
@@ -126,6 +127,7 @@ struct PerfProbeTests {
         UIKitLayoutCostProbe.reset()
         #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
     }
+    #endif
 
     @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {
         let root = CALayer()

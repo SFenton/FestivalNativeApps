@@ -51,8 +51,10 @@ struct UKCardViewTests {
         }
         #expect(session.cachedArtwork(raw: raw, maxPixels: 132) != nil)
 
+        #if DEBUG
         UIKitLayoutCostProbe.beginTesting()
         defer { UIKitLayoutCostProbe.endTesting() }
+        #endif
         let tile = UKArtworkTileView(size: 44)
         tile.configure(raw: raw, session: session)
         let spinner = try #require(descendants(of: tile).compactMap {
@@ -62,7 +64,9 @@ struct UKCardViewTests {
             .first { !$0.isHidden && $0.image != nil }
         #expect(shown != nil)
         #expect(!spinner.isAnimating && spinner.isHidden)
+        #if DEBUG
         #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
+        #endif
         #expect(!tile.isAccessibilityElement && tile.accessibilityElementsHidden)
     }
 
