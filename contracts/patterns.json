@@ -703,7 +703,7 @@
       "title": "Surface materials",
       "status": "current",
       "doc": ".agents/patterns/surface-materials.md",
-      "summary": "Use one native frosted material surface for content cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
+      "summary": "Use one native content surface for cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner decision, 2026-11-26: UIKit cards retain their tint and rim with no backdrop blur. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
       "keywords": [
         "material",
         "glass",
@@ -764,7 +764,7 @@
             "symbol": "UKCardView"
           },
           {
-            "path": "apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift",
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKGlassSurface.swift",
             "symbol": "UKGlassView"
           },
           {
@@ -832,7 +832,7 @@
           "regex": "\\.glassEffect\\s*\\(|UIGlassEffect\\s*\\(",
           "allow": [
             "apple/Sources/FestivalUI/Design/GlassSurface.swift",
-            "apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift"
+            "apple/Sources/FestivalUI/UIKit/Design/UKGlassSurface.swift"
           ],
           "debt": [],
           "message": "Liquid Glass implementation (SwiftUI glassEffect or UIKit UIGlassEffect, including the #559 drawer search field backing) belongs only to GlassSurface (surface-materials R2)."
@@ -849,6 +849,18 @@
           ],
           "debt": [],
           "message": "Shipping Liquid Glass is only the drawer, the owner-approved iPhone Duo bottom search field (#358) and iPhone floating page tools (#632); other controls use festivalCardCapsule (surface-materials R1/R2)."
+        },
+        {
+          "id": "uikit-content-card-no-blur",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\b(?:UIVisualEffectView|UIBlurEffect)\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKGlassSurface.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKCardBlurDebug.swift"
+          ],
+          "debt": [],
+          "message": "UIKit content cards are flat translucent tints with no backdrop blur; only UKSheet, the glass implementation and the temporary Debug comparison path may use visual-effect views (surface-materials R1, owner 2026-11-26)."
         },
         {
           "id": "apple-raw-material-background",
