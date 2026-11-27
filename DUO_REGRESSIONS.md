@@ -229,7 +229,24 @@ Three probe builds of the same source, card blur off, Rankings split, installed 
 - **Keeping the cell's layout across reuse, on top of the row-cost change, removes the stalls.** The cell provider falls from 1,387 ms (integration) to 461 ms per 16 s; main-thread busy runs of 6.5 ms or more fall from 159 to 24.
 - **What remains is in the first scroll pass after launch** (9 and 10 hitches in the first 450 pt/s window, none in the second), consistent with cells being created for the first time. Not investigated.
 - The share of frames over 8.33 ms in the render server varied between 5% and 23% across these runs with no hitches and no late intervals; it tracks the artwork on screen, not the build.
-- The kept-layout change is a probe patch; the product change and its tests are in progress on a task branch. Not yet measured: a finger, Profile, Songs.
+- The kept-layout change here is a probe patch; the product change is measured in the next section. Not yet measured: a finger.
+
+### The row reuse fix as product code, on the physical Duo (2026-11-26)
+
+The product change (`6d782c4d8`, `19c755dff`, tests `563ba604e`) built as a probe and compared with the integration probe from before it, card blur off, Rankings split (517 × 669 pt pane), two launches per build with two 8 s windows each (`apple/build/perf/baked-device/captures/reuse-20261126-2045/`, `reuse_run.sh`).
+
+| Scroll speed | Build | `GPU Rendering` hitches per window | Other hitches | Main-thread passes over 8 ms | Main-thread p95 ms | Render over 8.33 ms |
+|---|---|---|---|---|---|---|
+| 900 pt/s | before | 52, 49, 63, 62 | 16 | 86 | 10.7 | 13.6% |
+| 900 pt/s | row reuse | 5, 0 | 0 | 6 | 3.8 | 20.3% |
+| 1,800 pt/s | before | 1, 84, 118, 101 | 16 | 162 | 10.2 | 11.3% |
+| 1,800 pt/s | row reuse | 3, 0, 0, 0 | 0 | 0 | 4.9 | 15.1% |
+
+- **The product change matches the probe patch.** The hitches that remain are again in the first window after launch.
+- One 900 pt/s launch of the row reuse build recorded no scroll windows (the device was still unlocking), so that cell has two windows, not four. The first 1,800 pt/s window of the old build shows 1 hitch against 84–118 in the other three; not explained.
+- The share of frames over 8.33 ms in the render server was higher with the fix in both speeds (20.3% against 13.6%, 15.1% against 11.3%) while every interval was presented on time. Earlier runs put this figure between 5% and 23% with no build change, so it is not attributed to the fix; it is still unexplained.
+- The Duo simulator at 60 Hz, four fresh installs: main-thread p95 5.54 → 1.71 ms, turns over 8 ms 4 → 0, main-thread CPU 853 → 560 ms per window (medians). A first scroll pass creates seven more cells at 0.33–0.37 ms each, which is why the first window keeps a few slow turns.
+- Still not measured: a finger. D18 stays open until one confirms it.
 
 ### Which other pages stall while scrolling (2026-11-26)
 
