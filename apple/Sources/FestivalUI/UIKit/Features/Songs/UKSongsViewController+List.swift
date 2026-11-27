@@ -522,6 +522,9 @@ extension UKSongsViewController {
     func collectionView(
         _ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]
     ) {
+        #if DEBUG
+        for _ in indexPaths { UIKitLayoutCostProbe.record(.artworkPrefetchAsked) }
+        #endif
         let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
         guard policy.mayLoad else { return }
         let edge = ArtworkTile.decodedEdge(for: 44)
@@ -533,6 +536,9 @@ extension UKSongsViewController {
                     raw: raw, maxPixels: edge, policy: policy, owner: artworkPrefetchOwner
                   ) else { continue }
             artworkPrefetches[indexPath] = handle
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.artworkPrefetchStarted)
+            #endif
         }
     }
 
