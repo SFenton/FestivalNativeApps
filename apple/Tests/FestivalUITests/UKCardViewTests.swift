@@ -20,6 +20,19 @@ private actor UKArtworkPrefetchFixtureTransport: HTTPTransport {
     }
 }
 
+private actor UKArtworkHoldingFixtureTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        try await Task.sleep(for: .seconds(60))
+        return HTTPResult(status: 200, data: Data(), headers: [:])
+    }
+}
+
+private actor UKArtworkFailingFixtureTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        throw URLError(.badServerResponse)
+    }
+}
+
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
@@ -87,17 +100,206 @@ struct UKCardViewTests {
         #endif
         let tile = UKArtworkTileView(size: 44)
         tile.configure(raw: raw, session: session)
-        let spinner = try #require(descendants(of: tile).compactMap {
-            $0 as? UIActivityIndicatorView
-        }.first)
+        let arcs = descendants(of: tile).compactMap { $0 as? UKArcView }
+        #expect(arcs.count == 1)
+        let arc = try #require(arcs.first)
         let shown = descendants(of: tile).compactMap { $0 as? UIImageView }
             .first { !$0.isHidden && $0.image != nil }
         #expect(shown != nil)
-        #expect(!spinner.isAnimating && spinner.isHidden)
+        #expect(arc.isHidden)
+        #expect(descendants(of: tile).allSatisfy { !($0 is UIActivityIndicatorView) })
         #if DEBUG
         #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
         #endif
-        #expect(!tile.isAccessibilityElement && tile.accessibilityElementsHidden)
+        expectDecorative(tile)
+    }
+
+    @Test("A loading tile builds one small shared arc and no system activity indicator")
+    func loadingTileUsesOneDecorativeSharedArc() throws {
+        let transport = UKArtworkHoldingFixtureTransport()
+        let session = try fixtureSession(artwork: transport)
+        let tile = UKArtworkTileView(size: 44)
+        tile.configure(raw: "/__fixture__/art/held-loading.png", session: session)
+
+        let arcs = descendants(of: tile).compactMap { $0 as? UKArcView }
+        #expect(arcs.count == 1)
+        let arc = try #require(arcs.first)
+        #expect(!arc.isHidden)
+        #expect(arc.bounds.width == FestivalArcMetrics.small.diameter)
+        #expect(arc.bounds.height == FestivalArcMetrics.small.diameter)
+        #expect(descendants(of: tile).allSatisfy { !($0 is UIActivityIndicatorView) })
+        expectDecorative(tile)
+    }
+
+    @Test("Showing a loading tile twice changes no hierarchy or animation")
+    func repeatedLoadingStateKeepsOneArcAndAnimation() throws {
+        let transport = UKArtworkHoldingFixtureTransport()
+        let session = try fixtureSession(artwork: transport)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
+        let tile = UKArtworkTileView(size: 44)
+        let raw = "/__fixture__/art/held-reuse.png"
+        window.addSubview(tile)
+        window.isHidden = false
+        #if DEBUG
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        #endif
+        tile.configure(raw: raw, session: session)
+        window.layoutIfNeeded()
+        let before = hierarchyState(of: tile)
+        tile.configure(raw: raw, session: session)
+        let after = hierarchyState(of: tile)
+        #expect(after == before)
+        #expect(tile.subviews.count == 3)
+        #if DEBUG
+        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=2"))
+        #endif
+        let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
+        #expect((arc.layer.sublayers ?? []).compactMap { $0.animation(forKey: "spin") }.count
+            == (DebugAnimationOverride.stillBackground ? 0 : 1))
+        tile.removeFromSuperview()
+        #expect(spinAnimation(in: arc) == nil)
+        let detached = hierarchyState(of: tile)
+        #expect(detached.views == after.views && detached.sublayers == after.sublayers)
+        window.addSubview(tile)
+        let reattached = hierarchyState(of: tile)
+        #expect(reattached.views == after.views && reattached.sublayers == after.sublayers)
+        #expect((spinAnimation(in: arc) != nil) == !DebugAnimationOverride.stillBackground)
+        window.isHidden = true
+    }
+
+    @Test("Tiles created at different times keep the shared wall-clock phase")
+    func staggeredLoadingTilesUseTheSameArcPhase() async throws {
+        let transport = UKArtworkHoldingFixtureTransport()
+        let session = try fixtureSession(artwork: transport)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 160, height: 160))
+        let first = UKArtworkTileView(size: 44)
+        first.configure(raw: "/__fixture__/art/held-first.png", session: session)
+        window.addSubview(first)
+        try await Task.sleep(for: .milliseconds(170))
+        let second = UKArtworkTileView(size: 44)
+        second.configure(raw: "/__fixture__/art/held-second.png", session: session)
+        window.addSubview(second)
+        defer { window.isHidden = true }
+
+        let arcs = try [first, second].map { tile in
+            try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
+        }
+        let expected = FestivalArcMetrics.angle(at: Date.timeIntervalSinceReferenceDate)
+        if DebugAnimationOverride.stillBackground {
+            #expect(arcs.allSatisfy { spinAnimation(in: $0) == nil })
+            return
+        }
+        let mediaTime = CACurrentMediaTime()
+        for arc in arcs {
+            let animation = try #require(spinAnimation(in: arc) as? CABasicAnimation)
+            let layer = try #require(arc.layer.sublayers?.first {
+                $0.animation(forKey: "spin") != nil
+            })
+            let elapsed = layer.convertTime(mediaTime, from: nil) - animation.beginTime
+            let phase = elapsed.truncatingRemainder(dividingBy: animation.duration)
+                / animation.duration * 360
+            #expect(animation.beginTime > 0)
+            #expect(abs((phase - expected).remainder(dividingBy: 360)) < 6)
+        }
+    }
+
+    @Test("A tile arc pauses for an inactive scene and restarts in phase")
+    func loadingTileArcRefreshesAcrossSceneActivity() throws {
+        let transport = UKArtworkHoldingFixtureTransport()
+        let session = try fixtureSession(artwork: transport)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
+        let tile = UKArtworkTileView(size: 44)
+        tile.configure(raw: "/__fixture__/art/held-scene.png", session: session)
+        window.addSubview(tile)
+        let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
+        defer { window.isHidden = true }
+
+        arc.refreshAnimation(sceneActive: false)
+        #expect(spinAnimation(in: arc) == nil)
+        arc.refreshAnimation(sceneActive: true)
+        let resumed = spinAnimation(in: arc) as? CABasicAnimation
+        #expect((resumed != nil) == !DebugAnimationOverride.stillBackground)
+        if let resumed {
+            let layer = try #require(arc.layer.sublayers?.first {
+                $0.animation(forKey: "spin") != nil
+            })
+            let expected = FestivalArcMetrics.angle(at: Date.timeIntervalSinceReferenceDate)
+            let elapsed = layer.convertTime(CACurrentMediaTime(), from: nil) - resumed.beginTime
+            let phase = elapsed.truncatingRemainder(dividingBy: resumed.duration)
+                / resumed.duration * 360
+            #expect(abs((phase - expected).remainder(dividingBy: 360)) < 6)
+        }
+    }
+
+    @Test("Songs' held-cover row paints the small arc in a hosted snapshot")
+    func songsRowHostedSnapshotPaintsLoadingArc() throws {
+        let transport = UKArtworkHoldingFixtureTransport()
+        let session = try fixtureSession(artwork: transport)
+        let song = try JSONDecoder().decode(Song.self, from: Data("""
+            {
+              "songId": "fixture-loading-song",
+              "title": "Fixture Loading Song",
+              "artist": "Fixture Artist",
+              "year": 2026,
+              "durationSeconds": 180,
+              "albumArt": "/__fixture__/art/held-row.png"
+            }
+            """.utf8))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 180))
+        let row = UKSongRowView()
+        row.configure(
+            UKSongRowInput(song: song, instrument: nil, session: session),
+            width: 366, traits: .init(userInterfaceStyle: .dark),
+            guideExample: .instrumentIcons([])
+        )
+        let height = row.height(forWidth: 366)
+        row.frame = CGRect(x: 0, y: 0, width: 366, height: height)
+        window.addSubview(row)
+        row.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        let tile = try #require(descendants(of: row).compactMap {
+            $0 as? UKArtworkTileView
+        }.first)
+        let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
+        #expect(!arc.isHidden)
+        #expect(abs(arc.center.x - tile.bounds.midX) < 1)
+        #expect(abs(arc.center.y - tile.bounds.midY) < 1)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: row.bounds, format: format).image { context in
+            row.layer.render(in: context.cgContext)
+        }
+        let bright = brightPixels(in: image, inside: tile.convert(tile.bounds, to: row))
+        #expect(bright > 20, "The Songs held-cover snapshot did not paint the white arc")
+    }
+
+    @Test("A tile stays decorative through no-art, loading and failure states")
+    func everyArtworkTileStateIsDecorative() async throws {
+        let unavailable = try fixtureSession(artwork: UKArtworkFailingFixtureTransport())
+        let noArt = UKArtworkTileView(size: 44)
+        noArt.configure(raw: nil, session: unavailable)
+        expectDecorative(noArt)
+        #expect(descendants(of: noArt).compactMap { $0 as? UKArcView }.first?.isHidden == true)
+
+        let held = try fixtureSession(artwork: UKArtworkHoldingFixtureTransport())
+        let loading = UKArtworkTileView(size: 44)
+        loading.configure(raw: "/__fixture__/art/held-accessibility.png", session: held)
+        expectDecorative(loading)
+
+        let failed = UKArtworkTileView(size: 44)
+        failed.configure(raw: "/__fixture__/art/failed-accessibility.png", session: unavailable)
+        for _ in 0..<100 {
+            let arc = descendants(of: failed).compactMap { $0 as? UKArcView }.first
+            if arc?.isHidden == true { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(descendants(of: failed).compactMap { $0 as? UKArcView }.first?.isHidden == true)
+        #expect(descendants(of: failed).compactMap { $0 as? UIImageView }.contains {
+            !$0.isHidden && $0.image != nil
+        })
+        expectDecorative(failed)
     }
 
     @Test("The shipping card is tint, content and rim without an effect view")
@@ -238,6 +440,65 @@ struct UKCardViewTests {
         }
         let firstLight = luminance(first), secondLight = luminance(second)
         return (max(firstLight, secondLight) + 0.05) / (min(firstLight, secondLight) + 0.05)
+    }
+
+    private func fixtureSession(artwork: any HTTPTransport) throws -> FestivalSession {
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!, transport: artwork
+        )
+        return FestivalSession(factory: { client }, artwork: ArtworkCache(transport: artwork))
+    }
+
+    private func expectDecorative(_ tile: UKArtworkTileView) {
+        #expect(!tile.isAccessibilityElement)
+        #expect(tile.accessibilityElementsHidden)
+    }
+
+    private struct HierarchyState: Equatable {
+        let views: Int
+        let sublayers: Int
+        let animations: Int
+    }
+
+    private func hierarchyState(of view: UIView) -> HierarchyState {
+        let views = [view] + descendants(of: view)
+        let layers = views.map(\.layer).flatMap(descendantLayers)
+        return HierarchyState(
+            views: views.count,
+            sublayers: layers.count - 1,
+            animations: layers.reduce(0) { $0 + ($1.animationKeys()?.count ?? 0) }
+        )
+    }
+
+    private func descendantLayers(of layer: CALayer) -> [CALayer] {
+        [layer] + (layer.sublayers ?? []).flatMap(descendantLayers)
+    }
+
+    private func spinAnimation(in arc: UKArcView) -> CAAnimation? {
+        arc.layer.sublayers?.compactMap { $0.animation(forKey: "spin") }.first
+    }
+
+    private func brightPixels(in image: UIImage, inside rect: CGRect) -> Int {
+        guard let source = image.cgImage,
+              let data = source.dataProvider?.data
+        else { return 0 }
+        let bytes = CFDataGetBytePtr(data)
+        let length = CFDataGetLength(data)
+        let bytesPerPixel = 4
+        let rowBytes = source.bytesPerRow
+        let xRange = max(0, Int(rect.minX))..<min(source.width, Int(rect.maxX.rounded(.up)))
+        let yRange = max(0, Int(rect.minY))..<min(source.height, Int(rect.maxY.rounded(.up)))
+        var bright = 0
+        for y in yRange {
+            for x in xRange {
+                let offset = y * rowBytes + x * bytesPerPixel
+                guard offset + 3 < length, let bytes else { continue }
+                if bytes[offset] > 200, bytes[offset + 1] > 200, bytes[offset + 2] > 200 {
+                    bright += 1
+                }
+            }
+        }
+        return bright
     }
 }
 #endif

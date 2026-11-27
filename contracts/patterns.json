@@ -2298,6 +2298,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
             "symbol": "UKLoadingView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
+            "symbol": "UKArcView"
           }
         ],
         "android": [
@@ -2454,6 +2458,14 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-artwork-tile-arc",
+          "glob": "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift",
+          "regex": "UIActivityIndicatorView",
+          "allow": [],
+          "debt": [],
+          "message": "Artwork tiles use one prebuilt UKArcView and toggle visibility; do not create a system activity indicator per load (load-transition R16)."
+        },
         {
           "id": "apple-reload-gate",
           "glob": "apple/Sources/**/*.swift",

@@ -60,7 +60,7 @@ enum UKThumbnailArtworkPolicy {
 final class UKArtworkTileView: UIView {
     private let imageView = UIImageView()
     private let placeholder = UIImageView()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let loadingArc = UKArcView(size: .small)
     private let size: CGFloat
     private var raw: String?
     private var loadedRaw: String?
@@ -82,16 +82,19 @@ final class UKArtworkTileView: UIView {
         imageView.clipsToBounds = true
         placeholder.tintColor = BrandUIColors.textPrimary
         placeholder.contentMode = .center
-        spinner.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
-        for view in [imageView, placeholder, spinner] {
+        for view in [imageView, placeholder] {
             view.frame = bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.isHidden = true
             addSubview(view)
         }
+        loadingArc.isHidden = true
+        addSubview(loadingArc)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: size), heightAnchor.constraint(equalToConstant: size),
+            loadingArc.centerXAnchor.constraint(equalTo: centerXAnchor),
+            loadingArc.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
@@ -146,8 +149,7 @@ final class UKArtworkTileView: UIView {
         imageView.image = UIImage(cgImage: image)
         imageView.isHidden = false
         placeholder.isHidden = true
-        spinner.stopAnimating()
-        spinner.isHidden = true
+        loadingArc.isHidden = true
     }
 
     private func show(placeholder symbol: String) {
@@ -155,8 +157,7 @@ final class UKArtworkTileView: UIView {
         imageView.isHidden = true
         placeholder.image = UIImage(systemName: symbol)
         placeholder.isHidden = false
-        spinner.stopAnimating()
-        spinner.isHidden = true
+        loadingArc.isHidden = true
     }
 
     private func showLoading() {
@@ -166,8 +167,7 @@ final class UKArtworkTileView: UIView {
         #if DEBUG
         UIKitLayoutCostProbe.record(.artworkSpinnerStart)
         #endif
-        spinner.isHidden = false
-        spinner.startAnimating()
+        loadingArc.isHidden = false
     }
 }
 #endif

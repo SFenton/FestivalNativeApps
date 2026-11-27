@@ -320,6 +320,7 @@ final class UKArcView: UIView {
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private let metrics: FestivalArcMetrics.Size
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates an arc of a size.
     init(size: UKLoadingView.Size) {
@@ -344,12 +345,28 @@ final class UKArcView: UIView {
         arc.strokeEnd = CGFloat(FestivalArcMetrics.sweep)
         arc.strokeColor = UIColor.white.cgColor
         arc.lineCap = .butt
+        arc.transform = CATransform3DMakeRotation(Self.restingAngle, 0, 0, 1)
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKArcView, _) in self.applyTrack() }
         applyTrack()
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let changedSceneID = (note.object as? UIScene).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let ownScene = self.window?.windowScene,
+                          let changedSceneID,
+                          ObjectIdentifier(ownScene) == changedSceneID
+                    else { return }
+                    self.refreshAnimation(sceneActive: name == UIScene.didActivateNotification)
+                }
+            }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { sceneObservers.forEach { NotificationCenter.default.removeObserver($0) } }
 
     /// Speaks the arc as a busy indicator named `label`. XCUITest types an element by its
     /// class, and only a `UIActivityIndicatorView` is an `activityIndicator` (SwiftUI's
@@ -383,12 +400,28 @@ final class UKArcView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        refreshAnimation()
+    }
+
+    /// Refreshes the repeating animation from the shared wall clock.
+    ///
+    /// Visibility changes never call this: a hidden arc keeps its animation and the
+    /// render server simply has nothing to draw. Window and scene transitions call it.
+    ///
+    /// - Parameter sceneActive: An explicit scene state, or nil to read the owning window.
+    func refreshAnimation(sceneActive: Bool? = nil) {
         arc.removeAnimation(forKey: "spin")
-        guard window != nil, !DebugAnimationOverride.stillBackground else { return }
-        let start = -135.0 * .pi / 180
+        arc.transform = CATransform3DMakeRotation(Self.restingAngle, 0, 0, 1)
+        let active = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+                || window?.windowScene == nil
+        )
+        guard window != nil, active, FestivalArcMetrics.turns(
+            still: DebugAnimationOverride.stillBackground
+        ) else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = start
-        spin.toValue = start + 2 * .pi
+        spin.fromValue = Self.restingAngle
+        spin.toValue = Self.restingAngle + 2 * .pi
         spin.duration = FestivalArcMetrics.period
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
         // Anchor the layer timeline to the phase used by SwiftUI's wall clock.
@@ -398,6 +431,8 @@ final class UKArcView: UIView {
         spin.isRemovedOnCompletion = false
         arc.add(spin, forKey: "spin")
     }
+
+    private static let restingAngle = -135.0 * .pi / 180
 }
 
 // MARK: - Service status
