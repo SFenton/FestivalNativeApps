@@ -268,6 +268,37 @@ The merged integration build (row reuse plus the card without backdrop blur), on
 - Profile at rest still shows a render p95 near 85–94 ms in three of four launches of either card; unexplained.
 - Not measured: a finger. D07 and D18 stay open until one confirms them.
 
+### Re-reading the device traces: render time over 8.33 ms is not a miss (2026-11-26)
+
+No new device work: the existing captures (`ab-1`, `hitch-3`, `pages-1`, `reuse-20261126-2045`, both `cardblur-*` folders) re-read with `apple/build/perf/baked-device/render_probe.py`, which adds the frame-lifetime table's render start and the GPU utilization each trace recorded once a second. 73,630 frames inside scroll windows.
+
+- **The frame pipeline is three refreshes deep.** A frame is displayed 25.0 ms after it starts (median, every run). The render server starts 7.9 ms in (median) and takes about 7 ms, so a finished frame waits a further 9–10 ms for the display. A render of 9–11 ms still makes that display time.
+- **Render time does not predict a late frame.** Share of frames displayed late or flagged as a hitch, by render time: 3 ms 0.6%, 5 ms 3.0%, 7 ms 5.2%, 8 ms 5.7%, 9 ms 5.3%, 10 ms 7.4%, 11 ms 5.4%. The "render over 8.33 ms" share used in the sections above therefore counts frames that were on time. It cut through the middle of a distribution that sits at 6–9 ms on every page, which is why it moved between sessions with no code change. Do not use it as a pass/fail figure.
+- **Only "Complex Layer Tree" hitches are caused by the render server.** Their render times are 8.6–10.1 ms (p10–p90); "GPU Rendering" hitches have the render times of ordinary frames (5.7–8.3 ms) and follow main-thread stalls, as found before.
+- **After row reuse and the tint-only card, those hitches remain only on Songs.** Per 8 s window, merged build: Rankings 2, 0, 0, 0 "Complex Layer Tree" and 3, 0, 6, 0 "GPU Rendering"; Profile none and at most 1; Songs 4, 2, 4, 4 and 27, 23, 28, 11. Songs with a player selected had 18 and 25 "Complex Layer Tree" on the earlier blur-off probe and has not been run on the merged build.
+- **About 0.4% of render records are inconsistent**: 265 frames whose recorded render ends 60–95 ms after the frame was displayed, always 84–118 ms long, never flagged as a hitch and never at a gap in presentation. They are 7% of Profile's frames at rest and are the whole of the "render p95 near 85–94 ms at rest" noted above; without them Profile at rest is p50 5.7 ms, p95 7.1 ms. Treat them as an instrument artifact and exclude records whose render ends after presentation.
+
+GPU utilization (device, mean of the once-a-second samples):
+
+| Page, state | Frames per second | GPU |
+|---|---|---|
+| Rankings split scrolling, tint-only card | 119 | 49–50% |
+| Rankings split scrolling, blurred card | 120 | 55–60% |
+| Rankings split scrolling, artwork still | 110 | 38% |
+| Rankings split scrolling, no artwork | 117 | 37% |
+| Profile scrolling, tint-only / blurred | 118 / 116 | 47–49% / 52–56% |
+| Songs scrolling, tint-only / blurred | 118 / 116 | 67% / 73–74% |
+| Rankings split at rest, artwork animating | 111 | 23–43% |
+| Rankings split at rest, no artwork | 109 | 0% |
+| Rankings split at rest, artwork still (names still too) | 0 | 0% |
+| Profile at rest | 40 | 9–22% |
+| Songs at rest | 58 | 38–54% |
+| Song Detail at rest | 0 | 0% |
+
+- **The GPU is not saturated on any page**, and the card blur was worth 6–7 points of it.
+- **The animating artwork is the largest single GPU cost, and scrolling names multiply it at rest.** On Rankings at rest the scrolling names alone redraw 109 times a second for no measurable GPU; with the artwork animating underneath, the same 111 frames a second cost 23–43%. Each of those frames costs about what a full-screen frame costs while scrolling (0.24–0.3% per frame; Profile's 40 frames a second cost 9%), so every frame is being recomposited in full although the artwork changes 30 times a second. Capping the names to the artwork's 30 fps would put Rankings at rest near Profile's 9%; this is a projection from the per-frame cost, not a measurement.
+- **Songs costs about 2.5 times more per composited frame** (0.78% per frame at rest) and composites 58 frames a second at rest. In the code every Songs row keeps a gradient mask over its whole content even when it is not under the pinned heading (`UKPinnedHeaderEdgeFade.updateRow` applies an opaque mask), every card rim is a masked gradient (`UKRimView`), and the row pulse and the artwork are two 30 fps discrete animations with unrelated phases, which is consistent with 58 frames a second. These are inferences from the code and the counts; none has been confirmed on the device.
+
 ### Which other pages stall while scrolling (2026-11-26)
 
 Physical Duo, unfolded, probe with card blur off and both row reuse fixes, 900 pt/s programmatic scroll, one launch per page with two 8 s windows (`apple/build/perf/baked-device/captures/pages-1/`, `pages-cpu/`).
