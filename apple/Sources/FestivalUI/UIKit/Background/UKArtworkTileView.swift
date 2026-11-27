@@ -140,7 +140,7 @@ final class UKArtworkTileView: UIView {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.show(placeholder: "photo.bad")
+                self?.show(placeholder: ArtworkTile.failureSymbol)
             }
         }
     }
