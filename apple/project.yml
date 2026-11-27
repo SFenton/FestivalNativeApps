@@ -92,11 +92,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Apps/iOSUITests
-      - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
     dependencies:
       - target: FestivalMobile
-      - package: FestivalApple
-        product: FestivalUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.nativeuitests
@@ -111,6 +108,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Tests/FestivalUITests/UKCardViewTests.swift
+      - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
     dependencies:
       - target: FestivalMobile
       - package: FestivalApple
