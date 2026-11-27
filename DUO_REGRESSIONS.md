@@ -395,6 +395,18 @@ Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 
 - A screenshot mid-scroll at 2,400 pt/s shows every loading tile's arc at the same angle (`arc-midscroll-1.png`).
 - A new hosted test found that the failed-cover symbol name, `photo.bad`, is not an SF Symbol, so a failed tile drew nothing in the SwiftUI and UIKit tiles; fixed to `photo.badge.exclamationmark` with `photo` as fallback. Hosted iOS unit tests 55 of 55.
 
+### List rows truncate instead of scrolling as a marquee (owner, 2026-11-27)
+
+`5bf604160`, `37d2fe80a`, `ad5142e69`, `1c30495ae`: every UIKit list and card row uses `UKRowLabel` (one line, default tightening, tail ellipsis, wrapping at accessibility text sizes, full string for VoiceOver); only the song page header and its pinned bar title still marquee. The rule and its guard are in `.agents/patterns/row-text.md`. The SwiftUI macOS rows are unchanged. Physical Duo, against the build before it, alternating, two launches each (`apple/build/perf/baked-device/captures/trunc-11271517/`):
+
+| Instrument Rankings | Frames per second at rest | GPU at rest | GPU while scrolling | Main-thread ms per scroll window |
+|---|---|---|---|---|
+| Before | 119, 117 | 35%, 37% | 50% | 1,726, 1,637, 1,674, 1,598 |
+| After | 42, 36 | 17%, 14% | 50% | 1,441, 1,364, 1,459, 1,391 |
+
+- Songs is unchanged at rest (56–58 frames a second, where the Item Shop pulse and the artwork still land on different refreshes) and while scrolling (62–65% GPU, 2–21 passes over 8 ms per window on both builds).
+- Hosted iOS unit tests 58 of 58. Simulator stills before and after (iPad and Duo cover display, default text size and AX5, synthetic overflowing player names through `tools/mock_service.py --long-row-text`) show unchanged row heights and layout; the fixture does not lengthen song titles, so an overflowing Songs title was not captured. UI journeys not run.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
