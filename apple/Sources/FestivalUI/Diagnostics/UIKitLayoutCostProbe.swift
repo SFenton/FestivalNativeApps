@@ -15,6 +15,17 @@ enum UIKitLayoutCostProbe {
         case rankingRowArrange
         case columnTemplateApply
         case columnConstraintUpdate
+        case songCellConfigure
+        case songCellPreferredHeight
+        case songRowConfigure
+        case songRowLayoutBuild
+        case songRowSubviewAdd
+        case songRowSubviewRemove
+        case songPreferredHeightMatch
+        case songPulseLayout
+        case songsChromeUpdate
+        case songsVisibleRowCheck
+        case songsSupplementaryCheck
     }
 
     /// A monotonic start marker for one enabled operation.
@@ -38,6 +49,22 @@ enum UIKitLayoutCostProbe {
         var columnTemplateApplies = 0
         var columnTemplateNanoseconds: UInt64 = 0
         var columnConstraintUpdates = 0
+        var songCellConfigures = 0
+        var songCellConfigureNanoseconds: UInt64 = 0
+        var songCellPreferredHeights = 0
+        var songCellPreferredHeightNanoseconds: UInt64 = 0
+        var songRowConfigures = 0
+        var songRowConfigureNanoseconds: UInt64 = 0
+        var songRowLayoutBuilds = 0
+        var songRowSubviewAdds = 0
+        var songRowSubviewRemoves = 0
+        var songPreferredHeightMatches = 0
+        var songPulseLayouts = 0
+        var songPulseLayoutNanoseconds: UInt64 = 0
+        var songsChromeUpdates = 0
+        var songsChromeNanoseconds: UInt64 = 0
+        var songsVisibleRowChecks = 0
+        var songsSupplementaryChecks = 0
     }
 
     private static let environmentEnabled =
@@ -103,6 +130,22 @@ enum UIKitLayoutCostProbe {
             "ui_column_checks=\(values.columnTemplateApplies)",
             "ui_column_ms=\(milliseconds(values.columnTemplateNanoseconds))",
             "ui_column_updates=\(values.columnConstraintUpdates)",
+            "songs_cell_configures=\(values.songCellConfigures)",
+            "songs_cell_configure_ms=\(milliseconds(values.songCellConfigureNanoseconds))",
+            "songs_preferred_checks=\(values.songCellPreferredHeights)",
+            "songs_preferred_ms=\(milliseconds(values.songCellPreferredHeightNanoseconds))",
+            "songs_preferred_matches=\(values.songPreferredHeightMatches)",
+            "songs_row_configures=\(values.songRowConfigures)",
+            "songs_row_configure_ms=\(milliseconds(values.songRowConfigureNanoseconds))",
+            "songs_row_builds=\(values.songRowLayoutBuilds)",
+            "songs_subview_adds=\(values.songRowSubviewAdds)",
+            "songs_subview_removes=\(values.songRowSubviewRemoves)",
+            "songs_pulse_layouts=\(values.songPulseLayouts)",
+            "songs_pulse_ms=\(milliseconds(values.songPulseLayoutNanoseconds))",
+            "songs_chrome_updates=\(values.songsChromeUpdates)",
+            "songs_chrome_ms=\(milliseconds(values.songsChromeNanoseconds))",
+            "songs_visible_checks=\(values.songsVisibleRowChecks)",
+            "songs_supplementary_checks=\(values.songsSupplementaryChecks)",
         ].joined(separator: " ")
     }
 
@@ -141,6 +184,33 @@ enum UIKitLayoutCostProbe {
             values.columnTemplateNanoseconds += nanoseconds
         case .columnConstraintUpdate:
             values.columnConstraintUpdates += 1
+        case .songCellConfigure:
+            values.songCellConfigures += 1
+            values.songCellConfigureNanoseconds += nanoseconds
+        case .songCellPreferredHeight:
+            values.songCellPreferredHeights += 1
+            values.songCellPreferredHeightNanoseconds += nanoseconds
+        case .songRowConfigure:
+            values.songRowConfigures += 1
+            values.songRowConfigureNanoseconds += nanoseconds
+        case .songRowLayoutBuild:
+            values.songRowLayoutBuilds += 1
+        case .songRowSubviewAdd:
+            values.songRowSubviewAdds += 1
+        case .songRowSubviewRemove:
+            values.songRowSubviewRemoves += 1
+        case .songPreferredHeightMatch:
+            values.songPreferredHeightMatches += 1
+        case .songPulseLayout:
+            values.songPulseLayouts += 1
+            values.songPulseLayoutNanoseconds += nanoseconds
+        case .songsChromeUpdate:
+            values.songsChromeUpdates += 1
+            values.songsChromeNanoseconds += nanoseconds
+        case .songsVisibleRowCheck:
+            values.songsVisibleRowChecks += 1
+        case .songsSupplementaryCheck:
+            values.songsSupplementaryChecks += 1
         }
     }
 }

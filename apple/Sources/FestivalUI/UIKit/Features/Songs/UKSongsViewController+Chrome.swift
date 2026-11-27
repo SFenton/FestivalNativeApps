@@ -481,6 +481,9 @@ extension UKSongsViewController {
         in cells: [UICollectionViewCell], edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat
     ) {
         for cell in cells {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsVisibleRowCheck)
+            #endif
             guard let row = cell as? UKSongRowCell else { continue }
             row.updateSectionFade(
                 frame: cell.frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
@@ -490,6 +493,10 @@ extension UKSongsViewController {
 
     /// Updates the native pinned heading, row fades, Quick Links and the rail position.
     func updateScrollChrome() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songsChromeUpdate)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         quickLinks?.scrollViewDidScroll()
         guard presented.isList, groups != nil else {
             sectionLandingAnchor = nil
@@ -513,7 +520,12 @@ extension UKSongsViewController {
         let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
         let kind = UKSongsSectionHeaderView.kind
         let pinned = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
-            .compactMap { collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0) }
+            .compactMap {
+                #if DEBUG
+                UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
+                #endif
+                return collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: $0)
+            }
             .filter { $0.frame.minY <= visibleTop + 0.5 && $0.frame.maxY > visibleTop }
             .max { $0.indexPath.section < $1.indexPath.section }
         guard let pinned else {
@@ -538,6 +550,9 @@ extension UKSongsViewController {
     /// established pinned heading while the compositional layout moves both titles.
     private func updatePinnedHeading(section: Int?, visibleTop: CGFloat? = nil) {
         for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UKSongsSectionHeaderView.kind) {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
+            #endif
             guard let header = collectionView.supplementaryView(
                 forElementKind: UKSongsSectionHeaderView.kind, at: indexPath
             ) as? UKSongsSectionHeaderView else { continue }

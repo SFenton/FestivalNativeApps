@@ -52,6 +52,10 @@ final class UKRowPulseBorderView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songPulseLayout)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         border.frame = bounds.insetBy(dx: -1, dy: -1)
@@ -196,6 +200,10 @@ final class UKSongRowCell: UICollectionViewCell {
     ///   - input: The row's inputs.
     ///   - width: The cell's width.
     func configure(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songCellConfigure)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         songId = input.song.songId
         row.configure(input, width: width, traits: traits)
         if input.shopOffer?.reservesBag == true {
@@ -234,9 +242,18 @@ final class UKSongRowCell: UICollectionViewCell {
     // MARK: Layout
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songCellPreferredHeight)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
         let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
         attributes.size.height = row.height(forWidth: layoutAttributes.size.width) + below
+        #if DEBUG
+        if abs(attributes.size.height - layoutAttributes.size.height) < 0.5 {
+            UIKitLayoutCostProbe.record(.songPreferredHeightMatch)
+        }
+        #endif
         return attributes
     }
 

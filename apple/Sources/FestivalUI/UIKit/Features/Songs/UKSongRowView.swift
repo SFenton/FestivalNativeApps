@@ -256,10 +256,20 @@ final class UKSongRowView: UIView {
     func configure(
         _ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil, guideExample: GuideExample? = nil
     ) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songRowConfigure)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        UIKitLayoutCostProbe.record(.songRowLayoutBuild)
+        #endif
         self.input = input
         layoutTraits = traits ?? (window == nil ? layoutTraits : traitCollection)
         plan = nil
-        dynamicViews.forEach { $0.removeFromSuperview() }
+        dynamicViews.forEach {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songRowSubviewRemove)
+            #endif
+            $0.removeFromSuperview()
+        }
         dynamicViews = []
         pieces = Pieces()
         isAX = layoutTraits.preferredContentSizeCategory.isAccessibilityCategory
@@ -351,6 +361,9 @@ final class UKSongRowView: UIView {
     }
 
     private func addDynamic(_ view: UIView) {
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.songRowSubviewAdd)
+        #endif
         dynamicViews.append(view)
         addSubview(view)
     }
