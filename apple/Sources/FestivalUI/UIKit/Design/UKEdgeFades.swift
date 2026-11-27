@@ -56,43 +56,62 @@ final class UKEdgeFadeMask {
     /// One stop: a y offset in the masked view and the alpha there (0 hides, 1 shows).
     typealias Stop = (y: CGFloat, alpha: CGFloat)
 
-    private let gradient = CAGradientLayer()
+    private var gradient: CAGradientLayer?
     private(set) weak var view: UIView?
-    private var stops: [Stop] = [(0, 1)]
+    private var stops: [Stop] = []
+    #if DEBUG
+    private(set) var debugLayerWriteCount = 0
+    #endif
 
     /// Masks `view`.
     ///
     /// - Parameter view: The container whose content fades.
     init(view: UIView) {
         self.view = view
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.frame = view.bounds
-        view.layer.mask = gradient
-        apply(stops: [(0, 1)])
     }
 
     /// Removes the mask.
     func remove() {
-        if view?.layer.mask === gradient { view?.layer.mask = nil }
+        guard let gradient, view?.layer.mask === gradient else { return }
+        view?.layer.mask = nil
+        #if DEBUG
+        debugLayerWriteCount += 1
+        #endif
     }
 
     /// Resizes the mask to the view; call from `layoutSubviews` / `viewDidLayoutSubviews`.
     func layout() {
-        guard let view else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = view.bounds
-        CATransaction.commit()
-        apply(stops: stops)
+        guard let view, let gradient, view.layer.mask === gradient,
+              gradient.frame != view.bounds else { return }
+        write(stops: stops, to: gradient, frame: view.bounds)
     }
 
     /// Sets the stops, ascending in y.
     ///
     /// - Parameter stops: Alpha stops; the last one extends to the bottom edge.
     func apply(stops: [Stop]) {
+        guard let view else { return }
+        let gradient = gradient ?? makeGradient()
+        guard view.layer.mask !== gradient || gradient.frame != view.bounds || !sameStops(self.stops, stops) else {
+            return
+        }
         self.stops = stops
-        let height = max(gradient.bounds.height, 1)
+        write(stops: stops, to: gradient, frame: view.bounds, attaching: view.layer.mask !== gradient)
+    }
+
+    private func makeGradient() -> CAGradientLayer {
+        if let gradient { return gradient }
+        let made = CAGradientLayer()
+        made.startPoint = CGPoint(x: 0.5, y: 0)
+        made.endPoint = CGPoint(x: 0.5, y: 1)
+        gradient = made
+        return made
+    }
+
+    private func write(
+        stops: [Stop], to gradient: CAGradientLayer, frame: CGRect, attaching: Bool = false
+    ) {
+        let height = max(frame.height, 1)
         var previous: CGFloat = 0
         var locations: [NSNumber] = []
         var colors: [CGColor] = []
@@ -108,9 +127,19 @@ final class UKEdgeFadeMask {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        gradient.frame = frame
         gradient.locations = locations
         gradient.colors = colors
+        if attaching, let view { view.layer.mask = gradient }
         CATransaction.commit()
+        #if DEBUG
+        debugLayerWriteCount += 1
+        #endif
+    }
+
+    private func sameStops(_ lhs: [Stop], _ rhs: [Stop]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { $0.y == $1.y && $0.alpha == $1.alpha }
     }
 }
 
@@ -141,7 +170,7 @@ final class UKPinnedHeaderEdgeFade {
     ///   - scrollOffset: Distance scrolled from the resting top (offset plus top inset).
     func update(edge: CGFloat?, scrollOffset: CGFloat) {
         guard let view = mask.view, let edge else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
         let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
@@ -152,15 +181,13 @@ final class UKPinnedHeaderEdgeFade {
     }
 
     /// Applies the pinned ramp to a single row, including its separator.
-    func updateRow(top: CGFloat, edge: CGFloat?, scrollOffset: CGFloat) {
+    func updateRow(top: CGFloat, edge: CGFloat?, depth: CGFloat) {
         guard let view = mask.view, let edge else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
-        let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
-        let depth = PinnedHeaderEdgeFade.depth(scrollOffset: scrollOffset, fade: fade)
         guard let cut = PinnedHeaderEdgeFade.cut(rowTop: top, edge: edge, depth: depth) else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
         let height = view.bounds.height
@@ -175,6 +202,19 @@ final class UKPinnedHeaderEdgeFade {
         if cut > 0 { stops.append((cut, 0)) }
         stops.append((end, endAlpha))
         mask.apply(stops: stops)
+    }
+
+    /// Resolves settings for isolated callers; scrolling consumers pass one `depth` per pass.
+    func updateRow(top: CGFloat, edge: CGFloat?, scrollOffset: CGFloat) {
+        guard let view = mask.view, let edge else {
+            mask.remove()
+            return
+        }
+        let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
+        updateRow(
+            top: top, edge: edge,
+            depth: PinnedHeaderEdgeFade.depth(scrollOffset: scrollOffset, fade: fade)
+        )
     }
 
     /// Places a decorative system separator inside the content that receives the row mask.
@@ -194,5 +234,10 @@ final class UKPinnedHeaderEdgeFade {
 
     /// Removes the fade.
     func remove() { mask.remove() }
+
+    #if DEBUG
+    /// Core Animation batches issued by this fade in a Debug build.
+    var debugLayerWriteCount: Int { mask.debugLayerWriteCount }
+    #endif
 }
 #endif

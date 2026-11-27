@@ -228,9 +228,13 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             header.setLift(lift)
             if frame.minY - lift <= pinLine + 1 { edge = max(edge, frame.maxY - lift) }
         }
+        let fade = PinnedHeaderEdgeFade.height(
+            hardEdge: UKAccessibility.hardEdge(collection.traitCollection)
+        )
+        let fadeDepth = PinnedHeaderEdgeFade.depth(scrollOffset: pinLine, fade: fade)
         for case let row as UKNotificationCell in collection.visibleCells {
             let frame = row.convert(row.bounds, to: collection)
-            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, scrollOffset: pinLine)
+            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth)
         }
     }
 
@@ -436,7 +440,7 @@ final class UKNotificationCell: UKSelfSizingCell {
         super.prepareForReuse()
         railContent?.removeFromSuperview()
         railContent = nil
-        edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+        edgeFade.updateRow(top: 0, edge: nil, depth: 0)
         hiddenInCut = false
         proxy.onActivate = nil
     }
@@ -457,8 +461,8 @@ final class UKNotificationCell: UKSelfSizingCell {
     }
 
     /// Fades the row beneath the heading and skips wholly covered stops.
-    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, scrollOffset: CGFloat) {
-        edgeFade.updateRow(top: frame.minY, edge: edge, scrollOffset: scrollOffset)
+    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        edgeFade.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
         let hidden = PinnedHeaderEdgeFade.hiddenInCut(
             rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
         )
@@ -467,6 +471,11 @@ final class UKNotificationCell: UKSelfSizingCell {
             layoutProxy()
         }
     }
+
+    #if DEBUG
+    /// Number of Core Animation writes issued by the row fade.
+    var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    #endif
 
     private func layoutProxy() {
         proxy.set(identifier: proxyID, label: proxyLabel, traits: .button,

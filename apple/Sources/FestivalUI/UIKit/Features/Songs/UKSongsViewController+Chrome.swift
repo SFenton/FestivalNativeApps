@@ -27,9 +27,13 @@ extension UKSongsViewController: UISearchResultsUpdating {
         addChild(searchDrawerTransition)
         view.addSubview(searchDrawerTransition.view)
         searchDrawerTransition.didMove(toParent: self)
-        searchDrawerAccessibility = UKAccessibilityObserver { [weak self] in self?.updateSearchDrawerBacking() }
+        searchDrawerAccessibility = UKAccessibilityObserver { [weak self] in
+            self?.updateSearchDrawerBacking()
+            self?.updateScrollChrome()
+        }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSongsViewController, _) in
             self.updateSearchDrawerBacking()
+            self.updateScrollChrome()
         }
         updateSearchDrawerBacking()
     }
@@ -474,12 +478,12 @@ extension UKSongsViewController {
     ///   - visibleTop: The collection view's visible top in content coordinates.
     ///   - scrollOffset: Distance scrolled from the resting top.
     static func updateRowSectionFades(
-        in cells: [UICollectionViewCell], edge: CGFloat?, visibleTop: CGFloat, scrollOffset: CGFloat
+        in cells: [UICollectionViewCell], edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat
     ) {
         for cell in cells {
             guard let row = cell as? UKSongRowCell else { continue }
             row.updateSectionFade(
-                frame: cell.frame, edge: edge, visibleTop: visibleTop, scrollOffset: scrollOffset
+                frame: cell.frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
             )
         }
     }
@@ -491,7 +495,7 @@ extension UKSongsViewController {
             sectionLandingAnchor = nil
             updatePinnedHeading(section: nil)
             Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
             )
             return
         }
@@ -501,7 +505,7 @@ extension UKSongsViewController {
         guard scrolled else {
             updatePinnedHeading(section: nil)
             Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
             )
             return
         }
@@ -515,14 +519,18 @@ extension UKSongsViewController {
         guard let pinned else {
             updatePinnedHeading(section: nil, visibleTop: clipTop)
             Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, scrollOffset: 0
+                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
             )
             return
         }
         updatePinnedHeading(section: pinned.indexPath.section, visibleTop: clipTop)
         let edge = pinned.frame.maxY
+        let fade = PinnedHeaderEdgeFade.height(
+            hardEdge: UKAccessibility.hardEdge(collectionView.traitCollection)
+        )
         Self.updateRowSectionFades(
-            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop, scrollOffset: visibleTop
+            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop,
+            fadeDepth: PinnedHeaderEdgeFade.depth(scrollOffset: visibleTop, fade: fade)
         )
     }
 

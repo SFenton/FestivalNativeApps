@@ -83,7 +83,9 @@ final class UKRowPulseBorderView: UIView {
         animation.duration = ShopRowPulseBorder.period
         animation.repeatCount = .infinity
         animation.isRemovedOnCompletion = false
-        animation.beginTime = CACurrentMediaTime() - ShopPulseClock.elapsed(period: ShopRowPulseBorder.period, at: Date())
+        animation.beginTime = DecorationFrameClock.beginTime(
+            CACurrentMediaTime() - ShopPulseClock.elapsed(period: ShopRowPulseBorder.period, at: Date())
+        )
         let fps = ShopPulseClock.framesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: fps, preferred: fps)
         border.add(animation, forKey: "pulse")
@@ -220,7 +222,7 @@ final class UKSongRowCell: UICollectionViewCell {
         shopLink = nil
         rowIdentifierOverride = nil
         rowOpens = true
-        updateSectionFade(frame: .zero, edge: nil, visibleTop: 0, scrollOffset: 0)
+        updateSectionFade(frame: .zero, edge: nil, visibleTop: 0, fadeDepth: 0)
     }
 
     private func configureShopLink() {
@@ -259,17 +261,22 @@ final class UKSongRowCell: UICollectionViewCell {
 
     /// Applies the shared pinned-heading fade to this row without masking the native
     /// supplementary header itself.
-    func updateSectionFade(frame: CGRect, edge: CGFloat?, visibleTop: CGFloat, scrollOffset: CGFloat) {
+    func updateSectionFade(frame: CGRect, edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat) {
         guard let edge else {
-            edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+            edgeFade.updateRow(top: 0, edge: nil, depth: 0)
             accessibilityElementsHidden = false
             return
         }
-        edgeFade.updateRow(top: frame.minY, edge: edge, scrollOffset: scrollOffset)
+        edgeFade.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
         accessibilityElementsHidden = PinnedHeaderEdgeFade.hiddenInCut(
             rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
         )
     }
+
+    #if DEBUG
+    /// Number of Core Animation writes issued by the row fade.
+    var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    #endif
 
     // MARK: Accessibility
 
