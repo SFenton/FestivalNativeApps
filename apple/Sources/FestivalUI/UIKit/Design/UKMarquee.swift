@@ -67,16 +67,18 @@ final class UKMarqueeLabel: UIView {
         let text: String
         let font: UIFont
         let color: UIColor
+        let width: CGFloat
         let displayScale: CGFloat
         let contentSizeCategory: UIContentSizeCategory
         let userInterfaceStyle: UIUserInterfaceStyle
         let legibilityWeight: UILegibilityWeight
         let accessibilityContrast: UIAccessibilityContrast
 
-        init(text: String, font: UIFont, color: UIColor, traits: UITraitCollection) {
+        init(text: String, font: UIFont, color: UIColor, width: CGFloat, traits: UITraitCollection) {
             self.text = text
             self.font = font
             self.color = color.resolvedColor(with: traits)
+            self.width = width
             displayScale = max(traits.displayScale, 1)
             contentSizeCategory = traits.preferredContentSizeCategory
             userInterfaceStyle = traits.userInterfaceStyle
@@ -90,6 +92,7 @@ final class UKMarqueeLabel: UIView {
     private let firstCopy = CALayer()
     private let secondCopy = CALayer()
     private var renderKey: RenderKey?
+    private var paintWidth: CGFloat?
     private var textSize: CGSize = .zero
     private var plan: Plan?
     private var registered = false
@@ -255,7 +258,10 @@ final class UKMarqueeLabel: UIView {
     }
 
     private func currentKey() -> RenderKey {
-        RenderKey(text: text, font: effectiveFont, color: textColor, traits: traitCollection)
+        RenderKey(
+            text: text, font: effectiveFont, color: textColor,
+            width: bounds.width, traits: traitCollection
+        )
     }
 
     private var effectiveFont: UIFont {
@@ -293,6 +299,11 @@ final class UKMarqueeLabel: UIView {
     /// Lays out the track and starts or stops the scroll.
     private func refresh(mayScrollOverride: Bool? = nil) {
         applyText()
+        if paintWidth != bounds.width {
+            paintWidth = bounds.width
+            renderKey = nil
+            plan = nil
+        }
         let allowsScroll = mayScrollOverride.map {
             animationEnabled && !UKAccessibility.reduceMotion &&
                 !DebugAnimationOverride.stillBackground && $0

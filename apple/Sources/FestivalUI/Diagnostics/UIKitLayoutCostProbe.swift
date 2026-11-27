@@ -1,14 +1,16 @@
 #if DEBUG && os(iOS)
 import Foundation
 
-/// Opt-in counts and wall time for the UIKit row/marquee work exercised by the
-/// existing performance autorun. It is disabled unless
+/// Opt-in counts and wall time for UIKit cell, row and marquee work exercised by
+/// the existing performance autorun. It is disabled unless
 /// `FST_PERF_UIKIT_COSTS=1` is present at launch.
 @MainActor
 enum UIKitLayoutCostProbe {
     /// A measured operation in the bounded UIKit performance experiment.
     enum Operation {
         case marqueeBitmapBuild
+        case leaderboardCellConfigure
+        case leaderboardCellLayoutBuild
         case rankingRowApply
         case rankingRowArrange
         case columnTemplateApply
@@ -25,6 +27,10 @@ enum UIKitLayoutCostProbe {
     struct Snapshot: Equatable {
         var marqueeBitmapBuilds = 0
         var marqueeBitmapNanoseconds: UInt64 = 0
+        var leaderboardCellConfigures = 0
+        var leaderboardCellConfigureNanoseconds: UInt64 = 0
+        var leaderboardCellLayoutBuilds = 0
+        var leaderboardCellLayoutNanoseconds: UInt64 = 0
         var rankingRowApplies = 0
         var rankingRowApplyNanoseconds: UInt64 = 0
         var rankingRowArranges = 0
@@ -86,6 +92,10 @@ enum UIKitLayoutCostProbe {
         return [
             "ui_bitmap_builds=\(values.marqueeBitmapBuilds)",
             "ui_bitmap_ms=\(milliseconds(values.marqueeBitmapNanoseconds))",
+            "ui_cell_configures=\(values.leaderboardCellConfigures)",
+            "ui_cell_configure_ms=\(milliseconds(values.leaderboardCellConfigureNanoseconds))",
+            "ui_cell_builds=\(values.leaderboardCellLayoutBuilds)",
+            "ui_cell_build_ms=\(milliseconds(values.leaderboardCellLayoutNanoseconds))",
             "ui_row_applies=\(values.rankingRowApplies)",
             "ui_row_apply_ms=\(milliseconds(values.rankingRowApplyNanoseconds))",
             "ui_row_arranges=\(values.rankingRowArranges)",
@@ -114,6 +124,12 @@ enum UIKitLayoutCostProbe {
         case .marqueeBitmapBuild:
             values.marqueeBitmapBuilds += 1
             values.marqueeBitmapNanoseconds += nanoseconds
+        case .leaderboardCellConfigure:
+            values.leaderboardCellConfigures += 1
+            values.leaderboardCellConfigureNanoseconds += nanoseconds
+        case .leaderboardCellLayoutBuild:
+            values.leaderboardCellLayoutBuilds += 1
+            values.leaderboardCellLayoutNanoseconds += nanoseconds
         case .rankingRowApply:
             values.rankingRowApplies += 1
             values.rankingRowApplyNanoseconds += nanoseconds

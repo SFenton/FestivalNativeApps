@@ -228,6 +228,9 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
     private var kind: UKLeaderboardRow.Kind?
     private var layoutConstraints: [NSLayoutConstraint] = []
     private var contentTop: NSLayoutConstraint?
+    private var bandTop: NSLayoutConstraint?
+    private weak var builtContainer: UIView?
+    private weak var builtContent: UIView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -280,6 +283,10 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
     ///   - segment: This row's place in its column's group card.
     ///   - grouped: The board material is supplied by a column decoration.
     func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment, grouped: Bool) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.leaderboardCellConfigure)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let container: UIView
         if !grouped && !row.bare {
             let material: UKCardView
@@ -314,10 +321,8 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
             kind = row.kind
         }
         rebuildLayout(in: container, segment: segment)
-        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
-        contentTop?.constant = separator
         if let content { row.apply(content) }
-        content?.alpha = 1
+        content?.alpha = isHighlighted ? 0.55 : 1
     }
 
     /// Fades flat grouped-row paint without fading an effect view or its ancestor.
@@ -326,9 +331,22 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
     }
 
     private func rebuildLayout(in container: UIView, segment: FestivalGroupSegment) {
+        if let content, builtContainer === container, builtContent === content,
+           !layoutConstraints.isEmpty, content.superview === container,
+           band.superview === container, hairline.superview === container {
+            apply(segment: segment)
+            return
+        }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.leaderboardCellLayoutBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         NSLayoutConstraint.deactivate(layoutConstraints)
         layoutConstraints.removeAll()
         contentTop = nil
+        bandTop = nil
+        builtContainer = nil
+        builtContent = nil
         band.removeFromSuperview()
         hairline.removeFromSuperview()
         content?.removeFromSuperview()
@@ -339,11 +357,7 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
         container.addSubview(content)
         content.translatesAutoresizingMaskIntoConstraints = false
         let radius = UKLeaderboardMetrics.cardRadius
-        var maskedCorners: CACornerMask = []
-        if segment.isFirst { maskedCorners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner]) }
-        if segment.isLast { maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
         band.layer.cornerRadius = radius
-        band.layer.maskedCorners = maskedCorners
         let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
         let contentTop = content.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
         let bandTop = band.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
@@ -360,7 +374,38 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
         ]
         NSLayoutConstraint.activate(layoutConstraints)
         self.contentTop = contentTop
+        self.bandTop = bandTop
+        builtContainer = container
+        builtContent = content
+        apply(segment: segment)
     }
+
+    private func apply(segment: FestivalGroupSegment) {
+        var maskedCorners: CACornerMask = []
+        if segment.isFirst {
+            maskedCorners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        }
+        if segment.isLast {
+            maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
+        if band.layer.maskedCorners != maskedCorners { band.layer.maskedCorners = maskedCorners }
+
+        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
+        if contentTop?.constant != separator { contentTop?.constant = separator }
+        if bandTop?.constant != separator { bandTop?.constant = separator }
+    }
+
+    #if DEBUG
+    var debugLayoutConstraints: [NSLayoutConstraint] { layoutConstraints }
+    var debugContent: UIView? { content }
+    var debugContainer: UIView? { builtContainer }
+    var debugMaterial: UKCardView? { card }
+    var debugContentTop: NSLayoutConstraint? { contentTop }
+    var debugBandTop: NSLayoutConstraint? { bandTop }
+    var debugBandMaskedCorners: CACornerMask { band.layer.maskedCorners }
+    var debugBandIsHidden: Bool { band.isHidden }
+    var debugHairlineIsHidden: Bool { hairline.isHidden }
+    #endif
 }
 
 // MARK: - Ranking row
