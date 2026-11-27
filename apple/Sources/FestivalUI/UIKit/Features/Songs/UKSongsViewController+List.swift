@@ -413,7 +413,10 @@ extension UKSongsViewController {
         let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         if key != lastSnapshotKey || layoutChanged {
-            cancelSongArtworkPrefetches()
+            if key != lastSnapshotKey {
+                cancelSongArtworkPrefetches()
+                rebuildSongArtworkLookahead(from: snapshot)
+            }
             sectionLandingAnchor = nil
             let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
@@ -432,6 +435,7 @@ extension UKSongsViewController {
         lastReorderKey = reorderKey
         configureQuickLinksAndIndex(pipeline: pipeline)
         collectionView.layoutIfNeeded()
+        lookAheadSongArtworkForVisibleWindow()
         sectionBarNeedsUpdate()
         if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
     }
@@ -503,6 +507,8 @@ extension UKSongsViewController {
 
     func scrollToTop() {
         let top = -collectionView.adjustedContentInset.top
+        artworkScrollDirection = .forward
+        lastArtworkScrollOffset = top
         UIView.performWithoutAnimation { collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false) }
     }
 
@@ -520,47 +526,109 @@ extension UKSongsViewController {
     }
 
     func collectionView(
-        _ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]
+        _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
     ) {
+        lookAheadSongArtwork(after: indexPath)
+    }
+
+    private func rebuildSongArtworkLookahead(
+        from snapshot: NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem>
+    ) {
+        var entries: [SongsArtworkLookaheadIndex.Entry] = []
+        for (section, identifier) in snapshot.sectionIdentifiers.enumerated() {
+            for (item, song) in snapshot.itemIdentifiers(inSection: identifier).enumerated() {
+                guard case let .song(id) = song else { continue }
+                entries.append(.init(
+                    indexPath: IndexPath(item: item, section: section),
+                    artwork: songsById[id]?.albumArt
+                ))
+            }
+        }
+        artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: entries)
+        lastArtworkScrollOffset = collectionView.contentOffset.y
+    }
+
+    private func lookAheadSongArtwork(after indexPath: IndexPath) {
+        guard isVisible, let anchor = artworkLookaheadIndex.position(for: indexPath) else {
+            return
+        }
         #if DEBUG
-        for _ in indexPaths { UIKitLayoutCostProbe.record(.artworkPrefetchAsked) }
+        let measurement = UIKitLayoutCostProbe.begin(.songsArtworkLookahead)
+        defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
+        let visibleSongCount = collectionView.indexPathsForVisibleItems.reduce(into: 0) {
+            count, path in
+            if artworkLookaheadIndex.position(for: path) != nil { count += 1 }
+        }
+        let plan = SongsArtworkLookaheadPlan.make(
+            anchor: anchor,
+            visibleItemCount: visibleSongCount,
+            direction: artworkScrollDirection,
+            itemCount: artworkLookaheadIndex.count,
+            active: Set(artworkLookaheadHandles.keys),
+            policy: policy
+        )
+        for position in plan.cancel {
+            if let handle = artworkLookaheadHandles.removeValue(forKey: position) {
+                session.cancelArtworkPrefetch(handle)
+            }
+        }
         guard policy.mayLoad else { return }
         let edge = ArtworkTile.decodedEdge(for: 44)
-        for indexPath in indexPaths {
-            guard artworkPrefetches[indexPath] == nil,
-                  case let .song(songID)? = dataSource.itemIdentifier(for: indexPath),
-                  let raw = songsById[songID]?.albumArt, !raw.isEmpty,
-                  let handle = session.prefetchArtwork(
+        for position in plan.desired {
+            guard artworkLookaheadHandles[position] == nil,
+                  let raw = artworkLookaheadIndex.artwork(at: position), !raw.isEmpty else {
+                continue
+            }
+            guard session.cachedArtwork(raw: raw, maxPixels: edge) == nil else { continue }
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.artworkPrefetchAsked)
+            #endif
+            guard let handle = session.prefetchArtwork(
                     raw: raw, maxPixels: edge, policy: policy, owner: artworkPrefetchOwner
                   ) else { continue }
-            artworkPrefetches[indexPath] = handle
+            artworkLookaheadHandles[position] = handle
             #if DEBUG
             UIKitLayoutCostProbe.record(.artworkPrefetchStarted)
             #endif
         }
     }
 
-    func collectionView(
-        _ collectionView: UICollectionView, cancelPrefetchingForItemsAt indexPaths: [IndexPath]
-    ) {
-        for indexPath in indexPaths {
-            guard let handle = artworkPrefetches.removeValue(forKey: indexPath) else { continue }
-            session.cancelArtworkPrefetch(handle)
+    private func lookAheadSongArtworkForVisibleWindow() {
+        let positions = collectionView.indexPathsForVisibleItems.compactMap {
+            artworkLookaheadIndex.position(for: $0)
+        }
+        guard let anchor = artworkScrollDirection == .forward
+            ? positions.max() : positions.min() else { return }
+        if let indexPath = collectionView.indexPathsForVisibleItems.first(where: {
+            artworkLookaheadIndex.position(for: $0) == anchor
+        }) {
+            lookAheadSongArtwork(after: indexPath)
         }
     }
 
-    /// Stop this page's queued or active prefetches after its membership changes.
+    /// Stop this page's queued or active prefetches after its window or contents change.
     func cancelSongArtworkPrefetches() {
+        let reset = SongsArtworkLookaheadPlan.snapshotChange(
+            active: Set(artworkLookaheadHandles.keys)
+        )
+        for position in reset.cancel {
+            if let handle = artworkLookaheadHandles.removeValue(forKey: position) {
+                session.cancelArtworkPrefetch(handle)
+            }
+        }
         session.cancelArtworkPrefetches(owner: artworkPrefetchOwner)
-        artworkPrefetches.removeAll()
+        artworkLookaheadHandles.removeAll()
     }
 
     /// Re-evaluate collection prefetch against the shared artwork visibility policy.
     func artworkPolicyMayHaveChanged() {
         let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
-        if !policy.mayLoad {
+        if policy.mayLoad {
+            lookAheadSongArtworkForVisibleWindow()
+        } else {
             cancelSongArtworkPrefetches()
         }
     }
@@ -574,6 +642,15 @@ extension UKSongsViewController {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let next = scrollView.contentOffset.y
+        if let previous = lastArtworkScrollOffset,
+           let direction = SongsArtworkDirection.changed(from: previous, to: next) {
+            if direction != artworkScrollDirection {
+                cancelSongArtworkPrefetches()
+                artworkScrollDirection = direction
+            }
+        }
+        lastArtworkScrollOffset = next
         updateScrollChrome()
     }
 

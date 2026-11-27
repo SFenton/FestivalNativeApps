@@ -118,8 +118,8 @@ final class FestivalSession {
     init(
         factory: @escaping @Sendable () throws -> FestivalAPI,
         artwork: ArtworkCache = ArtworkCache(),
-        artworkPrefetchConcurrency: Int = 4,
-        artworkPrefetchQueueLimit: Int = 24,
+        artworkPrefetchConcurrency: Int = 6,
+        artworkPrefetchQueueLimit: Int = 48,
         selectionStorage: UserDefaults? = nil,
         debugSelectedPlayer: SelectedPlayerIdentity? = nil,
         debugSelectedBand: SelectedBandIdentity? = nil,
@@ -676,10 +676,12 @@ extension FestivalSession {
     }
 
     private final class ThumbnailLoad: @unchecked Sendable {
+        let token: UUID
         let task: Task<ThumbnailResult, Error>
         var waiters: Set<UUID> = []
 
-        init(task: Task<ThumbnailResult, Error>) {
+        init(token: UUID, task: Task<ThumbnailResult, Error>) {
+            self.token = token
             self.task = task
         }
     }
@@ -758,8 +760,10 @@ extension FestivalSession {
         _ key: ThumbnailKey, publicationRevision: Int
     ) -> ThumbnailLoad {
         if let existing = thumbnailLoads[key] { return existing }
+        let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
+            defer { self.finishThumbnailLoad(key, token: token) }
             let client = try self.client()
             guard let url = try await client.artworkURL(key.raw) else {
                 throw FestivalAPIError.invalidArtwork
@@ -779,7 +783,7 @@ extension FestivalSession {
             )
             return ThumbnailResult(image: prepared.image, fromMemory: payload.fromMemory)
         }
-        let load = ThumbnailLoad(task: task)
+        let load = ThumbnailLoad(token: token, task: task)
         thumbnailLoads[key] = load
         return load
     }
@@ -787,10 +791,12 @@ extension FestivalSession {
     private func releaseThumbnailWaiter(
         _ waiter: UUID, key: ThumbnailKey, load: ThumbnailLoad
     ) {
-        guard thumbnailLoads[key] === load, load.waiters.remove(waiter) != nil else { return }
-        if load.waiters.isEmpty {
+        guard load.waiters.remove(waiter) != nil else { return }
+    }
+
+    private func finishThumbnailLoad(_ key: ThumbnailKey, token: UUID) {
+        if thumbnailLoads[key]?.token == token {
             thumbnailLoads[key] = nil
-            load.task.cancel()
         }
     }
 
@@ -816,8 +822,12 @@ extension FestivalSession {
     }
 
     private func finishArtworkPrefetch(_ handle: ArtworkPrefetchHandle) {
-        artworkPrefetchTasks[handle] = nil
+        guard artworkPrefetchTasks.removeValue(forKey: handle) != nil else { return }
         artworkPrefetchRequests[handle] = nil
+        fillArtworkPrefetchWorkers()
+    }
+
+    private func fillArtworkPrefetchWorkers() {
         while artworkPrefetchTasks.count < artworkPrefetchConcurrency,
               let next = artworkPrefetchQueue.first {
             artworkPrefetchQueue.removeFirst()

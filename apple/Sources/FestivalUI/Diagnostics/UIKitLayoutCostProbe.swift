@@ -25,6 +25,7 @@ enum UIKitLayoutCostProbe {
         case artworkSpinnerStart
         case artworkPrefetchAsked
         case artworkPrefetchStarted
+        case songsArtworkLookahead
         case songPulseLayout
         case songsChromeUpdate
         case songsVisibleRowCheck
@@ -65,6 +66,8 @@ enum UIKitLayoutCostProbe {
         var artworkSpinnerStarts = 0
         var artworkPrefetchAsked = 0
         var artworkPrefetchStarted = 0
+        var songArtworkLookaheads = 0
+        var songArtworkLookaheadNanoseconds: UInt64 = 0
         var songPulseLayouts = 0
         var songPulseLayoutNanoseconds: UInt64 = 0
         var songsChromeUpdates = 0
@@ -149,6 +152,8 @@ enum UIKitLayoutCostProbe {
             "artwork_spinner_starts=\(values.artworkSpinnerStarts)",
             "artwork_prefetch_asked=\(values.artworkPrefetchAsked)",
             "artwork_prefetch_started=\(values.artworkPrefetchStarted)",
+            "songs_artwork_lookaheads=\(values.songArtworkLookaheads)",
+            "songs_artwork_lookahead_ms=\(milliseconds(values.songArtworkLookaheadNanoseconds))",
             "songs_pulse_layouts=\(values.songPulseLayouts)",
             "songs_pulse_ms=\(milliseconds(values.songPulseLayoutNanoseconds))",
             "songs_chrome_updates=\(values.songsChromeUpdates)",
@@ -216,6 +221,9 @@ enum UIKitLayoutCostProbe {
             values.artworkPrefetchAsked += 1
         case .artworkPrefetchStarted:
             values.artworkPrefetchStarted += 1
+        case .songsArtworkLookahead:
+            values.songArtworkLookaheads += 1
+            values.songArtworkLookaheadNanoseconds += nanoseconds
         case .songPulseLayout:
             values.songPulseLayouts += 1
             values.songPulseLayoutNanoseconds += nanoseconds

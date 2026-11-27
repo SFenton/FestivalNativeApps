@@ -23,6 +23,36 @@ private actor UKArtworkPrefetchFixtureTransport: HTTPTransport {
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
+    @Test("A covered page blocks speculation but not a visible tile's own artwork load")
+    func coveredPageStillLoadsVisibleTile() async throws {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+            _ in UIColor.systemBlue.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let transport = UKArtworkPrefetchFixtureTransport(data: data)
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!, transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client }, artwork: ArtworkCache(transport: transport)
+        )
+        FestivalSheetCoverage.shared.begin()
+        defer { FestivalSheetCoverage.shared.end() }
+        #expect(!UKThumbnailArtworkPolicy.current(visible: true).mayLoad)
+
+        let raw = "/__fixture__/art/visible-covered-tile.png"
+        let tile = UKArtworkTileView(size: 44)
+        tile.configure(raw: raw, session: session)
+        for _ in 0..<100 {
+            if session.cachedArtwork(raw: raw, maxPixels: 132) != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(session.cachedArtwork(raw: raw, maxPixels: 132) != nil)
+        let shown = descendants(of: tile).compactMap { $0 as? UIImageView }
+            .first { !$0.isHidden && $0.image != nil }
+        #expect(shown != nil, "Visible artwork did not acquire the speculative policy")
+    }
+
     @Test("A tile configured after prefetch draws immediately without an artwork spinner")
     func prefetchedTileShowsItsCachedImageWithoutSpinning() async throws {
         let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {

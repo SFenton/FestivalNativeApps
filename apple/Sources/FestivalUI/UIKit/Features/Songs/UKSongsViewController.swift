@@ -23,8 +23,7 @@ enum UKSongsItem: Hashable {
 /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
 /// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
 /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
-final class UKSongsViewController:
-    UIViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UKPageToolsProviding {
+final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding {
     // MARK: State
 
     let context: UKContext
@@ -125,7 +124,10 @@ final class UKSongsViewController:
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
     let artworkPrefetchOwner = UUID()
-    var artworkPrefetches: [IndexPath: ArtworkPrefetchHandle] = [:]
+    var artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: [])
+    var artworkLookaheadHandles: [Int: ArtworkPrefetchHandle] = [:]
+    var artworkScrollDirection = SongsArtworkDirection.forward
+    var lastArtworkScrollOffset: CGFloat?
     var jumpGeneration = 0
     var sectionLandingAnchor: (headerTop: CGFloat, inset: CGFloat)?
     nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
@@ -276,7 +278,6 @@ final class UKSongsViewController:
     private func buildViews() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.prefetchDataSource = self
         collectionView.alwaysBounceVertical = true
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"

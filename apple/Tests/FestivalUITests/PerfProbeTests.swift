@@ -127,6 +127,15 @@ struct PerfProbeTests {
         UIKitLayoutCostProbe.reset()
         #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
     }
+
+    @Test func songsArtworkLookaheadReportsCountAndTime() {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let measurement = UIKitLayoutCostProbe.begin(.songsArtworkLookahead)
+        UIKitLayoutCostProbe.end(measurement)
+        #expect(UIKitLayoutCostProbe.summary.contains("songs_artwork_lookaheads=1"))
+        #expect(UIKitLayoutCostProbe.summary.contains("songs_artwork_lookahead_ms="))
+    }
     #endif
 
     @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {

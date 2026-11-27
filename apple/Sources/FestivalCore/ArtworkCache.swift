@@ -8,16 +8,15 @@ public struct ArtworkPayload: Sendable {
 
 /// Process-lifetime image cache that never persists album art across cold starts.
 public actor ArtworkCache {
-    private final class Download: @unchecked Sendable {
+    private struct Download {
         let token: UUID
         let task: Task<Data, Error>
-        var waiters: Set<UUID> = []
 
         /// Create one byte request shared by every concurrent decoded size.
         ///
         /// - Parameters:
         ///   - token: Identity of this in-flight request.
-        ///   - task: Network task, cancelled only after its final waiter leaves.
+        ///   - task: Ephemeral request that caches its completed bytes.
         init(token: UUID, task: Task<Data, Error>) {
             self.token = token
             self.task = task
@@ -84,52 +83,71 @@ public actor ArtworkCache {
             download = existing
         } else {
             let transport = self.transport
-            let task = Task {
-                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-                request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-                let response = try await transport.send(request)
-                guard response.status == 200 else {
-                    throw FestivalAPIError.httpStatus(response.status)
+            let token = UUID()
+            let task = Task { [weak self] in
+                do {
+                    var request = URLRequest(
+                        url: url, cachePolicy: .reloadIgnoringLocalCacheData
+                    )
+                    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                    let response = try await transport.send(request)
+                    guard response.status == 200 else {
+                        throw FestivalAPIError.httpStatus(response.status)
+                    }
+                    guard response.header("Content-Type")?.lowercased().hasPrefix("image/") == true,
+                          !response.data.isEmpty,
+                          response.data.count <= 8_000_000 else {
+                        throw FestivalAPIError.invalidArtwork
+                    }
+                    guard let self else { throw CancellationError() }
+                    try await self.finishDownload(
+                        response.data, url: url, token: token,
+                        observedGeneration: observedGeneration
+                    )
+                    return response.data
+                } catch {
+                    await self?.discardDownload(url: url, token: token)
+                    throw error
                 }
-                guard response.header("Content-Type")?.lowercased().hasPrefix("image/") == true,
-                      !response.data.isEmpty,
-                      response.data.count <= 8_000_000 else {
-                    throw FestivalAPIError.invalidArtwork
-                }
-                return response.data
             }
-            download = Download(token: UUID(), task: task)
+            download = Download(token: token, task: task)
             inFlight[url] = download
         }
-        let waiter = UUID()
-        download.waiters.insert(waiter)
-        return try await withTaskCancellationHandler {
-            defer { releaseWaiter(waiter, url: url, download: download) }
-            let data = try await download.task.value
-            guard generation == observedGeneration else { throw CancellationError() }
-            try Task.checkCancellation()
-            images.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
-            remember(data, for: url)
-            return ArtworkPayload(data: data, fromMemory: false)
-        } onCancel: {
-            Task { [weak self, download] in
-                await self?.releaseWaiter(waiter, url: url, download: download)
-            }
+        let data = try await download.task.value
+        guard generation == observedGeneration else { throw CancellationError() }
+        try Task.checkCancellation()
+        return ArtworkPayload(data: data, fromMemory: false)
+    }
+
+    /// Store one completed request only inside its publication generation.
+    ///
+    /// - Parameters:
+    ///   - data: Validated artwork bytes.
+    ///   - url: Exact artwork URL.
+    ///   - token: Identity of this shared in-flight request.
+    ///   - observedGeneration: Publication generation when the request started.
+    /// - Throws: Cancellation for a cleared generation or task.
+    private func finishDownload(
+        _ data: Data, url: URL, token: UUID, observedGeneration: Int
+    ) throws {
+        guard generation == observedGeneration else { throw CancellationError() }
+        try Task.checkCancellation()
+        images.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
+        remember(data, for: url)
+        if inFlight[url]?.token == token {
+            inFlight[url] = nil
         }
     }
 
-    /// Release one decoded-size consumer; cancel bytes only after the final consumer leaves.
+    /// Forget a failed or cleared request if a newer request did not replace it.
     ///
     /// - Parameters:
-    ///   - waiter: Consumer identity registered in ``load(_:)``.
     ///   - url: Exact artwork URL.
-    ///   - download: The shared request the waiter joined.
-    private func releaseWaiter(_ waiter: UUID, url: URL, download: Download) {
-        guard inFlight[url]?.token == download.token,
-              download.waiters.remove(waiter) != nil else { return }
-        guard download.waiters.isEmpty else { return }
-        inFlight[url] = nil
-        download.task.cancel()
+    ///   - token: Identity of the failed request.
+    private func discardDownload(url: URL, token: UUID) {
+        if inFlight[url]?.token == token {
+            inFlight[url] = nil
+        }
     }
 
     /// Keep recent validated art strongly across backgrounding; NSCache alone may evict it.
