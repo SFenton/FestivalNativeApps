@@ -146,7 +146,7 @@ extension UIViewController {
 
 /// A page title with instrument artwork (``InstrumentPageTitle``): the `header` style is
 /// the large in-page title with the icon(s) beside or above it; `pinned` is the compact
-/// bar title with a marquee. One heading element (title and subtitle combined).
+/// bar title with contained text. One heading element (title and subtitle combined).
 final class UKInstrumentPageTitleView: UIView {
     /// ``InstrumentPageTitle/Style``.
     enum Style {
@@ -234,9 +234,10 @@ final class UKInstrumentPageTitleView: UIView {
                 column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
             }
         } else {
-            let marquee = UKMarqueeLabel(titleText, font: UKFont.font(.headline))
-            marquee.wrapsAtAccessibilitySizes = false
-            column.addArrangedSubview(marquee)
+            let title = UKRowLabel(
+                titleText, font: UKFont.font(.headline), wrapsAtAccessibilitySizes: false
+            )
+            column.addArrangedSubview(title)
         }
         if let subtitleText {
             let line = UIStackView()
@@ -306,10 +307,10 @@ final class UKSongHeaderTextView: UIView {
 }
 
 /// An instrument-and-text line under a song's artist (``SongBoardLine``): a body-scaled
-/// 20 pt icon and a marquee.
+/// 20 pt icon and a tail-truncating row label.
 final class UKSongBoardLine: UIView {
-    /// The text marquee (put it in a ``UKMarqueeSyncGroup`` to scroll with its siblings).
-    let marquee: UKMarqueeLabel
+    /// The board line's text.
+    let label: UKRowLabel
 
     /// Creates the line.
     ///
@@ -317,7 +318,7 @@ final class UKSongBoardLine: UIView {
     ///   - instrument: Icon, or nil for text only.
     ///   - text: The text.
     init(instrument: Instrument?, text: String) {
-        marquee = UKMarqueeLabel(text)
+        label = UKRowLabel(text)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let stack = UIStackView()
@@ -327,7 +328,7 @@ final class UKSongBoardLine: UIView {
         if let instrument {
             stack.addArrangedSubview(UKInstrumentIconView(instrument, size: UKFont.scaled(20, relativeTo: .body), hidesFromAccessibility: true))
         }
-        stack.addArrangedSubview(marquee)
+        stack.addArrangedSubview(label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([

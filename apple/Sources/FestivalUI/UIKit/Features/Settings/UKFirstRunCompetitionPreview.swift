@@ -371,8 +371,7 @@ final class UKFirstRunRivalDetailPreview: UIView {
         }
         let title: UIView
         if let song {
-            let label = UKMarqueeLabel(song.title, font: UKFont.font(.subheadline, weight: .semibold))
-            label.animationEnabled = allowsArtwork
+            let label = UKRowLabel(song.title, font: UKFont.font(.subheadline, weight: .semibold))
             title = label
         } else {
             let redaction = UIView()

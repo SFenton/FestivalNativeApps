@@ -823,10 +823,7 @@ final class UKDrawerRow: UIControl {
         label.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(iconView)
         if avatar != nil {
-            // The selected player's name scrolls, and wraps at accessibility sizes, as SwiftUI's
-            // `MarqueeText` does: a truncating label is predicted to clip.
-            let name = UKMarqueeLabel(title, font: UKFont.font(.body))
-            name.textColor = BrandUIColors.textPrimary
+            let name = UKRowLabel(title, font: UKFont.font(.body))
             name.isAccessibilityElement = false
             stack.addArrangedSubview(name)
         } else {

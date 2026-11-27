@@ -206,7 +206,7 @@ final class UKFindRivalViewController: UKFormViewController, UITextFieldDelegate
         symbol.adjustsImageSizeForAccessibilityContentSizeCategory = true
         symbol.contentMode = .scaleAspectFit
         symbol.isAccessibilityElement = false
-        let label = UKLabel(player.displayName, wrapsToLayoutWidth: true)
+        let label = UKRowLabel(player.displayName)
         let row = UIStackView(arrangedSubviews: [symbol, label])
         row.axis = .horizontal
         row.alignment = .center

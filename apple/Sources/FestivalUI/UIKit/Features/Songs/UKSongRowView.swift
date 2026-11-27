@@ -42,17 +42,11 @@ struct UKSongRowInput {
 
 // MARK: - Title and subtitle
 
-/// The row's title and "artist · year · duration" lines: plain labels that become a
-/// marquee only when a line overflows (a marquee renders its text to an image, which a
-/// scrolling list should not pay for on every row), wrapping at accessibility sizes.
+/// The row's title and "artist · year · duration" lines: tail-truncating labels that
+/// wrap at accessibility sizes without rasterizing row text.
 final class UKSongInfoView: UIView {
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    private var titleMarquee: UKMarqueeLabel?
-    private var subtitleMarquee: UKMarqueeLabel?
-    private let syncGroup = UKMarqueeSyncGroup()
-    private var titleWidth: CGFloat = 0
-    private var subtitleWidth: CGFloat = 0
+    private let titleLabel = UKRowLabel(font: UKFont.font(.headline))
+    private let subtitleLabel = UKRowLabel(font: UKFont.font(.subheadline))
     private var wraps = false
     private var displayScale: CGFloat = 1
     private let lineSpacing: CGFloat = 4
@@ -60,13 +54,9 @@ final class UKSongInfoView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         for label in [titleLabel, subtitleLabel] {
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = BrandUIColors.textPrimary
             label.isAccessibilityElement = false
             addSubview(label)
         }
-        titleLabel.font = UKFont.font(.headline)
-        subtitleLabel.font = UKFont.font(.subheadline)
         isAccessibilityElement = false
     }
 
@@ -79,16 +69,8 @@ final class UKSongInfoView: UIView {
         self.displayScale = max(1, displayScale)
         titleLabel.text = title
         subtitleLabel.text = subtitle
-        titleLabel.numberOfLines = wraps ? 0 : 1
-        subtitleLabel.numberOfLines = wraps ? 0 : 1
-        titleLabel.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        subtitleLabel.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        titleWidth = wraps ? 0 : ceil((title as NSString).size(withAttributes: [.font: titleLabel.font as Any]).width)
-        subtitleWidth = wraps ? 0 : ceil((subtitle as NSString).size(withAttributes: [.font: subtitleLabel.font as Any]).width)
-        titleMarquee?.isHidden = true
-        subtitleMarquee?.isHidden = true
-        titleLabel.isHidden = false
-        subtitleLabel.isHidden = false
+        titleLabel.useWrappingForLayout(wraps)
+        subtitleLabel.useWrappingForLayout(wraps)
         setNeedsLayout()
     }
 
@@ -113,34 +95,13 @@ final class UKSongInfoView: UIView {
         let subtitleFrame = CGRect(x: 0, y: titleHeight + lineSpacing, width: width, height: subtitleHeight)
         titleLabel.frame = titleFrame
         subtitleLabel.frame = subtitleFrame
-        guard !wraps, width > 0, !UKAccessibility.reduceMotion else { return }
-        updateMarquee(&titleMarquee, label: titleLabel, natural: titleWidth, frame: titleFrame, width: width)
-        updateMarquee(&subtitleMarquee, label: subtitleLabel, natural: subtitleWidth, frame: subtitleFrame, width: width)
     }
 
-    private func updateMarquee(_ marquee: inout UKMarqueeLabel?, label: UILabel, natural: CGFloat, frame: CGRect, width: CGFloat) {
-        guard natural > width else {
-            marquee?.isHidden = true
-            label.isHidden = false
-            return
-        }
-        let view: UKMarqueeLabel
-        if let existing = marquee {
-            view = existing
-            view.text = label.text ?? ""
-            view.font = label.font
-        } else {
-            view = UKMarqueeLabel(label.text ?? "", font: label.font, color: BrandUIColors.textPrimary)
-            view.translatesAutoresizingMaskIntoConstraints = true
-            view.isAccessibilityElement = false
-            view.syncGroup = syncGroup
-            addSubview(view)
-            marquee = view
-        }
-        view.frame = frame
-        view.isHidden = false
-        label.isHidden = true
+    #if DEBUG
+    var debugLabels: [UKRowLabel] {
+        [titleLabel, subtitleLabel]
     }
+    #endif
 }
 
 // MARK: - Row view
@@ -230,6 +191,10 @@ final class UKSongRowView: UIView {
     var bagSlotFrame: CGRect? { pieces.bagSlot?.frame }
     /// The words the combined row speaks, in reading order.
     var spokenParts: [String] { pieces.parts }
+    #if DEBUG
+    /// The row's title and subtitle labels.
+    var debugInfoLabels: [UKRowLabel] { info.debugLabels }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)

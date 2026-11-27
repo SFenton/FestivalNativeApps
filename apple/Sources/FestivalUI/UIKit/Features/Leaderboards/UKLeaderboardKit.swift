@@ -166,22 +166,22 @@ class UKRowHostView: UIView {
 }
 
 /// A flexible holder for a row's name column: it takes the row's slack (no intrinsic
-/// width of its own), and the marquee inside keeps its natural width up to the holder's
-/// width, scrolling when it does not fit.
+/// width of its own), and the label inside truncates at the holder's width.
 ///
-/// - Parameter marquee: The name marquee.
+/// - Parameter label: The name label.
 /// - Returns: The holder to put in the row's stack.
 @MainActor
-func ukNameHolder(_ marquee: UIView) -> UIView {
+func ukNameHolder(_ label: UIView) -> UIView {
     let holder = UIView()
     holder.translatesAutoresizingMaskIntoConstraints = false
-    marquee.translatesAutoresizingMaskIntoConstraints = false
-    holder.addSubview(marquee)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    holder.addSubview(label)
     NSLayoutConstraint.activate([
-        marquee.leadingAnchor.constraint(equalTo: holder.leadingAnchor), marquee.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor),
-        marquee.topAnchor.constraint(equalTo: holder.topAnchor), marquee.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        label.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+        label.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor),
+        label.topAnchor.constraint(equalTo: holder.topAnchor), label.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
     ])
-    let fill = marquee.trailingAnchor.constraint(equalTo: holder.trailingAnchor)
+    let fill = label.trailingAnchor.constraint(equalTo: holder.trailingAnchor)
     fill.priority = UILayoutPriority(1)
     fill.isActive = true
     holder.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
@@ -438,9 +438,9 @@ final class UKRankingRowView: UIView {
 
     private let rankLabel = ukRowLabel(.body, monospaced: true)
     private lazy var rankSlot = UKColumnSlot(content: rankLabel, minimumWidth: 40)
-    private let nameMarquee = UKMarqueeLabel("")
+    private let nameLabel = UKRowLabel("")
     private let nameWrapping = UKLabel(nil, style: .body, lines: 0)
-    private lazy var nameHolder = ukNameHolder(nameMarquee)
+    private lazy var nameHolder = ukNameHolder(nameLabel)
     private let songsLabel = ukRowLabel(.subheadline, monospaced: true, alignment: .right)
     private lazy var songsSlot = UKColumnSlot(content: songsLabel, style: .subheadline, bold: false)
     private let ratingLabel = ukRowLabel(.body, weight: .semibold, monospaced: true, color: UKAccentText.blue, alignment: .right)
@@ -464,7 +464,7 @@ final class UKRankingRowView: UIView {
         ratingColumn.addArrangedSubview(bayesianLabel)
         ratingLabel.adjustsFontSizeToFitWidth = true
         ratingLabel.minimumScaleFactor = 0.5
-        nameMarquee.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        nameLabel.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         nameWrapping.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         line.axis = .horizontal
         line.alignment = .center
@@ -514,8 +514,8 @@ final class UKRankingRowView: UIView {
         let stacked = UKFont.isAccessibilitySize(traitCollection)
         let hidesSongs = model.columns?.showsSongs == false && !stacked
         rankLabel.text = "#\(model.rank.formatted())"
-        nameMarquee.text = model.name
-        nameMarquee.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
+        nameLabel.text = model.name
+        nameLabel.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
         nameWrapping.text = model.name
         nameWrapping.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
         songsLabel.text = model.songs
@@ -599,7 +599,11 @@ final class UKRankingRowView: UIView {
 
     #if DEBUG
     /// The name font after the latest apply, for font/emphasis regressions.
-    var debugNameFont: UIFont { nameMarquee.font }
+    var debugNameFont: UIFont { nameLabel.font }
+    /// The one-line name label used at standard text sizes.
+    var debugNameLabel: UKRowLabel { nameLabel }
+    /// The wrapping name label used by the accessibility stack.
+    var debugWrappingNameLabel: UKLabel { nameWrapping }
     /// Whether the row currently uses its accessibility stack.
     var debugIsStacked: Bool { line.isHidden && !accessibilityLine.isHidden }
     /// The normal row's direct arranged views, in reading order.

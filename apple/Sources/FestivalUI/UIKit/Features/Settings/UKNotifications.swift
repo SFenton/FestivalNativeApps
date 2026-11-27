@@ -346,7 +346,7 @@ final class UKNotificationCell: UKSelfSizingCell {
     /// Web `UNREAD_DOT_COLOR` (#FACC15).
     static let unreadDot = UIColor(red: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1)
     private let rail = UIView()
-    private let title = UKMarqueeLabel("", font: UKFont.font(.headline, weight: nil), color: BrandUIColors.textPrimary)
+    private let title = UKRowLabel("", font: UKFont.font(.headline, weight: nil))
     private let message = UKLabel(style: .subheadline)
     private let flags = UKNotificationFlagsView()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))

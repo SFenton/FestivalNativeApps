@@ -83,7 +83,7 @@ final class UKPlayerBandRowView: UIControl {
         details.spacing = 8
         details.isUserInteractionEnabled = false
         for member in entry.members {
-            let name = UKLabel(member.resolvedName, style: .body, lines: 0)
+            let name = UKRowLabel(member.resolvedName)
             let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
                 UKInstrumentIconView($0, size: 22, hidesFromAccessibility: true)
             })
@@ -94,7 +94,6 @@ final class UKPlayerBandRowView: UIControl {
             row.spacing = 8
             row.alignment = .center
             details.addArrangedSubview(row)
-            nameLabels.append(name)
         }
         details.addArrangedSubview(UKLabel("\(entry.appearanceCount.formatted()) songs together", style: .caption1))
         let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
@@ -108,15 +107,6 @@ final class UKPlayerBandRowView: UIControl {
         row.isUserInteractionEnabled = false
         surface.ukPin(row, insets: UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
         surface.heightAnchor.constraint(greaterThanOrEqualToConstant: UKLeaderboardRowMetrics.minHeight).isActive = true
-        applyLineLimit()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKPlayerBandRowView, _) in self.applyLineLimit() }
-    }
-
-    private var nameLabels: [UKLabel] = []
-
-    private func applyLineLimit() {
-        let lines = 0
-        nameLabels.forEach { $0.numberOfLines = lines }
     }
 
     override var isHighlighted: Bool {

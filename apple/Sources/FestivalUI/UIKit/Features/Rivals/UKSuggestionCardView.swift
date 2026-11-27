@@ -282,13 +282,8 @@ final class UKSuggestionSongRowView: UIControl {
         }
         let art = UKArtworkTileView(size: 44)
         art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
-        let group = UKMarqueeSyncGroup()
-        let title = UKMarqueeLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold))
-        let artist = UKMarqueeLabel(subtitle, font: UKFont.font(.caption1))
-        title.animationEnabled = presentation.allowsArtwork
-        artist.animationEnabled = presentation.allowsArtwork
-        title.syncGroup = group
-        artist.syncGroup = group
+        let title = UKRowLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold))
+        let artist = UKRowLabel(subtitle, font: UKFont.font(.caption1))
         let column = UIStackView(arrangedSubviews: [title, artist])
         column.axis = .vertical
         column.spacing = 2
@@ -400,11 +395,10 @@ final class UKSuggestionSongRowView: UIControl {
         SuggestionSongRowView.tier(display)
     }
 
-    /// A rival category's badge: the name (truncated past 12 characters) in a blue capsule.
+    /// A rival category's badge: the full name in a tail-truncating blue capsule.
     private func rivalBadge(_ name: String) -> UIView {
         let blue = UIColor(red: 66 / 255, green: 133 / 255, blue: 244 / 255, alpha: 1)
-        let label = UKLabel(name.count > 12 ? "\(name.prefix(11))\u{2026}" : name, style: .caption2, weight: .semibold, color: blue, lines: 1)
-        label.accessibilityLabel = name
+        let label = UKRowLabel(name, font: UKFont.font(.caption2, weight: .semibold), color: blue)
         let holder = UIView()
         holder.backgroundColor = blue.withAlphaComponent(0.2)
         holder.layer.cornerRadius = 8

@@ -146,7 +146,7 @@ final class UKSongBandCardView: UIView {
             if model.wrapsMembers {
                 name = UKLeaderboardNameView(name: member.resolvedName, emphasized: model.highlighted, wraps: true)
             } else {
-                let label = UKMarqueeLabel(
+                let label = UKRowLabel(
                     member.resolvedName, font: UKLeaderboardNameView.nameFont(emphasized: model.highlighted)
                 )
                 label.setContentHuggingPriority(.defaultLow, for: .horizontal)

@@ -167,6 +167,79 @@ final class UKLabel: UILabel {
     }
 }
 
+// MARK: - Row label
+
+/// Primary text in a UIKit list row or card: one line with a tail ellipsis at
+/// standard text sizes, then full wrapping at accessibility text sizes.
+final class UKRowLabel: UILabel {
+    /// Whether accessibility text sizes wrap this label instead of truncating it.
+    var wrapsAtAccessibilitySizes = true { didSet { applyLineBehavior() } }
+    private var layoutWrapping: Bool?
+
+    /// Creates a row label.
+    ///
+    /// - Parameters:
+    ///   - text: The complete text, which VoiceOver keeps even when the paint truncates.
+    ///   - font: A font produced through ``UKFont``.
+    ///   - color: The painted text color.
+    ///   - wrapsAtAccessibilitySizes: Whether accessibility text sizes grow the row and wrap.
+    init(
+        _ text: String? = nil, font: UIFont = UKFont.font(.body),
+        color: UIColor = BrandUIColors.textPrimary, wrapsAtAccessibilitySizes: Bool = true
+    ) {
+        self.wrapsAtAccessibilitySizes = wrapsAtAccessibilitySizes
+        super.init(frame: .zero)
+        self.text = text
+        self.font = font
+        textColor = color
+        adjustsFontForContentSizeCategory = true
+        adjustsFontSizeToFitWidth = false
+        allowsDefaultTighteningForTruncation = true
+        translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+        accessibilityLabel = text
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        applyLineBehavior()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (label: UKRowLabel, _) in
+            label.applyLineBehavior()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var text: String? {
+        didSet { accessibilityLabel = text }
+    }
+
+    /// Overrides trait-driven wrapping while a detached collection cell is measured
+    /// with an explicit trait collection.
+    ///
+    /// - Parameter wraps: Whether the row's layout trait collection grows the text.
+    func useWrappingForLayout(_ wraps: Bool) {
+        layoutWrapping = wraps
+        applyLineBehavior()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        applyLineBehavior()
+        updateWrappedHeight()
+    }
+
+    private func applyLineBehavior() {
+        let wraps = layoutWrapping
+            ?? (wrapsAtAccessibilitySizes && UKFont.isAccessibilitySize(traitCollection))
+        numberOfLines = wraps ? 0 : 1
+        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        setContentCompressionResistancePriority(
+            wraps ? .required : .defaultLow, for: .vertical
+        )
+    }
+}
+
 extension UILabel {
     /// Invalidates the text height when a multiline label receives a new layout width.
     func updateWrappedHeight() {

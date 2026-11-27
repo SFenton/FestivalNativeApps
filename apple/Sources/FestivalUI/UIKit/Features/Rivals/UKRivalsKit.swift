@@ -336,7 +336,7 @@ final class UKProminentButton: UIButton {
 /// The red or green capsule every Rivals card draws its standing in (``RivalStatusPill``):
 /// the text always carries the meaning, red text uses the lighter readable red.
 final class UKRivalStatusPill: UIView {
-    private let label = UILabel()
+    private let label = UKRowLabel()
 
     /// Creates a pill.
     ///
@@ -347,11 +347,10 @@ final class UKRivalStatusPill: UIView {
     init(_ text: String, tint: UIColor, singleLine: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        label.wrapsAtAccessibilitySizes = !singleLine
         label.text = text
         label.font = UKFont.font(.caption2, weight: .semibold)
-        label.adjustsFontForContentSizeCategory = true
         label.textColor = Self.readable(tint)
-        label.numberOfLines = singleLine ? 1 : 0
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         backgroundColor = tint.withAlphaComponent(0.16)
@@ -412,8 +411,8 @@ final class UKFittingStack: UIStackView {
 
 // MARK: - Rival row (hub, All Rivals)
 
-/// One rival in a hub or All Rivals card (``RivalRowContent``): a direction dot, the name
-/// as a marquee, the "N ahead" and "N behind" pills (stacked at accessibility sizes) and a
+/// One rival in a hub or All Rivals card (``RivalRowContent``): a direction dot, the
+/// name, the "N ahead" and "N behind" pills (stacked at accessibility sizes) and a
 /// chevron. One button element with the combined label.
 final class UKRivalRowView: UIControl {
     private let pills = UIStackView()
@@ -440,7 +439,7 @@ final class UKRivalRowView: UIControl {
         dot.layer.cornerRadius = 4
         dot.isUserInteractionEnabled = false
         dot.translatesAutoresizingMaskIntoConstraints = false
-        let name = UKMarqueeLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
+        let name = UKRowLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
         name.isUserInteractionEnabled = false
         pills.addArrangedSubview(UKRivalStatusPill(copy.aheadPill, tint: BrandUIColors.statusGreen))
         pills.addArrangedSubview(UKRivalStatusPill(copy.behindPill, tint: BrandUIColors.statusRed))
@@ -504,7 +503,7 @@ final class UKRivalRowView: UIControl {
 // MARK: - Rival song row (Rival Detail, Rivalry)
 
 /// One shared song compared between the player and a rival (``RivalSongRowContent``):
-/// art above the instrument icon, the title and artist as marquees, both "#rank Name"
+/// art above the instrument icon, the title and artist, both "#rank Name"
 /// pills and the rank-delta badge. One element with the combined label; a button when the
 /// song is in the catalogue.
 final class UKRivalSongRowView: UIControl {
@@ -537,13 +536,15 @@ final class UKRivalSongRowView: UIControl {
             leading.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
         }
         leading.widthAnchor.constraint(equalToConstant: Self.artSize).isActive = true
-        let title = UKMarqueeLabel(song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold))
+        let title = UKRowLabel(
+            song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
+        )
         let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.spacing = 4
         column.alignment = .fill
         if let artist = song.artist {
-            column.addArrangedSubview(UKMarqueeLabel(artist, font: UKFont.font(.caption1)))
+            column.addArrangedSubview(UKRowLabel(artist, font: UKFont.font(.caption1)))
         }
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let player = UKRivalStatusPill(

@@ -379,8 +379,8 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
             let art = UKArtworkTileView(size: GlobalSearchResultLayout.artworkSize)
             art.configure(raw: song.albumArt, session: session)
             let labels = UIStackView(arrangedSubviews: [
-                UKMarqueeLabel(song.title, font: UKFont.font(.headline)),
-                UKMarqueeLabel(subtitle, font: UKFont.font(.subheadline)),
+                UKRowLabel(song.title, font: UKFont.font(.headline)),
+                UKRowLabel(subtitle, font: UKFont.font(.subheadline)),
             ])
             labels.axis = .vertical
             labels.spacing = 4
@@ -401,7 +401,7 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
             icon.adjustsImageSizeForAccessibilityContentSizeCategory = true
             icon.setContentHuggingPriority(.required, for: .horizontal)
             icon.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let row = UIStackView(arrangedSubviews: [icon, UKLabel(player.displayName)])
+            let row = UIStackView(arrangedSubviews: [icon, UKRowLabel(player.displayName)])
             row.alignment = .center
             row.spacing = 8
             return UKSearchResultButton(

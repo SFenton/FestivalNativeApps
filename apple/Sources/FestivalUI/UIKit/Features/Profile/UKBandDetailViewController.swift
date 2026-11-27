@@ -551,7 +551,6 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 final class UKBandMemberCardView: UIControl {
     private let member: BandMember
     private let onOpen: (AppRoute) -> Void
-    private var nameLabel: UKLabel?
 
     /// Creates the card.
     ///
@@ -566,8 +565,7 @@ final class UKBandMemberCardView: UIControl {
         let card = UKCardView(cornerRadius: UKProfileMetrics.rowCornerRadius)
         card.isUserInteractionEnabled = false
         ukPin(card)
-        let name = UKLabel(member.resolvedName, style: .body, weight: .bold, lines: 0)
-        nameLabel = name
+        let name = UKRowLabel(member.resolvedName, font: UKFont.font(.body, weight: .bold))
         var column: [UIView] = [name]
         if !member.chartedInstruments.isEmpty {
             let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
@@ -595,8 +593,6 @@ final class UKBandMemberCardView: UIControl {
         accessibilityHint = "Opens player profile"
         accessibilityTraits = .button
         accessibilityIdentifier = "fst.band.member.\(member.accountId)"
-        applyLineLimit()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKBandMemberCardView, _) in self.applyLineLimit() }
         addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onOpen(.player(accountId: self.member.accountId, displayName: self.member.displayName))
@@ -605,10 +601,6 @@ final class UKBandMemberCardView: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    private func applyLineLimit() {
-        nameLabel?.numberOfLines = 0
-    }
 
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.7 : 1 }
@@ -625,7 +617,6 @@ final class UKBandSongRowView: UIControl {
     private let song: Song?
     private let onOpen: (AppRoute) -> Void
     private let layoutProvider: () -> DeviceLayout
-    private let syncGroup = UKMarqueeSyncGroup()
     private var content: UIView?
 
     /// Creates the row.
@@ -682,12 +673,12 @@ final class UKBandSongRowView: UIControl {
         let art = UKArtworkTileView(size: 44)
         art.configure(raw: song?.albumArt, session: session)
         art.isAccessibilityElement = false
-        let title = UKMarqueeLabel(BandSongRow.title(song), font: UKFont.font(.subheadline, weight: .semibold))
-        title.syncGroup = syncGroup
+        let title = UKRowLabel(
+            BandSongRow.title(song), font: UKFont.font(.subheadline, weight: .semibold)
+        )
         var texts: [UIView] = [title]
         if let subtitle = BandSongRow.subtitle(song) {
-            let line = UKMarqueeLabel(subtitle, font: UKFont.font(.caption1))
-            line.syncGroup = syncGroup
+            let line = UKRowLabel(subtitle, font: UKFont.font(.caption1))
             texts.append(line)
         }
         let textStack = UIStackView(arrangedSubviews: texts)

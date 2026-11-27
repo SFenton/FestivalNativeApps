@@ -432,7 +432,7 @@ enum UKSplitSelection {
 
 // MARK: - Name label
 
-/// A leaderboard row's name (``LeaderboardNameText``): one line that scrolls as a marquee
+/// A leaderboard row's name (``LeaderboardNameText``): one line with a tail ellipsis
 /// when it does not fit; wrapping in full at accessibility sizes or when `stacked`.
 /// Bold for the selected player's row. Static text.
 final class UKLeaderboardNameView: UIView {
@@ -467,8 +467,8 @@ final class UKLeaderboardNameView: UIView {
             label.font = font
             content = label
         } else {
-            let marquee = UKMarqueeLabel(name, font: font)
-            content = marquee
+            let label = UKRowLabel(name, font: font)
+            content = label
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
@@ -528,7 +528,6 @@ final class UKSongLeaderboardEntryRowView: UIButton {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
-        let stacksName = columns?.stacksName == true && !accessibilitySize && probeNameWidth == nil
         backgroundColor = isPlayer ? UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75) : .clear
         let name = SongLeaderboardEntryRow.displayName(entry)
         let rankText = SongLeaderboardEntryRow.spokenRank(entry.rank, isPlayer: isPlayer)
@@ -536,7 +535,7 @@ final class UKSongLeaderboardEntryRowView: UIButton {
         let rank = UKLabel("#\(entry.rank.formatted())", style: .body, weight: isPlayer ? .bold : nil, monospacedDigit: true, lines: 1)
         rank.accessibilityLabel = rankText
         let rankSlot = UKLeaderboardColumnSlot(template: columns?.rankLabel, content: rank)
-        let nameView = UKLeaderboardNameView(name: name, emphasized: isPlayer, wraps: accessibilitySize || stacksName)
+        let nameView = UKLeaderboardNameView(name: name, emphasized: isPlayer, wraps: accessibilitySize)
         if let probeNameWidth {
             nameView.widthAnchor.constraint(equalToConstant: probeNameWidth).isActive = true
         }
@@ -596,14 +595,6 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             tail.spacing = 8
             line.addArrangedSubview(head)
             line.addArrangedSubview(tail)
-        } else if stacksName {
-            line.axis = .vertical
-            line.spacing = SongLeaderboardEntryRow.stackedLineSpacing
-            let tail = UIStackView(arrangedSubviews: [rankSlot, UIView()] + values)
-            tail.alignment = .center
-            tail.spacing = 8
-            line.addArrangedSubview(nameView)
-            line.addArrangedSubview(tail)
         } else {
             line.axis = .horizontal
             line.alignment = .center
@@ -627,7 +618,7 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             outer.addArrangedSubview(image)
         }
         addSubview(outer)
-        let vertical = stacksName ? SongLeaderboardEntryRow.stackedVerticalPadding : (accessibilitySize ? 8 : 0)
+        let vertical: CGFloat = accessibilitySize ? 8 : 0
         NSLayoutConstraint.activate([
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalPadding),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontalPadding),
@@ -652,7 +643,6 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             isAccessibilityElement = false
             isUserInteractionEnabled = false
             line.isUserInteractionEnabled = false
-            if stacksName { accessibilityElements = [rank, nameView] + values.map { $0 === scoreSlot ? score : $0 } }
         }
     }
 

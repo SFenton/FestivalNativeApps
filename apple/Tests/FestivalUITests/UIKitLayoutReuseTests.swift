@@ -14,6 +14,105 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @Test("Songs overflow uses a static truncating row label and wraps at AX5")
+    func songsOverflowUsesStaticRowLabels() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let title = String(repeating: "A deliberately overflowing synthetic song title ", count: 5)
+        let song = try songsReuseFixture(id: "fixture-row-label", title: title)
+        var input = UKSongRowInput(song: song, session: session)
+        input.allowsArtwork = false
+        let row = UKSongRowView(frame: CGRect(x: 0, y: 0, width: 280, height: 180))
+        let large = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .large
+            mutable.displayScale = 3
+        }
+
+        row.configure(input, width: 280, traits: large)
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+
+        #expect(descendants(of: UKMarqueeLabel.self, in: row).isEmpty)
+        #expect(!hasRunningAnimation(in: row))
+        let labels = row.debugInfoLabels
+        #expect(labels.count == 2)
+        for (label, expected) in zip(labels, [title, input.presentation.subtitle]) {
+            #expect(label.numberOfLines == 1)
+            #expect(label.lineBreakMode == .byTruncatingTail)
+            #expect(label.allowsDefaultTighteningForTruncation)
+            #expect(!label.adjustsFontSizeToFitWidth)
+            #expect(label.accessibilityLabel == expected)
+        }
+
+        let ax5 = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+            mutable.displayScale = 3
+        }
+        row.configure(input, width: 280, traits: ax5)
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+
+        #expect(row.debugInfoLabels.allSatisfy { $0.numberOfLines == 0 })
+        #expect(row.debugInfoLabels.allSatisfy { $0.lineBreakMode == .byWordWrapping })
+        #expect(row.debugInfoLabels.allSatisfy { $0.bounds.height > $0.font.lineHeight })
+    }
+
+    @Test("Rankings overflow uses a static truncating name and keeps the full announcement")
+    func rankingOverflowUsesStaticRowLabel() {
+        let name = String(repeating: "A very long synthetic player name ", count: 5)
+        let row = UKRankingRowView(frame: CGRect(x: 0, y: 0, width: 220, height: 56))
+        var model = rankingModel(columns: rankingColumns(rating: "9,999"))
+        model.name = name
+        row.apply(model)
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+
+        #expect(descendants(of: UKMarqueeLabel.self, in: row).isEmpty)
+        #expect(!hasRunningAnimation(in: row))
+        #expect(row.debugNameLabel.numberOfLines == 1)
+        #expect(row.debugNameLabel.lineBreakMode == .byTruncatingTail)
+        #expect(row.debugNameLabel.allowsDefaultTighteningForTruncation)
+        #expect(!row.debugNameLabel.adjustsFontSizeToFitWidth)
+        #expect(row.debugNameLabel.accessibilityLabel == name)
+        #expect(row.accessibilityLabel?.contains(name) == true)
+
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 220, height: 240))
+        window.rootViewController = child
+        child.view.addSubview(row)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        child.updateTraitsIfNeeded()
+        row.apply(model)
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+
+        #expect(row.debugIsStacked)
+        #expect(row.debugWrappingNameLabel.numberOfLines == 0)
+        #expect(row.debugWrappingNameLabel.lineBreakMode == .byWordWrapping)
+    }
+
+    @Test("The song header still owns overflowing marquees")
+    func songHeaderKeepsMarquee() throws {
+        let title = String(repeating: "A long synthetic song identity ", count: 5)
+        let header = UKSongHeaderTextView(
+            title: title, artist: "Synthetic Artist with a Long Name",
+            titleFont: UKFont.font(.title3, weight: .bold), spacing: 4
+        )
+
+        let marquees = descendants(of: UKMarqueeLabel.self, in: header)
+        #expect(marquees.count == 2)
+        #expect(marquees.contains { $0.text == title })
+        #expect(marquees.allSatisfy { $0.accessibilityLabel == $0.text })
+
+        let song = try songsReuseFixture(id: "fixture-header-label", title: title)
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let pinned = UKSongBarTitleView(song: song, session: session)
+        let pinnedMarquees = descendants(of: UKMarqueeLabel.self, in: pinned)
+        #expect(pinnedMarquees.count == 1)
+        #expect(pinnedMarquees[0].text == title)
+    }
+
     @Test("A fit label never rasterizes and an overflow reuse keeps its bitmap")
     func marqueeFitOverflowFitReuse() throws {
         UIKitLayoutCostProbe.beginTesting()
@@ -589,6 +688,25 @@ struct UIKitLayoutReuseTests {
             showsDifficulty: false, showsStars: false, rankLabel: "#123",
             scoreLabel: nil, ratingLabel: rating, songsLabel: "999 / 999"
         )
+    }
+
+    private func descendants<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+        var found = (root as? T).map { [$0] } ?? []
+        var pending = root.subviews
+        while let view = pending.popLast() {
+            if let typed = view as? T { found.append(typed) }
+            pending.append(contentsOf: view.subviews)
+        }
+        return found
+    }
+
+    private func hasRunningAnimation(in root: UIView) -> Bool {
+        var pending = [root.layer]
+        while let layer = pending.popLast() {
+            if layer.animationKeys()?.isEmpty == false { return true }
+            pending.append(contentsOf: layer.sublayers ?? [])
+        }
+        return false
     }
 }
 #endif

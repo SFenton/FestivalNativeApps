@@ -232,16 +232,15 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
     }
 
     private func addMarquees() {
-        let group = UKMarqueeSyncGroup()
-        let short = UKMarqueeLabel("Short title")
-        let long = UKMarqueeLabel("A very long song title that does not fit on one line at all, so it scrolls")
-        let long2 = UKMarqueeLabel("An equally long artist name that also overflows the available width of the row")
+        let short = UKRowLabel("Short title")
+        let long = UKRowLabel("A very long song title that does not fit on one line at all, so it scrolls")
+        let long2 = UKRowLabel("An equally long artist name that also overflows the available width of the row")
         long.accessibilityIdentifier = "fst.uikit.gallery.marquee.long"
-        for marquee in [short, long, long2] { marquee.syncGroup = group }
         let song = UKSongHeaderTextView(
             title: "Song Title That Is Long Enough To Scroll Across The Row", artist: "Artist Name That Is Also Quite Long Indeed",
             titleFont: UKFont.font(.title3, weight: .bold), spacing: 4, details: [UKSongBoardLine(instrument: .lead, text: "Lead Guitar, Rank 1,234")]
         )
+        song.titleView.accessibilityIdentifier = "fst.uikit.gallery.song-header.title"
         let all = UIStackView(arrangedSubviews: [short, long, long2, song])
         all.axis = .vertical
         all.spacing = 6
