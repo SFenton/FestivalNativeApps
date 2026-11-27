@@ -105,6 +105,24 @@ targets:
         TEST_TARGET_NAME: FestivalMobile
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FST_UIKIT_PORT"
         CODE_SIGNING_ALLOWED: NO
+  FestivalMobileUnitTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/FestivalUITests/UKCardViewTests.swift
+    dependencies:
+      - target: FestivalMobile
+      - package: FestivalApple
+        product: FestivalUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.nativeunittests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/FestivalMobile.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FestivalMobile
+        BUNDLE_LOADER: $(TEST_HOST)
+        CODE_SIGNING_ALLOWED: NO
   FestivalMobileIPadUITests:
     # iPad-only journeys against the universal FestivalMobile app (scheme FestivalMobileIPad),
     # kept out of the iPhone scheme so iPhone test runs are unchanged.
@@ -184,6 +202,7 @@ schemes:
     test:
       gatherCoverageData: true
       targets:
+        - name: FestivalMobileUnitTests
         - name: FestivalMobileUITests
   FestivalMobileIPad:
     build:

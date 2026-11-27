@@ -89,8 +89,8 @@ struct UKBoardMaterialTests {
         ))
     }
 
-    @Test("A grouped board creates one material per column, not per row")
-    func groupedStructureUsesColumnCount() {
+    @Test("The no-blur grouped surface remains one material per column, not per row")
+    func noBlurGroupedStructureUsesColumnCount() {
         let frames = (0..<12).map {
             CGRect(
                 x: $0.isMultiple(of: 2) ? 16 : 210,

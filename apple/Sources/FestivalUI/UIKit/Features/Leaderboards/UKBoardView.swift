@@ -65,9 +65,11 @@ final class UKBoardMaterialDecorationView: UICollectionReusableView {
         board.materialDecorationDidApply(materialCount: columns.count)
     }
 
-    /// Brings all column cards' effects, tints and rims in together.
+    /// Brings all column cards in together without moving them.
     func fadeInSurfaces() {
-        materials.filter { !$0.isHidden }.forEach { $0.fadeInSurface() }
+        materials.filter { !$0.isHidden }.forEach {
+            UKFadeIn.fadeIn($0, staggerIndex: 0, rises: false)
+        }
     }
 
     private func owningBoard() -> UKBoardView? {
@@ -625,11 +627,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         for indexPath in collectionView.indexPathsForVisibleItems {
             guard !retainingHead || dataSource.sectionIdentifier(for: indexPath.section) != .head,
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
-            if !separateCards, let row = cell as? UKLeaderboardRowCell {
-                row.fadeInContent()
-            } else {
-                UKFadeIn.fadeIn(cell, staggerIndex: 0)
-            }
+            UKFadeIn.fadeIn(cell, staggerIndex: 0)
         }
         if !separateCards { materialDecorations().forEach { $0.fadeInSurfaces() } }
     }

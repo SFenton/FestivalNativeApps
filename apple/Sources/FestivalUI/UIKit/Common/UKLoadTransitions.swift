@@ -22,7 +22,9 @@ enum UKFadeIn {
         UIViewPropertyAnimator(duration: duration, controlPoint1: CGPoint(x: 0, y: 0), controlPoint2: CGPoint(x: 0.58, y: 1))
     }
 
-    /// Fades a view in (``View/festivalFadeIn(staggerIndex:)``).
+    /// Fades a whole view in (``View/festivalFadeIn(staggerIndex:)``). UIKit
+    /// content-card surfaces are plain tint + rim views, so callers need no separate
+    /// effect/tint/rim reveal path.
     ///
     /// - Parameters:
     ///   - view: The view; set to transparent and shifted down first.

@@ -325,11 +325,6 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
         content?.alpha = isHighlighted ? 0.55 : 1
     }
 
-    /// Fades flat grouped-row paint without fading an effect view or its ancestor.
-    func fadeInContent() {
-        UKFadeIn.fadeIn(contentView)
-    }
-
     private func rebuildLayout(in container: UIView, segment: FestivalGroupSegment) {
         if let content, builtContainer === container, builtContent === content,
            !layoutConstraints.isEmpty, content.superview === container,

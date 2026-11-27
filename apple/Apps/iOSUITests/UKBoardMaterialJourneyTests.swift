@@ -57,7 +57,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         XCTAssertEqual(app.windows.firstMatch.frame.size, CGSize(width: 951, height: 669))
         XCTAssertEqual(hinge.angle, .pi, accuracy: 0.05)
         XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1, "wide rows are not paired")
-        try assertGroupedMaterialCount(in: app, columns: 2)
+        try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
         try assertCardPaint(in: app, row: first, phase: "rest")
 
         collection.swipeUp()
@@ -67,7 +67,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'")
         ).firstMatch
         try assertCardPaint(in: app, row: visible, phase: "scrolled")
-        try assertGroupedMaterialCount(in: app, columns: 2)
+        try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
 
         let info = app.descendants(matching: .any)["fst.full-rankings.page-info"]
         XCTAssertTrue(info.waitForExistence(timeout: 8))
@@ -83,13 +83,12 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             row: app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'")).firstMatch,
             phase: "page-2"
         )
-        try assertGroupedMaterialCount(in: app, columns: 2)
+        try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
     }
 
-    /// The folded cover's live layer tree has one row material, not twelve visible
-    /// row blurs. The total starts at 17 before this change.
+    /// The folded cover has one row surface, not twelve row-owned surfaces.
     @MainActor
-    func testFoldedDuoKeepsOneBackdropForTheBoard() throws {
+    func testFoldedDuoKeepsOneMaterialForTheBoard() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
             environment["FST_DUO_SPLIT_TEST"] == "1"
@@ -118,7 +117,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["fst.rankings.row.fixture-player-1"].waitForExistence(timeout: 20))
-        let census = try assertGroupedMaterialCount(in: app, columns: 1)
+        let census = try assertGroupedMaterialCount(in: app, columns: 1, backdropLayers: 0)
         if let path = ProcessInfo.processInfo.environment["FST_BOARD_MATERIAL_CENSUS_FILE"] {
             try Data(census.utf8).write(to: URL(fileURLWithPath: path))
         }
@@ -162,7 +161,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         defer { app.terminate() }
         let collection = app.collectionViews["fst.full-rankings.rows"]
         XCTAssertTrue(collection.waitForExistence(timeout: FestivalApp.budget(20)))
-        try assertGroupedMaterialCount(in: app, columns: 2)
+        try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
         SongsUITestSupport.record(app, name: "board-material-live-loaded")
         postAccessibilityBridge(Self.lessTransparencyOff)
         RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -174,7 +173,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             row: app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'")).firstMatch,
             phase: "live-reduce-transparency"
         )
-        try assertGroupedMaterialCount(in: app, columns: 2)
+        try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
     }
 
     /// At AX5 every board row is still one named button in visual order, grows without
@@ -198,7 +197,8 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         let second = app.buttons["fst.rankings.row.fixture-player-2"]
         XCTAssertTrue(first.exists && second.exists)
         try assertGroupedMaterialCount(
-            in: app, columns: abs(first.frame.minY - second.frame.minY) < 1 ? 2 : 1
+            in: app, columns: abs(first.frame.minY - second.frame.minY) < 1 ? 2 : 1,
+            backdropLayers: 0
         )
         let window = app.windows.firstMatch.frame
         let visible = rows.allElementsBoundByIndex.filter(\.isHittable)

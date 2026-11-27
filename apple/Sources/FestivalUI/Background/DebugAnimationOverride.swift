@@ -39,12 +39,12 @@ enum DebugAnimationOverride {
         #endif
     }()
 
-    /// True when `FST_DEBUG_NO_CARD_BLUR=1` (Debug only): card material keeps its
-    /// tint and rim but deliberately submits no backdrop blur, so a device session can
-    /// price the remaining `UICABackdropLayer` work. Release: false.
-    static let noCardBlur: Bool = {
+    /// True when `FST_DEBUG_CARD_BLUR=1` (Debug only): temporarily restores the
+    /// pre-comparison backdrop blur for one-binary device tracing. The shipping card is
+    /// tint + rim only. Remove this switch after the device comparison. Release: false.
+    static let cardBlur: Bool = {
         #if DEBUG
-        ProcessInfo.processInfo.environment["FST_DEBUG_NO_CARD_BLUR"] == "1"
+        ProcessInfo.processInfo.environment["FST_DEBUG_CARD_BLUR"] == "1"
         #else
         false
         #endif
