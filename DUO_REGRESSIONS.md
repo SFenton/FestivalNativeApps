@@ -383,7 +383,17 @@ Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 
 - **Under a finger with hard flicks** (40 s, 685 cells configured): 353 cells started the spinner (52%), against 291 of 385 (76%) with the native callbacks alone. Main thread in that window: 6 passes over 8 ms, none over 16 ms, pass p95 4.6 ms.
 - **Cost:** 21 ms of main thread per 8 s window at 900 pt/s, about 0.1 ms per new row. Pass p95 without a player 4.3–4.8 ms against 5.5–5.9 ms on the product build; passes over 8 ms and hitch time unchanged.
 - **Twelve concurrent downloads changed nothing**, so six stays. What limits delivery at 1,800 pt/s, and why a second window can miss rows the first did not, is not known; candidates not examined are the connection limit per host, the utility-priority decode and the 24 MB decoded cache (about 340 covers) turning over.
+- **The look-ahead's hit rate is not stable, and the cache is not why.** Later the same afternoon, same build and speed (900 pt/s, no player), 102 to 162 of 202 cells started the spinner in the first window and nearly all in the second, where the table above has 0 and 1. A probe with a 96 MB decoded cache instead of 24 MB gave the same counts (48 and 162 of 202, then 185 and 197), so cache turnover is ruled out. The device was connected wirelessly and every run streams its trace over the same Wi-Fi; download time per cover was not measured. Treat the table as the best case.
 - Hosted iOS unit tests 49 of 49. Songs journeys not run.
+
+### Shared arc on the album-art tile (2026-11-27)
+
+`964f3e1a0`: `UKArtworkTileView` holds one `UKArcView` built with the tile and already spinning on the shared wall clock; the loading state only un-hides it. The system `UIActivityIndicatorView` is gone from the tile, matching the SwiftUI `ArtworkTile`. `UKArcView` now also pauses in an inactive scene and resumes in phase. Physical Duo, Songs, against the build before it, alternating, two launches each (`apple/build/perf/baked-device/captures/arc-11271430/`):
+
+- **Hidden arcs do not keep the screen compositing.** Songs at rest 58–63 frames a second, against 56–62 before.
+- Pass p95 without a player 5.1–5.4 ms against 5.9–6.2 ms; passes over 8 ms per window 17, 4, 19, 5 against 24, 9, 22, 10. With a player, no change.
+- A screenshot mid-scroll at 2,400 pt/s shows every loading tile's arc at the same angle (`arc-midscroll-1.png`).
+- A new hosted test found that the failed-cover symbol name, `photo.bad`, is not an SF Symbol, so a failed tile drew nothing in the SwiftUI and UIKit tiles; fixed to `photo.badge.exclamationmark` with `photo` as fallback. Hosted iOS unit tests 55 of 55.
 
 ## Ownership boundaries
 
