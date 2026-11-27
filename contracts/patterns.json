@@ -8,7 +8,7 @@
       "title": "Artwork background",
       "status": "current",
       "doc": ".agents/patterns/artwork-background.md",
-      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and Data Saver no-art. System chrome owns its only material layer; no rail-sized tint duplicates the backdrop. Catalogue and cover failures recover with paced retries; visible and prefetched row thumbnails share the bounded ephemeral decoded cache under one visibility policy; known publication changes reset the pool, render/failure state, active prefetch and image cache even for identical URLs.",
+      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and Data Saver no-art. System chrome owns its only material layer; no rail-sized tint duplicates the backdrop. Catalogue and cover failures recover with paced retries; visible and prefetched row thumbnails share the bounded ephemeral decoded cache, and prefetch stops when inactive, covered or on Data Saver; known publication changes reset the pool, render/failure state, active prefetch and image cache even for identical URLs.",
       "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry"],
       "web": [
         {"path": "components/shell/AnimatedBackground.tsx", "symbol": "AnimatedBackground"},

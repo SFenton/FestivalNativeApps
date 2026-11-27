@@ -3,25 +3,29 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
-/// Resolve thumbnail loading through the backdrop's one accessibility and visibility policy.
+/// When Songs may prefetch row thumbnails: the backdrop's visibility and data policy
+/// (``ArtworkPlaybackPolicy``), without its transparency rule.
+///
+/// Prefetch is speculative, so it stops for an inactive scene, a covered page or Low Data
+/// Mode. A row's own tile is content and keeps loading its cover when the row appears;
+/// a row thumbnail is opaque, so Reduce Transparency does not apply to it.
 @MainActor
 enum UKThumbnailArtworkPolicy {
-    /// Inputs that must re-evaluate pending row artwork.
+    /// Inputs that must re-evaluate pending prefetches.
     static let notifications: [Notification.Name] = [
         UKSettings.didChange,
-        UIAccessibility.reduceTransparencyStatusDidChangeNotification,
         UIScene.didActivateNotification,
         UIScene.willDeactivateNotification,
         UIScene.didEnterBackgroundNotification,
         UIScene.willEnterForegroundNotification,
     ]
 
-    /// Combine thumbnail visibility and system resource state with ``ArtworkPlaybackPolicy``.
+    /// Combine page visibility and system resource state with ``ArtworkPlaybackPolicy``.
     ///
     /// - Parameters:
     ///   - visible: Whether the owning page is visible enough to schedule decoration.
     ///   - artCount: Number of covers represented by this request.
-    /// - Returns: One effective policy for both prefetch and visible tile loads.
+    /// - Returns: The policy whose `mayLoad` gates prefetch.
     static func current(visible: Bool, artCount: Int = 1) -> ArtworkPlaybackPolicy {
         ArtworkPlaybackPolicy.resolve(
             sceneActive: UIApplication.shared.connectedScenes.contains {
@@ -35,9 +39,7 @@ enum UKThumbnailArtworkPolicy {
             disableAnimation: UKSettings.bool(
                 "fst.accessibility.disableAnimatedArtwork", default: false
             ),
-            reduceTransparency: UKSettings.bool(
-                "fst.accessibility.lessTransparency", default: false
-            ) || UIAccessibility.isReduceTransparencyEnabled,
+            reduceTransparency: false,
             saveData: ArtworkNetworkStatus.shared.isConstrained,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
             artCount: artCount
@@ -62,11 +64,7 @@ final class UKArtworkTileView: UIView {
     private let size: CGFloat
     private var raw: String?
     private var loadedRaw: String?
-    private weak var session: FestivalSession?
-    private var policyOverride: ArtworkPlaybackPolicy?
     private var task: Task<Void, Never>?
-    private let observations = UKObservationBag()
-    nonisolated(unsafe) private var policyObservers: [NSObjectProtocol] = []
 
     /// Creates a tile.
     ///
@@ -95,19 +93,6 @@ final class UKArtworkTileView: UIView {
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: size), heightAnchor.constraint(equalToConstant: size),
         ])
-        observations.observe { [weak self] in
-            _ = ArtworkNetworkStatus.shared.pathKnown
-            _ = ArtworkNetworkStatus.shared.pathSatisfied
-            _ = ArtworkNetworkStatus.shared.isConstrained
-            _ = FestivalSheetCoverage.shared.count
-            self?.policyMayHaveChanged()
-        }
-        let center = NotificationCenter.default
-        policyObservers = UKThumbnailArtworkPolicy.notifications.map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.policyMayHaveChanged() }
-            }
-        }
     }
 
     @available(*, unavailable)
@@ -115,10 +100,7 @@ final class UKArtworkTileView: UIView {
 
     override var intrinsicContentSize: CGSize { CGSize(width: size, height: size) }
 
-    deinit {
-        task?.cancel()
-        policyObservers.forEach(NotificationCenter.default.removeObserver)
-    }
+    deinit { task?.cancel() }
 
     // MARK: Configuration
 
@@ -127,17 +109,10 @@ final class UKArtworkTileView: UIView {
     /// - Parameters:
     ///   - raw: Service-provided artwork path, if any.
     ///   - session: Shared ephemeral image and API cache.
-    ///   - policyOverride: Deterministic hosted-test policy; production uses the shared resolver.
-    func configure(
-        raw: String?, session: FestivalSession,
-        policyOverride: ArtworkPlaybackPolicy? = nil
-    ) {
-        guard raw != self.raw || loadedRaw == nil || self.session !== session else { return }
+    func configure(raw: String?, session: FestivalSession) {
+        guard raw != self.raw || loadedRaw == nil else { return }
         task?.cancel()
-        task = nil
         self.raw = raw
-        self.session = session
-        self.policyOverride = policyOverride
         loadedRaw = nil
         guard let raw, !raw.isEmpty else {
             show(placeholder: "music.note")
@@ -147,10 +122,6 @@ final class UKArtworkTileView: UIView {
         if let cached = session.cachedArtwork(raw: raw, maxPixels: edge) {
             show(image: cached)
             loadedRaw = raw
-            return
-        }
-        guard effectivePolicy().mayLoad else {
-            show(placeholder: "music.note")
             return
         }
         showLoading()
@@ -169,27 +140,6 @@ final class UKArtworkTileView: UIView {
                 self?.show(placeholder: "photo.bad")
             }
         }
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        policyMayHaveChanged()
-    }
-
-    private func effectivePolicy() -> ArtworkPlaybackPolicy {
-        policyOverride ?? UKThumbnailArtworkPolicy.current(visible: true)
-    }
-
-    private func policyMayHaveChanged() {
-        guard let raw, !raw.isEmpty, loadedRaw == nil, let session else { return }
-        if !effectivePolicy().mayLoad {
-            task?.cancel()
-            task = nil
-            if imageView.image == nil { show(placeholder: "music.note") }
-            return
-        }
-        guard task == nil else { return }
-        configure(raw: raw, session: session, policyOverride: policyOverride)
     }
 
     private func show(image: CGImage) {
