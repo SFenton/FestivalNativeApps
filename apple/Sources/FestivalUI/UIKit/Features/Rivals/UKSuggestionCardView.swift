@@ -408,7 +408,8 @@ final class UKSuggestionSongRowView: UIControl {
             label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8), label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
             label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4), label.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -4),
         ])
-        holder.setContentHuggingPriority(.required, for: .horizontal)
+        holder.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        holder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return holder
     }
 }

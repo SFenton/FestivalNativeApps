@@ -365,7 +365,7 @@ final class UKRivalStatusPill: UIView {
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
         setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)

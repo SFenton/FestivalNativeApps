@@ -819,14 +819,13 @@ final class UKDrawerRow: UIControl {
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BrandUIColors.textPrimary
-        label.numberOfLines = avatar == nil ? 0 : 1
-        label.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(iconView)
         if avatar != nil {
             let name = UKRowLabel(title, font: UKFont.font(.body))
             name.isAccessibilityElement = false
             stack.addArrangedSubview(name)
         } else {
+            label.numberOfLines = 0
             stack.addArrangedSubview(label)
         }
         NSLayoutConstraint.activate([
