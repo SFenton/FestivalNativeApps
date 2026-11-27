@@ -88,6 +88,70 @@ final class MaterialCardAccessibilityJourneyTests: XCTestCase {
         try auditBoard(app, size: "AX5, Reduce Transparency")
     }
 
+    /// The shared card's removal of blur does not change the name, role, enabled state,
+    /// visual reading order or 44 pt targets on Songs, Profile and Instrument Rankings.
+    @MainActor
+    func testCardRowsKeepAccessibilityAcrossPrimaryPages() throws {
+        let pages = [
+            (
+                name: "Songs", tab: "songs", route: nil,
+                prefix: "fst.songs.row.", ids: [String]()
+            ),
+            (
+                name: "Profile", tab: "songs", route: "player:fixture-player-1",
+                prefix: "fst.player.stat.overview.",
+                ids: ["fst.player.stat.overview.songs-played", "fst.player.stat.overview.full-combos"]
+            ),
+            (
+                name: "Instrument Rankings", tab: "leaderboards", route: "fullRankings:Solo_Guitar",
+                prefix: "fst.rankings.row.",
+                ids: ["fst.rankings.row.fixture-player-1", "fst.rankings.row.fixture-player-2"]
+            ),
+        ]
+        for page in pages {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": Self.fixtureService,
+                "FST_UI_TEST_CLEAR_PROFILE": "1",
+                "FST_DEBUG_STILL_BACKGROUND": "1",
+                "FST_DEBUG_TAB": page.tab,
+            ].merging(page.route.map { ["FST_DEBUG_ROUTE": $0] } ?? [:]) { $1 })
+            app.launch()
+            defer { app.terminate() }
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(20)) {
+                (try? FestivalApp.snapshotNodes(in: app) { $0.identifier.hasPrefix(page.prefix) })?.count ?? 0 >= 2
+            }, "\(page.name) did not render two card rows")
+            let rendered = try FestivalApp.snapshotNodes(in: app) {
+                $0.identifier.hasPrefix(page.prefix)
+            }
+            let expected = page.ids.isEmpty ? Array(rendered.prefix(2)).map(\.identifier) : page.ids
+            let rows = expected.map {
+                app.buttons.matching(identifier: $0).firstMatch
+            }
+            for row in rows {
+                XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)),
+                              "\(page.name): \(row.identifier) did not load")
+                XCTAssertFalse(row.label.isEmpty, "\(page.name): \(row.identifier) has no name")
+                XCTAssertTrue(row.isEnabled, "\(page.name): \(row.identifier) changed state")
+                XCTAssertFalse(row.isSelected, "\(page.name): \(row.identifier) gained a selected state")
+                XCTAssertGreaterThanOrEqual(row.frame.width, 43.5, "\(page.name): narrow \(row.identifier)")
+                XCTAssertGreaterThanOrEqual(row.frame.height, 43.5, "\(page.name): short \(row.identifier)")
+                XCTAssertTrue(row.isHittable, "\(page.name): \(row.identifier) is covered")
+            }
+            let nodes = try FestivalApp.snapshotNodes(in: app) { expected.contains($0.identifier) }
+            XCTAssertEqual(nodes.map(\.identifier), expected, "\(page.name) changed reading order")
+            var issues: [String] = []
+            try app.performAccessibilityAudit(
+                for: [.dynamicType, .textClipped, .hitRegion, .sufficientElementDescription, .contrast]
+            ) { issue in
+                guard let id = issue.element?.identifier, expected.contains(id) else { return true }
+                issues.append("\(id): \(issue.compactDescription)")
+                return true
+            }
+            XCTAssertEqual(issues, [], "\(page.name) card accessibility changed")
+            SongsUITestSupport.record(app, name: "card-no-blur-\(page.name.lowercased().replacingOccurrences(of: " ", with: "-"))")
+        }
+    }
+
     // MARK: - Launch
 
     /// Launch on the Duos Band Rankings board.
