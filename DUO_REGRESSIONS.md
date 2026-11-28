@@ -407,6 +407,22 @@ Physical Duo, unfolded, connected wirelessly, 900 pt/s programmatic scroll, two 
 - Songs is unchanged at rest (56–58 frames a second, where the Item Shop pulse and the artwork still land on different refreshes) and while scrolling (62–65% GPU, 2–21 passes over 8 ms per window on both builds).
 - Hosted iOS unit tests 58 of 58. Simulator stills before and after (iPad and Duo cover display, default text size and AX5, synthetic overflowing player names through `tools/mock_service.py --long-row-text`) show unchanged row heights and layout; the fixture does not lengthen song titles, so an overflowing Songs title was not captured. UI journeys not run.
 
+### Mask-free card rim: two attempts, neither accepted (2026-11-27)
+
+The rim is still the gradient cut by a ring mask. Branches kept for reference: `t3/card-rim-without-mask` and `t3/card-rim-pattern-border-reviewed`.
+
+- **Cached cap and centre bitmaps (`4a217c41f`)** removed the masks but drew a flat spur past the rounded corner on Rankings and Songs rows (hundreds of pixels more than 20 levels off); its 540-case unit matrix passed regardless.
+- **One native bordered layer whose border colour is a vertical gradient pattern (`dbac7c4af`)** matched the old pixels (no still more than 3 levels off, 14 stills on the iPad and Duo simulators; hosted tests 61 of 61) and costs more on the device. Physical Duo, alternating, two launches each (`apple/build/perf/baked-device/captures/rim-11271604/`):
+
+| Page | GPU while scrolling, before → after | Tiler, before → after | Render time p50, before → after |
+|---|---|---|---|
+| Rankings | 50.6%, 51.9% → 55.1%, 54.0% | 19–21% → 26% | 6.5 → 7.0 ms |
+| Profile | 49.0%, 49.3% → 53.5%, 52.3% | 19% → 24–25% | 7.3 → 7.1 ms |
+| Songs | 63.0%, 64.5% → 60.4%, 62.7% | 25–26% → 25–27% | 7.9 → 8.2 ms |
+
+  Songs' `Complex Layer Tree` hitches went from 3, 0, 4, 1 to 8, 0, 6, 0 per window. Hiding rims had promised 6–8 points less on Rankings and Profile; a patterned border is not the way to get it.
+- Not tried: one bitmap rendered from the existing layer tree at the card's height and stretched only horizontally, or a solid one-colour border on the tint layer (a visible change).
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
