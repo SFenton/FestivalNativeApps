@@ -3,6 +3,10 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import FestivalUI
+#if os(iOS)
+import QuartzCore
+import UIKit
+#endif
 
 // MARK: - Shared Shop pulse clock
 
@@ -95,6 +99,239 @@ import Testing
 enum EnvironmentValuesProbe {
     static var base: EnvironmentValues { EnvironmentValues() }
 }
+
+#if os(iOS)
+// MARK: - iOS pre-dimmed backdrop
+
+/// A source-over black Core Animation stack and its pre-dimmed bitmap agree in
+/// the same sRGB context, including transparent source pixels over the brand fill.
+@MainActor
+@Test func iOSDimmedArtworkMatchesCoreAnimationCompositeWithinOneLevel() throws {
+    let sourceSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let sourceContext = try #require(CGContext(
+        data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+        space: sourceSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+    ))
+    sourceContext.setFillColor(CGColor(
+        srgbRed: 0.84, green: 0.38, blue: 0.18, alpha: 0.62
+    ))
+    sourceContext.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+    let source = try #require(sourceContext.makeImage())
+    let background = CGColor(srgbRed: 0.12, green: 0.09, blue: 0.18, alpha: 1)
+    let lightness = 0.3
+    let baked = try #require(DimmedArtwork.render(
+        source, lightness: lightness, background: background,
+        pixelWidth: 8, pixelHeight: 8
+    ))
+
+    #expect(baked.alphaInfo == .none
+        || baked.alphaInfo == .noneSkipFirst
+        || baked.alphaInfo == .noneSkipLast)
+
+    let referenceLayer = CALayer()
+    referenceLayer.frame = CGRect(x: 0, y: 0, width: 8, height: 8)
+    referenceLayer.backgroundColor = background
+    let imageLayer = CALayer()
+    imageLayer.frame = referenceLayer.bounds
+    imageLayer.contents = source
+    let dimLayer = CALayer()
+    dimLayer.frame = referenceLayer.bounds
+    dimLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
+    dimLayer.opacity = Float(1 - lightness)
+    referenceLayer.addSublayer(imageLayer)
+    referenceLayer.addSublayer(dimLayer)
+
+    let reference = try #require(renderLayer(referenceLayer))
+    let bakedPixels = readPixels(baked)
+    let referencePixels = readPixels(reference)
+    let delta = zip(bakedPixels, referencePixels).map {
+        abs(Int($0) - Int($1))
+    }.max() ?? 0
+    #expect(delta <= 1, "baked and Core Animation pixels differ by \(delta)")
+}
+
+/// The carousel hosts one opaque image layer and hides only the outgoing slot.
+@MainActor
+@Test func iOSCarouselSlotUsesOneOpaqueLayerAndPaintsOnlyTheFade() async throws {
+    let image = try #require(solidImage(red: 0.84, green: 0.42, blue: 0.2, alpha: 1))
+    let slot = CarouselSlotView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    let start = Date(timeIntervalSinceReferenceDate: 1_000)
+    let outgoing = ArtworkBackdropState.Layer(
+        id: 0, image: image, visible: false, moving: true,
+        motion: ArtworkMotionPreset.all[0], motionStart: start
+    )
+    let active = ArtworkBackdropState.Layer(
+        id: 1, image: image, visible: true, moving: true,
+        motion: ArtworkMotionPreset.all[1], fadeStart: start, motionStart: start
+    )
+
+    let during = CarouselSlotPlan.shouldPaint(
+        outgoing, isActive: false, activeLayer: active,
+        coveredByOpaqueLayer: false, now: start.addingTimeInterval(0.5)
+    )
+    #expect(during)
+    slot.apply(
+        image: image, layer: outgoing, isActive: false, lightness: 0.3,
+        animate: true, painted: during
+    )
+    #expect(!slot.isHidden)
+
+    let ready = try #require(await waitForLayerContents(slot.layer))
+    #expect(ready.alphaInfo == .none
+        || ready.alphaInfo == .noneSkipFirst
+        || ready.alphaInfo == .noneSkipLast)
+    #expect(slot.layer.sublayers?.count == 1)
+    #expect(slot.layer.sublayers?.first?.isOpaque == true)
+    let scale = UIScreen.main.scale
+    #expect(ready.width == Int((slot.bounds.width * scale).rounded()))
+    #expect(ready.height == Int((slot.bounds.height * scale).rounded()))
+    #expect(!slot.isAccessibilityElement && !slot.isUserInteractionEnabled)
+
+    let after = CarouselSlotPlan.shouldPaint(
+        outgoing, isActive: false, activeLayer: active,
+        coveredByOpaqueLayer: false, now: start.addingTimeInterval(1.1)
+    )
+    #expect(!after)
+    slot.apply(
+        image: image, layer: outgoing, isActive: false, lightness: 0.3,
+        animate: true, painted: after
+    )
+    #expect(slot.isHidden)
+    #expect(!CarouselSlotPlan.shouldPaint(
+        outgoing, isActive: false, activeLayer: active,
+        coveredByOpaqueLayer: true, now: start.addingTimeInterval(0.5)
+    ))
+
+    let held = SongOverlay(raw: "fixture-cover", image: image, start: start)
+    let cover = CoverLayer(overlay: held, exit: nil)
+    #expect(cover.blocksCarousel(at: start.addingTimeInterval(1)))
+    let exiting = ExitingOverlay(
+        overlay: held, start: start.addingTimeInterval(1)
+    )
+    #expect(!CoverLayer(
+        overlay: exiting.overlay, exit: exiting
+    ).blocksCarousel(at: start.addingTimeInterval(1)))
+}
+
+/// Increase Contrast atomically replaces the slot's pre-dimmed bitmap.
+@MainActor
+@Test func iOSContrastChangeReplacesSlotBitmapWithoutClearingIt() async throws {
+    let image = try #require(solidImage(red: 0.84, green: 0.42, blue: 0.2, alpha: 1))
+    let slot = CarouselSlotView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    let layer = ArtworkBackdropState.Layer(id: 0, image: image, visible: true)
+    slot.apply(
+        image: image, layer: layer, isActive: true, lightness: 0.3,
+        animate: false
+    )
+    let regular = try #require(await waitForLayerContents(slot.layer))
+
+    slot.apply(
+        image: image, layer: layer, isActive: true, lightness: 0.18,
+        animate: false
+    )
+    let displayed = slot.layer.sublayers?.first?.contents as! CGImage
+    #expect(displayed === regular)
+    let contrast = try #require(await waitForDifferentLayerContents(
+        slot.layer, from: regular
+    ))
+    #expect(contrast !== regular)
+}
+
+/// The focused song cover uses the same single opaque bitmap layer.
+@MainActor
+@Test func iOSSongCoverUsesOneOpaqueLayer() async throws {
+    let image = try #require(solidImage(red: 0.84, green: 0.42, blue: 0.2, alpha: 1))
+    let overlay = SongOverlay(
+        raw: "fixture-cover", image: image,
+        start: Date().addingTimeInterval(-1)
+    )
+    let cover = UKCoverLayerView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    cover.apply(
+        layer: CoverLayer(overlay: overlay, exit: nil), lightness: 0.3,
+        animate: false
+    )
+    _ = try #require(await waitForLayerContents(cover.layer))
+    #expect(cover.layer.sublayers?.count == 1)
+    #expect(cover.layer.sublayers?.first?.isOpaque == true)
+    #expect(!cover.isAccessibilityElement && !cover.isUserInteractionEnabled)
+}
+
+/// Make a synthetic opaque or translucent fixture image.
+@MainActor
+private func solidImage(
+    red: Double, green: Double, blue: Double, alpha: Double
+) -> CGImage? {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let context = CGContext(
+        data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+    )
+    context?.setFillColor(CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha))
+    context?.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+    return context?.makeImage()
+}
+
+/// Render a Core Animation layer stack into a synthetic reference bitmap.
+@MainActor
+private func renderLayer(_ layer: CALayer) -> CGImage? {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let context = CGContext(
+        data: nil, width: Int(layer.bounds.width), height: Int(layer.bounds.height),
+        bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+    )
+    layer.render(in: context!)
+    return context?.makeImage()
+}
+
+/// Read rendered channels into a layout-independent byte array.
+private func readPixels(_ image: CGImage) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let context = CGContext(
+        data: &bytes, width: image.width, height: image.height,
+        bitsPerComponent: 8, bytesPerRow: image.width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.byteOrder32Big.rawValue
+    )
+    context?.draw(image, in: CGRect(
+        x: 0, y: 0, width: image.width, height: image.height
+    ))
+    return bytes
+}
+
+/// Wait for an asynchronous iOS artwork render without relying on wall-clock timing.
+@MainActor
+private func waitForLayerContents(_ root: CALayer) async -> CGImage? {
+    for _ in 0..<200 {
+        if let contents = root.sublayers?.first?.contents {
+            return (contents as! CGImage)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return nil
+}
+
+/// Wait for a contrast render to replace an earlier bitmap.
+@MainActor
+private func waitForDifferentLayerContents(
+    _ root: CALayer, from previous: CGImage
+) async -> CGImage? {
+    for _ in 0..<200 {
+        if let contents = root.sublayers?.first?.contents {
+            let image = (contents as! CGImage)
+            if image !== previous { return image }
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return nil
+}
+#endif
 
 #if os(macOS)
 // MARK: - Mac pre-dimmed artwork

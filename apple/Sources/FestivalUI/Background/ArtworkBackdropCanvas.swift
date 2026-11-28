@@ -108,6 +108,17 @@ struct CoverLayer: Identifiable, Equatable {
         if let overlay { result.append(CoverLayer(overlay: overlay, exit: nil)) }
         return result
     }
+
+    /// Whether this layer is a held, opaque cover that can fully occlude the carousel.
+    ///
+    /// A layer beginning its exit may still report opacity one at the start instant;
+    /// the carousel must remain painted underneath its entire fade-out.
+    ///
+    /// - Parameter date: Shared-clock planning instant.
+    /// - Returns: Whether the carousel can stop painting beneath this cover.
+    func blocksCarousel(at date: Date) -> Bool {
+        exit == nil && opacity(at: date) >= 0.999
+    }
 }
 
 // MARK: - Canvas
