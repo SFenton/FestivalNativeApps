@@ -22,6 +22,7 @@ Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Rel
 
 ### Named-scroll diagnostics (D07/D18 ad hoc use)
 
+- Set a scratch app's bundle identifier on the **app target**, not as a global `xcodebuild PRODUCT_BUNDLE_IDENTIFIER=…` override. The latter also renames SwiftPM resource bundles: UIKit can return `nil` for instrument and star images even though `Assets.car` contains them. Verify distinct bundle identifiers **and a non-nil on-device image lookup** before attributing scroll work. Missing glyphs alter the rendered workload and can add repeated filesystem lookups.
 - `FST_PERF_SCROLL_ID=<accessibilityIdentifier>` is an opt-in measurement constraint. The probe selects only a visible `UIScrollView` with that exact identifier; a missing, hidden/ineligible or duplicate identity produces `no scroll view` diagnostics and never falls back to another pane. With no value, the legacy largest-visible heuristic and `FirstContentProbe` remain unchanged.
 - Scroll rows include the selected `target_id`, window-relative `target_x`/`target_y`/`target_w`/`target_h`, `range_x`/`range_y`, and `no_op`. `travelled` sums committed `contentOffset` changes rather than requested deltas, so a clipped or blocked move is a no-op instead of a false baseline.
 - The identifiers and numeric geometry are the complete probe payload. Do not add labels, route content, profile data or service responses to the diagnostics.
