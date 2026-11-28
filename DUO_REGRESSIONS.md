@@ -423,6 +423,24 @@ The rim is still the gradient cut by a ring mask. Branches kept for reference: `
   Songs' `Complex Layer Tree` hitches went from 3, 0, 4, 1 to 8, 0, 6, 0 per window. Hiding rims had promised 6–8 points less on Rankings and Profile; a patterned border is not the way to get it.
 - Not tried: one bitmap rendered from the existing layer tree at the card's height and stretched only horizontally, or a solid one-colour border on the tint layer (a visible change).
 
+### Where the fill work is: paint census on the simulators (2026-11-27)
+
+GPU while scrolling had not moved all day (about 50% on Rankings and Profile, 63–65% on Songs): the day's fixes were main-thread ones. `PaintCensus` (`FST_PERF_LAYER_CENSUS=1`, `.agents/testing/apple/uikit-perf.md`) totals what each page asks the render server to blend. iPad and Duo simulators agree (`apple/build/perf/paint-ipad`, `paint-duo`); areas are screens of blended pixels per frame:
+
+| Source | Blended area | What it is |
+|---|---|---|
+| Artwork backdrop | 4.0 on every page | Two carousel slots, each a non-opaque image layer and a black dim layer at about 70%; the slot underneath stays painted after its cross-fade ends |
+| Card rims | 0.6–0.9 | A full-card gradient cut by a mask: the card's whole area goes through an off-screen pass |
+| Card fills | 0.6–0.9 | The translucent tint |
+| Layers that re-sample what is behind them (system glass, scroll-edge effect) | 0.2–0.8 at rest, 0.6–1.2 scrolling; most on Songs | Count and area only; their cost per pixel is not known |
+| Text | 0.2–0.5 | |
+
+- The total is 6 to 7 screens of blended pixels per frame while scrolling, more than half of it the backdrop. This agrees with the device, where Rankings scrolls at about 50% with the backdrop and 37–38% without.
+- These are counts from the model layer tree, not GPU measurements. The device run that hides one class of layer at a time (`apple/build/perf/baked-device/gpu_run.sh`, probe tree `src-gpu`) is built and has not been run.
+- **Solid rim (`444e8f13c`, owner 2026-11-27):** `UKRimView` is one bordered layer in one colour (white at 8.5%, midway between the gradient's 14% and 3%). Rim masks drop to zero on Rankings, Statistics and Songs; Songs keeps only the rows under its pinned heading. Hosted tests 59 of 59. Against the gradient the stills differ by at most 14 levels along card edges. GPU effect not yet measured on the device (hiding rims was worth 6–8 points on Rankings and Profile).
+- **Backdrop as one opaque layer:** in progress on `t3/backdrop-one-opaque-layer`.
+- **Simulator aliases are stale.** `ipad` and `duo` in `tools/ios_sim.py` and `.agents/platforms/apple/simulators.md` name simulators that no longer exist on the operator Mac, so `simctl bootstatus` exits 148; that is why delegated tasks could not boot a simulator on 2026-11-27. Existing simulators used instead, by UDID: `64E05E11-FF19-419B-9822-18ECAB8A2BBC` (iPad), `5EF16EF4-6311-4142-9A5A-80E861635790` (Duo, folded), `8A2428BB-C704-4C52-B9F2-F4250A1D52E8` (iPhone). The alias table has not been changed; the owner decides which simulators are canonical.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
