@@ -281,8 +281,6 @@ final class CarouselSlotView: PlatformLayerHostView {
     private var artworkID: ObjectIdentifier?
     private var appliedLightness: Double?
     #if os(iOS)
-    private weak var artworkSource: CGImage?
-    private var appliedPixelSize: (width: Int, height: Int)?
     private var artworkTask: Task<Void, Never>?
     private var fadeCompletion: ArtworkFadeCompletion?
     /// Called after an asynchronous bitmap finishes; the host can then stop painting
@@ -299,7 +297,6 @@ final class CarouselSlotView: PlatformLayerHostView {
         super.init(frame: frame)
         imageLayer.contentsGravity = .resizeAspectFill
         #if os(iOS)
-        imageLayer.contentsGravity = .resize
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         clipsToBounds = true
@@ -358,19 +355,6 @@ final class CarouselSlotView: PlatformLayerHostView {
         imageLayer.bounds = CGRect(origin: .zero, size: bounds.size)
         imageLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.commit()
-        #if os(iOS)
-        if let artworkSource {
-            let pixels = artworkPixelSize()
-            if appliedPixelSize?.width != pixels.width
-                || appliedPixelSize?.height != pixels.height {
-                appliedPixelSize = pixels
-                prepareArtwork(
-                    artworkSource, lightness: appliedLightness ?? 1,
-                    pixelWidth: pixels.width, pixelHeight: pixels.height
-                )
-            }
-        }
-        #endif
     }
 
     // MARK: - Configuration
@@ -403,19 +387,11 @@ final class CarouselSlotView: PlatformLayerHostView {
             imageLayer.contents = DimmedArtwork.image(image, lightness: lightness)
         }
         #else
-        artworkSource = image
         if imageLayer.contents == nil { imageLayer.isOpaque = false }
-        let pixels = artworkPixelSize()
-        if artworkID != ObjectIdentifier(image) || appliedLightness != lightness
-            || appliedPixelSize?.width != pixels.width
-            || appliedPixelSize?.height != pixels.height {
+        if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
             artworkID = ObjectIdentifier(image)
             appliedLightness = lightness
-            appliedPixelSize = pixels
-            prepareArtwork(
-                image, lightness: lightness,
-                pixelWidth: pixels.width, pixelHeight: pixels.height
-            )
+            prepareArtwork(image, lightness: lightness)
         }
         #endif
         CATransaction.commit()
@@ -479,43 +455,30 @@ final class CarouselSlotView: PlatformLayerHostView {
     #if os(iOS)
     /// Prepare one opaque, pre-dimmed bitmap without blocking the current frame.
     ///
-    /// The old dimmed image remains installed while a contrast change renders, so
-    /// a setting transition does not expose either undimmed or missing artwork.
+    /// The bitmap keeps the cover's own pixel size (at most 1,024 on an edge) and the
+    /// layer scales it to fill, so a window resize, rotation or fold needs no new
+    /// render. The old dimmed image remains installed while a contrast change
+    /// renders, so a setting transition does not expose either undimmed or missing
+    /// artwork.
     ///
     /// - Parameters:
     ///   - source: Newly decoded cover.
     ///   - lightness: Remaining brightness after dimming.
-    ///   - pixelWidth: Opaque output width.
-    ///   - pixelHeight: Opaque output height.
-    private func prepareArtwork(
-        _ source: CGImage, lightness: Double, pixelWidth: Int, pixelHeight: Int
-    ) {
+    private func prepareArtwork(_ source: CGImage, lightness: Double) {
         artworkTask?.cancel()
         let id = ObjectIdentifier(source)
         let background = BrandUIColors.appBackground.cgColor
-        if let cached = DimmedArtwork.cachedImage(
-            source, lightness: lightness, background: background,
-            pixelWidth: pixelWidth, pixelHeight: pixelHeight
-        ) {
-            installArtwork(
-                cached, sourceID: id, lightness: lightness,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
-            )
+        if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
+            // Synchronous: the host is still applying and reads the result itself.
+            installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
             return
         }
         artworkTask = Task(priority: .userInitiated) { [weak self] in
             guard let dimmed = await DimmedArtwork.preparedImage(
-                source, lightness: lightness, background: background,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
+                source, lightness: lightness, background: background
             ) else { return }
-            guard let self, !Task.isCancelled,
-                  self.artworkID == id, self.appliedLightness == lightness,
-                  self.appliedPixelSize?.width == pixelWidth,
-                  self.appliedPixelSize?.height == pixelHeight else { return }
-            self.installArtwork(
-                dimmed, sourceID: id, lightness: lightness,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
-            )
+            guard let self, !Task.isCancelled else { return }
+            self.installArtwork(dimmed, sourceID: id, lightness: lightness)
         }
     }
 
@@ -525,34 +488,21 @@ final class CarouselSlotView: PlatformLayerHostView {
     ///   - image: Opaque pre-dimmed result.
     ///   - sourceID: Identity of the source requested for this slot.
     ///   - lightness: Requested remaining brightness.
-    ///   - pixelWidth: Requested output width.
-    ///   - pixelHeight: Requested output height.
+    ///   - notify: Whether to tell the host; false when it is the caller.
     private func installArtwork(
-        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double,
-        pixelWidth: Int, pixelHeight: Int
+        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
     ) {
-        guard artworkID == sourceID, appliedLightness == lightness,
-              appliedPixelSize?.width == pixelWidth,
-              appliedPixelSize?.height == pixelHeight else { return }
+        guard artworkID == sourceID, appliedLightness == lightness else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = image
         imageLayer.isOpaque = true
         CATransaction.commit()
-        onArtworkReady?()
+        if notify { onArtworkReady?() }
     }
 
     /// Whether this slot has a completed opaque bitmap ready to cover the fallback.
     var hasOpaqueArtwork: Bool { imageLayer.contents != nil && imageLayer.isOpaque }
-
-    /// Display-sized pixels for an opaque backdrop image.
-    private func artworkPixelSize() -> (width: Int, height: Int) {
-        let scale = window?.screen.scale ?? UIScreen.main.scale
-        return (
-            max(1, Int((bounds.width * scale).rounded())),
-            max(1, Int((bounds.height * scale).rounded()))
-        )
-    }
     #endif
 
     /// Play pre-sampled keyframes as discrete steps on the shared clock, capped
@@ -613,27 +563,18 @@ enum DimmedArtwork {
     private struct RenderKey: Hashable {
         let source: ObjectIdentifier
         let lightness: Double
-        let width: Int
-        let height: Int
     }
 
     private final class Entry {
         weak var source: CGImage?
         let lightness: Double
         let background: CGColor?
-        let width: Int
-        let height: Int
         let dimmed: CGImage
 
-        init(
-            source: CGImage, lightness: Double, background: CGColor?,
-            width: Int, height: Int, dimmed: CGImage
-        ) {
+        init(source: CGImage, lightness: Double, background: CGColor?, dimmed: CGImage) {
             self.source = source
             self.lightness = lightness
             self.background = background
-            self.width = width
-            self.height = height
             self.dimmed = dimmed
         }
     }
@@ -677,19 +618,13 @@ enum DimmedArtwork {
     ///   - source: Decoded cover.
     ///   - lightness: Remaining brightness.
     ///   - background: Opaque compositing fallback, or nil for the Mac's original alpha output.
-    ///   - pixelWidth: Optional output pixel width.
-    ///   - pixelHeight: Optional output pixel height.
     /// - Returns: A prior dimmed result, if its source still exists.
     static func cachedImage(
-        _ source: CGImage, lightness: Double, background: CGColor? = nil,
-        pixelWidth: Int? = nil, pixelHeight: Int? = nil
+        _ source: CGImage, lightness: Double, background: CGColor? = nil
     ) -> CGImage? {
         entries.removeAll { $0.source == nil }
-        let width = pixelWidth ?? source.width
-        let height = pixelHeight ?? source.height
         return entries.first(where: {
             $0.source === source && $0.lightness == lightness
-                && $0.width == width && $0.height == height
                 && Self.sameColor($0.background, background)
         })?.dimmed
     }
@@ -700,28 +635,16 @@ enum DimmedArtwork {
     ///   - source: Decoded cover.
     ///   - lightness: Remaining brightness.
     ///   - background: Opaque brand color beneath transparent source pixels.
-    ///   - pixelWidth: Output pixel width.
-    ///   - pixelHeight: Output pixel height.
     /// - Returns: The completed bitmap, or nil if Core Graphics could not allocate it.
     static func preparedImage(
-        _ source: CGImage, lightness: Double, background: CGColor,
-        pixelWidth: Int, pixelHeight: Int
+        _ source: CGImage, lightness: Double, background: CGColor
     ) async -> CGImage? {
-        if let hit = cachedImage(
-            source, lightness: lightness, background: background,
-            pixelWidth: pixelWidth, pixelHeight: pixelHeight
-        ) {
+        if let hit = cachedImage(source, lightness: lightness, background: background) {
             return hit
         }
-        let key = RenderKey(
-            source: ObjectIdentifier(source), lightness: lightness,
-            width: pixelWidth, height: pixelHeight
-        )
+        let key = RenderKey(source: ObjectIdentifier(source), lightness: lightness)
         let task = inFlight[key] ?? Task(priority: .userInitiated) {
-            await Self.renderSerially(
-                source, lightness: lightness, background: background,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
-            )
+            await Self.renderSerially(source, lightness: lightness, background: background)
         }
         inFlight[key] = task
         let dimmed = await task.value
@@ -733,30 +656,23 @@ enum DimmedArtwork {
             )
             return nil
         }
-        return store(
-            dimmed, for: source, lightness: lightness, background: background,
-            pixelWidth: pixelWidth, pixelHeight: pixelHeight
-        )
+        return store(dimmed, for: source, lightness: lightness, background: background)
     }
 
-    /// Render one full-screen bitmap at a time to cap transient memory.
+    /// Render one bitmap at a time, off the main thread.
     ///
     /// - Parameters:
     ///   - source: Decoded cover.
     ///   - lightness: Requested multiplier.
     ///   - background: Opaque compositing color.
-    ///   - pixelWidth: Output pixel width.
-    ///   - pixelHeight: Output pixel height.
     /// - Returns: The rendered bitmap, if allocation succeeds.
     private nonisolated static func renderSerially(
-        _ source: CGImage, lightness: Double, background: CGColor,
-        pixelWidth: Int, pixelHeight: Int
+        _ source: CGImage, lightness: Double, background: CGColor
     ) async -> CGImage? {
         await withCheckedContinuation { continuation in
             renderQueue.async {
                 continuation.resume(returning: render(
-                    source, lightness: lightness, background: background,
-                    pixelWidth: pixelWidth, pixelHeight: pixelHeight
+                    source, lightness: lightness, background: background
                 ))
             }
         }
@@ -769,50 +685,41 @@ enum DimmedArtwork {
     ///   - source: Source whose lifetime validates the weak cache key.
     ///   - lightness: Requested multiplier.
     ///   - background: Opaque compositing fallback.
-    ///   - pixelWidth: Optional output width.
-    ///   - pixelHeight: Optional output height.
     /// - Returns: `dimmed`.
     private static func store(
-        _ dimmed: CGImage, for source: CGImage, lightness: Double,
-        background: CGColor?, pixelWidth: Int? = nil, pixelHeight: Int? = nil
+        _ dimmed: CGImage, for source: CGImage, lightness: Double, background: CGColor?
     ) -> CGImage {
-        let width = pixelWidth ?? source.width
-        let height = pixelHeight ?? source.height
         entries.removeAll {
             $0.source === source && $0.lightness == lightness
-                && $0.width == width && $0.height == height
                 && Self.sameColor($0.background, background)
         }
         entries.insert(
-            Entry(
-                source: source, lightness: lightness,
-                background: background, width: width, height: height, dimmed: dimmed
-            ),
+            Entry(source: source, lightness: lightness, background: background, dimmed: dimmed),
             at: 0
         )
         if entries.count > capacity { entries.removeLast(entries.count - capacity) }
         return dimmed
     }
 
-    /// Draw the cover, then multiply it by an opaque gray.
+    /// Draw the cover at its own pixel size, then multiply it by an opaque gray.
+    ///
+    /// The result is never larger than the decoded cover (1,024 pixels on an edge at
+    /// most, about 4 MB); the layer that shows it scales it to fill.
     ///
     /// - Parameters:
     ///   - source: Cover.
     ///   - lightness: Gray level.
-    ///   - background: Opaque color to flatten over, or nil to preserve the Mac's
-    ///     original alpha-capable output.
-    ///   - pixelWidth: Optional display-sized output width.
-    ///   - pixelHeight: Optional display-sized output height.
+    ///   - background: Opaque color to flatten over (the result then has no alpha
+    ///     channel, so Core Animation composites it without blending), or nil to
+    ///     preserve the Mac's original alpha-capable output.
     /// - Returns: The multiplied bitmap, or nil when no context could be made.
     nonisolated static func render(
-        _ source: CGImage, lightness: Double, background: CGColor? = nil,
-        pixelWidth: Int? = nil, pixelHeight: Int? = nil
+        _ source: CGImage, lightness: Double, background: CGColor? = nil
     ) -> CGImage? {
-        let width = max(1, pixelWidth ?? source.width)
-        let height = max(1, pixelHeight ?? source.height)
+        let width = source.width, height = source.height
         let alpha = background == nil
             ? CGImageAlphaInfo.premultipliedFirst
-            : CGImageAlphaInfo.noneSkipLast
+            : CGImageAlphaInfo.noneSkipFirst
         guard width > 0, height > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -826,25 +733,7 @@ enum DimmedArtwork {
             context.setFillColor(background)
             context.fill(rect)
         }
-        let imageRect: CGRect
-        if pixelWidth != nil || pixelHeight != nil {
-            let scale = max(
-                CGFloat(width) / CGFloat(source.width),
-                CGFloat(height) / CGFloat(source.height)
-            )
-            let size = CGSize(
-                width: CGFloat(source.width) * scale,
-                height: CGFloat(source.height) * scale
-            )
-            imageRect = CGRect(
-                x: (CGFloat(width) - size.width) / 2,
-                y: (CGFloat(height) - size.height) / 2,
-                width: size.width, height: size.height
-            )
-        } else {
-            imageRect = rect
-        }
-        context.draw(source, in: imageRect)
+        context.draw(source, in: rect)
         context.setBlendMode(.multiply)
         let value = min(max(lightness, 0), 1)
         context.setFillColor(

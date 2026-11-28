@@ -122,8 +122,7 @@ enum EnvironmentValuesProbe {
     let background = CGColor(srgbRed: 0.12, green: 0.09, blue: 0.18, alpha: 1)
     let lightness = 0.3
     let baked = try #require(DimmedArtwork.render(
-        source, lightness: lightness, background: background,
-        pixelWidth: 8, pixelHeight: 8
+        source, lightness: lightness, background: background
     ))
 
     #expect(baked.alphaInfo == .none
@@ -131,7 +130,7 @@ enum EnvironmentValuesProbe {
         || baked.alphaInfo == .noneSkipLast)
 
     let referenceLayer = CALayer()
-    referenceLayer.frame = CGRect(x: 0, y: 0, width: 8, height: 8)
+    referenceLayer.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
     referenceLayer.backgroundColor = background
     let imageLayer = CALayer()
     imageLayer.frame = referenceLayer.bounds
@@ -184,9 +183,10 @@ enum EnvironmentValuesProbe {
         || ready.alphaInfo == .noneSkipLast)
     #expect(slot.layer.sublayers?.count == 1)
     #expect(slot.layer.sublayers?.first?.isOpaque == true)
-    let scale = UIScreen.main.scale
-    #expect(ready.width == Int((slot.bounds.width * scale).rounded()))
-    #expect(ready.height == Int((slot.bounds.height * scale).rounded()))
+    // The bitmap keeps the cover's size; the layer scales it to fill, so a resize
+    // needs no new render and a full-screen copy is never held.
+    #expect(ready.width == image.width && ready.height == image.height)
+    #expect(slot.layer.sublayers?.first?.contentsGravity == .resizeAspectFill)
     #expect(!slot.isAccessibilityElement && !slot.isUserInteractionEnabled)
 
     let after = CarouselSlotPlan.shouldPaint(

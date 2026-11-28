@@ -313,8 +313,6 @@ final class UKCoverLayerView: UIView {
     private var syncedKey: SyncKey?
     private var artworkID: ObjectIdentifier?
     private var appliedLightness: Double?
-    private weak var artworkSource: CGImage?
-    private var appliedPixelSize: (width: Int, height: Int)?
     private var artworkTask: Task<Void, Never>?
     private var fadeCompletion: ArtworkFadeCompletion?
 
@@ -334,7 +332,7 @@ final class UKCoverLayerView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         clipsToBounds = true
-        imageLayer.contentsGravity = .resize
+        imageLayer.contentsGravity = .resizeAspectFill
         layer.addSublayer(imageLayer)
     }
 
@@ -351,17 +349,6 @@ final class UKCoverLayerView: UIView {
         CATransaction.setDisableActions(true)
         imageLayer.frame = bounds
         CATransaction.commit()
-        if let artworkSource {
-            let pixels = artworkPixelSize()
-            if appliedPixelSize?.width != pixels.width
-                || appliedPixelSize?.height != pixels.height {
-                appliedPixelSize = pixels
-                prepareArtwork(
-                    artworkSource, lightness: appliedLightness ?? 1,
-                    pixelWidth: pixels.width, pixelHeight: pixels.height
-                )
-            }
-        }
     }
 
     /// Show a cover and (re)sync its fade when its timing changed.
@@ -376,25 +363,15 @@ final class UKCoverLayerView: UIView {
         if let image = cover.overlay.image {
             imageLayer.backgroundColor = nil
             if imageLayer.contents == nil { imageLayer.isOpaque = false }
-            artworkSource = image
-            let pixels = artworkPixelSize()
-            if artworkID != ObjectIdentifier(image) || appliedLightness != lightness
-                || appliedPixelSize?.width != pixels.width
-                || appliedPixelSize?.height != pixels.height {
+            if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
                 artworkID = ObjectIdentifier(image)
                 appliedLightness = lightness
-                appliedPixelSize = pixels
-                prepareArtwork(
-                    image, lightness: lightness,
-                    pixelWidth: pixels.width, pixelHeight: pixels.height
-                )
+                prepareArtwork(image, lightness: lightness)
             }
         } else {
             artworkTask?.cancel()
             artworkID = nil
             appliedLightness = nil
-            artworkSource = nil
-            appliedPixelSize = nil
             imageLayer.contents = nil
             imageLayer.backgroundColor = BrandUIColors.appBackground.cgColor
             imageLayer.isOpaque = true
@@ -445,37 +422,21 @@ final class UKCoverLayerView: UIView {
     /// - Parameters:
     ///   - source: Decoded song cover.
     ///   - lightness: Remaining brightness after dimming.
-    ///   - pixelWidth: Opaque output width.
-    ///   - pixelHeight: Opaque output height.
-    private func prepareArtwork(
-        _ source: CGImage, lightness: Double, pixelWidth: Int, pixelHeight: Int
-    ) {
+    private func prepareArtwork(_ source: CGImage, lightness: Double) {
         artworkTask?.cancel()
         let id = ObjectIdentifier(source)
         let background = BrandUIColors.appBackground.cgColor
-        if let cached = DimmedArtwork.cachedImage(
-            source, lightness: lightness, background: background,
-            pixelWidth: pixelWidth, pixelHeight: pixelHeight
-        ) {
-            installArtwork(
-                cached, sourceID: id, lightness: lightness,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
-            )
+        if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
+            // Synchronous: the host is still applying and reads the result itself.
+            installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
             return
         }
         artworkTask = Task(priority: .userInitiated) { [weak self] in
             guard let dimmed = await DimmedArtwork.preparedImage(
-                source, lightness: lightness, background: background,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
+                source, lightness: lightness, background: background
             ) else { return }
-            guard let self, !Task.isCancelled,
-                  self.artworkID == id, self.appliedLightness == lightness,
-                  self.appliedPixelSize?.width == pixelWidth,
-                  self.appliedPixelSize?.height == pixelHeight else { return }
-            self.installArtwork(
-                dimmed, sourceID: id, lightness: lightness,
-                pixelWidth: pixelWidth, pixelHeight: pixelHeight
-            )
+            guard let self, !Task.isCancelled else { return }
+            self.installArtwork(dimmed, sourceID: id, lightness: lightness)
         }
     }
 
@@ -485,30 +446,17 @@ final class UKCoverLayerView: UIView {
     ///   - image: Opaque pre-dimmed bitmap.
     ///   - sourceID: Source identity requested by `prepareArtwork`.
     ///   - lightness: Requested brightness.
-    ///   - pixelWidth: Requested output width.
-    ///   - pixelHeight: Requested output height.
+    ///   - notify: Whether to tell the host; false when it is the caller.
     private func installArtwork(
-        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double,
-        pixelWidth: Int, pixelHeight: Int
+        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
     ) {
-        guard artworkID == sourceID, appliedLightness == lightness,
-              appliedPixelSize?.width == pixelWidth,
-              appliedPixelSize?.height == pixelHeight else { return }
+        guard artworkID == sourceID, appliedLightness == lightness else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = image
         imageLayer.isOpaque = true
         CATransaction.commit()
-        onArtworkReady?()
-    }
-
-    /// Display-sized pixels for the one opaque cover bitmap.
-    private func artworkPixelSize() -> (width: Int, height: Int) {
-        let scale = window?.screen.scale ?? UIScreen.main.scale
-        return (
-            max(1, Int((bounds.width * scale).rounded())),
-            max(1, Int((bounds.height * scale).rounded()))
-        )
+        if notify { onArtworkReady?() }
     }
 }
 #endif
