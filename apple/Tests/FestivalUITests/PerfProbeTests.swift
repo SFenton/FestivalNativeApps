@@ -138,6 +138,47 @@ struct PerfProbeTests {
     }
     #endif
 
+    @Test func paintCensusSeparatesBlendedOpaqueAndClippedArea() {
+        let root = CALayer()
+        root.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        root.backgroundColor = UIColor.black.cgColor
+        root.isOpaque = true
+        let translucent = CALayer()
+        translucent.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        translucent.backgroundColor = UIColor.white.withAlphaComponent(0.5).cgColor
+        root.addSublayer(translucent)
+        let offscreen = CALayer()
+        offscreen.frame = CGRect(x: 150, y: 0, width: 100, height: 100)
+        offscreen.backgroundColor = UIColor.red.withAlphaComponent(0.5).cgColor
+        root.addSublayer(offscreen)
+        let hidden = CALayer()
+        hidden.frame = root.bounds
+        hidden.backgroundColor = UIColor.blue.withAlphaComponent(0.5).cgColor
+        hidden.isHidden = true
+        root.addSublayer(hidden)
+        let clip = CALayer()
+        clip.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        clip.cornerRadius = 8
+        clip.masksToBounds = true
+        for _ in 0..<2 {
+            let child = CALayer()
+            child.frame = CGRect(x: 0, y: 0, width: 80, height: 80)
+            child.backgroundColor = UIColor.green.cgColor
+            clip.addSublayer(child)
+        }
+        root.addSublayer(clip)
+
+        let value = PaintCensus.snapshot(root: root)
+        #expect(abs(value.screenArea - 20_000) < 1)
+        // The root, plus two opaque children clipped to the 40 x 40 rounded group.
+        #expect(abs((value.opaque[.other] ?? 0) - (20_000 + 2 * 1_600)) < 1)
+        // 10,000 translucent + 5,000 of the half off-screen layer; the hidden layer counts for nothing.
+        #expect(abs((value.blended[.other] ?? 0) - (10_000 + 5_000)) < 1)
+        #expect(value.roundedClipGroups == 1 && abs(value.roundedClipArea - 1_600) < 1)
+        #expect(value.effectViews == 0 && value.backdropLayers == 0 && value.filtered == 0)
+        #expect(PaintCensus.summary(root: root).contains("paint_blended_x100=75"))
+    }
+
     @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {
         let root = CALayer()
         root.bounds = CGRect(x: 0, y: 0, width: 320, height: 240)

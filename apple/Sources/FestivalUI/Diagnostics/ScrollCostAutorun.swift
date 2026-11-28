@@ -71,6 +71,7 @@ public enum ScrollCostAutorun {
         if config.layerCensus {
             if let window = ScrollCostDriver.keyWindow() {
                 result += " " + LayerTreeCensus.summary(root: window.layer)
+                result += " " + PaintCensus.summary(root: window.layer)
             } else {
                 result += " layer_census_error=no_key_window"
             }
