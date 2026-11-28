@@ -353,6 +353,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
 
     private func renderCards() {
         guard isViewLoaded, overviewWidth > 0 else { return }
+        // The reload gate covers the first layout until the card requests settle.
+        guard !instrumentStates.isEmpty || !bandStates.isEmpty else { return }
         let width = overviewWidth
         let columns = columnsCount
         let cardWidth = columns == 2

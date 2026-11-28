@@ -14,6 +14,26 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @Test("Leaderboards waits for card results behind its accessible loading indicator")
+    func leaderboardInitialLayoutDefersCoveredCards() async throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let page = UKLeaderboardsViewController(context: UKContext(session: session))
+        page.loadViewIfNeeded()
+        page.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        page.view.layoutIfNeeded()
+        func views() -> [UIView] { descendants(of: UIView.self, in: page.view) }
+        let loading = try #require(views().first { $0.accessibilityIdentifier == "fst.leaderboards.loading" })
+        #expect(loading.accessibilityLabel == "Loading Leaderboards")
+        #expect(!views().contains { $0.accessibilityIdentifier?.hasPrefix("fst.leaderboards.band-card.") == true })
+
+        let bandID = "fst.leaderboards.band-card.Band_Duets"
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !views().contains(where: { $0.accessibilityIdentifier == bandID }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(views().contains { $0.accessibilityIdentifier == bandID })
+    }
+
     @Test("Songs overflow uses a static truncating row label and wraps at AX5")
     func songsOverflowUsesStaticRowLabels() throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })

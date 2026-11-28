@@ -475,6 +475,31 @@ The direct, order-reversed control-vs-hidden pair reproduced the first study (-4
 
 Local trace and per-window measurements: `apple/build/perf/simgpu-xctrace-20261127/duo-edge-sham-paired-02/`, especially `cohort-active-windows.json`. Keep the native soft/hard treatment as the product default; a physical-device edge A/B with real row motion, legibility, hitch and energy evidence would be needed to justify changing it.
 
+### Standalone Leaderboards on the physical iPhone 18 Pro (2026-11-28)
+
+This is the overview, not the Full Rankings table or a Duo split pane. An ordinary
+launch of the live Edges Off app had 62.51 and 83.35 ms hitches during initial
+card construction and layout. The repeatable workload used a separate signed,
+loopback-only Release app, the full-width 402 pt overview, a populated Lead
+card, and nominal thermal state with Low Power Mode off. A first capture that
+scrolled against onboarding was discarded.
+
+The initial layout constructed five skeleton rows per card behind the page
+spinner, only to replace them when the requests settled. Skipping that one
+unseen pass took `renderCards` from **83 to 66 sampled main-thread ms** on
+opening; reversing the change brought it back to **84 ms**. The populated
+render remained (65–67 ms). Retain the guard, including the settled error
+path. The launch's initial Songs layout and scratch route restoration are in
+these traces: the first-content timer is **not** time to a usable overview.
+
+In the original two steady 900 pt/s scroll windows, the app presented **116.7
+and 118.0 frames/s**, with **8.34 ms p95**, no Instruments-flagged hitches, and
+**22.4% whole-phone GPU**. This driver requests a fast display link. It neither
+reproduces free deceleration nor establishes that a person's flick is smooth;
+XCTest timed out enabling automation on this phone before it delivered a gesture.
+The physical Duo measurements above are separate. Raw traces, fixture receipts
+and per-page results are under `apple/build/perf/pro18-pages-20261128/evidence/`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
