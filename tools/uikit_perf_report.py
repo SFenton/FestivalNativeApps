@@ -31,6 +31,7 @@ SCROLL_COLUMNS = [
     ("fps", "fps", "%.1f"), ("dropped", "dropped frames", "%.0f"), ("hitch_ms_per_s", "hitch ms/s", "%.1f"),
     ("p95_ms", "main p95 ms", "%.2f"), ("over8", "turns >8 ms", "%.0f"), ("main_ms", "main CPU ms", "%.0f"),
     ("cpu_ms", "process CPU ms", "%.0f"), ("render_ms", "render server CPU ms", "%.0f"),
+    ("sim_gpu_ms_per_s", "sim GPU ms/s", "%.0f"), ("sim_gpu_ms_per_frame", "sim GPU ms/frame", "%.2f"),
     ("gpu_pct", "Mac GPU %", "%.0f"), ("mem_mb", "memory MB", "%.1f"), ("peak_mb", "peak MB", "%.1f"),
     ("layers_total", "layers", "%.0f"), ("layers_visible", "visible", "%.0f"),
     ("layers_masked", "masks", "%.0f"), ("masked_area_pt2", "masked pt2", "%.0f"),
@@ -59,7 +60,8 @@ def parse_samples(text: str) -> list[dict]:
         text: File contents (header line first).
 
     Returns:
-        One dict per tick: ``t``, ``gpu``, ``renderer``, ``bb`` (render server CPU s), ``app`` (app CPU s), ``rss``;
+        One dict per tick: ``t``, ``gpu``, ``renderer``, ``bb`` (render server CPU s), ``app`` (app CPU s), ``rss``,
+        ``sim_gpu`` (the simulator's cumulative GPU s; absent from files written before the column existed);
         missing values are None.
     """
     rows = []
@@ -72,7 +74,7 @@ def parse_samples(text: str) -> list[dict]:
             return float(value) if value not in ("", "-1") else None
 
         rows.append(dict(t=float(parts[0]), gpu=num(parts[1]), renderer=num(parts[2]), bb=num(parts[4]),
-                         app=num(parts[5]), rss=num(parts[6])))
+                         app=num(parts[5]), rss=num(parts[6]), sim_gpu=num(parts[7]) if len(parts) > 7 else None))
     return rows
 
 
@@ -126,7 +128,9 @@ def scroll_metrics(summary: str, host: list[dict]) -> dict:
         host: ``parse_samples`` rows of the same run.
 
     Returns:
-        Metrics, with ``render_ms``, ``gpu_pct`` and ``gpu_renderer_pct`` added (NaN when the host has no samples), or
+        Metrics, with ``render_ms``, ``gpu_pct``, ``gpu_renderer_pct``, ``sim_gpu_ms_per_s`` (GPU time the simulator's
+        render processes used per second of the window; 1,000 is the whole GPU) and ``sim_gpu_ms_per_frame`` added (NaN
+        when the host has no samples), or
         ``{"error": text}`` when the line carries no timing window.
     """
     values = parse_pairs(summary)
@@ -135,6 +139,11 @@ def scroll_metrics(summary: str, host: list[dict]) -> dict:
     t0, t1 = values["t0"], values["t1"]
     bb0, bb1 = at(host, "bb", t0), at(host, "bb", t1)
     values["render_ms"] = (bb1 - bb0) * 1000 if bb0 is not None and bb1 is not None else float("nan")
+    gpu0, gpu1 = at(host, "sim_gpu", t0), at(host, "sim_gpu", t1)
+    sim_ms = (gpu1 - gpu0) * 1000 if gpu0 is not None and gpu1 is not None else float("nan")
+    values["sim_gpu_ms_per_s"] = sim_ms / max(t1 - t0, 1e-6)
+    frames = values.get("fps", 0) * (t1 - t0)
+    values["sim_gpu_ms_per_frame"] = sim_ms / frames if frames > 0 else float("nan")
     for key, name in (("gpu", "gpu_pct"), ("renderer", "gpu_renderer_pct")):
         mean = window(host, key, t0, t1)
         values[name] = mean if mean is not None else float("nan")

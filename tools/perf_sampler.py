@@ -4,7 +4,9 @@
 Each tick writes one TSV line: wall time, the Mac GPU's Device / Renderer / Tiler utilisation (IOAccelerator
 PerformanceStatistics: the simulator renders with the Mac's GPU, so this is the only GPU signal a simulator has), the
 cumulative CPU seconds of that simulator's render server (`backboardd`, the process that composites the app's layer
-tree) and of the app's process (by bundle executable name), and the app's resident memory.
+tree) and of the app's process (by bundle executable name), the app's resident memory, and the cumulative GPU seconds of
+that simulator's own render processes (`SimRenderServer` and `SimMetalHost`; the Mac keeps a GPU-time total per process,
+so this one is not disturbed by other apps drawing on the Mac).
 
     perf_sampler.py --udid UDID --executable FestivalMobile --out FILE [--interval 0.25]
 
@@ -61,6 +63,75 @@ def find_rows(rows: list, udid: str, executable: str):
     return backboard, app
 
 
+#: Host processes that draw one simulator's screen with the Mac's GPU.
+SIM_RENDER_NAMES = ("/SimRenderServer", "/SimMetalHost")
+
+
+def elapsed_seconds(text: str) -> float:
+    """Seconds of a ``ps`` ``etime`` value (``[[dd-]hh:]mm:ss``)."""
+    days, _, rest = text.rpartition("-")
+    return (int(days) if days else 0) * 86400 + seconds(rest)
+
+
+def sim_render_pids(rows: list, udid: str, slack: float = 3.0) -> list:
+    """The host render processes of one simulator.
+
+    CoreSimulator starts a simulator's ``SimRenderServer`` and ``SimMetalHost`` processes in the same second as its
+    ``launchd_sim``, so they are matched by age; nothing in their command line names the simulator.
+
+    Args:
+        rows: ``(pid, etime, command)`` tuples from ``process_ages()``.
+        udid: Simulator UDID.
+        slack: Largest age difference from the simulator's ``launchd_sim``, in seconds.
+
+    Returns:
+        Process ids, empty when the simulator is not booted.
+    """
+    launchd = next(((pid, age) for pid, age, cmd in rows if "launchd_sim" in cmd and udid in cmd), None)
+    if launchd is None:
+        return []
+    return sorted(pid for pid, age, cmd in rows
+                  if cmd.endswith(SIM_RENDER_NAMES) and abs(elapsed_seconds(age) - elapsed_seconds(launchd[1])) <= slack)
+
+
+def process_ages() -> list:
+    out = subprocess.run(["ps", "-axo", "pid=,etime=,command="], capture_output=True, text=True).stdout
+    rows = []
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3:
+            rows.append((int(parts[0]), parts[1], parts[2]))
+    return rows
+
+
+def gpu_seconds(text: str, pids: list):
+    """Cumulative GPU seconds of some processes.
+
+    Args:
+        text: ``ioreg -r -w 0 -c AGXDeviceUserClient`` output: one entry per GPU client, with its creator
+            (``"pid 123, Name"``) and ``accumulatedGPUTime`` in nanoseconds per API it uses.
+        pids: Process ids to add up.
+
+    Returns:
+        Seconds, or None when none of the processes has a GPU client.
+    """
+    total, found = 0, False
+    for entry in text.split("+-o ")[1:]:
+        creator = re.search(r'"IOUserClientCreator" = "pid (\d+),', entry)
+        if creator is None or int(creator.group(1)) not in pids:
+            continue
+        found = True
+        total += sum(int(value) for value in re.findall(r'"accumulatedGPUTime"=(\d+)', entry))
+    return total / 1e9 if found else None
+
+
+def sim_gpu(pids: list):
+    if not pids:
+        return None
+    out = subprocess.run(["ioreg", "-r", "-w", "0", "-c", "AGXDeviceUserClient"], capture_output=True, text=True).stdout
+    return gpu_seconds(out, pids)
+
+
 def processes() -> list:
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,time=,rss=,command="], capture_output=True, text=True).stdout
     rows = []
@@ -94,16 +165,22 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     with open(args.out, "w") as handle:
-        handle.write("t\tgpu_device\tgpu_renderer\tgpu_tiler\tbackboardd_cpu_s\tapp_cpu_s\tapp_rss_mb\n")
+        handle.write("t\tgpu_device\tgpu_renderer\tgpu_tiler\tbackboardd_cpu_s\tapp_cpu_s\tapp_rss_mb\tsim_gpu_s\n")
+        render_pids: list = []
         while running:
             rows = processes()
             backboard, app = find_rows(rows, args.udid, args.executable)
             g = gpu()
-            handle.write("%.3f\t%d\t%d\t%d\t%s\t%s\t%s\n" % (
-                time.time(), g[0], g[1], g[2],
+            if not render_pids:
+                render_pids = sim_render_pids(process_ages(), args.udid)
+            now = time.time()
+            sim = sim_gpu(render_pids)
+            handle.write("%.3f\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n" % (
+                now, g[0], g[1], g[2],
                 "%.2f" % seconds(backboard[2]) if backboard else "",
                 "%.2f" % seconds(app[2]) if app else "",
-                "%.1f" % (app[3] / 1024) if app else ""))
+                "%.1f" % (app[3] / 1024) if app else "",
+                "%.4f" % sim if sim is not None else ""))
             handle.flush()
             time.sleep(args.interval)
     return 0

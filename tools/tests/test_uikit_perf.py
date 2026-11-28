@@ -6,6 +6,7 @@ import unittest as _unittest
 if _sys.platform == "win32":  # Apple tooling imports the POSIX-only fcntl module.
     raise _unittest.SkipTest("Apple perf tooling runs only on macOS")
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -153,6 +154,37 @@ class SamplerTests(unittest.TestCase):
     def test_seconds_parses_ps_time(self):
         self.assertEqual(perf_sampler.seconds("1:02.50"), 62.5)
 
+    def test_sim_render_pids_are_the_render_processes_started_with_this_simulator(self):
+        udid = "AAAA-1111"
+        rows = [
+            (41297, "10:05", "/x/SimRenderServer.xpc/Contents/MacOS/SimRenderServer"),
+            (41298, "10:05", "/x/SimMetalHost.xpc/Contents/MacOS/SimMetalHost"),
+            (41301, "10:04", f"launchd_sim /x/Devices/{udid}/data/var/run/launchd_bootstrap.plist"),
+            (42140, "08:51", "/x/SimRenderServer.xpc/Contents/MacOS/SimRenderServer"),
+            (42144, "08:51", "launchd_sim /x/Devices/BBBB/data/var/run/launchd_bootstrap.plist"),
+            (50000, "10:05", "/Applications/Other.app/Contents/MacOS/Other"),
+        ]
+        self.assertEqual(perf_sampler.sim_render_pids(rows, udid), [41297, 41298])
+        self.assertEqual(perf_sampler.sim_render_pids(rows, "BBBB"), [42140])
+        self.assertEqual(perf_sampler.sim_render_pids(rows, "CCCC"), [])
+        self.assertEqual(perf_sampler.elapsed_seconds("2-01:02:03"), 2 * 86400 + 3723)
+
+    def test_gpu_seconds_add_up_the_named_processes_only(self):
+        text = (
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=5,"accumulatedGPUTime"=1500000000},'
+            '{"API"="Metal","lastSubmittedTime"=6,"accumulatedGPUTime"=500000000})\n'
+            '    "IOUserClientCreator" = "pid 41300, SimMetalHost"\n'
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=7,"accumulatedGPUTime"=250000000})\n'
+            '    "IOUserClientCreator" = "pid 41297, SimRenderServer"\n'
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=8,"accumulatedGPUTime"=9000000000})\n'
+            '    "IOUserClientCreator" = "pid 148, WindowServer"\n'
+        )
+        self.assertAlmostEqual(perf_sampler.gpu_seconds(text, [41297, 41300]), 2.25)
+        self.assertEqual(perf_sampler.gpu_seconds(text, [41298]), None)
+
 
 class ReportParsingTests(unittest.TestCase):
     def test_samples_interpolate_and_window(self):
@@ -181,6 +213,15 @@ class ReportParsingTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["gpu_pct"], 30.0)
         self.assertAlmostEqual(metrics["gpu_renderer_pct"], 68 / 3)
         self.assertEqual(metrics["fps"], 59.9)
+
+    def test_scroll_metrics_add_the_simulators_own_gpu_time(self):
+        lines = SAMPLES.splitlines()
+        gpu = ["sim_gpu_s", "4.0000", "4.1000", "4.3000", ""]
+        host = uikit_perf_report.parse_samples("\n".join(f"{line}\t{value}" for line, value in zip(lines, gpu)))
+        metrics = uikit_perf_report.scroll_metrics(SCROLL, host)
+        self.assertAlmostEqual(metrics["sim_gpu_ms_per_s"], 150.0)  # 300 ms of GPU time in a 2 s window
+        self.assertAlmostEqual(metrics["sim_gpu_ms_per_frame"], 300 / (59.9 * 2))
+        self.assertTrue(math.isnan(uikit_perf_report.scroll_metrics(SCROLL, uikit_perf_report.parse_samples(SAMPLES))["sim_gpu_ms_per_s"]))
 
     def test_scroll_line_without_a_window_is_an_error(self):
         self.assertIn("error", uikit_perf_report.scroll_metrics("no scroll view: presented=none", []))
