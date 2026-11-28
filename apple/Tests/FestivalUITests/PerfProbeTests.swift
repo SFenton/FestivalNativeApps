@@ -207,8 +207,9 @@ struct PerfProbeTests {
         let rim = UKRimView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         rim.layoutIfNeeded()
         let rimValue = LayerTreeCensus.snapshot(root: rim.layer)
-        #expect(rimValue.rimMasks == 1)
-        #expect(rimValue.rimMaskedArea == 20_000)
+        // The rim is one bordered layer: nothing for the render server to mask.
+        #expect(rimValue.rimMasks == 0 && rimValue.masks == 0)
+        #expect(rimValue.rimMaskedArea == 0)
     }
 
     @Test func moverCountsOnlyCommittedOffsetTravelOnBothAxes() {

@@ -309,7 +309,7 @@ struct UKCardViewTests {
         #expect(card.subviews.contains(card.contentView))
         #expect(card.subviews.contains { $0 is UKRimView })
         #expect(descendants(of: card).allSatisfy { !($0 is UIVisualEffectView) })
-        #expect(layerCount(card.layer, includeMask: true) == 6)
+        #expect(layerCount(card.layer, includeMask: true) == 5)
     }
 
     @Test("The normal and system Increase Contrast surfaces keep the approved tint and rim")
@@ -317,13 +317,11 @@ struct UKCardViewTests {
         let normal = UKCardView()
         normal.applySurface(increasedContrast: true)
         expectSurface(normal, tint: UKCardView.tint(increasedContrast: true),
-                      rimTop: UIColor.white.withAlphaComponent(RowCardStyle.rimTopOpacity),
-                      rimBottom: UIColor.white.withAlphaComponent(RowCardStyle.rimBottomOpacity))
+                      rimTop: UKCardView.rimColor, rimBottom: UKCardView.rimColor)
 
         let card = UKCardView(segment: FestivalGroupSegment(isFirst: false, isLast: false))
         expectSurface(card, tint: UKCardView.tint(increasedContrast: false),
-                      rimTop: UIColor.white.withAlphaComponent(RowCardStyle.rimBottomOpacity),
-                      rimBottom: UIColor.white.withAlphaComponent(RowCardStyle.rimBottomOpacity))
+                      rimTop: UKCardView.rimColor, rimBottom: UKCardView.rimColor)
     }
 
     @Test("The in-app accessibility fallbacks keep the opaque card and border")
@@ -378,12 +376,13 @@ struct UKCardViewTests {
     ) {
         let fill = card.subviews.first { $0 !== card.contentView && !($0 is UKRimView) }
         let rim = card.subviews.compactMap { $0 as? UKRimView }.first
-        let gradient = rim?.layer.sublayers?.compactMap { $0 as? CAGradientLayer }.first
         expectEqual(fill?.backgroundColor, tint)
-        let top = gradient?.colors?.first.map { UIColor(cgColor: $0 as! CGColor) }
-        let bottom = gradient?.colors?.last.map { UIColor(cgColor: $0 as! CGColor) }
-        expectEqual(top, rimTop)
-        expectEqual(bottom, rimBottom)
+        // One bordered layer in one colour: no gradient and no mask (owner, 2026-11-27).
+        #expect(rimTop == rimBottom)
+        #expect(rim?.layer.sublayers?.count == 1)
+        #expect(rim?.layer.sublayers?.allSatisfy { !($0 is CAGradientLayer) && $0.mask == nil } == true)
+        let border = rim?.layer.sublayers?.first?.borderColor.map { UIColor(cgColor: $0) }
+        expectEqual(border, rimTop)
     }
 
     private func expectEqual(_ actual: UIColor?, _ expected: UIColor) {

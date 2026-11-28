@@ -60,7 +60,6 @@ final class UKBoardMaterialDecorationView: UICollectionReusableView {
             material.frame = column.frame.offsetBy(
                 dx: -decorationFrame.minX, dy: -decorationFrame.minY
             )
-            material.rimTopGradientHeight = column.firstRowHeight
         }
         board.materialDecorationDidApply(materialCount: columns.count)
     }

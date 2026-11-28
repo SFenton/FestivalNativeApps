@@ -4,14 +4,15 @@ import UIKit
 
 // MARK: - Rim
 
-/// A card's 1 pt rim: a (possibly solid) top-to-bottom gradient cut to the card's border
-/// by a bordered mask layer, so the gradient is drawn by the render server (the
-/// ``CardRim`` rule, issue #553). It takes no touches and is hidden from accessibility.
+/// A card's 1 pt rim: one bordered layer in one colour. It is decorative and
+/// non-interactive.
+///
+/// Owner, 2026-11-27: the rim is a solid colour, not the top-lit gradient the SwiftUI
+/// card draws. The gradient needed a mask, which costs the render server an off-screen
+/// pass per card (6–8 points of GPU while scrolling Rankings and Profile on the iPhone
+/// Duo); a plain border costs nothing extra.
 final class UKRimView: UIView {
-    private let gradient = CAGradientLayer()
     private let ring = CALayer()
-    private var topColor = UIColor.white.cgColor
-    private var bottomColor = UIColor.white.cgColor
     /// Corner radius; ignored while ``isCapsule``.
     var cornerRadius: CGFloat = 16 { didSet { setNeedsLayout() } }
     /// Whether the radius is half the shorter side.
@@ -19,8 +20,6 @@ final class UKRimView: UIView {
     /// How far the border extends past the top and bottom edges, so a group card's inner
     /// edges draw no line (`FestivalSegmentRim`).
     var overhang: (top: CGFloat, bottom: CGFloat) = (0, 0) { didSet { setNeedsLayout() } }
-    /// The first row's height when this rim surrounds one multi-row group card.
-    var topGradientHeight: CGFloat? { didSet { setNeedsLayout() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -29,45 +28,35 @@ final class UKRimView: UIView {
         accessibilityElementsHidden = true
         clipsToBounds = true
         ring.borderWidth = 1
-        ring.borderColor = UIColor.black.cgColor
         ring.cornerCurve = .continuous
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.mask = ring
-        layer.addSublayer(gradient)
+        layer.addSublayer(ring)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Sets the rim's colours, top to bottom (equal colours draw a solid rim).
-    func setColors(top: UIColor, bottom: UIColor) {
-        topColor = top.cgColor
-        bottomColor = bottom.cgColor
-        updateGradient()
+    /// The rim's colour.
+    var color: UIColor = .white {
+        didSet {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.borderColor = color.cgColor
+            CATransaction.commit()
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = bounds
-        ring.frame = CGRect(
+        let frame = CGRect(
             x: 0, y: -overhang.top, width: bounds.width, height: bounds.height + overhang.top + overhang.bottom
         )
-        ring.cornerRadius = isCapsule ? min(ring.bounds.width, ring.bounds.height) / 2 : cornerRadius
-        updateGradient()
+        let radius = isCapsule ? min(frame.width, frame.height) / 2 : cornerRadius
+        guard ring.frame != frame || ring.cornerRadius != radius else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.frame = frame
+        ring.cornerRadius = radius
         CATransaction.commit()
-    }
-
-    private func updateGradient() {
-        if let topGradientHeight, topGradientHeight > 0, topGradientHeight < bounds.height {
-            gradient.colors = [topColor, bottomColor, bottomColor]
-            gradient.locations = [0, NSNumber(value: Double(topGradientHeight / bounds.height)), 1]
-        } else {
-            gradient.colors = [topColor, bottomColor]
-            gradient.locations = nil
-        }
     }
 }
 
@@ -94,11 +83,6 @@ final class UKCardView: UIView {
     var isCapsule: Bool { didSet { applyShape() } }
     /// Clips ``contentView`` to the card's corners (flush rows in a group card).
     var clipsContent = false { didSet { contentView.clipsToBounds = clipsContent; applyShape() } }
-    /// Restrains the rim's top-light gradient to the first row of a multi-row group.
-    var rimTopGradientHeight: CGFloat? {
-        get { rim.topGradientHeight }
-        set { rim.topGradientHeight = newValue }
-    }
     /// Creates a card.
     ///
     /// - Parameters:
@@ -182,23 +166,22 @@ final class UKCardView: UIView {
         let opaque = UKAccessibility.cardIsOpaque
         if opaque {
             tint.backgroundColor = BrandUIColors.cardBackground
-            rim.setColors(top: BrandUIColors.borderSubtle, bottom: BrandUIColors.borderSubtle)
+            rim.color = BrandUIColors.borderSubtle
         } else if FestivalGlassSurface.glassAvailable {
             tint.backgroundColor = UKCardView.tint(increasedContrast: increasedContrast)
-            if segment == nil || segment?.isFirst == true {
-                rim.setColors(
-                    top: UIColor.white.withAlphaComponent(RowCardStyle.rimTopOpacity),
-                    bottom: UIColor.white.withAlphaComponent(RowCardStyle.rimBottomOpacity)
-                )
-            } else {
-                let end = UIColor.white.withAlphaComponent(RowCardStyle.rimBottomOpacity)
-                rim.setColors(top: end, bottom: end)
-            }
+            rim.color = UKCardView.rimColor
         } else {
             tint.backgroundColor = BrandUIColors.surfaceFrosted
-            rim.setColors(top: BrandUIColors.glassBorder, bottom: BrandUIColors.glassBorder)
+            rim.color = BrandUIColors.glassBorder
         }
     }
+
+    /// The translucent card's rim: white midway between the SwiftUI gradient's top
+    /// (``RowCardStyle/rimTopOpacity``) and bottom (``RowCardStyle/rimBottomOpacity``).
+    /// One colour for whole cards and for every row of a group card.
+    static let rimColor = UIColor.white.withAlphaComponent(
+        (RowCardStyle.rimTopOpacity + RowCardStyle.rimBottomOpacity) / 2
+    )
 
     /// The iOS translucent tint (``RowCardStyle/tint(increasedContrast:)``).
     ///
