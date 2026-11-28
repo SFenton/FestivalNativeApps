@@ -439,8 +439,24 @@ GPU while scrolling had not moved all day (about 50% on Rankings and Profile, 63
 - **Nearly all the live-sampled area is the system scroll-edge effect, at both edges.** Effect-layer dump (`FST_PERF_PAINT_DUMP`), Duo simulator cover display, 466 by 678 pt. Instrument Rankings while scrolling: three sampling layers over the top 120 pt (18% of the screen each) and three over the bottom 115–126 pt (17–19% each), 107% of the screen in total, plus the tab rail's 7%. Songs while scrolling: top 150 pt three times (22% each), bottom 98–112 pt three times (14–17%), 111% in total, plus the bottom search field (4%), two glass buttons (1% each) and the rail (7%). At rest the same layers remain (76–78%) and re-sample whenever the artwork moves. The hard style used for Increase Contrast samples about as much (100% on Songs). Their cost per pixel is unknown until the device run; a blur costs more per pixel than a blend.
 - These are counts from the model layer tree, not GPU measurements. The device run that hides one class of layer at a time (`apple/build/perf/baked-device/gpu_run.sh`, probe tree `src-gpu`) is built and has not been run.
 - **Solid rim (`444e8f13c`, owner 2026-11-27):** `UKRimView` is one bordered layer in one colour (white at 8.5%, midway between the gradient's 14% and 3%). Rim masks drop to zero on Rankings, Statistics and Songs; Songs keeps only the rows under its pinned heading. Hosted tests 59 of 59. Against the gradient the stills differ by at most 14 levels along card edges. GPU effect not yet measured on the device (hiding rims was worth 6–8 points on Rankings and Profile).
-- **Backdrop as one opaque layer:** in progress on `t3/backdrop-one-opaque-layer`.
+- **Backdrop as one opaque layer:** integrated locally in `f07926b2c`; `d01c1d754` uses a cover-sized bitmap rather than a screen-sized bitmap.
 - **Simulator aliases are stale.** `ipad` and `duo` in `tools/ios_sim.py` and `.agents/platforms/apple/simulators.md` name simulators that no longer exist on the operator Mac, so `simctl bootstatus` exits 148; that is why delegated tasks could not boot a simulator on 2026-11-27. Existing simulators used instead, by UDID: `64E05E11-FF19-419B-9822-18ECAB8A2BBC` (iPad), `5EF16EF4-6311-4142-9A5A-80E861635790` (Duo, folded), `8A2428BB-C704-4C52-B9F2-F4250A1D52E8` (iPhone). The alias table has not been changed; the owner decides which simulators are canonical.
+
+### Folded Duo simulator: GPU work, not display cadence (2026-11-27)
+
+Apple M5 Max, Xcode 27.3, 466 × 678 pt. `simgpu-duo-1` ran 13 arms, each with two independent launches on each of Songs and Full Rankings. Each launch measured idle and two programmatic scroll sweeps over loopback fixtures. All 104 scroll windows had the expected named list, nonzero travel and unchanged viewport. The metric below is cumulative Mac GPU time charged to the simulator render processes divided by wall time (ms/s), **not** iPhone utilization, per-frame GPU latency, or panel refresh rate.
+
+| Median GPU ms/s while scrolling | Full Rankings | Songs |
+|---|---:|---:|
+| Existing masked-gradient rim build | 309.7 | 463.3 |
+| Solid rim, original backdrop | 274.4 | 403.2 |
+| Solid rim, baked opaque backdrop | 258.3 | 392.3 |
+| Diagnostic build, native edges on | 267.2 | 390.7 |
+| Same diagnostic build, both native edges hidden | 156.3 | 299.5 |
+
+The solid-rim build used 11–13% less simulator GPU time than the older gradient build. Baking the backdrop cut the estimated blended area during Songs from 7.00 to 2.38 screen areas, but GPU time by only 2.7% (the two ranges overlap). In contrast, hiding the *native* scroll-edge effects reduced GPU time by 42% on Rankings and 23% on Songs, while the display link still delivered about 60 callbacks/s. Hiding either edge separately saved about 22–23% on Rankings and 12–13% on Songs. These deltas are not additive. This is a different contrast from removing Festival's *custom* mask while leaving the native edges on; the earlier physical result measured pacing, not the cost of disabling UIKit's effects.
+
+Seven scroll windows in the initial matrix ended up to 0.21 s beyond the last GPU sample. Excluding them preserves the direction and approximate magnitude of these comparisons. The rim/backdrop contrasts span binaries; the edge contrast uses switches in one binary. The original edge controls also traverse the view tree periodically while the no-switch baseline does not. Local evidence: `apple/build/perf/simgpu-duo-1/ab-report.md` and the adjacent per-arm TSVs.
 
 ## Ownership boundaries
 
