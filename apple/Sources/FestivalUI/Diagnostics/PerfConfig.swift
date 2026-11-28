@@ -18,6 +18,7 @@ import Foundation
 /// | `FST_PERF_NAV_CYCLES` | Push/pop cycles per route (default 6: one cold, five warm) |
 /// | `FST_PERF_UIKIT_COSTS=1` | Add opt-in numeric marquee/row counts and timing to each UIKit perf window |
 /// | `FST_PERF_LAYER_CENSUS=1` | Add an end-of-window Debug layer-tree census |
+/// | `FST_PERF_PAINT_DUMP` | With the census: append a list of system-effect layers to this file path |
 struct PerfConfig: Equatable {
     /// Seconds to wait after launch before the first measurement.
     var settle: Double

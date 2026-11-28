@@ -158,6 +158,50 @@ enum PaintCensus {
         return snapshot
     }
 
+    /// Lists every layer that hosts or is a system effect, for `FST_PERF_PAINT_DUMP`.
+    ///
+    /// - Parameter root: The window's layer.
+    /// - Returns: One tab-separated line per layer: layer class, on-screen frame, share of
+    ///   the window in hundredths, and the chain of owning view classes up to the window.
+    static func effectReport(root: CALayer) -> [String] {
+        var lines: [String] = []
+        let screen = root.bounds
+        let screenArea = max(Double(screen.width * screen.height), 1)
+
+        func chain(_ layer: CALayer) -> String {
+            var names: [String] = []
+            var current: CALayer? = layer
+            while let item = current, names.count < 7 {
+                if let view = item.delegate as? UIView { names.append(String(describing: type(of: view))) }
+                current = item.superlayer
+            }
+            return names.joined(separator: " < ")
+        }
+
+        func visit(_ layer: CALayer, clip: CGRect) {
+            guard !layer.isHidden, layer.opacity > 0.01, layer.bounds.width > 0, layer.bounds.height > 0 else { return }
+            let frame = layer.convert(layer.bounds, to: root).intersection(clip)
+            guard !frame.isNull, frame.width > 0, frame.height > 0 else { return }
+            let className = String(describing: type(of: layer))
+            let viewName = (layer.delegate as? UIView).map { String(describing: type(of: $0)) } ?? ""
+            let filtered = !(layer.filters?.isEmpty ?? true) || !(layer.backgroundFilters?.isEmpty ?? true)
+                || layer.compositingFilter != nil
+            if className.contains("Backdrop") || filtered || viewName.contains("Glass") || viewName.contains("Lens")
+                || viewName.contains("Pocket") || layer.delegate is UIVisualEffectView {
+                let share = Int((100 * Double(frame.width * frame.height) / screenArea).rounded())
+                let rect = String(
+                    format: "%.0f,%.0f %.0fx%.0f", frame.minX, frame.minY, frame.width, frame.height
+                )
+                lines.append("\(className)\t\(rect)\t\(share)\t\(filtered ? "filtered" : "-")\t\(chain(layer))")
+            }
+            let nextClip = layer.masksToBounds ? frame : clip
+            for child in layer.sublayers ?? [] { visit(child, clip: nextClip) }
+        }
+
+        visit(root, clip: screen)
+        return lines
+    }
+
     /// Formats a snapshot as numeric-only `key=value` pairs for `FSTPERF`.
     ///
     /// - Parameter root: The window's layer.

@@ -72,6 +72,16 @@ public enum ScrollCostAutorun {
             if let window = ScrollCostDriver.keyWindow() {
                 result += " " + LayerTreeCensus.summary(root: window.layer)
                 result += " " + PaintCensus.summary(root: window.layer)
+                if let path = ProcessInfo.processInfo.environment["FST_PERF_PAINT_DUMP"], !path.isEmpty {
+                    let report = PaintCensus.effectReport(root: window.layer).joined(separator: "\n") + "\n--\n"
+                    if let handle = FileHandle(forWritingAtPath: path) {
+                        handle.seekToEndOfFile()
+                        handle.write(Data(report.utf8))
+                        try? handle.close()
+                    } else {
+                        try? report.write(toFile: path, atomically: true, encoding: .utf8)
+                    }
+                }
             } else {
                 result += " layer_census_error=no_key_window"
             }
