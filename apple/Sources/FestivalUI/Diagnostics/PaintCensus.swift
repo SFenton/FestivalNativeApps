@@ -112,9 +112,12 @@ enum PaintCensus {
             let border = layer.borderWidth > 0 ? (layer.borderColor.map { $0.alpha } ?? 0) : 0
             let shape = (layer as? CAShapeLayer).map { $0.fillColor != nil || $0.strokeColor != nil } ?? false
             let gradient = (layer as? CAGradientLayer).map { !($0.colors?.isEmpty ?? true) } ?? false
-            let paints = layer.contents != nil || background > 0.003 || border > 0.003 || shape || gradient
+            let fills = layer.contents != nil || background > 0.003 || shape || gradient
                 || className.contains("Backdrop")
+            let paints = fills || border > 0.003
             if paints {
+                // A layer that only draws a border fills its perimeter, not its bounds.
+                let area = fills ? area : min(area, Double(2 * (frame.width + frame.height) * layer.borderWidth))
                 let own: Kind
                 if let kind {
                     own = kind

@@ -167,16 +167,22 @@ struct PerfProbeTests {
             clip.addSublayer(child)
         }
         root.addSublayer(clip)
+        let outline = CALayer()
+        outline.frame = CGRect(x: 100, y: 0, width: 50, height: 50)
+        outline.borderWidth = 1
+        outline.borderColor = UIColor.white.cgColor
+        root.addSublayer(outline)
 
         let value = PaintCensus.snapshot(root: root)
         #expect(abs(value.screenArea - 20_000) < 1)
         // The root, plus two opaque children clipped to the 40 x 40 rounded group.
         #expect(abs((value.opaque[.other] ?? 0) - (20_000 + 2 * 1_600)) < 1)
         // 10,000 translucent + 5,000 of the half off-screen layer; the hidden layer counts for nothing.
-        #expect(abs((value.blended[.other] ?? 0) - (10_000 + 5_000)) < 1)
+        // plus a border-only layer, counted as its 200 pt perimeter, not its 2,500 pt² bounds.
+        #expect(abs((value.blended[.other] ?? 0) - (10_000 + 5_000 + 200)) < 1)
         #expect(value.roundedClipGroups == 1 && abs(value.roundedClipArea - 1_600) < 1)
         #expect(value.effectViews == 0 && value.backdropLayers == 0 && value.filtered == 0)
-        #expect(PaintCensus.summary(root: root).contains("paint_blended_x100=75"))
+        #expect(PaintCensus.summary(root: root).contains("paint_blended_x100=76"))
     }
 
     @Test func layerCensusCountsCostsIncludingMasksAndRimSubtrees() {
