@@ -458,6 +458,23 @@ The solid-rim build used 11–13% less simulator GPU time than the older gradien
 
 Seven scroll windows in the initial matrix ended up to 0.21 s beyond the last GPU sample. Excluding them preserves the direction and approximate magnitude of these comparisons. The rim/backdrop contrasts span binaries; the edge contrast uses switches in one binary. The original edge controls also traverse the view tree periodically while the no-switch baseline does not. Local evidence: `apple/build/perf/simgpu-duo-1/ab-report.md` and the adjacent per-arm TSVs.
 
+**Same-binary follow-up:** `simgpu-duo-edge-split-20261127/aggregate/ab-report.md`, 32 launches, both routes, same geometry, fixture and speed. Every arm walked the view tree every 400 ms. The control changed nothing. Each pair reversed launch order in the second round. All arms have four scroll windows per page except hard style, which has three after excluding two unbracketed GPU samples. Below are medians, in simulator GPU ms/s.
+
+| What the diagnostic changed | Rankings | Songs |
+|---|---:|---:|
+| Nothing (walk-only control) | 246.8 | 364.4 |
+| Hid both native edges | 140.4 | 281.0 |
+| Changed both edges to hard | 232.9 | 347.0 |
+| Removed the interaction registering floating controls with the edge effect | 198.1 | 319.4 |
+| Hid both edges and added a stationary scrim | 157.1 | 280.9 |
+| Hid both edges and added a viewport mask | 163.1 | 302.9 |
+
+The direct, order-reversed control-vs-hidden pair reproduced the first study (-43% and -23%), not an FPS increase. The other arms ran in separate stages rather than alternating with the control: use them to rank hypotheses, not to promise exact savings. Hard style did not approach the cost of disabling the effects. Removing the custom bottom-control registrations left more GPU work than hiding both edges. A separate pair that hid glass views versus only views named `BackdropView` measured 163.5 vs 244.1 on Rankings and 276.4 vs 369.0 on Songs. These are overlapping diagnostic ablations, not additive component costs. Do not select private UIKit classes in the product. The scrim/mask experiments establish cost only, not legibility, accessibility, or visual equivalence to native edges.
+
+**Instruments cross-check (2026-11-28):** Metal System Trace exported a GPU timeline for both arms on Full Rankings. Each arm ran two sweeps (6,891 and 6,877 pt in both). Used the `time-info` epoch to clip `metal-gpu-intervals` to each scroll's `t0/t1`; selected only the folded simulator's render-process PIDs, depth zero and `Active` state. The Metal table's `SINGLE` target label alone is insufficient: it also contained other host processes. Taking the union of overlapping intervals rather than adding parallel engines gave **161.9 → 100.1 GPU-active ms/s** with both native edges hidden (−38%; individual passes −38.6% and −37.7%). Vertex and fragment each fell about 42%, compute about 6%. The independent cumulative GPU counter on these same traced passes fell from 267.8 to 169.8 ms/s. The two measurements use different accounting; compare direction, not absolute values. Display-link callbacks averaged 59.85/s for both. Animation Hitches explicitly does not support this simulator, and the frame-lifetimes fallback produced no usable app presentations. This experiment provides direct evidence of less GPU rendering work, **not** of fewer missed presentations or lower battery consumption on the physical phone.
+
+Local trace and per-window measurements: `apple/build/perf/simgpu-xctrace-20261127/duo-edge-sham-paired-02/`, especially `cohort-active-windows.json`. Keep the native soft/hard treatment as the product default; a physical-device edge A/B with real row motion, legibility, hitch and energy evidence would be needed to justify changing it.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
