@@ -16,7 +16,7 @@ final class UKAccuracyBadgeView: UIView {
     private let label: UKLabel
     private let outline = CAShapeLayer()
     private let fill = CAShapeLayer()
-    private let fullCombo: Bool
+    private var fullCombo: Bool
     private let compact: Bool
     private let skewsAlways: Bool
 
@@ -51,12 +51,6 @@ final class UKAccuracyBadgeView: UIView {
         label.font = UKFont.font(.body, weight: fullCombo ? .bold : nil, italic: fullCombo)
         label.adjustsFontSizeToFitWidth = singleLine
         label.minimumScaleFactor = 0.8
-        fill.fillColor = tint.map {
-            UIColor(red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255, blue: CGFloat($0.blue) / 255, alpha: 0.25).cgColor
-        } ?? UIColor.clear.cgColor
-        outline.fillColor = nil
-        outline.strokeColor = fullCombo ? BrandUIColors.gold.cgColor : nil
-        outline.lineWidth = 2
         layer.addSublayer(fill)
         layer.addSublayer(outline)
         addSubview(label)
@@ -76,14 +70,7 @@ final class UKAccuracyBadgeView: UIView {
         } else {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        isAccessibilityElement = true
-        accessibilityLabel = spoken
-        accessibilityTraits = .staticText
-        accessibilityIdentifier = identifier
-        // When a row turns the badge into a plain part of its button, XCUITest reads the text
-        // child: give it the spoken name and identifier too.
-        label.accessibilityLabel = spoken
-        label.accessibilityIdentifier = identifier
+        applyContent(text: text, spoken: spoken, tint: tint, fullCombo: fullCombo, identifier: identifier)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKAccuracyBadgeView, _) in self.setNeedsLayout() }
     }
 
@@ -110,20 +97,34 @@ final class UKAccuracyBadgeView: UIView {
     ///   - identifier: Accessibility identifier.
     /// - Returns: The badge, or nil when there is neither accuracy nor a full combo.
     static func make(accuracy: Double?, fullCombo: Bool, accessibilitySize: Bool, identifier: String) -> UKAccuracyBadgeView? {
-        if let value = accuracy {
-            let percent = "\(ScoreFormatting.accuracy(value))%"
-            let spoken = fullCombo ? "Full combo, accuracy \(percent)" : "Accuracy \(percent)"
-            guard let tint = try? ScoreFormatting.accuracyTint(value) else { return nil }
-            return UKAccuracyBadgeView(
-                text: accessibilitySize ? spoken : percent, spoken: spoken, tint: fullCombo ? nil : tint,
-                fullCombo: fullCombo, compact: !accessibilitySize, width: 72, identifier: identifier
-            )
-        }
-        guard fullCombo else { return nil }
+        guard let presentation = presentation(
+            accuracy: accuracy, fullCombo: fullCombo, accessibilitySize: accessibilitySize
+        ) else { return nil }
         return UKAccuracyBadgeView(
-            text: accessibilitySize ? "Full combo" : "FC", spoken: "Full combo; accuracy unavailable", tint: nil,
-            fullCombo: true, compact: !accessibilitySize, width: 72, identifier: identifier
+            text: presentation.text, spoken: presentation.spoken, tint: presentation.tint,
+            fullCombo: presentation.fullCombo, compact: !accessibilitySize, width: 72, identifier: identifier
         )
+    }
+
+    /// Updates an existing accuracy badge without replacing its view or shape layers.
+    ///
+    /// - Parameters:
+    ///   - accuracy: Expanded accuracy (1,000,000 = 100 %), if the service sent one.
+    ///   - fullCombo: Whether the score is a full combo.
+    ///   - accessibilitySize: Accessibility text size (longer text, growing pill).
+    ///   - identifier: Accessibility identifier.
+    /// - Returns: Whether the score still has an accuracy badge.
+    @discardableResult
+    func apply(accuracy: Double?, fullCombo: Bool, accessibilitySize: Bool, identifier: String) -> Bool {
+        guard let presentation = Self.presentation(
+            accuracy: accuracy, fullCombo: fullCombo, accessibilitySize: accessibilitySize
+        ) else { return false }
+        applyContent(
+            text: presentation.text, spoken: presentation.spoken, tint: presentation.tint,
+            fullCombo: presentation.fullCombo, identifier: identifier
+        )
+        setNeedsLayout()
+        return true
     }
 
     /// Draws just the percentage on a band card; the card speaks the full score description.
@@ -148,6 +149,43 @@ final class UKAccuracyBadgeView: UIView {
 
     private static func scaledWidth(_ width: CGFloat) -> CGFloat {
         UKFont.scaled(width - 16, relativeTo: .body) + 16
+    }
+
+    private static func presentation(
+        accuracy: Double?, fullCombo: Bool, accessibilitySize: Bool
+    ) -> (text: String, spoken: String, tint: ScoreAccuracyTint?, fullCombo: Bool)? {
+        if let value = accuracy {
+            let percent = "\(ScoreFormatting.accuracy(value))%"
+            let spoken = fullCombo ? "Full combo, accuracy \(percent)" : "Accuracy \(percent)"
+            guard let tint = try? ScoreFormatting.accuracyTint(value) else { return nil }
+            return (accessibilitySize ? spoken : percent, spoken, fullCombo ? nil : tint, fullCombo)
+        }
+        guard fullCombo else { return nil }
+        return (
+            accessibilitySize ? "Full combo" : "FC",
+            "Full combo; accuracy unavailable", nil, true
+        )
+    }
+
+    private func applyContent(
+        text: String, spoken: String, tint: ScoreAccuracyTint?, fullCombo: Bool, identifier: String?
+    ) {
+        self.fullCombo = fullCombo
+        label.text = text
+        label.font = UKFont.font(.body, weight: fullCombo ? .bold : nil, italic: fullCombo)
+        label.textColor = fullCombo ? BrandUIColors.gold : BrandUIColors.textPrimary
+        fill.fillColor = tint.map {
+            UIColor(red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255, blue: CGFloat($0.blue) / 255, alpha: 0.25).cgColor
+        } ?? UIColor.clear.cgColor
+        outline.fillColor = nil
+        outline.strokeColor = fullCombo ? BrandUIColors.gold.cgColor : nil
+        outline.lineWidth = 2
+        isAccessibilityElement = true
+        accessibilityLabel = spoken
+        accessibilityTraits = .staticText
+        accessibilityIdentifier = identifier
+        label.accessibilityLabel = spoken
+        label.accessibilityIdentifier = identifier
     }
 }
 
@@ -260,6 +298,8 @@ final class UKSongBandScoreFooterView: UIStackView {
 /// sizes), inverted for the current season. A nil season is an invisible slot of the
 /// pill's width so the score column lines up (none at accessibility sizes).
 final class UKSeasonPillView: UIView {
+    private var label: UKLabel?
+
     /// Creates the pill.
     ///
     /// - Parameters:
@@ -308,6 +348,7 @@ final class UKSeasonPillView: UIView {
                 heightAnchor.constraint(equalToConstant: UKFont.scaled(24, relativeTo: .body)),
             ])
         }
+        self.label = label
         isAccessibilityElement = true
         accessibilityLabel = ScoreSeasonPill.spokenLabel(season: season, current: current)
         accessibilityTraits = .staticText
@@ -315,6 +356,21 @@ final class UKSeasonPillView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates the text and selected treatment when the season remains present.
+    ///
+    /// - Parameters:
+    ///   - season: The row's season.
+    ///   - current: Whether it is the catalogue's current season.
+    ///   - accessibilitySize: Accessibility text size.
+    func apply(season: Int, current: Bool, accessibilitySize: Bool) {
+        guard let label else { return }
+        label.text = accessibilitySize ? "Season \(season)" : "S\(season)"
+        label.textColor = current ? BrandUIColors.surfaceSubtle : BrandUIColors.textSecondary
+        backgroundColor = current ? BrandUIColors.textSecondary : BrandUIColors.surfaceSubtle
+        layer.borderColor = (current ? BrandUIColors.surfaceSubtle : BrandUIColors.borderSubtle).cgColor
+        accessibilityLabel = ScoreSeasonPill.spokenLabel(season: season, current: current)
+    }
 }
 
 // MARK: - Purple action
@@ -436,6 +492,8 @@ enum UKSplitSelection {
 /// when it does not fit; wrapping in full at accessibility sizes or when `stacked`.
 /// Bold for the selected player's row. Static text.
 final class UKLeaderboardNameView: UIView {
+    private let content: UILabel
+
     /// The preferred body font keeps the same optical spacing as SwiftUI's row names.
     /// The fit probe and both presentations use it, including for the selected name.
     ///
@@ -458,10 +516,8 @@ final class UKLeaderboardNameView: UIView {
     ///   - emphasized: Bold (the selected player's own row or band).
     ///   - wraps: Wrap in full instead of scrolling.
     init(name: String, emphasized: Bool, wraps: Bool) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        let font = Self.nameFont(emphasized: emphasized)
-        let content: UIView
+        let font = UKLeaderboardNameView.nameFont(emphasized: emphasized)
+        let content: UILabel
         if wraps {
             let label = UKLabel(name, wrapsToLayoutWidth: true)
             label.font = font
@@ -470,6 +526,9 @@ final class UKLeaderboardNameView: UIView {
             let label = UKRowLabel(name, font: font)
             content = label
         }
+        self.content = content
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         // A wrapping label must measure the assigned column width, not its natural line width.
@@ -490,6 +549,18 @@ final class UKLeaderboardNameView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates the displayed and spoken name while retaining its column hierarchy.
+    ///
+    /// - Parameters:
+    ///   - name: The complete display name.
+    ///   - emphasized: Whether the selected player's name is bold.
+    func apply(name: String, emphasized: Bool) {
+        content.text = name
+        content.font = Self.nameFont(emphasized: emphasized)
+        content.accessibilityLabel = name
+        accessibilityLabel = name
+    }
 }
 
 // MARK: - Entry row
@@ -503,8 +574,35 @@ final class UKLeaderboardNameView: UIView {
 /// With a `route` the whole row is one button (rank, name, score and accuracy spoken
 /// together); without one it is plain text whose parts are separate elements.
 final class UKSongLeaderboardEntryRowView: UIButton {
+    private struct Layout: Equatable {
+        var columns: LeaderboardRowColumns?
+        var contentSize: UIContentSizeCategory
+        var chevron: Bool?
+        var separateParts: Bool
+        var horizontalPadding: CGFloat
+        var starsAfterScore: Bool
+        var probeNameWidth: CGFloat?
+        var seasonPresent: Bool
+        var starCount: Int?
+        var starGold: Bool?
+        var accuracyPresent: Bool
+    }
+
+    private struct Content {
+        var rank: UKLabel
+        var name: UKLeaderboardNameView
+        var season: UKSeasonPillView?
+        var score: UKLabel
+        var stars: UKStarRatingView?
+        var accuracy: UKAccuracyBadgeView?
+    }
+
     /// Called when a row with a route is tapped.
     var onTap: (() -> Void)?
+
+    private var layout: Layout?
+    private var content: Content?
+    private var isPlayerRow = false
 
     /// Creates a row.
     ///
@@ -524,11 +622,9 @@ final class UKSongLeaderboardEntryRowView: UIButton {
         chevron: Bool?, hint: String? = nil, separateParts: Bool = false, horizontalPadding: CGFloat = 12,
         starsAfterScore: Bool = false, probeNameWidth: CGFloat? = nil
     ) {
-        isPlayerRow = isPlayer
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
-        backgroundColor = isPlayer ? UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75) : .clear
         let name = SongLeaderboardEntryRow.displayName(entry)
         let rankText = SongLeaderboardEntryRow.spokenRank(entry.rank, isPlayer: isPlayer)
 
@@ -545,10 +641,12 @@ final class UKSongLeaderboardEntryRowView: UIButton {
 
         var values: [UIView] = []
         var spokenParts = [rankText, name]
+        var seasonView: UKSeasonPillView?
         let season = entry.season.flatMap { $0 > 0 ? $0 : nil }
         if columns?.showsSeason == true {
             let pill = UKSeasonPillView(season: season, current: season != nil && season == currentSeason, accessibilitySize: accessibilitySize)
             values.append(pill)
+            seasonView = pill
             if let season { spokenParts.append(ScoreSeasonPill.spokenLabel(season: season, current: season == currentSeason)) }
         }
         let score = UKLabel(entry.score.formatted(), style: .body, monospacedDigit: true, lines: 1, alignment: .right)
@@ -557,17 +655,21 @@ final class UKSongLeaderboardEntryRowView: UIButton {
         scoreSlot.setContentHuggingPriority(.required, for: .horizontal)
         values.append(scoreSlot)
         spokenParts.append(entry.score.formatted())
+        var starView: UKStarRatingView?
         if starsAfterScore, columns?.showsStars == true, let stars = entry.stars, stars > 0 {
             let rating = UKStarRatingView(stars: stars)
             values.append(rating)
             if let label = rating.accessibilityLabel { spokenParts.append(label) }
+            starView = rating
         }
+        var accuracyView: UKAccuracyBadgeView?
         if let badge = UKAccuracyBadgeView.make(
             accuracy: entry.accuracy, fullCombo: entry.isFullCombo == true, accessibilitySize: accessibilitySize,
             identifier: "fst.score.accuracy.\(entry.accountId)"
         ) {
             values.append(badge)
             spokenParts.append(badge.accessibilityLabel ?? "")
+            accuracyView = badge
         } else if !accessibilitySize {
             let placeholder = UIView()
             placeholder.translatesAutoresizingMaskIntoConstraints = false
@@ -644,6 +746,15 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             isUserInteractionEnabled = false
             line.isUserInteractionEnabled = false
         }
+        layout = Self.makeLayout(
+            entry: entry, columns: columns, chevron: chevron, separateParts: separateParts,
+            horizontalPadding: horizontalPadding, starsAfterScore: starsAfterScore, probeNameWidth: probeNameWidth
+        )
+        content = Content(
+            rank: rank, name: nameView, season: seasonView, score: score,
+            stars: starView, accuracy: accuracyView
+        )
+        applySurface(isPlayer: isPlayer)
     }
 
     @available(*, unavailable)
@@ -651,11 +762,103 @@ final class UKSongLeaderboardEntryRowView: UIButton {
 
     override var isHighlighted: Bool {
         didSet {
-            guard !isPlayerRow else { alpha = isHighlighted ? 0.8 : 1; return }
-            backgroundColor = isHighlighted ? UIColor.white.withAlphaComponent(0.1) : .clear
+            applyHighlight()
         }
     }
 
-    private let isPlayerRow: Bool
+    /// Updates this row when a new model has the same hierarchy, columns and traits.
+    ///
+    /// - Parameters:
+    ///   - entry: The replacement board row.
+    ///   - isPlayer: The selected player's own row.
+    ///   - columns: The section's fitted columns.
+    ///   - currentSeason: The catalogue's current season.
+    ///   - chevron: nil for no chevron column; false keeps its width invisible; true draws it.
+    ///   - hint: Spoken hint for a row with a route.
+    ///   - separateParts: Keep the row's values as separate VoiceOver elements.
+    ///   - horizontalPadding: Side padding.
+    ///   - starsAfterScore: Draw stars if the columns show them.
+    ///   - probeNameWidth: Offscreen sizing-row name width.
+    /// - Returns: Whether the existing hierarchy could be reused.
+    @discardableResult
+    func updateIfCompatible(
+        entry: LeaderboardEntry, isPlayer: Bool, columns: LeaderboardRowColumns?, currentSeason: Int?,
+        chevron: Bool?, hint: String? = nil, separateParts: Bool = false, horizontalPadding: CGFloat = 12,
+        starsAfterScore: Bool = false, probeNameWidth: CGFloat? = nil
+    ) -> Bool {
+        let next = Self.makeLayout(
+            entry: entry, columns: columns, chevron: chevron, separateParts: separateParts,
+            horizontalPadding: horizontalPadding, starsAfterScore: starsAfterScore, probeNameWidth: probeNameWidth
+        )
+        guard let content, layout == next else { return false }
+        let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
+        let name = SongLeaderboardEntryRow.displayName(entry)
+        let rankText = SongLeaderboardEntryRow.spokenRank(entry.rank, isPlayer: isPlayer)
+        content.rank.text = "#\(entry.rank.formatted())"
+        content.rank.font = UKFont.font(.body, weight: isPlayer ? .bold : nil, monospacedDigit: true)
+        content.rank.accessibilityLabel = rankText
+        content.name.apply(name: name, emphasized: isPlayer)
+        var spokenParts = [rankText, name]
+
+        let season = entry.season.flatMap { $0 > 0 ? $0 : nil }
+        if let season, let pill = content.season {
+            pill.apply(season: season, current: season == currentSeason, accessibilitySize: accessibilitySize)
+            spokenParts.append(ScoreSeasonPill.spokenLabel(season: season, current: season == currentSeason))
+        }
+
+        content.score.text = entry.score.formatted()
+        spokenParts.append(entry.score.formatted())
+        if let label = content.stars?.accessibilityLabel {
+            spokenParts.append(label)
+        }
+        if let accuracy = content.accuracy {
+            guard accuracy.apply(
+                accuracy: entry.accuracy, fullCombo: entry.isFullCombo == true,
+                accessibilitySize: accessibilitySize, identifier: "fst.score.accuracy.\(entry.accountId)"
+            ) else { return false }
+            spokenParts.append(accuracy.accessibilityLabel ?? "")
+        }
+        if chevron == true, !separateParts {
+            accessibilityLabel = spokenParts.joined(separator: ", ")
+            accessibilityHint = hint
+        }
+        applySurface(isPlayer: isPlayer)
+        setNeedsLayout()
+        return true
+    }
+
+    private static func makeLayout(
+        entry: LeaderboardEntry, columns: LeaderboardRowColumns?, chevron: Bool?, separateParts: Bool,
+        horizontalPadding: CGFloat, starsAfterScore: Bool, probeNameWidth: CGFloat?
+    ) -> Layout {
+        let stars = starsAfterScore && columns?.showsStars == true
+            ? entry.stars.flatMap { $0 > 0 ? $0 : nil }
+            : nil
+        let display = stars.map { StarRating.display(stars: $0, gold: false) }
+        let accuracyPresent = entry.accuracy.map { (try? ScoreFormatting.accuracyTint($0)) != nil } ?? (entry.isFullCombo == true)
+        return Layout(
+            columns: columns, contentSize: UITraitCollection.current.preferredContentSizeCategory,
+            chevron: chevron, separateParts: separateParts, horizontalPadding: horizontalPadding,
+            starsAfterScore: starsAfterScore, probeNameWidth: probeNameWidth,
+            seasonPresent: columns?.showsSeason == true
+                && entry.season.flatMap { $0 > 0 ? $0 : nil } != nil,
+            starCount: display?.count, starGold: display?.gold, accuracyPresent: accuracyPresent
+        )
+    }
+
+    private func applySurface(isPlayer: Bool) {
+        isPlayerRow = isPlayer
+        applyHighlight()
+    }
+
+    private func applyHighlight() {
+        if isPlayerRow {
+            backgroundColor = UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75)
+            alpha = isHighlighted ? 0.8 : 1
+        } else {
+            alpha = 1
+            backgroundColor = isHighlighted ? UIColor.white.withAlphaComponent(0.1) : .clear
+        }
+    }
 }
 #endif

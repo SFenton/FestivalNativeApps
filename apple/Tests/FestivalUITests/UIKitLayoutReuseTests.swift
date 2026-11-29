@@ -464,6 +464,92 @@ struct UIKitLayoutReuseTests {
         #expect(UIKitLayoutCostProbe.snapshot.leaderboardCellLayoutBuilds == 1)
     }
 
+    @Test("A compatible song-board row updates values and accessibility without rebuilding its hierarchy")
+    func songBoardRowReusesCompatibleHierarchy() throws {
+        let row = UKSongScoreRowView()
+        let columns = LeaderboardRowColumns(
+            surface: .songLeaderboard, showsAccuracy: true, showsSeason: false,
+            showsDifficulty: false, showsStars: false, rankLabel: "#999",
+            scoreLabel: "999,999", ratingLabel: nil
+        )
+        let first = LeaderboardEntry(
+            accountId: "fixture-first", displayName: "Fixture One", score: 100_000, rank: 3,
+            localRank: nil, accuracy: 980_000, isFullCombo: false, stars: nil, season: nil,
+            difficulty: nil
+        )
+        row.apply(UKSongScoreRowView.Model(
+            entry: first, columns: columns, identifier: "fst.test.song-row.first"
+        ))
+        let original = try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: row).first)
+        let originalTree = viewTreeIdentifiers(original)
+        let originalBadge = try #require(descendants(of: UKAccuracyBadgeView.self, in: original).first)
+
+        let second = LeaderboardEntry(
+            accountId: "fixture-second", displayName: "Fixture Two", score: 222_222, rank: 12,
+            localRank: nil, accuracy: 1_000_000, isFullCombo: true, stars: nil, season: nil,
+            difficulty: nil
+        )
+        row.apply(UKSongScoreRowView.Model(
+            entry: second, isPlayer: true, columns: columns,
+            identifier: "fst.test.song-row.second", hint: "Open player"
+        ))
+
+        let reused = try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: row).first)
+        #expect(reused === original)
+        #expect(viewTreeIdentifiers(reused) == originalTree)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: reused).first === originalBadge)
+        #expect(reused.accessibilityContainerType == .semanticGroup)
+        #expect(reused.accessibilityIdentifier == "fst.test.song-row.second")
+        #expect(originalBadge.accessibilityIdentifier == "fst.score.accuracy.fixture-second")
+        #expect(originalBadge.accessibilityLabel == "Full combo, accuracy 100%")
+        let labels = descendants(of: UILabel.self, in: reused)
+        #expect(labels.contains { $0.text == "#12" && $0.accessibilityLabel == "Your rank, 12th" })
+        #expect(labels.contains { $0.text == "Fixture Two" && $0.accessibilityLabel == "Fixture Two" })
+        #expect(labels.contains { $0.text == "222,222" })
+        #expect(!reused.isAccessibilityElement)
+    }
+
+    @Test("A song-board row rebuilds for changed columns or text traits")
+    func songBoardRowInvalidatesIncompatibleHierarchy() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 500))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let row = UKSongScoreRowView()
+        child.view.addSubview(row)
+        let entry = LeaderboardEntry(
+            accountId: "fixture-row", displayName: "Fixture Row", score: 123_456, rank: 7,
+            localRank: nil, accuracy: 970_000, isFullCombo: false, stars: nil, season: 9,
+            difficulty: nil
+        )
+        var model = UKSongScoreRowView.Model(
+            entry: entry, currentSeason: 9, columns: LeaderboardRowColumns(
+                surface: .songLeaderboard, showsAccuracy: true, showsSeason: false,
+                showsDifficulty: false, showsStars: false, rankLabel: "#999",
+                scoreLabel: "999,999", ratingLabel: nil
+            ),
+            identifier: "fst.test.song-row.invalidated"
+        )
+        row.apply(model)
+        let original = try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: row).first)
+
+        model.columns?.showsSeason = true
+        row.apply(model)
+        let newColumns = try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: row).first)
+        #expect(newColumns !== original)
+        #expect(descendants(of: UKSeasonPillView.self, in: newColumns).count == 1)
+
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        child.updateTraitsIfNeeded()
+        let accessibility = try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: row).first)
+        #expect(accessibility !== newColumns)
+        #expect(accessibility.accessibilityIdentifier == "fst.test.song-row.invalidated")
+        let badge = try #require(descendants(of: UKAccuracyBadgeView.self, in: accessibility).first)
+        #expect(badge.accessibilityLabel == "Accuracy 97%")
+    }
+
     @Test("A same-shape Songs reuse keeps its paint tree and preferred height")
     func songsCellReusesItsRowHierarchy() throws {
         UIKitLayoutCostProbe.beginTesting()

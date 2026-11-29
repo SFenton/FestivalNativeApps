@@ -23,6 +23,7 @@ final class UKSongScoreRowView: UKRowHostView {
     }
 
     private var model: Model?
+    private var row: UKSongLeaderboardEntryRowView?
 
     /// Fills the row.
     ///
@@ -31,14 +32,22 @@ final class UKSongScoreRowView: UKRowHostView {
         self.model = model
         var columns = model.columns
         if model.seasonColumn { columns?.showsSeason = true }
-        let row = UKSongLeaderboardEntryRowView(
+        let reused = row?.updateIfCompatible(
             entry: model.entry, isPlayer: model.isPlayer, columns: columns, currentSeason: model.currentSeason,
             chevron: true, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
             starsAfterScore: model.starsAfterScore
-        )
-        host(row)
-        row.accessibilityContainerType = .semanticGroup
-        row.accessibilityIdentifier = model.identifier
+        ) == true
+        if !reused {
+            let replacement = UKSongLeaderboardEntryRowView(
+                entry: model.entry, isPlayer: model.isPlayer, columns: columns, currentSeason: model.currentSeason,
+                chevron: true, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
+                starsAfterScore: model.starsAfterScore
+            )
+            row = replacement
+            host(replacement)
+        }
+        row?.accessibilityContainerType = .semanticGroup
+        row?.accessibilityIdentifier = model.identifier
         accessibilityIdentifier = nil
     }
 
