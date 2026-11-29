@@ -51,6 +51,7 @@ final class ScrollCostDriver {
         let pacer = FramePacer()
         pacer.begin()
         let wallStart = Date().timeIntervalSince1970
+        let machStart = mach_absolute_time()
         var distance = 0.0
         if let scrollView {
             let mover = Mover(scrollView: scrollView, speed: config.speed, horizontal: config.horizontal)
@@ -63,6 +64,7 @@ final class ScrollCostDriver {
         } else {
             try? await Task.sleep(until: end, clock: .continuous)
         }
+        let machEnd = mach_absolute_time()
         pacer.finish()
         let wallEnd = Date().timeIntervalSince1970
         var report = meter.finish()
@@ -75,6 +77,7 @@ final class ScrollCostDriver {
         // The wall-clock window lets the host's GPU and render-server samples (`tools/perf_sampler.py`) be matched to this run.
         report.note = metadata + (metadata.isEmpty ? "" : " ") + pacer.summary
             + " t0=\(String(format: "%.3f", wallStart)) t1=\(String(format: "%.3f", wallEnd))"
+            + " mach_t0=\(machStart) mach_t1=\(machEnd)"
         return report.summary
     }
 

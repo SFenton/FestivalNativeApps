@@ -430,6 +430,26 @@ def frame_presentations(lifetimes: list[dict[str, str | None]]) -> list[dict]:
     return [frames[key] for key in sorted(frames)]
 
 
+def mach_window_ns(time_info: list[dict[str, str | None]], start: int, end: int) -> tuple[int, int]:
+    """Convert device mach_absolute_time bounds to nanoseconds from the same trace's epoch.
+
+    Requires a single run-start calibration and a nonempty window. Do not mix the
+    continuous and absolute clock epochs, or round either through a wall clock.
+    """
+    if len(time_info) != 1 or time_info[0].get("update-time") != "0":
+        raise ValueError("Expected one run-start time-info calibration.")
+    clock = time_info[0]
+    ratio = (clock.get("timebase-info") or "").split("/")
+    epoch = clock.get("mabs-epoch") or ""
+    if not epoch.isdecimal() or len(ratio) != 2 or not all(v.isdecimal() and int(v) > 0 for v in ratio):
+        raise ValueError("Invalid absolute epoch or Mach timebase in time-info.")
+    origin = int(epoch)
+    if not origin <= start < end:
+        raise ValueError("Mach window must start inside the trace and end after its start.")
+    num, den = map(int, ratio)
+    return (start - origin) * num // den, (end - origin) * num // den
+
+
 def missing_swap_rows(lifetimes: list[dict[str, str | None]], swaps: list[dict[str, str | None]]) -> dict:
     """How many frame lifetimes have no row in the ``display-surface-swap`` export.
 
@@ -516,9 +536,16 @@ def cmd_frame_lifetimes(args: argparse.Namespace) -> int:
     report: dict = {}
     if args.swaps:
         report["swap_export"] = missing_swap_rows(lifetimes, read_trace_table(args.swaps.read_text()))
+    if args.time_info and not args.window:
+        raise ValueError("--time-info requires --window LABEL MACH_T0 MACH_T1.")
     if args.window:
-        report["windows"] = {label: summarize_frames(frames, int(start), int(end))
-                             for label, start, end in args.window}
+        clock = read_trace_table(args.time_info.read_text()) if args.time_info else None
+        report["windows"] = {}
+        for label, start, end in args.window:
+            bounds = int(start), int(end)
+            if clock is not None:
+                bounds = mach_window_ns(clock, *bounds)
+            report["windows"][label] = summarize_frames(frames, *bounds)
     else:
         report["trace"] = summarize_frames(frames)
     if args.per_second:
@@ -944,8 +971,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Presentation cadence, render-server time and hitches from an exported coreanimation-lifetime-interval XML")
     lifetimes.add_argument("xml", type=Path)
     lifetimes.add_argument("--swaps", type=Path, help="display-surface-swap XML: report rows the export dropped")
-    lifetimes.add_argument("--window", nargs=3, action="append", metavar=("LABEL", "START_NS", "END_NS"),
-                           help="Trace-relative window (repeatable); default is the whole trace")
+    lifetimes.add_argument("--time-info", type=Path,
+                           help="same-run time-info XML; interpret --window bounds as device mach_absolute_time ticks")
+    lifetimes.add_argument("--window", nargs=3, action="append", metavar=("LABEL", "START", "END"),
+                           help="Trace-relative nanoseconds, or raw Mach ticks with --time-info (repeatable)")
     lifetimes.add_argument("--per-second", type=int, metavar="MIN_FRAMES",
                            help="Also summarize each second that presented at least this many frames")
     lifetimes.set_defaults(func=cmd_frame_lifetimes)

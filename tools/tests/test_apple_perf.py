@@ -15,6 +15,7 @@ from tools.apple_perf import (
     fling_frames,
     frame_presentations,
     ipad_product,
+    mach_window_ns,
     missing_swap_rows,
     parse_cpu_time,
     parse_launch_pid,
@@ -38,6 +39,18 @@ TRACE = """<?xml version="1.0"?>
 <row><thread id="8" fmt="Worker"/><tagged-backtrace id="9">
 <frame ref="3"/><frame id="10" name="decode"><binary ref="6"/></frame></tagged-backtrace></row>
 </node></trace-query-result>"""
+
+
+class TraceClockTests(unittest.TestCase):
+    def test_device_ticks_do_not_use_the_rounded_wall_or_continuous_epoch(self):
+        clock = {"mabs-epoch": "9007199254740993", "mct-epoch": "18014398509481986",
+                 "timebase-info": "125/3", "update-time": "0", "trace-start-time": "100.000000000"}
+        base = int(clock["mabs-epoch"])
+        self.assertEqual(mach_window_ns([clock], base + 3, base + 9), (125, 375))
+        with self.assertRaises(ValueError):
+            mach_window_ns([clock], base - 3, base + 9)
+        with self.assertRaises(ValueError):
+            mach_window_ns([{**clock, "timebase-info": "125/0"}], base + 3, base + 9)
 
 
 class CpuTests(unittest.TestCase):
