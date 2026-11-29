@@ -113,6 +113,7 @@ targets:
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
       - path: Tests/FestivalUITests/PerfProbeTests.swift
+      - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
     dependencies:
       - target: FestivalMobile
       - package: FestivalApple

@@ -4,6 +4,8 @@
 
 ## Decision per layout
 
+UIKit result cells own at most two card slots, not a view for every search result. Rebinding a slot updates its artwork, spoken identity and activation destination together. A slot dropped on a two-to-one-column change must stop loading its old artwork.
+
 | Layout | Entry point | Surface |
 |---|---|---|
 | iPhone (iOS 18+) | Trailing `Tab(value: RootTab.search, role: .search)`: the separate round Search button beside the tab capsule on iOS 26 | `GlobalSearchTab`: system `.searchable` field focused on selection (keyboard up), scope bar and results below |

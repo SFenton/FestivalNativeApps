@@ -35,6 +35,7 @@ final class UKPlayerBandRowView: UIControl {
     private let details = UIStackView()
     private var lines: [(row: UIStackView, name: UKRowLabel, icons: UIStackView)] = []
     private let countLabel = UKLabel(style: .caption1)
+    private var cardEdges: (top: NSLayoutConstraint, left: NSLayoutConstraint, bottom: NSLayoutConstraint, right: NSLayoutConstraint)?
 
     /// Creates the row.
     ///
@@ -77,11 +78,18 @@ final class UKPlayerBandRowView: UIControl {
     ///
     /// - Parameters:
     ///   - next: The band whose values and destination replace the previous band's.
+    ///   - cardInsets: New spacing around the standalone card if its column changes.
     ///   - onOpen: The current navigation action.
-    func update(_ next: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) {
+    func update(_ next: PlayerBandEntry, cardInsets: UIEdgeInsets? = nil, onOpen: @escaping (AppRoute) -> Void) {
         let previous = entry.members
         entry = next
         self.onOpen = onOpen
+        if let cardInsets, let cardEdges {
+            cardEdges.top.constant = cardInsets.top
+            cardEdges.left.constant = cardInsets.left
+            cardEdges.bottom.constant = -cardInsets.bottom
+            cardEdges.right.constant = -cardInsets.right
+        }
         updateValues(previous: previous)
     }
 
@@ -118,7 +126,14 @@ final class UKPlayerBandRowView: UIControl {
         let surface: UIView
         if let card {
             card.isUserInteractionEnabled = false
-            ukPin(card, insets: cardInsets)
+            card.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(card)
+            let top = card.topAnchor.constraint(equalTo: topAnchor, constant: cardInsets.top)
+            let left = card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: cardInsets.left)
+            let bottom = card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -cardInsets.bottom)
+            let right = card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -cardInsets.right)
+            cardEdges = (top, left, bottom, right)
+            NSLayoutConstraint.activate([top, left, bottom, right])
             surface = card
         } else {
             surface = self
