@@ -310,7 +310,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         if preparesOpening, cards.isEmpty, settledKey == nil, !lastLayoutKey.isEmpty, viewIfLoaded?.window != nil,
            let grid = startGrid() {
             let generation = gridGeneration
-            let frame = OpeningFrame()
+            let frame = UKOpeningFrame()
             for start in stride(from: 0, to: grid.count, by: grid.columns) {
                 if start > 0 { await frame.next() }
                 // A rotation can synchronously replace the entire covered grid while this build yields.
@@ -426,34 +426,6 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         guard let grid = startGrid() else { return }
         for start in stride(from: 0, to: grid.count, by: grid.columns) { appendRow(startingAt: start, in: grid) }
         quickLinks.scrollViewDidScroll()
-    }
-
-    /// Yields covered construction to UIKit between grid rows; never drives scrolling or requests a refresh rate.
-    @MainActor private final class OpeningFrame: NSObject {
-        private var link: CADisplayLink?
-        private var continuation: CheckedContinuation<Void, Never>?
-
-        /// Waits for the next display update or for the owning load to be cancelled.
-        func next() async {
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    guard !Task.isCancelled else { continuation.resume(); return }
-                    self.continuation = continuation
-                    let link = CADisplayLink(target: self, selector: #selector(frameArrived(_:)))
-                    self.link = link
-                    link.add(to: .main, forMode: .common)
-                }
-            } onCancel: { Task { @MainActor in self.finish() } }
-        }
-
-        @objc private func frameArrived(_ sender: CADisplayLink) { finish() }
-
-        private func finish() {
-            link?.invalidate()
-            link = nil
-            continuation?.resume()
-            continuation = nil
-        }
     }
 
     private func cardHeader(_ title: String, instrument: Instrument?) -> UIView {

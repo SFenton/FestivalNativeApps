@@ -2,6 +2,38 @@
 import FestivalCore
 import UIKit
 
+// MARK: - Opening work
+
+/// Lets UIKit commit a frame between batches of main-thread content construction.
+/// Does not request a refresh rate or drive the scroll view.
+@MainActor
+final class UKOpeningFrame: NSObject {
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    /// Waits for the next display update or for the owning load to be cancelled.
+    func next() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(); return }
+                self.continuation = continuation
+                let link = CADisplayLink(target: self, selector: #selector(frameArrived(_:)))
+                self.link = link
+                link.add(to: .main, forMode: .common)
+            }
+        } onCancel: { Task { @MainActor in self.finish() } }
+    }
+
+    @objc private func frameArrived(_ sender: CADisplayLink) { finish() }
+
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 // MARK: - Fade in
 
 /// The app-wide "new content fades in as it loads" rule (``FestivalFadeIn``): opacity 0

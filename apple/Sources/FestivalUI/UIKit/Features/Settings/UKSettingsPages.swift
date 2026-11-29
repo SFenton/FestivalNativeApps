@@ -12,9 +12,11 @@ import UIKit
 enum UKPrivacyPolicyContent {
     /// Builds the content column.
     ///
-    /// - Parameter policy: The policy to show.
-    /// - Returns: A vertical stack of the date and sections.
-    static func make(policy: PrivacyPolicy = .current) -> UIStackView {
+    /// - Parameters:
+    ///   - policy: The policy to show.
+    ///   - includeSections: Build all sections immediately for an inline pane.
+    /// - Returns: The dated document column.
+    static func make(policy: PrivacyPolicy = .current, includeSections: Bool = true) -> UIStackView {
         let column = UIStackView()
         column.axis = .vertical
         column.spacing = 24
@@ -23,7 +25,14 @@ enum UKPrivacyPolicyContent {
         let date = UKLabel(policy.effectiveDateText, style: .subheadline, weight: .semibold)
         date.accessibilityIdentifier = "fst.privacy-policy.effective-date"
         column.addArrangedSubview(date)
-        for section in policy.sections {
+        if includeSections {
+            for section in policy.sections { append(section, to: column) }
+        }
+        return column
+    }
+
+        /// Appends one complete heading and its selectable paragraphs or bullets in reading order.
+        static func append(_ section: PrivacyPolicy.Section, to column: UIStackView) {
             let block = UIStackView()
             block.axis = .vertical
             block.spacing = 10
@@ -33,7 +42,8 @@ enum UKPrivacyPolicyContent {
             for item in section.blocks {
                 switch item {
                 case let .paragraph(text):
-                    block.addArrangedSubview(UKPolicyTextView(PrivacyPolicy.styledText(text, boldLead: false)))
+                    block.addArrangedSubview(
+                        UKPolicyTextView(PrivacyPolicy.styledText(text, boldLead: false)))
                 case let .bullets(items):
                     let list = UIStackView()
                     list.axis = .vertical
@@ -47,15 +57,14 @@ enum UKPrivacyPolicyContent {
                         dot.isAccessibilityElement = false
                         dot.setContentHuggingPriority(.required, for: .horizontal)
                         row.addArrangedSubview(dot)
-                        row.addArrangedSubview(UKPolicyTextView(PrivacyPolicy.styledText(bullet, boldLead: true)))
+                        row.addArrangedSubview(
+                            UKPolicyTextView(PrivacyPolicy.styledText(bullet, boldLead: true)))
                         list.addArrangedSubview(row)
                     }
                     block.addArrangedSubview(list)
                 }
             }
             column.addArrangedSubview(block)
-        }
-        return column
     }
 }
 
@@ -123,6 +132,9 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
     private let containment = FentonContentContainmentView()
     private let scrollView = UIScrollView()
     private let policy: PrivacyPolicy
+    private lazy var content = UKPrivacyPolicyContent.make(policy: policy, includeSections: false)
+    private var nextSection = 0
+    private var opening: Task<Void, Never>?
     var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the page.
@@ -145,7 +157,6 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
         containment.contentInsetsOverride = .zero
         containment.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(containment)
-        let content = UKPrivacyPolicyContent.make(policy: policy)
         NSLayoutConstraint.activate([
             containment.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             containment.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -157,6 +168,16 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
             content, in: scrollView, side: 20, top: 8, bottom: 32,
             readableWidth: scrollView.safeAreaLayoutGuide.widthAnchor
         )
+        if UKAccessibility.reduceMotion || UIAccessibility.isVoiceOverRunning { appendRemainder(); return }
+        if nextSection < policy.sections.count { appendNext() }
+        opening = Task { [weak self] in
+            let frame = UKOpeningFrame()
+            while let self, nextSection < policy.sections.count {
+                await frame.next()
+                guard !Task.isCancelled, nextSection < policy.sections.count else { return }
+                appendNext()
+            }
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -164,12 +185,47 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
         if UKSettingsScrollPage.remeasureLabels(in: scrollView) { scrollView.setNeedsLayout() }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        view.layoutIfNeeded()
+        while nextSection < policy.sections.count && content.bounds.height < scrollView.bounds.height {
+            appendNext()
+            scrollView.setNeedsLayout()
+            scrollView.layoutIfNeeded()
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        opening?.cancel()
+        opening = nil
+        appendRemainder()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        opening?.cancel()
+        opening = nil
+    }
+
+    private func appendNext() {
+        let section = policy.sections[nextSection]
+        nextSection += 1
+        UKPrivacyPolicyContent.append(section, to: content)
+    }
+
+    private func appendRemainder() {
+        while nextSection < policy.sections.count { appendNext() }
+    }
+
     /// Presents the policy as a large sheet.
     ///
     /// - Parameter presenter: The controller to present from.
     static func present(from presenter: UIViewController) {
+        let page = UKPrivacyPolicyViewController()
+        presenter.traitCollection.performAsCurrent { page.loadViewIfNeeded() }
         UKSheet.present(
-            UKPrivacyPolicyViewController(), from: presenter, title: PrivacyPolicy.current.title,
+            page, from: presenter, title: PrivacyPolicy.current.title,
             closeIdentifier: "fst.privacy-policy.close", size: .large
         )
     }
