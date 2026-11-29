@@ -583,6 +583,44 @@ within one refresh). This is **image-bearing fixture evidence, not live service
 evidence**. A Suggestions reparenting trial lost its initial hitch-time gain
 on reversal and was not retained.
 
+**Band song leaderboard correction:** its reusable cell had still rebuilt the
+member lines and score footer for each incoming row. The full board and Song
+Detail now share the same content view. Rebind the names, score, emphasis,
+badges and spoken action on reuse; rebuild the affected hierarchy when its
+shape or accessibility layout changes. On the rich-art fixture, the treatment,
+reversal, and repeat had **8.1 → 61.9 → 9.9 hitch ms/s**. Both reversal passes
+had **16.67 ms** p95; all four treatment passes had **8.34 ms** p95, at the same
+2,091 pt scroll range. On the last pair, `UKSongBandCardView.apply` fell from
+501 to 125 sampled main-thread ms. Whole-device GPU changed from 21.7% to
+22.4%: the evidence is for fewer row-entry stalls, not reduced GPU utilization.
+
+**Final fixture gate, one signed Release executable:** all 25 independently
+scrollable destinations passed both 900 pt/s runs. Across 50 windows and
+34,709 presented intervals, the worst p95 was **8.342 ms** (one 120 Hz refresh,
+with 0.05 ms clock tolerance). Three fixed screens fit and Home redirects;
+none received an invented scroll score. The newly moving states included 40
+Shop offers, 36 All Rivals rows, 20 Almost Passed comparisons, 32 Lead history
+entries, 20 local Search song results and 12 text-path activations. Each
+variant changed only its own sealed replies. The full route/controller,
+content, travel, per-window frame and artwork evidence is in
+`apple/build/perf/pro18-pages-20261128/evidence/cad9-final-acceptance/`.
+Passing p95 is not the same as hitch-free: dense Score History had the least
+headroom (96.07% in budget in its slower pass, 45.1 hitch ms/s overall).
+
+**Service-backed observation (build 9):** after the fixture gate passed, the
+separate Edges Off Release app made 18 successful public API reads and 39
+HTTPS image reads by the last snapshot (10.0 MB of service data, 7.0 MB of
+image data, decimal). Four independent snapshots found the populated standalone
+overview and a visible bitmap on its presentation layer. The interval between
+the first and last snapshots was stationary: 0 ms of hitch time, 6.6%
+whole-device GPU and 33.1 presentations/s with the artwork animating. During
+opening there were three flagged hitches, worst **85.1 ms**; `renderCards`
+sampled 111 main-thread ms for the populated cards. The two-minute recording
+contained no accepted human scrolls. Its idle interval is **not** a live scroll
+p95, and the fixture pass does not certify production scrolling. Raw receipts
+are in `evidence/cad9-service-1129-115218/`; the app executable SHA-256 is
+`ac86fc89361ec8def74bfb511dab22f69094eca1ce649eabe5bc6a30ebcf4212`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
