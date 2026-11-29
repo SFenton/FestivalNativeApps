@@ -408,7 +408,8 @@ class UKSelfSizingCell: UICollectionViewCell {
     var fittingHeightScale: CGFloat { 1 }
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
+        // Keep the layout's attributes, but don't fit the cell twice at the proposed width.
+        let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
         attributes.size = CGSize(
             width: layoutAttributes.size.width,
             height: UKSelfSizing.fittingHeight(of: contentView, width: layoutAttributes.size.width, scale: fittingHeightScale)
