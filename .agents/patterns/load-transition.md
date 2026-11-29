@@ -54,6 +54,11 @@ Chose shared filling placement over leaving the raw midpoint or introducing a sp
 
 ## Canonical implementation
 
+On Apple, the minimum spinner hold starts when the spinner appears. A read
+settling during that hold must not restart it: UIKit `UKReloadGate` and SwiftUI
+`FestivalReloadGate` retain the timer for the same pending wait. Content stays
+hidden from touch and VoiceOver until reveal (`UIKitReloadGateTests`).
+
 Page spinner placement extends [empty-error-states](empty-error-states.md) R2/R7 to loads (#624): centre in the visible content region below top/page controls and above bottom chrome, never in a fixed fraction of the viewport. On Android, `LoadingRegion` is shared by `LoadingView`, `FestivalLoadGate` and `LoadSwapSpinner`; it reads the measured region in window coordinates and applies the existing `HingeSide` policy (wider/leading book pane, lower tabletop pane, no split on a flat fold). A pane already beside the fold keeps its own centre. Gates whose content clears bottom chrome inside a scroll view pass `spinnerPadding`, so the spinner clears that chrome without shrinking the content viewport. Lazy-list/grid spinners use `rememberEmptyRegion`/`fillEmptyRegion`, including every board and Player Bands. Local in-card spinners and Paths keep their own region (`LoadSwapSpinner(avoidHinge = false)` for the Rank History card). This changes no fade timing or busy-indicator semantics (R2/R3/R6). Material 3 `layout-and-responsive.md`, Hinge-Aware Layouts: "Never place interactive content or critical information across the hinge area"; flat posture is one Medium/Expanded window. Tests: `LoadingPlacementUiTest`, `SongLoadingAccessibilityJourneyTest`.
 
 | Sub-behavior | Apple | Android | Windows |

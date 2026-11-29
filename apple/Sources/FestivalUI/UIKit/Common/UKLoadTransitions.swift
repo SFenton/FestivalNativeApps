@@ -195,11 +195,12 @@ final class UKReloadGate: UIView {
         guard next != transition else { return }
         let reveals = next.phase == .content && transition.phase != .content
         let phaseChanged = next.phase != transition.phase
+        let waitChanged = next.pendingWait != transition.pendingWait
         if reveals { onReveal?() }
         let previous = transition.phase
         transition = next
         render(animation: phaseChanged ? animation(from: previous, to: next.phase) : nil)
-        scheduleWait()
+        if waitChanged { scheduleWait() }
     }
 
     private enum FadeKind {

@@ -107,6 +107,7 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
