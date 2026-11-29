@@ -482,23 +482,73 @@ launch of the live Edges Off app had 62.51 and 83.35 ms hitches during initial
 card construction and layout. The repeatable workload used a separate signed,
 loopback-only Release app, the full-width 402 pt overview, a populated Lead
 card, and nominal thermal state with Low Power Mode off. A first capture that
-scrolled against onboarding was discarded.
+scrolled against onboarding was discarded. The first signed scratch builds
+also gave the app and its SwiftPM resource bundle the same identifier. Four
+bundled instrument/star lookups returned nil on the phone despite the images
+being in `Assets.car`. With distinct identifiers all four resolved. The
+page measurements below use **only** the corrected, on-device-verified assets.
 
 The initial layout constructed five skeleton rows per card behind the page
 spinner, only to replace them when the requests settled. Skipping that one
-unseen pass took `renderCards` from **83 to 66 sampled main-thread ms** on
-opening; reversing the change brought it back to **84 ms**. The populated
-render remained (65–67 ms). Retain the guard, including the settled error
-path. The launch's initial Songs layout and scratch route restoration are in
-these traces: the first-content timer is **not** time to a usable overview.
+unseen pass removed about 17 sampled main-thread ms on opening in the original
+intervention and reversal. The populated and error cards still render. Opening
+is not hitch-free: even with the optimization an individual startup had a
+133 ms hitch. The initial Songs layout and scratch route restoration are in
+these traces; first content is **not** time to a usable overview.
 
-In the original two steady 900 pt/s scroll windows, the app presented **116.7
-and 118.0 frames/s**, with **8.34 ms p95**, no Instruments-flagged hitches, and
-**22.4% whole-phone GPU**. This driver requests a fast display link. It neither
-reproduces free deceleration nor establishes that a person's flick is smooth;
-XCTest timed out enabling automation on this phone before it delivered a gesture.
-The physical Duo measurements above are separate. Raw traces, fixture receipts
-and per-page results are under `apple/build/perf/pro18-pages-20261128/evidence/`.
+The corrected steady-scroll reference presented **113.0 frames/s**, with
+**8.34 ms p95**, zero hitch time and **21.9% whole-device GPU**. Deferring native
+Quick Links menu construction until opening reduced main CPU in both matched
+runs (81.8 → 75.6 and 76.9 → 69.1 ms/s); the frame interval stayed at 8.34 ms
+p95. The current section remains accessible while scrolling. An attempted
+menu-image cache did not show an end-to-end benefit and was dropped.
+
+### iPhone 18 Pro page pass (2026-11-29)
+
+All **23 contract pages and six additional destinations** had a front-controller
+and content receipt. Nineteen had actual motion, nine loaded fixtures fit without
+vertical scrolling, and Home redirected to Songs. No score was assigned to a
+background scroll view or to a fixture miss. The raw traces and the complete
+per-page `all-pages.html` and `page-coverage.tsv` are in
+`apple/build/perf/pro18-pages-20261128/evidence/`.
+
+| Page / isolated change | Hitch ms per scrolling second, before → after | Frame interval p95 (ms) | Main CPU (ms/s) | Whole-device GPU (%) |
+|---|---:|---:|---:|---:|
+| Solo song leaderboard: reuse compatible score rows | 57.6 → 5.2 | 16.67 → 8.34 | 187 → 137 | 21.0 → 22.1 |
+| Player Bands: rebind compatible member cards | 58.2 → 24.0 | 16.66 → 8.34 | 135 → 103 | 18.6 → 18.6 |
+| Song band leaderboard: same cell sizing change | 74.4 → 58.8 | 16.67 → 16.67 | 190 → 185 | 20.8 → 20.3 |
+| Notifications: read the Edges Off flag once | 34.4 → 8.7 | 8.34 → 8.33 | 275 → 195 | 31.9 → 35.0 |
+| Songs: same flag change | 0.0 → 3.4 | 8.34 → 8.34 | 313 → 244 | 23.3 → 23.8 |
+
+Two 900 pt/s fixture sweeps per arm; interval p95 pools actual in-window
+presentations, not callback times. The three leaderboard pairs kept the same
+viewport and scroll range. Hitch time and CPU gains do not mean every gauge
+improved: the **band song leaderboard still hitched**, and GPU did not generally
+fall. Songs/Notifications retained the requested clear pinned headings, hard
+row clipping and opaque accessibility fallback in the separate Edges Off app;
+the flag measurement did not change shipping edge policy.
+
+The shared sizing change alone looked promising on Player Bands in isolation,
+but that gain did not repeat in the integrated build. Reusing the member lines
+only when their instrument layout matched did repeat (55.7 → 24.0 and
+58.2 → 24.0 hitch ms/s). Rebinding updates names, counts, accessibility and
+the tap destination; changed artwork or member count gets a fresh row. On the
+song band board, reversing single-pass sizing in the integrated build raised
+hitch time from 58.6 to 71.6 ms/s; its p95 remained 16.67 ms either way.
+The integrated solo score board recorded zero hitch time across two short
+windows; that is not a general zero-hitch guarantee.
+
+**Installed for manual use:** FST Edges Off **build 8**, live and instrument-free,
+opens the standalone overview. The signed executable's SHA-256 is
+`7723a2acaac9ea79af4046c305a59d477a9961f9f1b5307d06023726e5d6d140`.
+Only the separate Edges Off install on the Pro changed; the receipt and
+other-app comparison are in `evidence/manual-v8/`. No changes were deployed
+to the Duo or retail.
+
+The fixture driver requests a fast display link and does **not** reproduce finger
+deceleration. The physical native-flick retry after reconnect again timed out
+enabling XCTest Automation Mode before any input. The original unfolded Duo
+observation remains unverified, not contradicted by the Pro measurements.
 
 ## Ownership boundaries
 
