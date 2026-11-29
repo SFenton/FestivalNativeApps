@@ -550,6 +550,39 @@ deceleration. The physical native-flick retry after reconnect again timed out
 enabling XCTest Automation Mode before any input. The original unfolded Duo
 observation remains unverified, not contradicted by the Pro measurements.
 
+### What the 16.67 ms p95 meant on the 18 Pro
+
+The earlier wall-clock windows above are historical estimates. The Instruments
+`time-info` wall epoch in those exports dropped the fractional second; on one
+Band Rankings trace the offset to the fractional TOC date alone was 959 ms.
+That could include idle presentations at the end of a nominal scroll window.
+The TOC wall date is not a replacement calibration. Use the app's device Mach
+ticks and the same trace's absolute epoch/timebase, without trimming either
+end of the measured action.
+
+On the unchanged render-complete probe with that measurement fix, **Band
+Rankings** had 98.81% and 100% of intervals inside one refresh; **Player Bands**
+had 97.90% and 97.98%. The actual problem on the **song band leaderboard** was
+different: the first pass delivered 637 of 674 intervals in about 8.33 ms;
+the other 37 took about 16.67 ms and were flagged hitches. Its driver requested
+the fast interval on all 715 moving-driver callbacks. P95 therefore stepped to
+16.67 ms at **113 presentations/s**, not a 60 fps lock. Row construction and
+layout recurred before these stalls. No global display-rate override is needed.
+
+Notifications already met the p95 target but still had intermittent stalls.
+Keeping unchanged flag-chip layouts brought hitch time from **21.5 to 3.6**
+and **17.6 to 2.8 ms per scrolling second** in matched comparisons. Different
+flag groups and Dynamic Type sizes rebuild their content.
+
+The original sealed archive reused two 128 px covers. A separate stress fixture
+served 110 distinct, locally generated 1,024 × 1,024 JPEGs through the normal
+client image pipeline. Songs showed 12–13 decoded tiles plus the composited
+backdrop at the phase boundaries; it and the standalone overview still met
+the target in both passes. The band song table still missed (95.25% and 94.04%
+within one refresh). This is **image-bearing fixture evidence, not live service
+evidence**. A Suggestions reparenting trial lost its initial hitch-time gain
+on reversal and was not retained.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
