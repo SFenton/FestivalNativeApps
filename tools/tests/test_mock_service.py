@@ -296,7 +296,7 @@ class MockServiceTests(unittest.TestCase):
         """Next cannot hold a preview or the first page of a different instrument."""
         next_request = "/api/rankings/Solo_Guitar?page=2&pageSize=25"
         control = "/__fixture__/hold-full-rankings?target=next&phase="
-        ready = self.server.full_rankings_ready[("Solo_Guitar", 2)]
+        ready = self.server.full_rankings_ready[("Solo_Guitar", 2, 25)]
         entered = threading.Event()
         wait_for_release = ready.wait
 

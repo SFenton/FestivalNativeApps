@@ -652,6 +652,27 @@ pair, caching scaled fonts did not improve the worst opening hitch
 font cache was not integrated. Raw evidence: `evidence/pro99-loaded-render-1129-122457/`
 and `evidence/pro99-font-verdict.json` under `apple/build/perf/pro18-pages-20261128/`.
 
+**Opening treatment, rich fixture:** the standalone UIKit overview now builds the
+first hidden grid one visual row per display update; visible reflows and retries
+still replace it atomically. In a control/treatment/reversal/repeat, the worst
+hitch after data arrived was **58.34 / 20.84 / 58.34 / 20.84 ms**. Staging
+alone postponed the actual reveal by about 130 ms. Fixing the shared spinner
+timer (it restarted its minimum hold when reads finished) removed that tradeoff.
+With the final link preparation, the whole 12-card grid revealed **934 ms**
+after data, versus **1,001–1,005 ms** in the original controls, with the same
+6,893 pt range and 8.34 ms scroll p99. One **16.67 ms** hitch remained 57 ms
+after reveal, when the floating tool and content appeared. This is a reduced
+opening stall, **not** a hitch-free opening (`evidence/pro99-product-links.json`).
+
+**Player Bands, rich fixture:** an incoming trio previously discarded the entire
+duo card, including its material, labels and unchanged first two instruments.
+The card now rebinds its member lines, adding/removing only the necessary views.
+Treatment/reversal/repeat produced **8.34 / 16.67 / 8.34 ms p99** on both
+passes at each step. Late intervals per pair were **5 / 28 / 4**, with the
+same 2,221 pt range. A separate native reuse pool per band size helped the
+return pass but still missed the first; it was not retained.
+`evidence/pro99-playerbands-reversal.json` records the per-pass evidence.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.

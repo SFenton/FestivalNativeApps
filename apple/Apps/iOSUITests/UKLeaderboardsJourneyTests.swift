@@ -365,18 +365,6 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         recordRankingsChrome(in: app, phase: phase)
     }
 
-    private static func setFullRankingsHold(_ phase: String, target: String = "lead") async throws {
-        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
-        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
-                          "The rankings hold needs an owned loopback fixture")
-        control.path = "/__fixture__/hold-full-rankings"
-        control.queryItems = [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
-        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
-    }
-
     @MainActor
     private func recordRankingsChrome(in app: XCUIApplication, phase: String) {
         SongsUITestSupport.record(app, name: "duo-full-rankings-\(phase)")
@@ -727,6 +715,51 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     #endif
 
     // MARK: Overview
+
+    private static func setFullRankingsHold(_ phase: String, target: String = "lead") async throws {
+        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
+                          "The rankings hold needs an owned loopback fixture")
+        control.path = "/__fixture__/hold-full-rankings"
+        control.queryItems = [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
+        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+    }
+
+    #if FST_UIKIT_PORT
+    /// An incomplete overview exposes neither rows nor section jumps. The fully prepared
+    /// accessible grid and its farthest Quick Link arrive together.
+    @MainActor
+    func testOverviewKeepsRowsAndQuickLinksBehindTheLoadingGate() async throws {
+        try await Self.setFullRankingsHold("hold", target: "overview")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "overview") }
+        let app = launch(tab: "leaderboards", size: Self.ax5)
+        defer { app.terminate() }
+        let loading = app.activityIndicators["fst.leaderboards.loading"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 12))
+        let first = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        let links = app.buttons["fst.quick-links.open"]
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(links.exists)
+
+        try await Self.setFullRankingsHold("release", target: "overview")
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        assertTarget(first, "Lead rankings action")
+        XCTAssertTrue(app.buttons["fst.leaderboards.band-card.Band_Quad.view-all"].exists)
+        XCTAssertTrue(links.waitForExistence(timeout: 5))
+        links.tap()
+        let lead = FestivalApp.quickLinkRow("instrument:Solo_Guitar", label: "Lead", in: app)
+        let list = app.collectionViews.containing(.button, identifier: "fst.quick-links.item.instrument:Solo_Guitar").firstMatch
+        XCTAssertTrue(lead.waitForExistence(timeout: 8))
+        let quads = FestivalApp.quickLinkRow("band:Band_Quad", label: "Quads", in: app)
+        // The native sheet realizes only the visible rows at AX5.
+        if !quads.isHittable { list.swipeUp() }
+        for _ in 0..<4 where !quads.isHittable { app.swipeUp() }
+        XCTAssertTrue(quads.isHittable)
+    }
+    #endif
 
     /// The Solo Guitar card is a group of rows and a View All button, each a 44 pt target
     /// with its spoken label.

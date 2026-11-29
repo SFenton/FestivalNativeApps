@@ -937,7 +937,9 @@ class FixtureServer(ThreadingHTTPServer):
         self._empty_band_ready = threading.Event()
         self._empty_band_ready.set()
         self.full_rankings_ready = {
-            key: threading.Event() for key in (("Solo_Guitar", 1), ("Solo_Guitar", 2), ("Solo_Drums", 1))
+            key: threading.Event() for key in (
+                ("Solo_Guitar", 1, 25), ("Solo_Guitar", 2, 25), ("Solo_Drums", 1, 25), ("Solo_Guitar", 1, 10)
+            )
         }
         for ready in self.full_rankings_ready.values():
             ready.set()
@@ -1566,7 +1568,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
         elif path == "/__fixture__/hold-full-rankings":
             phases = query.get("phase", [])
             targets = query.get("target", ["lead"])
-            keys = {"lead": ("Solo_Guitar", 1), "next": ("Solo_Guitar", 2), "drums": ("Solo_Drums", 1)}
+            keys = {"lead": ("Solo_Guitar", 1, 25), "next": ("Solo_Guitar", 2, 25),
+                    "drums": ("Solo_Drums", 1, 25), "overview": ("Solo_Guitar", 1, 10)}
             if (set(query) - {"phase", "target"} or phases not in (["hold"], ["release"])
                     or len(targets) != 1 or targets[0] not in keys):
                 self._json(400, {"status": "invalid_fixture_query"})
@@ -2139,8 +2142,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if page < 1 or not 1 <= page_size <= 200:
                 self._json(400, {"status": "invalid_pagination"})
                 return
-            # Shorter overview previews never wait on a full-board hold.
-            ready = self.fixture.full_rankings_ready.get((instrument, page)) if page_size == 25 else None
+            ready = self.fixture.full_rankings_ready.get((instrument, page, page_size))
             if ready is not None and not ready.wait(timeout=25):
                 self._json(504, {"status": "fixture_full_rankings_hold_expired"})
                 return

@@ -78,6 +78,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     private var lastLayoutKey = ""
     private var lastGateKey: String?
     private var pageTopScrollEdge: UKScrollEdge?
+    private var gridGeneration = 0
+    private var showsCardLinks = false
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -166,12 +168,9 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         }, element: { [weak self] id in self?.cards[id] })
         setContentScrollView(scroll, for: .top)
         pageTopScrollEdge = UKScrollEdge(scrollView: scroll)
-        quickLinks.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-        // The bar button's spoken value follows the active section.
-        observations.observe { [weak self] in
-            guard let self else { return }
-            _ = quickLinks.controller.activeID
-            if isViewLoaded, view.window != nil { ukPageToolsDidChange() }
+        quickLinks.onToolChange = { [weak self] in
+            guard let self, showsCardLinks, viewIfLoaded?.window != nil else { return }
+            ukPageToolsDidChange()
         }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.keyMayHaveChanged() }
@@ -184,7 +183,12 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             lastSelectedID = .some(id)
             if !first { keyMayHaveChanged() }
         }
-        quickLinks.controller.configure(title: "Leaderboards Quick Links", explicit: quickLinkSections)
+        gate.onReveal = { [weak self] in
+            guard let self else { return }
+            showsCardLinks = true
+            if viewIfLoaded?.window != nil { quickLinks.didAppear() }
+            ukPageToolsDidChange()
+        }
         keyMayHaveChanged()
     }
 
@@ -195,7 +199,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        quickLinks.didAppear()
+        if showsCardLinks { quickLinks.didAppear() }
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.loadAll() }
     }
 
@@ -240,7 +244,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             }
             tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
         }
-        if let quick = quickLinks.tool { tools.append(quick) }
+        if showsCardLinks, let quick = quickLinks.tool { tools.append(quick) }
         return tools
     }
 
@@ -252,28 +256,39 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         let toolsKey = "\(experimental)|\(rankBy.rawValue)|\(visibleInstruments.map(\.rawValue))"
         if toolsKey != lastToolsKey {
             lastToolsKey = toolsKey
-            quickLinks.controller.configure(title: "Leaderboards Quick Links", explicit: quickLinkSections)
             ukPageToolsDidChange()
         }
         let key = reloadKey
         guard key != lastGateKey else { return }
         lastGateKey = key
+        if showsCardLinks {
+            showsCardLinks = false
+            quickLinks.willDisappear()
+            ukPageToolsDidChange()
+        }
         gate.update(key: key, isLoading: settledKey != key)
         if loadedKey == key {
             settledKey = key
-            gate.update(key: key, isLoading: false)
             renderCards()
+            prepareCardLinks()
+            gate.update(key: key, isLoading: false)
             return
         }
         loadTask?.cancel()
         loadTask = Task { [weak self] in
             guard let self else { return }
-            await loadAll()
+            await loadAll(preparesOpening: true)
             guard !Task.isCancelled, key == reloadKey else { return }
             settledKey = key
             if allCardsLoaded { loadedKey = key }
+            prepareCardLinks()
             gate.update(key: key, isLoading: false)
         }
+    }
+
+    private func prepareCardLinks() {
+        quickLinks.controller.configure(title: "Leaderboards Quick Links", explicit: quickLinkSections)
+        quickLinks.scrollViewDidScroll()
     }
 
     private var allCardsLoaded: Bool {
@@ -284,7 +299,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         return visibleInstruments.allSatisfy { loaded(instrumentStates[$0]) } && BandType.allCases.allSatisfy { loaded(bandStates[$0]) }
     }
 
-    private func loadAll() async {
+    private func loadAll(preparesOpening: Bool = false) async {
         let result = await LeaderboardsPreloader.load(
             session: session, instruments: visibleInstruments, rankBy: rankBy, bandMetric: rankBy.bandMetric
         )
@@ -292,7 +307,20 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         instrumentStates = result.instruments
         bandStates = result.bands
         spotlightStates = result.spotlights
-        renderCards()
+        if preparesOpening, cards.isEmpty, settledKey == nil, !lastLayoutKey.isEmpty, viewIfLoaded?.window != nil,
+           let grid = startGrid() {
+            let generation = gridGeneration
+            let frame = OpeningFrame()
+            for start in stride(from: 0, to: grid.count, by: grid.columns) {
+                if start > 0 { await frame.next() }
+                // A rotation can synchronously replace the entire covered grid while this build yields.
+                guard !Task.isCancelled, generation == gridGeneration else { return }
+                appendRow(startingAt: start, in: grid)
+            }
+            quickLinks.scrollViewDidScroll()
+        } else {
+            renderCards()
+        }
     }
 
     private func loadInstrument(_ instrument: Instrument) async {
@@ -351,34 +379,81 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         ) ? 2 : 1
     }
 
-    private func renderCards() {
-        guard isViewLoaded, overviewWidth > 0 else { return }
+    private struct Grid {
+        let instruments: [Instrument]
+        let bands: [BandType]
+        let columns: Int
+        let cardWidth: CGFloat
+        var count: Int { instruments.count + bands.count }
+    }
+
+    /// Replaces the old grid and captures one layout for all its cards.
+    private func startGrid() -> Grid? {
+        guard isViewLoaded, overviewWidth > 0 else { return nil }
         // The reload gate covers the first layout until the card requests settle.
-        guard !instrumentStates.isEmpty || !bandStates.isEmpty else { return }
+        guard !instrumentStates.isEmpty || !bandStates.isEmpty else { return nil }
         let width = overviewWidth
         let columns = columnsCount
         let cardWidth = columns == 2
             ? (width - 2 * LeaderboardsScreen.pagePadding - LeaderboardsScreen.cardSpacing) / 2
             : width - 2 * LeaderboardsScreen.pagePadding
+        gridGeneration += 1
         cards.removeAll()
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
-        var built: [UIView] = []
-        for instrument in visibleInstruments { built.append(instrumentCard(instrument, width: cardWidth)) }
-        for bandType in BandType.allCases { built.append(bandCard(bandType, width: cardWidth)) }
-        if columns == 2 {
-            for start in stride(from: 0, to: built.count, by: 2) {
-                let pair = Array(built[start..<min(start + 2, built.count)])
-                let row = UIStackView(arrangedSubviews: pair + (pair.count == 1 ? [UIView()] : []))
-                row.axis = .horizontal
-                row.spacing = LeaderboardsScreen.cardSpacing
-                row.alignment = .top
-                row.distribution = .fillEqually
-                content.addArrangedSubview(row)
-            }
-        } else {
-            built.forEach(content.addArrangedSubview)
+        return Grid(instruments: visibleInstruments, bands: BandType.allCases, columns: columns, cardWidth: cardWidth)
+    }
+
+    /// Appends one visual row in instrument-then-band reading order.
+    private func appendRow(startingAt start: Int, in grid: Grid) {
+        let rowCards = (start..<min(start + grid.columns, grid.count)).map { index in
+            index < grid.instruments.count
+                ? instrumentCard(grid.instruments[index], width: grid.cardWidth)
+                : bandCard(grid.bands[index - grid.instruments.count], width: grid.cardWidth)
         }
+        if grid.columns == 2 {
+            let row = UIStackView(arrangedSubviews: rowCards + (rowCards.count == 1 ? [UIView()] : []))
+            row.axis = .horizontal
+            row.spacing = LeaderboardsScreen.cardSpacing
+            row.alignment = .top
+            row.distribution = .fillEqually
+            content.addArrangedSubview(row)
+        } else {
+            content.addArrangedSubview(rowCards[0])
+        }
+    }
+
+    private func renderCards() {
+        guard let grid = startGrid() else { return }
+        for start in stride(from: 0, to: grid.count, by: grid.columns) { appendRow(startingAt: start, in: grid) }
         quickLinks.scrollViewDidScroll()
+    }
+
+    /// Yields covered construction to UIKit between grid rows; never drives scrolling or requests a refresh rate.
+    @MainActor private final class OpeningFrame: NSObject {
+        private var link: CADisplayLink?
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        /// Waits for the next display update or for the owning load to be cancelled.
+        func next() async {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    guard !Task.isCancelled else { continuation.resume(); return }
+                    self.continuation = continuation
+                    let link = CADisplayLink(target: self, selector: #selector(frameArrived(_:)))
+                    self.link = link
+                    link.add(to: .main, forMode: .common)
+                }
+            } onCancel: { Task { @MainActor in self.finish() } }
+        }
+
+        @objc private func frameArrived(_ sender: CADisplayLink) { finish() }
+
+        private func finish() {
+            link?.invalidate()
+            link = nil
+            continuation?.resume()
+            continuation = nil
+        }
     }
 
     private func cardHeader(_ title: String, instrument: Instrument?) -> UIView {
