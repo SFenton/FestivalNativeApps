@@ -47,10 +47,33 @@ struct UIKitLayoutReuseTests {
         row.sendActions(for: .touchUpInside)
         #expect(!oldActionCalled && opened == expectedRoute)
 
-        cell.configure(entry: entry("third", count: 3, firstInstrument: .drums)) { _ in }
-        let replacement = try #require(descendants(of: UKPlayerBandRowView.self, in: cell).first)
-        #expect(replacement !== row)
-        #expect(descendants(of: UKInstrumentIconView.self, in: replacement).contains { $0.instrument == .drums })
+        let changed = entry("third", count: 3, firstInstrument: .drums)
+        let extra = BandMember(accountId: "third-2", displayName: "Third Member", instruments: [Instrument.vocals.rawValue],
+                               score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)
+        let trio = PlayerBandEntry(bandId: "third", teamKey: "trio", bandType: "Band_Trios", appearanceCount: 3,
+                                   members: changed.members + [extra])
+        let freshTrio = UKPlayerBandRowView(entry: trio, grouped: false) { expected = AnyHashable($0) }
+        freshTrio.sendActions(for: .touchUpInside)
+        let trioRoute = try #require(expected)
+        #expect(trioRoute != expectedRoute)
+        cell.configure(entry: trio) { opened = AnyHashable($0) }
+        #expect(descendants(of: UKPlayerBandRowView.self, in: cell).first === row)
+        func icons(nextTo member: String) throws -> [Instrument] {
+            let name = try #require(descendants(of: UKRowLabel.self, in: row).first { $0.text == member })
+            let line = try #require(name.superview as? UIStackView)
+            let icons = try #require(line.arrangedSubviews.last as? UIStackView)
+            return icons.arrangedSubviews.compactMap { ($0 as? UKInstrumentIconView)?.instrument }
+        }
+        #expect(try icons(nextTo: "third 0") == [.drums])
+        #expect(try icons(nextTo: "third 1") == [.bass])
+        #expect(try icons(nextTo: "Third Member") == [.vocals])
+        #expect(row.accessibilityLabel == PlayerBandRow.spokenLabel(trio))
+        row.sendActions(for: .touchUpInside)
+        #expect(opened == trioRoute)
+        cell.configure(entry: second) { _ in }
+        #expect(try icons(nextTo: "second 0") == [.lead])
+        #expect(try icons(nextTo: "second 1") == [.bass])
+        #expect(!descendants(of: UKRowLabel.self, in: row).contains { $0.text == "Third Member" })
     }
 
     @Test("Song band cards rebind compatible contents without rebuilding and keep AX values current")
