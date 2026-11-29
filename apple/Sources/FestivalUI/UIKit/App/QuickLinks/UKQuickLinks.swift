@@ -102,7 +102,7 @@ final class UKQuickLinks {
         let viewport = scrollView.bounds.height - top - scrollView.adjustedContentInset.bottom
         controller.reportViewport(height: Double(viewport))
         for section in controller.sections {
-            if let frame = rect(section.id) {
+            if let frame = rect(section.id), frame.height > 0 {
                 let minY = frame.minY - scrollView.contentOffset.y - top
                 controller.report(section.id, frame: QuickLinkFrame(minY: Double(minY), maxY: Double(minY + frame.height)))
             } else {
@@ -187,25 +187,12 @@ final class UKQuickLinks {
 
     private func rebuildItem() {
         let available = controller.isAvailable
-        let active = controller.activeID
-        let sections = controller.sections
         let menuTitle = controller.title
         let value = controller.activeSection?.title ?? ""
         guard available else {
             if item != nil { item = nil; onToolChange?() }
             return
         }
-        let traits = scrollView?.traitCollection ?? UITraitCollection.current
-        let actions: [UIMenuElement] = sections.map { section in
-            let action = UIAction(
-                title: section.accessibilityTitle,
-                image: Self.menuImage(for: section.icon, traits: traits),
-                identifier: nil, state: section.id == active ? .on : .off
-            ) { [weak self] _ in self?.controller.jump(to: section.id) }
-            action.accessibilityIdentifier = "fst.quick-links.item.\(section.id)"
-            return action
-        }
-        let menu = UIMenu(options: [.displayInline, .singleSelection], children: actions)
         sheet = UKPageToolSheet(title: menuTitle) { [weak self] in
             guard let self else { return [] }
             return self.controller.sections.map { section in
@@ -220,7 +207,12 @@ final class UKQuickLinks {
         let created = item == nil
         let valueChanged = item?.accessibilityValue != value
         let bar = item ?? UIBarButtonItem(title: "Quick Links", image: UIImage(systemName: "list.bullet.indent"), target: nil, action: nil)
-        bar.menu = UIMenu(children: [menu])
+        if created {
+            let choices = UIDeferredMenuElement.uncached { [weak self] complete in
+                complete(self?.menuActions() ?? [])
+            }
+            bar.menu = UIMenu(children: [UIMenu(options: [.displayInline, .singleSelection], children: [choices])])
+        }
         bar.preferredMenuElementOrder = .fixed
         bar.tintColor = BrandUIColors.textPrimary
         bar.accessibilityLabel = "Quick Links"
@@ -230,6 +222,20 @@ final class UKQuickLinks {
         item = bar
         // The floating button reads the current section, so it needs the new value.
         if created || valueChanged { onToolChange?() }
+    }
+
+    /// Builds the native menu from the current sections and traits when UIKit opens it.
+    func menuActions() -> [UIAction] {
+        let traits = scrollView?.traitCollection ?? UITraitCollection.current
+        let active = controller.activeID
+        return controller.sections.map { section in
+            let action = UIAction(
+                title: section.accessibilityTitle, image: Self.menuImage(for: section.icon, traits: traits),
+                identifier: nil, state: section.id == active ? .on : .off
+            ) { [weak self] _ in self?.controller.jump(to: section.id) }
+            action.accessibilityIdentifier = "fst.quick-links.item.\(section.id)"
+            return action
+        }
     }
 
     /// Returns the native menu glyph at the same visual weight as the SwiftUI chooser.

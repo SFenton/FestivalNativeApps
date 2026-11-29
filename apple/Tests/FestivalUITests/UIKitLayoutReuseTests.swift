@@ -34,6 +34,35 @@ struct UIKitLayoutReuseTests {
         #expect(views().contains { $0.accessibilityIdentifier == bandID })
     }
 
+    @Test("Quick Links keeps its menu while the active section and spoken selection change")
+    func quickLinksMenuSurvivesSelectionChanges() async throws {
+        let sections = [
+            QuickLinkSection(id: "first", title: "First"),
+            QuickLinkSection(id: "second", title: "Second", spokenTitle: "Second section"),
+        ]
+        let controller = QuickLinksController()
+        let binding = UKQuickLinks(controller: controller, title: "Sections", sections: sections)
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        binding.attach(to: scroll, rect: { _ in .zero })
+        #expect(controller.activeID == "first")
+        let item = try #require(binding.tool?.item)
+        let menu = try #require(item.menu)
+        controller.jump(to: "second")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while item.accessibilityValue != "Second", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(item.accessibilityValue == "Second")
+        #expect(item.menu === menu)
+        let actions = binding.menuActions()
+        #expect(actions.map(\.accessibilityIdentifier) == ["fst.quick-links.item.first", "fst.quick-links.item.second"])
+        #expect(actions.map(\.title) == ["First", "Second section"])
+        #expect(actions.map(\.state) == [.off, .on])
+        controller.configure(title: "Sections", explicit: sections.reversed())
+        #expect(binding.menuActions().map(\.title) == ["Second section", "First"])
+        #expect(binding.tool?.sheet?.choices().first?.isSelected == true)
+    }
+
     @Test("Songs overflow uses a static truncating row label and wraps at AX5")
     func songsOverflowUsesStaticRowLabels() throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
