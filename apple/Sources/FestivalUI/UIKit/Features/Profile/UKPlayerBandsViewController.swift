@@ -284,6 +284,7 @@ final class UKPlayerBandCell: UKSelfSizingCell {
     ///   - entry: The band.
     ///   - onOpen: Opens the band's page.
     func configure(entry: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) {
+        if row?.updateIfCompatible(entry, onOpen: onOpen) == true { return }
         row?.removeFromSuperview()
         let next = UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
         contentView.ukPin(next)

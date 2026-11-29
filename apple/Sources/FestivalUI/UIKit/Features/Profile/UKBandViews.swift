@@ -28,9 +28,12 @@ enum UKProfilePress {
 /// `grouped` drops the card for rows inside a flush group card (the profile's inline Bands
 /// section, owner #596). One button element, spoken as its members and shared song count.
 final class UKPlayerBandRowView: UIControl {
-    private let entry: PlayerBandEntry
+    private var entry: PlayerBandEntry
     private let card: UKCardView?
-    private let onOpen: (AppRoute) -> Void
+    private let identifierOverride: String?
+    private var onOpen: (AppRoute) -> Void
+    private var names: [UKRowLabel] = []
+    private let countLabel = UKLabel(style: .caption1)
 
     /// Creates the row.
     ///
@@ -46,15 +49,15 @@ final class UKPlayerBandRowView: UIControl {
     ) {
         self.entry = entry
         self.onOpen = onOpen
+        identifierOverride = identifier
         card = grouped ? nil : UKCardView(cornerRadius: UKProfileMetrics.rowCornerRadius)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         build(cardInsets: cardInsets)
+        updateValues()
         isAccessibilityElement = true
-        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
         accessibilityHint = "Opens band"
         accessibilityTraits = .button
-        accessibilityIdentifier = identifier ?? "fst.player-bands.row.\(entry.id)"
         addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onOpen(self.route)
@@ -67,6 +70,28 @@ final class UKPlayerBandRowView: UIControl {
 
     private var route: AppRoute {
         .band(bandId: entry.bandId, name: entry.membersLabel, bandType: entry.bandType, teamKey: entry.teamKey)
+    }
+
+    /// Rebinds a card whose member lines have the same instrument artwork in the same order.
+    ///
+    /// - Parameters:
+    ///   - next: The band whose values and destination replace the previous band's.
+    ///   - onOpen: The current navigation action.
+    /// - Returns: False if the caller needs a new member hierarchy.
+    func updateIfCompatible(_ next: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) -> Bool {
+        guard next.members.count == entry.members.count,
+              zip(next.members, entry.members).allSatisfy({ $0.instruments == $1.instruments }) else { return false }
+        entry = next
+        self.onOpen = onOpen
+        updateValues()
+        return true
+    }
+
+    private func updateValues() {
+        for (name, member) in zip(names, entry.members) { name.text = member.resolvedName }
+        countLabel.text = "\(entry.appearanceCount.formatted()) songs together"
+        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
+        accessibilityIdentifier = identifierOverride ?? "fst.player-bands.row.\(entry.id)"
     }
 
     private func build(cardInsets: UIEdgeInsets) {
@@ -83,7 +108,8 @@ final class UKPlayerBandRowView: UIControl {
         details.spacing = 8
         details.isUserInteractionEnabled = false
         for member in entry.members {
-            let name = UKRowLabel(member.resolvedName)
+            let name = UKRowLabel()
+            names.append(name)
             let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
                 UKInstrumentIconView($0, size: 22, hidesFromAccessibility: true)
             })
@@ -95,7 +121,7 @@ final class UKPlayerBandRowView: UIControl {
             row.alignment = .center
             details.addArrangedSubview(row)
         }
-        details.addArrangedSubview(UKLabel("\(entry.appearanceCount.formatted()) songs together", style: .caption1))
+        details.addArrangedSubview(countLabel)
         let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
         chevron.tintColor = BrandUIColors.textMuted
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.footnote, weight: .semibold))

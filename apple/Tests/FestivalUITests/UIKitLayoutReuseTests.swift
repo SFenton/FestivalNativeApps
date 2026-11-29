@@ -14,6 +14,45 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @Test("Player Bands rebinds member names, count and destination without keeping the old band")
+    func playerBandReuseUpdatesValuesAndNavigation() throws {
+        func entry(_ id: String, count: Int, firstInstrument: Instrument) -> PlayerBandEntry {
+            let members = [firstInstrument, .bass].enumerated().map { index, instrument in
+                BandMember(accountId: "\(id)-\(index)", displayName: "\(id) \(index)", instruments: [instrument.rawValue],
+                           score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)
+            }
+            return PlayerBandEntry(bandId: id, teamKey: "team-\(id)", bandType: "Band_Duets", appearanceCount: count, members: members)
+        }
+        let cell = UKPlayerBandCell()
+        var oldActionCalled = false
+        let first = entry("first", count: 2, firstInstrument: .lead)
+        cell.configure(entry: first) { _ in oldActionCalled = true }
+        let row = try #require(descendants(of: UKPlayerBandRowView.self, in: cell).first)
+        let tree = viewTreeIdentifiers(row)
+
+        var opened: AnyHashable?
+        let second = entry("second", count: 9, firstInstrument: .lead)
+        var expected: AnyHashable?
+        let fresh = UKPlayerBandRowView(entry: second, grouped: false) { expected = AnyHashable($0) }
+        fresh.sendActions(for: .touchUpInside)
+        let expectedRoute = try #require(expected)
+        cell.prepareForReuse()
+        cell.configure(entry: second) { opened = AnyHashable($0) }
+        #expect(descendants(of: UKPlayerBandRowView.self, in: cell).first === row)
+        #expect(viewTreeIdentifiers(row) == tree)
+        #expect(row.accessibilityIdentifier == "fst.player-bands.row.second")
+        #expect(row.accessibilityLabel == "second 0 + second 1, 9 songs together")
+        #expect(descendants(of: UKRowLabel.self, in: row).contains { $0.text == "second 0" })
+        #expect(descendants(of: UKLabel.self, in: row).contains { $0.text == "9 songs together" })
+        row.sendActions(for: .touchUpInside)
+        #expect(!oldActionCalled && opened == expectedRoute)
+
+        cell.configure(entry: entry("third", count: 3, firstInstrument: .drums)) { _ in }
+        let replacement = try #require(descendants(of: UKPlayerBandRowView.self, in: cell).first)
+        #expect(replacement !== row)
+        #expect(descendants(of: UKInstrumentIconView.self, in: replacement).contains { $0.instrument == .drums })
+    }
+
     @Test("Leaderboards waits for card results behind its accessible loading indicator")
     func leaderboardInitialLayoutDefersCoveredCards() async throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
