@@ -203,22 +203,34 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(frame.height, 43.6, "\(name): target height \(frame)")
         XCTAssertTrue(window.contains(frame), "\(name): the row leaves the window \(frame) \(window)")
 
-        // Text: wholly inside the row (a clamped row would cut a wrapped title or subtitle).
-        let titleText = row.staticTexts[title].firstMatch
-        let subtitleText = row.staticTexts[subtitle].firstMatch
-        XCTAssertTrue(titleText.exists, "\(name): no title text in the row")
-        XCTAssertTrue(subtitleText.exists, "\(name): no subtitle text in the row")
-        for text in [titleText, subtitleText] {
-            XCTAssertTrue(
-                frame.insetBy(dx: -0.5, dy: -0.5).contains(text.frame),
-                "\(name): '\(text.label)' \(text.frame) is clipped by the row \(frame)"
-            )
+        // The row is one accessibility button; its painted labels need not be separate AX children.
+        let capture = row.screenshot()
+        let lines = RecognizedText.lines(in: capture)
+        func paintedLines(for text: String) -> [CGRect]? {
+            for start in lines.indices.reversed() {
+                var joined = ""
+                for end in start..<lines.count {
+                    if !joined.isEmpty { joined += " " }
+                    joined += lines[end].text
+                    if RecognizedText.showsWhole(text, in: joined) {
+                        return lines[start...end].map(\.frame)
+                    }
+                    if joined.count > text.count + 3 { break }
+                }
+            }
+            return nil
         }
-        XCTAssertLessThanOrEqual(titleText.frame.maxY, subtitleText.frame.minY + 0.5,
-                                 "\(name): the subtitle overlaps the title")
+        let titleLines = try XCTUnwrap(paintedLines(for: title), "\(name): '\(title)' not painted in full: \(lines.map(\.text))")
+        let subtitleLines = try XCTUnwrap(paintedLines(for: subtitle), "\(name): '\(subtitle)' not painted in full: \(lines.map(\.text))")
+        let paintBounds = CGRect(origin: .zero, size: capture.image.size).insetBy(dx: -0.5, dy: -0.5)
+        XCTAssertTrue((titleLines + subtitleLines).allSatisfy(paintBounds.contains))
+        let titleBottom = try XCTUnwrap(titleLines.last).maxY
+        let subtitleTop = try XCTUnwrap(subtitleLines.first).minY
+        XCTAssertLessThanOrEqual(titleBottom, subtitleTop + 0.5, "\(name): subtitle overlaps title")
+        let ink = try XCTUnwrap(titleLines.first)
         return RowEvidence(
             identifier: row.identifier, label: label, frame: frame,
-            titleGlyphHeight: try SongsUITestSupport.brightGlyphHeight(in: titleText)
+            titleGlyphHeight: Int((ink.height * capture.image.scale).rounded())
         )
     }
 

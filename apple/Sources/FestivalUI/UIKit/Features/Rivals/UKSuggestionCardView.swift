@@ -173,6 +173,15 @@ final class UKSuggestionSongRowView: UIControl {
     private let presentation: Presentation
     private let contentInsets: NSDirectionalEdgeInsets
     private var content: UIView?
+    private typealias Info = (art: UKArtworkTileView, title: UKRowLabel, artist: UKRowLabel)
+    private var compactInfo: Info?
+    private var compactMetadata: UIView?
+    private var metaSize: CGSize = .zero
+    private var stacksMetadata = false
+    private static let artworkSide: CGFloat = 44
+    private static let labelSpacing: CGFloat = 2
+    private static let inlineSpacing: CGFloat = 12
+    private static let stackedSpacing: CGFloat = 6
     /// Called when pressed.
     var onSelect: (() -> Void)?
 
@@ -233,23 +242,51 @@ final class UKSuggestionSongRowView: UIControl {
 
     private func rebuild() {
         content?.removeFromSuperview()
+        content = nil
+        if let compactInfo {
+            [compactInfo.art, compactInfo.title, compactInfo.artist].forEach { $0.removeFromSuperview() }
+            compactMetadata?.removeFromSuperview()
+            self.compactInfo = nil
+            compactMetadata = nil
+        }
+        invalidateIntrinsicContentSize()
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let (metadata, spoken) = makeMetadata()
-        let info = songInfo()
         let stacked = layout.stacksMetadata(
             regularWidth: traitCollection.horizontalSizeClass == .regular, accessibilitySize: accessibilitySize, showsStars: showsStars
         )
+        defer {
+            ukFlattenAccessibility()
+            if !presentation.isGuide {
+                accessibilityLabel = ([item.song.title, subtitle] + spoken).filter { !$0.isEmpty }.joined(separator: ", ")
+            }
+        }
+        if !presentation.isGuide, !accessibilitySize, layout != .rival, layout != .instrumentChips {
+            let info = makeInfo()
+            compactInfo = info
+            compactMetadata = metadata
+            metaSize = metadata?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+            stacksMetadata = metadata != nil && stacked
+            for view in ([info.art, info.title, info.artist] as [UIView]) + [metadata].compactMap({ $0 }) {
+                view.translatesAutoresizingMaskIntoConstraints = true
+                view.isUserInteractionEnabled = false
+                addSubview(view)
+            }
+            setNeedsLayout()
+            return
+        }
+        let info = songInfo()
         let root: UIStackView
         if stacked, let metadata {
             root = UIStackView(arrangedSubviews: [info, metadata])
             root.axis = .vertical
-            root.spacing = 6
+            root.spacing = Self.stackedSpacing
             root.alignment = .trailing
             info.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         } else {
             root = UIStackView(arrangedSubviews: [info] + (metadata.map { [$0] } ?? []))
             root.axis = .horizontal
-            root.spacing = 12
+            root.spacing = Self.inlineSpacing
             root.alignment = .center
         }
         root.isUserInteractionEnabled = false
@@ -262,10 +299,6 @@ final class UKSuggestionSongRowView: UIControl {
             root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -contentInsets.bottom),
         ])
         content = root
-        ukFlattenAccessibility()
-        if !presentation.isGuide {
-            accessibilityLabel = ([item.song.title, subtitle] + spoken).filter { !$0.isEmpty }.joined(separator: ", ")
-        }
     }
 
     private func songInfo() -> UIView {
@@ -280,17 +313,51 @@ final class UKSuggestionSongRowView: UIControl {
             row.alignment = .center
             return row
         }
-        let art = UKArtworkTileView(size: 44)
-        art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
-        let title = UKRowLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold))
-        let artist = UKRowLabel(subtitle, font: UKFont.font(.caption1))
+        let (art, title, artist) = makeInfo()
         let column = UIStackView(arrangedSubviews: [title, artist])
         column.axis = .vertical
-        column.spacing = 2
+        column.spacing = Self.labelSpacing
         let row = UIStackView(arrangedSubviews: [art, column])
-        row.spacing = 12
+        row.spacing = Self.inlineSpacing
         row.alignment = .center
         return row
+    }
+
+    private func makeInfo() -> Info {
+        let art = UKArtworkTileView(size: Self.artworkSide)
+        art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
+        return (art, UKRowLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold)),
+                UKRowLabel(subtitle, font: UKFont.font(.caption1)))
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard let info = compactInfo else { return super.intrinsicContentSize }
+        let textHeight = info.title.intrinsicContentSize.height + Self.labelSpacing + info.artist.intrinsicContentSize.height
+        let line = max(Self.artworkSide, textHeight)
+        let body = stacksMetadata ? line + Self.stackedSpacing + metaSize.height : max(line, metaSize.height)
+        return CGSize(width: UIView.noIntrinsicMetric, height: contentInsets.top + body + contentInsets.bottom)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let info = compactInfo else { return }
+        let leading = contentInsets.leading
+        let trailing = bounds.width - contentInsets.trailing
+        let stackSpace = stacksMetadata ? metaSize.height + Self.stackedSpacing : 0
+        let center = (bounds.height + contentInsets.top - contentInsets.bottom - stackSpace) / 2
+        let titleHeight = info.title.intrinsicContentSize.height
+        let artistHeight = info.artist.intrinsicContentSize.height
+        let y = center - (titleHeight + Self.labelSpacing + artistHeight) / 2
+        let start = leading + Self.artworkSide + Self.inlineSpacing
+        let width = max(0, trailing - start - (compactMetadata == nil || stacksMetadata ? 0 : Self.inlineSpacing + metaSize.width))
+        func frame(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: effectiveUserInterfaceLayoutDirection == .rightToLeft ? bounds.width - x - w : x, y: y, width: w, height: h)
+        }
+        info.art.frame = frame(leading, center - Self.artworkSide / 2, Self.artworkSide, Self.artworkSide)
+        info.title.frame = frame(start, y, width, titleHeight)
+        info.artist.frame = frame(start, y + titleHeight + Self.labelSpacing, width, artistHeight)
+        let metaY = stacksMetadata ? bounds.height - contentInsets.bottom - metaSize.height : center - metaSize.height / 2
+        compactMetadata?.frame = frame(trailing - metaSize.width, metaY, metaSize.width, metaSize.height)
     }
 
     private static func redaction(width: CGFloat, height: CGFloat) -> UIView {
