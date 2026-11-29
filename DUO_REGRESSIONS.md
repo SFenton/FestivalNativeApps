@@ -621,6 +621,37 @@ p95, and the fixture pass does not certify production scrolling. Raw receipts
 are in `evidence/cad9-service-1129-115218/`; the app executable SHA-256 is
 `ac86fc89361ec8def74bfb511dab22f69094eca1ce649eabe5bc6a30ebcf4212`.
 
+### Physical iPhone 18 Pro: p99 and the service-backed overview
+
+Regrading the same 50 complete motion windows at nearest-rank **p99** rather
+than p95 yields **18/25** passing both times. Score History, Search, Player
+Bands and Suggestions missed on both passes; the two song boards and Band
+Rankings missed on their first pass. Static screens and the Home redirect
+remain unscored. `evidence/pro99-baseline/per-pass.tsv` records both intervals,
+the longest gap, and the largest Instruments hitch separately for each run.
+
+On Edges Off build 10 the anonymous standalone Leaderboards actually displayed
+remote artwork and rankings. After 17 public data reads and 30 image reads
+finished, the diagnostic closed its network transport and moved the loaded
+scroll view at 900 pt/s. No new request went upstream during either pass; one
+attempt was blocked locally. Across 5,405 and 5,375 pt of travel, **701/702**
+and **696/697** presented intervals fell within the 120 Hz budget. Each
+pass measured **8.34 ms p99**, **16.67 ms maximum** and **zero flagged hitch
+time**, at nominal temperature with Low Power Mode off. Whole-device GPU
+utilization was 22.0% and 21.6%. This measures real-data, real-image rendering
+during local simulated motion, not finger input, image arrivals during motion
+or any other production destination.
+
+Opening was worse than scrolling: the trace flagged **20.84 and 170.86 ms**
+before motion. The first coincided with the comparison build restoring its
+requested tab. Near the second, 105 sampled main-thread ms were in
+`renderCards`, including 79 ms in `instrumentCard`; those counts overlap.
+The frame's reported render duration was only 6.47 ms. On a matched fixture
+pair, caching scaled fonts did not improve the worst opening hitch
+(58.34 vs 58.35 ms), nor did it improve either Player Bands p99. The shared
+font cache was not integrated. Raw evidence: `evidence/pro99-loaded-render-1129-122457/`
+and `evidence/pro99-font-verdict.json` under `apple/build/perf/pro18-pages-20261128/`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
