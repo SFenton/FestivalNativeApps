@@ -99,7 +99,7 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
                 for row in rows {
                     items.append(Item(
                         kind: .row, label: "#\(row.rank)",
-                        drawn: "#\(row.rank) \(row.name) \(row.songs) \(row.score)", occurrence: board
+                        drawn: "#\(row.rank) \(row.name)", occurrence: board, also: [row.songs, row.score]
                     ))
                 }
             }

@@ -451,6 +451,7 @@ final class UKRankingRowView: UIView {
     private let line = UIStackView()
     private let accessibilityLine = UIStackView()
     private let valuesLine = UIStackView()
+    private let valueSpacer = UIView()
     private var model: Model?
     private var arrangement: Arrangement?
 
@@ -500,6 +501,24 @@ final class UKRankingRowView: UIView {
     override func accessibilityActivate() -> Bool {
         guard model?.opensSomething == true else { return false }
         return super.accessibilityActivate()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard arrangement?.stacked == true, bounds.width > 0 else { return }
+        let valueWidth = max(ratingLabel.intrinsicContentSize.width, bayesianLabel.isHidden ? 0 : bayesianLabel.intrinsicContentSize.width)
+        let usable = bounds.width - 2 * UKLeaderboardMetrics.horizontalPadding
+        let vertical = songsLabel.intrinsicContentSize.width + 24 + valueWidth > usable
+        let axis: NSLayoutConstraint.Axis = vertical ? .vertical : .horizontal
+        guard valuesLine.axis != axis else { return }
+        valueSpacer.isHidden = vertical
+        valuesLine.axis = axis
+        valuesLine.spacing = vertical ? 2 : 8
+        valuesLine.alignment = vertical ? .fill : .firstBaseline
+        ratingColumn.alignment = vertical ? .fill : .trailing
+        ratingLabel.textAlignment = vertical ? .natural : .right
+        bayesianLabel.textAlignment = vertical ? .natural : .right
+        songsLabel.textAlignment = vertical ? .natural : .right
     }
 
     /// Fills the row.
@@ -577,12 +596,20 @@ final class UKRankingRowView: UIView {
             head.alignment = .firstBaseline
             head.spacing = 8
             valuesLine.addArrangedSubview(songsSlot)
-            valuesLine.addArrangedSubview(UIView())
+            valuesLine.addArrangedSubview(valueSpacer)
             valuesLine.addArrangedSubview(ratingSlot)
             accessibilityLine.addArrangedSubview(head)
             accessibilityLine.addArrangedSubview(valuesLine)
             // The AX row has no template columns: the slots shrink to their content.
         } else {
+            valuesLine.axis = .horizontal
+            valuesLine.spacing = 8
+            valuesLine.alignment = .firstBaseline
+            valueSpacer.isHidden = false
+            ratingColumn.alignment = .trailing
+            ratingLabel.textAlignment = .right
+            bayesianLabel.textAlignment = .right
+            songsLabel.textAlignment = .right
             line.addArrangedSubview(rankSlot)
             line.addArrangedSubview(nameHolder)
             if !hidesSongs { line.addArrangedSubview(songsSlot) }

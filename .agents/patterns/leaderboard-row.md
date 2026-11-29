@@ -40,6 +40,11 @@ Every row in one leaderboard section must read as one aligned, accessible data t
 
 ## Canonical implementation
 
+At accessibility text sizes, UIKit ranking rows keep the songs count and rating
+on the same line only if both values fit. Otherwise place them on separate
+lines in the same reading order; never replace the end of a numeric score with
+an ellipsis. This matches the shared SwiftUI `RankingRowLayout` fallback.
+
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
 | Section fit and height | `FestivalCore/LeaderboardRowColumns.swift` `LeaderboardRowColumns`; `FestivalUI/Design/LeaderboardRowMetrics.swift` `LeaderboardRowMetrics` | `core/rankings/LeaderboardColumnLayout.kt` `LeaderboardColumnLayout`; `ui/leaderboards/RankingsComponents.kt` `LEADERBOARD_ROW_MIN_HEIGHT`, `RankingsSkeletonRows` (stacked lines at large text, #188), `STACKED_RANKING_NAME_LINES` / `stackedBandNameLines` (large-text name budget, #188), `rememberRankingRowWidth` (the measured row width every rankings card and board fits with, saved with the destination: Compete, Leaderboards overview cards, Full and Band Rankings) | `Festival.Core/Domain/LeaderboardColumnLayout.cs` `LeaderboardColumnLayout`; `Festival.Core/ViewModels/LeaderboardEntryRows.cs` `LeaderboardRowMetrics` (`SkeletonSection`, `SkeletonRows`; large-text name budget `PlayerNameLines` / `BandNameLines` / `LabelNameLines`, carried by `LeaderboardSection.NameLines`, #455) and `LeaderboardSkeletonRow` (loading placeholders drawn by `LeaderboardEntryRow`, so they take the loaded rows' plan at every text size, #281). Consumers: `Festival.App/Controls/LeaderboardsSkeleton.cs` `LeaderboardsSkeleton` (overview instrument and band cards) and `RankingSpotlightViewModel.LoadingRow` under `Controls/LeaderboardsSpotlight.xaml`'s loading ring (cards and the Full Rankings footer) |
