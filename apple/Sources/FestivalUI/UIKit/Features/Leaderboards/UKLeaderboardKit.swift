@@ -135,8 +135,8 @@ func ukRowLabel(
     return label
 }
 
-/// A row content view that hosts a shared, init-configured row view (rebuilt on every
-/// ``apply``), so the boards draw the shared Common row parts instead of a second copy.
+/// A row content view that hosts a shared row, rebinding compatible contents and
+/// replacing only incompatible hierarchies, so boards never duplicate Common row parts.
 class UKRowHostView: UIView {
     private var hosted: UIView?
 

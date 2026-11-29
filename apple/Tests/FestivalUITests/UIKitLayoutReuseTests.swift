@@ -788,6 +788,230 @@ struct UIKitLayoutReuseTests {
         #expect(badge.accessibilityLabel == "Accuracy 97%")
     }
 
+    @Test("Score History board rows rebind compatible values without replacing the shared row")
+    func scoreHistoryBoardRowsReuseCompatibleHierarchy() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 500))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let host = UKBoardScoreHistoryRowView()
+        child.view.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: child.view.leadingAnchor, constant: 12),
+            host.trailingAnchor.constraint(equalTo: child.view.trailingAnchor, constant: -12),
+            host.topAnchor.constraint(equalTo: child.view.topAnchor, constant: 12),
+        ])
+        let first = historyReuseEntry(
+            score: 123_456, accuracy: 980_000, fullCombo: false,
+            season: 8, changedAt: "2026-02-08T12:00:00Z"
+        )
+        let second = historyReuseEntry(
+            score: 654_321, accuracy: 1_100_000, fullCombo: false,
+            season: 9, changedAt: "2026-03-09T12:00:00Z"
+        )
+        let columns = LeaderboardRowColumns.scoreHistory([first.newScore, second.newScore])
+        var model = UKBoardScoreHistoryRowView.Model(
+            entry: first, isBest: false, seasonColumn: true, currentSeason: 8,
+            columns: columns, identifier: "fst.test.history.first"
+        )
+        host.apply(model)
+        child.view.layoutIfNeeded()
+        let original = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        let originalTree = viewTreeIdentifiers(original)
+        let badge = try #require(descendants(of: UKAccuracyBadgeView.self, in: original).first)
+        let season = try #require(descendants(of: UKSeasonPillView.self, in: original).first)
+        let card = try #require(descendants(of: UKCardView.self, in: original).first)
+
+        model.entry = second
+        model.currentSeason = 9
+        model.identifier = "fst.test.history.second"
+        host.apply(model)
+        child.view.layoutIfNeeded()
+
+        let reused = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        #expect(reused === original)
+        #expect(viewTreeIdentifiers(reused) == originalTree)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: reused).first === badge)
+        #expect(descendants(of: UKSeasonPillView.self, in: reused).first === season)
+        #expect(descendants(of: UKCardView.self, in: reused).first === card)
+        #expect(reused.accessibilityIdentifier == "fst.test.history.second")
+        #expect(reused.isAccessibilityElement)
+        #expect(reused.accessibilityTraits.contains(.staticText))
+        #expect(season.accessibilityLabel == "Current season 9")
+        let labels = descendants(of: UILabel.self, in: reused)
+        let secondDate = try #require(second.displayDate)
+            .formatted(.dateTime.month(.abbreviated).day().year())
+        #expect(labels.contains { $0.text == secondDate })
+        #expect(labels.contains { $0.text == "654,321" })
+        #expect(labels.contains { $0.text == "110%" })
+        #expect(!labels.contains { $0.text == "S8" })
+        #expect(badge.constraints.contains {
+            $0.firstAttribute == .width && $0.constant == 76
+        })
+        #expect(badge.constraints.contains {
+            $0.firstAttribute == .height && $0.constant == 24
+        })
+        #expect(reused.accessibilityLabel == SongScoreHistoryChartMath.spokenRow(
+            dateText: secondDate, season: 9, currentSeason: 9, entry: second, isBest: false
+        ))
+    }
+
+    @Test("Score History rows rebuild for nil accuracy, best styling and score templates")
+    func scoreHistoryBoardRowsInvalidateIncompatibleShapes() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 500))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let host = UKBoardScoreHistoryRowView()
+        child.view.addSubview(host)
+        var model = UKBoardScoreHistoryRowView.Model(
+            entry: historyReuseEntry(
+                score: 123_456, accuracy: 970_000, fullCombo: false,
+                season: 9, changedAt: "2026-02-08T12:00:00Z"
+            ),
+            isBest: false, seasonColumn: true, currentSeason: 9,
+            columns: LeaderboardRowColumns.scoreHistory([123_456]),
+            identifier: "fst.test.history.shape"
+        )
+        host.apply(model)
+        let withAccuracy = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: withAccuracy).count == 1)
+
+        model.entry = historyReuseEntry(
+            score: 123_456, accuracy: nil, fullCombo: false,
+            season: 9, changedAt: "2026-02-08T12:00:00Z"
+        )
+        host.apply(model)
+        let withoutAccuracy = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        #expect(withoutAccuracy !== withAccuracy)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: withoutAccuracy).isEmpty)
+        let withoutAccuracyLabel = try #require(withoutAccuracy.accessibilityLabel)
+        #expect(!withoutAccuracyLabel.contains("accuracy"))
+        #expect(descendants(of: UKCardView.self, in: withoutAccuracy).count == 1)
+
+        model.isBest = true
+        host.apply(model)
+        let best = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        #expect(best !== withoutAccuracy)
+        #expect(descendants(of: UKCardView.self, in: best).isEmpty)
+        #expect(best.layer.borderWidth == 1)
+        #expect(best.accessibilityLabel?.hasSuffix(", best score") == true)
+
+        model.columns = LeaderboardRowColumns.scoreHistory([9_876_543])
+        host.apply(model)
+        let widerTemplate = try #require(descendants(of: UKScoreHistoryRowView.self, in: host).first)
+        #expect(widerTemplate !== best)
+        #expect(widerTemplate.layer.borderWidth == 1)
+    }
+
+    @Test("Score History rebuilds into AX5's stacked shared row and restores the compact shape")
+    func scoreHistoryBoardRowsPreserveDynamicType() throws {
+        let child = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 600))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let entry = historyReuseEntry(
+            score: 123_456, accuracy: nil, fullCombo: false,
+            season: 9, changedAt: "2026-02-08T12:00:00Z"
+        )
+        let template = LeaderboardRowColumns.scoreHistory([entry.newScore]).scoreLabel
+        func row(_ category: UIContentSizeCategory) -> UKScoreHistoryRowView {
+            UKScoreHistoryRowView(
+                entry: entry, isBest: false, seasonColumn: true, currentSeason: 9,
+                grouped: false, scoreTemplate: template,
+                traits: UITraitCollection(preferredContentSizeCategory: category)
+            )
+        }
+        let compact = row(.large)
+        child.view.addSubview(compact)
+        compact.accessibilityIdentifier = "fst.test.history.dynamic-type"
+        #expect(descendants(of: UKSeasonPillView.self, in: compact).count == 1)
+        #expect(descendants(of: UIStackView.self, in: compact).contains { $0.axis == .horizontal })
+        let board = UKBoardScoreHistoryRowView()
+        child.view.addSubview(board)
+        let model = UKBoardScoreHistoryRowView.Model(
+            entry: entry, isBest: false, seasonColumn: true, currentSeason: 9,
+            columns: .scoreHistory([entry.newScore]), identifier: "fst.test.history.resize"
+        )
+        func seasonWidth(_ category: UIContentSizeCategory) throws -> CGFloat {
+            child.traitOverrides.preferredContentSizeCategory = category
+            child.updateTraitsIfNeeded()
+            #expect(board.traitCollection.preferredContentSizeCategory == category)
+            board.apply(model)
+            let pill = try #require(descendants(of: UKSeasonPillView.self, in: board).first)
+            return pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        }
+        let originalWidth = try seasonWidth(.large)
+        #expect(try seasonWidth(.extraExtraExtraLarge) > originalWidth)
+        #expect(try seasonWidth(.large) == originalWidth)
+
+        let accessibility = row(.accessibilityExtraExtraExtraLarge)
+        child.view.addSubview(accessibility)
+        accessibility.accessibilityIdentifier = "fst.test.history.dynamic-type"
+        #expect(accessibility !== compact)
+        #expect(descendants(of: UIStackView.self, in: accessibility).contains { $0.axis == .vertical })
+        #expect(descendants(of: UKLeaderboardColumnSlot.self, in: accessibility).isEmpty)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: accessibility).isEmpty)
+        #expect(descendants(of: UKSeasonPillView.self, in: accessibility).count == 1)
+        #expect(descendants(of: UILabel.self, in: accessibility).contains { $0.text == "Season 9" })
+        #expect(accessibility.accessibilityIdentifier == "fst.test.history.dynamic-type")
+
+        let restored = row(.large)
+        child.view.addSubview(restored)
+        #expect(restored !== accessibility)
+        #expect(descendants(of: UIStackView.self, in: restored).contains { $0.axis == .horizontal })
+        #expect(descendants(of: UKLeaderboardColumnSlot.self, in: restored).count == 1)
+        #expect(descendants(of: UILabel.self, in: restored).contains { $0.text == "S9" })
+    }
+
+    @Test("Song Detail's grouped Score History row keeps its hierarchy when best changes")
+    func scoreHistoryGroupedCanonicalRowRebindsBestState() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 500))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let first = historyReuseEntry(
+            score: 100_000, accuracy: 1_000_000, fullCombo: true,
+            season: 8, changedAt: "2026-02-08T12:00:00Z"
+        )
+        let second = historyReuseEntry(
+            score: 200_000, accuracy: 990_000, fullCombo: false,
+            season: 9, changedAt: "2026-03-09T12:00:00Z"
+        )
+        let template = LeaderboardRowColumns.scoreHistory([first.newScore, second.newScore]).scoreLabel
+        let row = UKScoreHistoryRowView(
+            entry: first, isBest: false, seasonColumn: true, currentSeason: 9,
+            grouped: true, scoreTemplate: template
+        )
+        child.view.addSubview(row)
+        let tree = viewTreeIdentifiers(row)
+        let badge = try #require(descendants(of: UKAccuracyBadgeView.self, in: row).first)
+
+        #expect(row.updateIfCompatible(
+            entry: second, isBest: true, seasonColumn: true, currentSeason: 9,
+            grouped: true, scoreTemplate: template
+        ))
+        #expect(viewTreeIdentifiers(row) == tree)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: row).first === badge)
+        let secondDate = try #require(second.displayDate)
+            .formatted(.dateTime.month(.abbreviated).day().year())
+        #expect(descendants(of: UILabel.self, in: row).contains {
+            $0.text == "200,000"
+        })
+        #expect(descendants(of: UKLabel.self, in: row).contains {
+            $0.text == secondDate && $0.font.fontDescriptor.symbolicTraits.contains(.traitBold)
+        })
+        #expect(row.layer.borderWidth == 0)
+        #expect(row.accessibilityLabel?.hasSuffix(", best score") == true)
+    }
+
     @Test("A same-shape Songs reuse keeps its paint tree and preferred height")
     func songsCellReusesItsRowHierarchy() throws {
         UIKitLayoutCostProbe.beginTesting()
@@ -1014,6 +1238,16 @@ struct UIKitLayoutReuseTests {
         try JSONDecoder().decode(Song.self, from: Data("""
         {"songId":"\(id)","title":"\(title)","artist":"Fixture Artist","year":2026,"durationSeconds":180}
         """.utf8))
+    }
+
+    private func historyReuseEntry(
+        score: Int, accuracy: Double?, fullCombo: Bool, season: Int?, changedAt: String
+    ) -> ScoreHistoryEntry {
+        ScoreHistoryEntry(
+            songId: "fixture-history", instrument: Instrument.lead.rawValue,
+            newScore: score, newRank: 1, accuracy: accuracy, isFullCombo: fullCombo,
+            season: season, changedAt: changedAt
+        )
     }
 
     private func viewTreeIdentifiers(_ root: UIView) -> Set<ObjectIdentifier> {

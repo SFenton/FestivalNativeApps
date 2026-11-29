@@ -127,6 +127,20 @@ final class UKAccuracyBadgeView: UIView {
         return true
     }
 
+    /// Rebinds Score History's fixed badge while preserving its percentage-only paint.
+    ///
+    /// - Parameters:
+    ///   - accuracy: Expanded accuracy (1,000,000 = 100 %).
+    ///   - fullCombo: Whether the score is a full combo.
+    func applyHistory(accuracy: Double, fullCombo: Bool) {
+        let tint = try? ScoreFormatting.accuracyTint(accuracy)
+        applyContent(
+            text: "\(ScoreFormatting.accuracy(accuracy))%", spoken: "", tint: fullCombo ? nil : tint,
+            fullCombo: fullCombo, identifier: nil
+        )
+        setNeedsLayout()
+    }
+
     /// Draws just the percentage on a band card; the card speaks the full score description.
     ///
     /// - Parameters:
@@ -559,16 +573,19 @@ final class UKSeasonPillView: UIView {
     ///   - season: The season, or nil for the empty slot.
     ///   - current: Whether it is the catalogue's current season.
     ///   - accessibilitySize: Accessibility text size.
-    init(season: Int?, current: Bool, accessibilitySize: Bool) {
+    ///   - traits: Host traits for the pill's fixed compact dimensions.
+    init(season: Int?, current: Bool, accessibilitySize: Bool, traits: UITraitCollection? = nil) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        let width = UKFont.scaled(44, relativeTo: .body, traits: traits)
+        let height = UKFont.scaled(24, relativeTo: .body, traits: traits)
         guard let season else {
             isAccessibilityElement = false
             accessibilityElementsHidden = true
             if !accessibilitySize {
                 NSLayoutConstraint.activate([
-                    widthAnchor.constraint(equalToConstant: UKFont.scaled(44, relativeTo: .body)),
-                    heightAnchor.constraint(equalToConstant: UKFont.scaled(24, relativeTo: .body)),
+                    widthAnchor.constraint(equalToConstant: width),
+                    heightAnchor.constraint(equalToConstant: height),
                 ])
             } else {
                 isHidden = true
@@ -597,8 +614,8 @@ final class UKSeasonPillView: UIView {
         ])
         if compact {
             NSLayoutConstraint.activate([
-                widthAnchor.constraint(equalToConstant: UKFont.scaled(44, relativeTo: .body)),
-                heightAnchor.constraint(equalToConstant: UKFont.scaled(24, relativeTo: .body)),
+                widthAnchor.constraint(equalToConstant: width),
+                heightAnchor.constraint(equalToConstant: height),
             ])
         }
         self.label = label

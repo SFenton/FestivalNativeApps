@@ -151,18 +151,28 @@ final class UKBoardScoreHistoryRowView: UKRowHostView {
     }
 
     private var model: Model?
+    private var row: UKScoreHistoryRowView?
 
     /// Fills the row.
     ///
     /// - Parameter model: The row's values.
     func apply(_ model: Model) {
         self.model = model
-        let row = UKScoreHistoryRowView(
-            entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn, currentSeason: model.currentSeason,
-            grouped: false, scoreTemplate: model.columns?.scoreLabel
-        )
-        row.accessibilityIdentifier = model.identifier
-        host(row)
+        let reused = row?.updateIfCompatible(
+            entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn,
+            currentSeason: model.currentSeason, grouped: false, scoreTemplate: model.columns?.scoreLabel,
+            traits: traitCollection
+        ) == true
+        if !reused {
+            let replacement = UKScoreHistoryRowView(
+                entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn,
+                currentSeason: model.currentSeason, grouped: false, scoreTemplate: model.columns?.scoreLabel,
+                traits: traitCollection
+            )
+            row = replacement
+            host(replacement)
+        }
+        row?.accessibilityIdentifier = model.identifier
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
