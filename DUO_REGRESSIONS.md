@@ -673,6 +673,28 @@ same 2,221 pt range. A separate native reuse pool per band size helped the
 return pass but still missed the first; it was not retained.
 `evidence/pro99-playerbands-reversal.json` records the per-pass evidence.
 
+**Integrated recheck:** one signed rich-art fixture build, `ccd62501c…`,
+produced 50 complete scroll windows and 34,688 presented intervals. **20 of 25**
+scrollable destinations met p99 on both passes; all 25 still met p95. Score
+History, Global Search and Suggestions missed p99 twice; the solo and band
+song leaderboards missed on first traversal. Band Rankings passed this time
+but was borderline in the original run. Compete and Privacy Policy still
+had pre-motion hitches of **100.02 and 95.85 ms**. Switching Privacy's text
+engine or changing Compete's ranking-column reflow did not resolve them;
+neither change was integrated. Per-pass results, not just averages:
+`evidence/pro99-current-all/per-pass.tsv`.
+
+**Service-backed comparison (build 11):** the measured maximum opening hitch
+fell from **170.86 to 20.84 ms**; five smaller opening hitches remained. Each
+number describes one live opening, not a population percentile. The phone
+received 17 public data replies and 33 image replies, displayed real artwork,
+then closed network admission before moving. Both local scrolls still had
+**8.34 ms p99**, at **119.7 and 119.8 presentations/s**. The longest gaps were
+20.84 and 16.67 ms; Instruments flagged one 16.67 ms hitch on the second pass.
+No new request was admitted in either pass; one attempt was blocked locally
+over the entire sealed run. Retail was not replaced. This comparison covers
+only the standalone Leaderboards overview: `evidence/pro99-loaded-render-1129-140017/`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
