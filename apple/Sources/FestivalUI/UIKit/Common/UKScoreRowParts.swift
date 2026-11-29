@@ -144,6 +144,26 @@ final class UKAccuracyBadgeView: UIView {
         )
     }
 
+    /// Rebinds the band's percentage and full-combo treatment without changing its
+    /// one-line band-card presentation.
+    ///
+    /// - Parameters:
+    ///   - accuracy: Expanded accuracy (1,000,000 = 100 %).
+    ///   - fullCombo: Whether the band achieved a full combo.
+    /// - Returns: Whether the percentage is supported.
+    @discardableResult
+    func applyBand(accuracy: Int, fullCombo: Bool) -> Bool {
+        let value = Double(accuracy)
+        guard let tint = try? ScoreFormatting.accuracyTint(value) else { return false }
+        let percent = "\(ScoreFormatting.accuracy(value))%"
+        applyContent(
+            text: percent, spoken: percent, tint: fullCombo ? nil : tint,
+            fullCombo: fullCombo, identifier: nil
+        )
+        setNeedsLayout()
+        return true
+    }
+
     /// Space the compact band badge takes at the current Dynamic Type size.
     static var compactBandWidth: CGFloat { scaledWidth(bandWidth) }
 
@@ -195,23 +215,41 @@ final class UKAccuracyBadgeView: UIView {
 final class UKSongBandScoreFooterView: UIStackView {
     /// Inline when the section fits, split at standard sizes when it doesn't, and
     /// one value per line at accessibility sizes.
-    enum Layout {
+    enum Layout: Equatable {
         case inline, badgesBelow, accessibility
+    }
+
+    private struct StarShape: Equatable {
+        var count: Int
+        var gold: Bool
+    }
+
+    private struct Shape: Equatable {
+        var layout: Layout
+        var contentSize: UIContentSizeCategory
+        var stars: StarShape?
+        var accuracy: Bool
+    }
+
+    private struct Content {
+        var rank: UKLabel
+        var score: UKLabel
+        var accuracy: UKAccuracyBadgeView?
     }
 
     static let cardInset: CGFloat = 12
     static let chevronGap: CGFloat = 8
     private static let itemSpacing: CGFloat = 8
-    private let entry: SongBandLeaderboardEntry
-    private let highlighted: Bool
-    private var currentLayout: Layout?
-    private var currentTextSize: UIContentSizeCategory?
+    private var entry: SongBandLeaderboardEntry
+    private var highlighted: Bool
+    private var shape: Shape?
+    private var content: Content?
 
     init(entry: SongBandLeaderboardEntry, highlighted: Bool, layout: Layout) {
         self.entry = entry
         self.highlighted = highlighted
         super.init(frame: .zero)
-        apply(layout, traits: UITraitCollection.current)
+        apply(entry: entry, highlighted: highlighted, layout: layout, traits: UITraitCollection.current)
     }
 
     @available(*, unavailable)
@@ -247,33 +285,82 @@ final class UKSongBandScoreFooterView: UIStackView {
         return layout
     }
 
-    /// Update the footer in place when the preview's width or text size changes.
-    func apply(_ layout: Layout, traits: UITraitCollection) {
-        let textSize = traits.preferredContentSizeCategory
-        guard layout != currentLayout || textSize != currentTextSize else { return }
-        currentLayout = layout
-        currentTextSize = textSize
-        traits.performAsCurrent { rebuild(layout) }
+    /// Updates the score, emphasis and appearance without replacing compatible values.
+    ///
+    /// - Parameters:
+    ///   - entry: The replacement band score.
+    ///   - highlighted: Whether the band is selected or focused.
+    ///   - layout: The section's shared footer layout.
+    ///   - traits: Traits that determine text sizing and appearance.
+    func apply(
+        entry: SongBandLeaderboardEntry, highlighted: Bool, layout: Layout, traits: UITraitCollection
+    ) {
+        self.entry = entry
+        self.highlighted = highlighted
+        let nextShape = Self.shape(entry: entry, layout: layout, traits: traits)
+        traits.performAsCurrent {
+            if shape != nextShape {
+                rebuild(entry: entry, highlighted: highlighted, shape: nextShape)
+            }
+            bind(entry: entry, highlighted: highlighted)
+        }
+        setNeedsLayout()
     }
 
-    private func rebuild(_ layout: Layout) {
-        arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let rank = ukRowLabel(.body, weight: highlighted ? .bold : nil, monospaced: true)
-        rank.text = "#\(entry.rank.formatted())"
-        let score = ukRowLabel(.body, monospaced: true)
-        score.text = entry.score.formatted()
-        var badges: [UIView] = []
-        if entry.stars > 0 { badges.append(UKStarRatingView(stars: entry.stars)) }
-        if let badge = UKAccuracyBadgeView.band(
-            accuracy: entry.accuracy, fullCombo: entry.isFullCombo, accessibilitySize: layout == .accessibility
-        ) {
-            badge.isAccessibilityElement = false
-            badges.append(badge)
+    /// Update the footer in place when the preview's width or text size changes.
+    ///
+    /// - Parameters:
+    ///   - layout: The section's shared footer layout.
+    ///   - traits: Traits that determine text sizing and appearance.
+    func apply(_ layout: Layout, traits: UITraitCollection) {
+        apply(entry: entry, highlighted: highlighted, layout: layout, traits: traits)
+    }
+
+    private static func shape(
+        entry: SongBandLeaderboardEntry, layout: Layout, traits: UITraitCollection
+    ) -> Shape {
+        let stars: StarShape? = entry.stars > 0
+            ? {
+                let display = StarRating.display(stars: entry.stars, gold: false)
+                return StarShape(count: display.count, gold: display.gold)
+            }()
+            : nil
+        return Shape(
+            layout: layout,
+            contentSize: traits.preferredContentSizeCategory,
+            stars: stars,
+            accuracy: (try? ScoreFormatting.accuracyTint(Double(entry.accuracy))) != nil
+        )
+    }
+
+    private func rebuild(
+        entry: SongBandLeaderboardEntry, highlighted: Bool, shape: Shape
+    ) {
+        arrangedSubviews.forEach {
+            removeArrangedSubview($0)
+            $0.removeFromSuperview()
         }
-        axis = layout == .inline ? .horizontal : .vertical
-        alignment = layout == .inline ? .center : (layout == .accessibility ? .leading : .fill)
-        spacing = layout == .inline ? Self.itemSpacing : 6
-        switch layout {
+        let rank = ukRowLabel(.body, weight: highlighted ? .bold : nil, monospaced: true)
+        let score = ukRowLabel(.body, monospaced: true)
+        var badges: [UIView] = []
+        if shape.stars != nil {
+            let view = UKStarRatingView(stars: entry.stars)
+            badges.append(view)
+        }
+        var accuracy: UKAccuracyBadgeView?
+        if shape.accuracy,
+           let view = UKAccuracyBadgeView.band(
+               accuracy: entry.accuracy, fullCombo: entry.isFullCombo,
+               accessibilitySize: shape.layout == .accessibility
+           ) {
+            view.isAccessibilityElement = false
+            accuracy = view
+            badges.append(view)
+        }
+        axis = shape.layout == .inline ? .horizontal : .vertical
+        alignment = shape.layout == .inline ? .center : (shape.layout == .accessibility ? .leading : .fill)
+        spacing = shape.layout == .inline ? Self.itemSpacing : 6
+        switch shape.layout {
         case .inline:
             ([rank, UIView(), score] + badges).forEach(addArrangedSubview)
         case .badgesBelow:
@@ -282,6 +369,19 @@ final class UKSongBandScoreFooterView: UIStackView {
         case .accessibility:
             ([rank, score] + badges).forEach(addArrangedSubview)
         }
+        self.shape = shape
+        content = Content(rank: rank, score: score, accuracy: accuracy)
+    }
+
+    private func bind(entry: SongBandLeaderboardEntry, highlighted: Bool) {
+        guard let content else { return }
+        content.rank.text = "#\(entry.rank.formatted())"
+        content.rank.font = UKFont.font(.body, weight: highlighted ? .bold : nil, monospacedDigit: true)
+        content.score.text = entry.score.formatted()
+        if let accuracy = content.accuracy {
+            _ = accuracy.applyBand(accuracy: entry.accuracy, fullCombo: entry.isFullCombo)
+            accuracy.isAccessibilityElement = false
+        }
     }
 
     private static func line(_ views: [UIView]) -> UIStackView {
@@ -289,6 +389,159 @@ final class UKSongBandScoreFooterView: UIStackView {
         stack.spacing = itemSpacing
         stack.alignment = .center
         return stack
+    }
+}
+
+// MARK: - Band card contents
+
+/// The shared member names, instrument icons, score footer and chevron drawn by
+/// Song Detail's grouped band previews and the full song band board.
+final class UKSongBandCardContentsView: UIView {
+    static let iconSide: CGFloat = 22
+    static let iconGap: CGFloat = 4
+    static let columnGap: CGFloat = 8
+
+    private struct MemberShape: Equatable {
+        var wraps: Bool
+        var instruments: [[Instrument]]
+    }
+
+    private struct MemberContent {
+        var name: UKLeaderboardNameView
+    }
+
+    private let outer = UIStackView()
+    private let column = UIStackView()
+    private let members = UIStackView()
+    private let chevron = ukRowChevron()
+    private var memberShape: MemberShape?
+    private var memberContent: [MemberContent] = []
+    private var footer: UKSongBandScoreFooterView?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        outer.axis = .horizontal
+        outer.spacing = UKSongBandScoreFooterView.chevronGap
+        outer.alignment = .center
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        column.axis = .vertical
+        column.spacing = 8
+        members.axis = .vertical
+        members.spacing = 4
+        column.addArrangedSubview(members)
+        outer.addArrangedSubview(column)
+        outer.addArrangedSubview(chevron)
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            outer.leadingAnchor.constraint(
+                equalTo: leadingAnchor, constant: UKSongBandScoreFooterView.cardInset
+            ),
+            outer.trailingAnchor.constraint(
+                equalTo: trailingAnchor, constant: -UKSongBandScoreFooterView.cardInset
+            ),
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: UKLeaderboardMetrics.minHeight),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Binds every visible and spoken card value, retaining compatible member and
+    /// footer hierarchies.
+    ///
+    /// - Parameters:
+    ///   - entry: The replacement band score.
+    ///   - highlighted: Whether the band is selected or focused.
+    ///   - wrapsMembers: Whether member names wrap at the current text size.
+    ///   - footerLayout: The section's shared score-footer layout.
+    ///   - traits: Traits that determine card text and appearance.
+    func apply(
+        entry: SongBandLeaderboardEntry, highlighted: Bool, wrapsMembers: Bool,
+        footerLayout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection
+    ) {
+        traits.performAsCurrent {
+            let accessibilitySize = UKFont.isAccessibilitySize(traits)
+            let nextShape = MemberShape(
+                wraps: accessibilitySize || wrapsMembers,
+                instruments: entry.members.map(\.chartedInstruments)
+            )
+            let resolvedFooterLayout = accessibilitySize
+                ? UKSongBandScoreFooterView.Layout.accessibility
+                : (footerLayout == .accessibility ? .inline : footerLayout)
+            if memberShape != nextShape {
+                rebuildMembers(entry: entry, highlighted: highlighted, shape: nextShape)
+            } else {
+                for (content, member) in zip(memberContent, entry.members) {
+                    content.name.apply(name: member.resolvedName, emphasized: highlighted)
+                }
+            }
+            if let footer {
+                footer.apply(
+                    entry: entry, highlighted: highlighted,
+                    layout: resolvedFooterLayout, traits: traits
+                )
+            } else {
+                let footer = UKSongBandScoreFooterView(
+                    entry: entry, highlighted: highlighted, layout: resolvedFooterLayout
+                )
+                column.addArrangedSubview(footer)
+                self.footer = footer
+            }
+        }
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    /// The widest unwrapped member line plus the icons, chevron and card insets.
+    ///
+    /// - Parameter rows: The section's member rows.
+    /// - Returns: The required one-line width, or nil without members.
+    static func oneLineWidth(_ rows: [SongBandNameRow]) -> CGFloat? {
+        let memberWidths = rows.flatMap { row in
+            row.members.map { member in
+                let count = CGFloat(member.chartedInstruments.count)
+                let icons = count * iconSide + max(0, count - 1) * iconGap
+                return UKLeaderboardNameView.oneLineWidth(
+                    member.resolvedName, emphasized: row.emphasized
+                ) + columnGap + icons
+            }
+        }
+        let chevronWidth = ukRowChevron().intrinsicContentSize.width
+        return memberWidths.max().map {
+            $0 + UKSongBandScoreFooterView.cardInset * 2
+                + UKSongBandScoreFooterView.chevronGap + chevronWidth
+        }
+    }
+
+    private func rebuildMembers(
+        entry: SongBandLeaderboardEntry, highlighted: Bool, shape: MemberShape
+    ) {
+        members.arrangedSubviews.forEach {
+            members.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        memberContent = entry.members.map { member in
+            let name = UKLeaderboardNameView(
+                name: member.resolvedName, emphasized: highlighted, wraps: shape.wraps
+            )
+            let icons = UKInstrumentIconRow(
+                instruments: member.chartedInstruments, side: Self.iconSide, spacing: Self.iconGap
+            )
+            icons.setContentHuggingPriority(.required, for: .horizontal)
+            icons.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let line = UIStackView(arrangedSubviews: [name, icons])
+            line.spacing = Self.columnGap
+            line.alignment = .center
+            members.addArrangedSubview(line)
+            return MemberContent(name: name)
+        }
+        memberShape = shape
     }
 }
 

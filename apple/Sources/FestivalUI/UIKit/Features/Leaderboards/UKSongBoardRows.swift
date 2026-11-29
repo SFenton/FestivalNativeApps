@@ -83,33 +83,15 @@ final class UKSongBandCardView: UIView {
         var highlighted: Bool
         var identifier: String
         var route: AppRoute
-        var wrapsMembers = false
         var footerLayout: UKSongBandScoreFooterView.Layout
     }
 
-    private static let sidePadding = UKSongBandScoreFooterView.cardInset
-    private static let columnGap: CGFloat = 8
-    private static let iconSide: CGFloat = 22
-    private static let iconGap: CGFloat = 4
-
     /// Measure the widest unwrapped member line plus its instruments and card chrome.
     static func oneLineWidth(_ rows: [SongBandNameRow]) -> CGFloat? {
-        let memberWidths = rows.flatMap { row in
-            row.members.map { member in
-                let count = CGFloat(member.chartedInstruments.count)
-                let icons = count * iconSide + max(0, count - 1) * iconGap
-                return UKLeaderboardNameView.oneLineWidth(member.resolvedName, emphasized: row.emphasized) + columnGap + icons
-            }
-        }
-        let chevronWidth = ukRowChevron().intrinsicContentSize.width
-        return memberWidths.max().map { $0 + sidePadding * 2 + columnGap + chevronWidth }
+        UKSongBandCardContentsView.oneLineWidth(rows)
     }
 
-    private let outer = UIStackView()
-    private let content = UIStackView()
-    private let membersStack = UIStackView()
-    private var footer: UKSongBandScoreFooterView?
-    private let chevron = ukRowChevron()
+    private let contents = UKSongBandCardContentsView()
     private var model: Model?
 
     override init(frame: CGRect) {
@@ -117,25 +99,18 @@ final class UKSongBandCardView: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         isAccessibilityElement = true
         accessibilityTraits = .button
-        outer.axis = .horizontal
-        outer.spacing = UKSongBandScoreFooterView.chevronGap
-        outer.alignment = .center
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        content.axis = .vertical
-        content.spacing = 8
-        membersStack.axis = .vertical
-        membersStack.spacing = 4
-        content.addArrangedSubview(membersStack)
-        outer.addArrangedSubview(content)
-        outer.addArrangedSubview(chevron)
-        addSubview(outer)
+        addSubview(contents)
         NSLayoutConstraint.activate([
-            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.sidePadding),
-            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.sidePadding),
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: 10), outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: UKLeaderboardMetrics.minHeight),
+            contents.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contents.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contents.topAnchor.constraint(equalTo: topAnchor),
+            contents.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKSongBandCardView, _) in
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitUserInterfaceStyle.self,
+            UITraitAccessibilityContrast.self,
+        ]) { (self: UKSongBandCardView, _) in
             if let model = self.model { self.apply(model) }
         }
     }
@@ -149,31 +124,11 @@ final class UKSongBandCardView: UIView {
     func apply(_ model: Model) {
         self.model = model
         let entry = model.entry
-        membersStack.arrangedSubviews.forEach { membersStack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        for member in entry.members {
-            let name: UIView
-            if model.wrapsMembers {
-                name = UKLeaderboardNameView(name: member.resolvedName, emphasized: model.highlighted, wraps: true)
-            } else {
-                let label = UKRowLabel(
-                    member.resolvedName, font: UKLeaderboardNameView.nameFont(emphasized: model.highlighted)
-                )
-                label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-                name = ukNameHolder(label)
-            }
-            let icons = UKInstrumentIconRow(instruments: member.chartedInstruments, side: Self.iconSide, spacing: Self.iconGap)
-            icons.setContentHuggingPriority(.required, for: .horizontal)
-            icons.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let line = UIStackView(arrangedSubviews: [name, icons])
-            line.axis = .horizontal
-            line.spacing = Self.columnGap
-            line.alignment = .center
-            membersStack.addArrangedSubview(line)
-        }
-        footer?.removeFromSuperview()
-        let footer = UKSongBandScoreFooterView(entry: entry, highlighted: model.highlighted, layout: model.footerLayout)
-        content.addArrangedSubview(footer)
-        self.footer = footer
+        contents.apply(
+            entry: entry, highlighted: model.highlighted,
+            wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
+            footerLayout: model.footerLayout, traits: traitCollection
+        )
         accessibilityIdentifier = model.identifier
         accessibilityLabel = SongBandPreviewText.spokenLabel(entry, selected: model.highlighted)
         accessibilityHint = SongBandRowNavigation.hint(for: model.route)

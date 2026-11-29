@@ -262,7 +262,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                     let route = SongBandRowNavigation.bandRoute(entry)
                     let model = UKSongBandCardView.Model(
                         entry: entry, highlighted: highlighted, identifier: "fst.song-band-leaderboard.row.\(entry.id)",
-                        route: route, wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
+                        route: route,
                         footerLayout: footerLayout
                     )
                     rows.append((entry.id, UKLeaderboardRow(

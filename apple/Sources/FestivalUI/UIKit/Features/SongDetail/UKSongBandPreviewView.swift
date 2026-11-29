@@ -183,7 +183,10 @@ final class UKSongBandRowView: UIControl {
     /// Called on a tap.
     var onTap: (() -> Void)?
     private let isHighlightedBand: Bool
-    private let footer: UKSongBandScoreFooterView
+    private let entry: SongBandLeaderboardEntry
+    private let bandHighlighted: Bool
+    private let contents = UKSongBandCardContentsView()
+    private var footerLayout: UKSongBandScoreFooterView.Layout
 
     /// Creates the card.
     ///
@@ -194,56 +197,53 @@ final class UKSongBandRowView: UIControl {
     init(entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute? = nil) {
         self.route = route ?? SongBandRowNavigation.bandRoute(entry)
         isHighlightedBand = highlighted
+        self.entry = entry
+        bandHighlighted = highlighted
         let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
-        footer = UKSongBandScoreFooterView(entry: entry, highlighted: highlighted, layout: accessibilitySize ? .accessibility : .inline)
+        footerLayout = accessibilitySize ? .accessibility : .inline
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = highlighted ? UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75) : .clear
-
-        let members = UIStackView()
-        members.axis = .vertical
-        members.spacing = 4
-        for member in entry.members {
-            let name = UKLeaderboardNameView(name: member.resolvedName, emphasized: highlighted, wraps: accessibilitySize)
-            name.isAccessibilityElement = false
-            let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map { UKInstrumentIconView($0, size: 22, hidesFromAccessibility: true) })
-            icons.spacing = 4
-            icons.setContentHuggingPriority(.required, for: .horizontal)
-            icons.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let line = UIStackView(arrangedSubviews: [name, icons])
-            line.spacing = 8
-            line.alignment = .center
-            members.addArrangedSubview(line)
-        }
-
-        let column = UIStackView(arrangedSubviews: [members, footer])
-        column.axis = .vertical
-        column.spacing = 8
-        let outer = UIStackView(arrangedSubviews: [column, ukRowChevron()])
-        outer.spacing = UKSongBandScoreFooterView.chevronGap
-        outer.alignment = .center
-        outer.isUserInteractionEnabled = false
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(outer)
+        contents.apply(
+            entry: entry, highlighted: highlighted, wrapsMembers: accessibilitySize,
+            footerLayout: footerLayout, traits: UITraitCollection.current
+        )
+        addSubview(contents)
         NSLayoutConstraint.activate([
-            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UKSongBandScoreFooterView.cardInset),
-            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UKSongBandScoreFooterView.cardInset),
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: 10), outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: LeaderboardRowMetrics.minHeight),
+            contents.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contents.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contents.topAnchor.constraint(equalTo: topAnchor),
+            contents.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = SongBandPreviewText.spokenLabel(entry, selected: highlighted)
         accessibilityHint = SongBandRowNavigation.hint(for: self.route)
         addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .touchUpInside)
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitUserInterfaceStyle.self,
+            UITraitAccessibilityContrast.self,
+        ]) { (self: UKSongBandRowView, _) in
+            self.applyFooterLayout(self.footerLayout, traits: self.traitCollection)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Apply the section's shared footer fit without replacing the row or its action.
+    ///
+    /// - Parameters:
+    ///   - layout: The section's shared footer layout.
+    ///   - traits: Traits that determine card text and appearance.
     func applyFooterLayout(_ layout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection) {
-        footer.apply(layout, traits: traits)
+        footerLayout = layout
+        contents.apply(
+            entry: entry, highlighted: bandHighlighted,
+            wrapsMembers: UKFont.isAccessibilitySize(traits),
+            footerLayout: layout, traits: traits
+        )
     }
 
     override var isHighlighted: Bool {

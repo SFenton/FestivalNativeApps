@@ -53,6 +53,117 @@ struct UIKitLayoutReuseTests {
         #expect(descendants(of: UKInstrumentIconView.self, in: replacement).contains { $0.instrument == .drums })
     }
 
+    @Test("Song band cards rebind compatible contents without rebuilding and keep AX values current")
+    func songBandCardReuseKeepsHierarchyValuesAndAction() throws {
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 600))
+        window.rootViewController = child
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let card = UKSongBandCardView()
+        child.view.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: child.view.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: child.view.trailingAnchor, constant: -16),
+            card.topAnchor.constraint(equalTo: child.view.topAnchor, constant: 16),
+        ])
+        let first = songBandEntry(
+            id: "first", names: ["First Member", "Second Member"],
+            instruments: [[.lead], [.bass, .drums]], rank: 1, score: 123_456,
+            accuracy: 980_000, fullCombo: false, stars: 3
+        )
+        let preview = UKSongBandRowView(entry: first, highlighted: false)
+        var previewTapped = false
+        preview.onTap = { previewTapped = true }
+        preview.sendActions(for: .touchUpInside)
+        #expect(previewTapped)
+        #expect(descendants(of: UKSongBandCardContentsView.self, in: preview).count == 1)
+        #expect(preview.accessibilityLabel == SongBandPreviewText.spokenLabel(first, selected: false))
+        #expect(preview.accessibilityHint == "Opens band")
+
+        card.apply(UKSongBandCardView.Model(
+            entry: first, highlighted: false, identifier: "fst.test.band.first",
+            route: SongBandRowNavigation.bandRoute(first), footerLayout: .inline
+        ))
+        child.view.layoutIfNeeded()
+        let contents = try #require(descendants(of: UKSongBandCardContentsView.self, in: card).first)
+        let footer = try #require(descendants(of: UKSongBandScoreFooterView.self, in: card).first)
+        let names = descendants(of: UKLeaderboardNameView.self, in: card)
+        let stars = try #require(descendants(of: UKStarRatingView.self, in: card).first)
+        let accuracy = try #require(descendants(of: UKAccuracyBadgeView.self, in: card).first)
+        let tree = viewTreeIdentifiers(card)
+        let song = try songsReuseFixture(id: "fixture-jump", title: "Fixture Jump")
+        let second = songBandEntry(
+            id: "second", names: ["Replacement One", "Replacement Two"],
+            instruments: [[.lead], [.bass, .drums]], rank: 12, score: 654_321,
+            accuracy: 990_000, fullCombo: true, stars: 3
+        )
+        let jump = SongBandRowNavigation.previewRoute(
+            for: second, song: song, bandType: .duets, isAppended: true
+        )
+        card.apply(UKSongBandCardView.Model(
+            entry: second, highlighted: true, identifier: "fst.test.band.second",
+            route: jump, footerLayout: .inline
+        ))
+        child.view.layoutIfNeeded()
+
+        #expect(descendants(of: UKSongBandCardContentsView.self, in: card).first === contents)
+        #expect(descendants(of: UKSongBandScoreFooterView.self, in: card).first === footer)
+        #expect(Set(descendants(of: UKLeaderboardNameView.self, in: card).map(ObjectIdentifier.init)) == Set(names.map(ObjectIdentifier.init)))
+        #expect(descendants(of: UKStarRatingView.self, in: card).first === stars)
+        #expect(descendants(of: UKAccuracyBadgeView.self, in: card).first === accuracy)
+        #expect(viewTreeIdentifiers(card) == tree)
+        #expect(card.accessibilityIdentifier == "fst.test.band.second")
+        #expect(card.accessibilityLabel == SongBandPreviewText.spokenLabel(second, selected: true))
+        #expect(card.accessibilityHint == "Jumps to your band's position in the full leaderboard")
+        #expect(card.accessibilityTraits.contains(.button))
+        #expect(descendants(of: UKLabel.self, in: card).contains { $0.text == "#12" })
+        #expect(descendants(of: UKLabel.self, in: card).contains { $0.text == "654,321" })
+        #expect(descendants(of: UKRowLabel.self, in: card).contains {
+            $0.text == "Replacement One" && $0.accessibilityLabel == "Replacement One"
+        })
+        #expect(accuracy.accessibilityLabel == "99%" && accuracy.isAccessibilityElement == false)
+
+        let third = songBandEntry(
+            id: "third", names: ["Gold One", "Gold Two"],
+            instruments: [[.drums], [.vocals]], rank: 20, score: 765_432,
+            accuracy: 1_000_000, fullCombo: true, stars: 6
+        )
+        card.apply(UKSongBandCardView.Model(
+            entry: third, highlighted: false, identifier: "fst.test.band.third",
+            route: SongBandRowNavigation.bandRoute(third), footerLayout: .inline
+        ))
+        child.view.layoutIfNeeded()
+        #expect(descendants(of: UKLeaderboardNameView.self, in: card).allSatisfy {
+            $0.accessibilityLabel?.contains("Replacement") != true
+        })
+        #expect(descendants(of: UKInstrumentIconView.self, in: card).map(\.instrument).contains(.drums))
+        #expect(descendants(of: UKInstrumentIconView.self, in: card).map(\.instrument).contains(.vocals))
+        #expect(descendants(of: UKStarRatingView.self, in: card).first?.accessibilityLabel == "5 gold stars")
+        #expect(card.accessibilityLabel == SongBandPreviewText.spokenLabel(third, selected: false))
+        #expect(card.accessibilityHint == "Opens band")
+
+        let standardHeight = card.bounds.height
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        child.updateTraitsIfNeeded()
+        card.apply(UKSongBandCardView.Model(
+            entry: third, highlighted: false, identifier: "fst.test.band.third",
+            route: SongBandRowNavigation.bandRoute(third),
+            footerLayout: .accessibility
+        ))
+        child.view.setNeedsLayout()
+        child.view.layoutIfNeeded()
+        #expect(try #require(descendants(of: UKSongBandScoreFooterView.self, in: card).first).axis == .vertical)
+        let wrappingNames = descendants(of: UKLabel.self, in: card).filter {
+            ["Gold One", "Gold Two"].contains($0.text ?? "")
+        }
+        #expect(wrappingNames.count == 2)
+        #expect(wrappingNames.allSatisfy { $0.numberOfLines == 0 })
+        #expect(card.bounds.height > standardHeight)
+        #expect(card.accessibilityLabel == SongBandPreviewText.spokenLabel(third, selected: false))
+    }
+
     @Test("Leaderboards waits for card results behind its accessible loading indicator")
     func leaderboardInitialLayoutDefersCoveredCards() async throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
@@ -897,6 +1008,40 @@ struct UIKitLayoutReuseTests {
             surface: .rankings, showsAccuracy: false, showsSeason: false,
             showsDifficulty: false, showsStars: false, rankLabel: "#123",
             scoreLabel: nil, ratingLabel: rating, songsLabel: "999 / 999"
+        )
+    }
+
+    private func songBandEntry(
+        id: String, names: [String], instruments: [[Instrument]], rank: Int, score: Int,
+        accuracy: Int, fullCombo: Bool, stars: Int
+    ) -> SongBandLeaderboardEntry {
+        SongBandLeaderboardEntry(
+            bandId: id,
+            bandType: BandType.duets.rawValue,
+            teamKey: "team-\(id)",
+            comboId: nil,
+            members: zip(names, instruments).enumerated().map { index, pair in
+                BandMember(
+                    accountId: "\(id)-\(index)",
+                    displayName: pair.0,
+                    instruments: pair.1.map(\.rawValue),
+                    score: score / max(1, names.count),
+                    accuracy: accuracy,
+                    isFullCombo: fullCombo,
+                    stars: stars,
+                    difficulty: 1,
+                    season: 12
+                )
+            },
+            score: score,
+            rank: rank,
+            accuracy: accuracy,
+            isFullCombo: fullCombo,
+            stars: stars,
+            season: 12,
+            difficulty: 1,
+            percentile: 0.5,
+            endTime: nil
         )
     }
 
