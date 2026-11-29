@@ -102,6 +102,42 @@ struct UIKitLayoutReuseTests {
         #expect(binding.tool?.sheet?.choices().first?.isSelected == true)
     }
 
+    @Test("Notification rows reuse equal chips and replace changed groups or text sizes")
+    func notificationFlagsTrackRenderedContent() throws {
+        func notification(_ id: String, flags: [NotificationFlagKind], groups: [NotificationFlagGroup] = []) -> AppNotification {
+            AppNotification(id: id, eventId: 1, eventKind: "fixture", detectedAt: nil, title: id, message: "",
+                            messageParts: [], flags: flags, flagGroups: groups, accessibilityLabel: id,
+                            media: .soloInstrument(.lead), songId: nil, instrument: nil, destination: nil)
+        }
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        let view = UKNotificationFlagsView()
+        host.view.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.availableWidth = 160
+        view.configure(notification: notification("first", flags: [.rankUp]))
+        let first = try #require(view.arrangedSubviews.first)
+        view.configure(notification: notification("different-event", flags: [.rankUp]))
+        #expect(view.arrangedSubviews.first === first)
+
+        let group = NotificationFlagGroup(instrument: .bass, label: "Bass", flags: [.fullCombo])
+        let grouped = notification("grouped", flags: [.rankUp], groups: [group])
+        view.configure(notification: grouped)
+        let line = try #require(view.arrangedSubviews.first)
+        #expect(line !== first)
+        #expect(descendants(of: UKInstrumentIconView.self, in: line).map(\.instrument) == [.bass])
+        #expect(descendants(of: UKLabel.self, in: line).map(\.text) == ["Full Combo"])
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        host.updateTraitsIfNeeded()
+        view.updateTraitsIfNeeded()
+        #expect(view.arrangedSubviews.first !== line)
+        view.configure(notification: notification("empty", flags: []))
+        #expect(view.isHidden && view.arrangedSubviews.isEmpty)
+    }
+
     @Test("Songs overflow uses a static truncating row label and wraps at AX5")
     func songsOverflowUsesStaticRowLabels() throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })

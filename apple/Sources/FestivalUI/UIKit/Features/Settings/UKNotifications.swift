@@ -579,12 +579,18 @@ final class UKNotificationFlagsView: UIStackView {
     }
     private var flows: [UKChipFlowView] = []
     private var iconWidth: [ObjectIdentifier: CGFloat] = [:]
+    private var groups: [NotificationFlagGroup] = []
+    private var kinds: [NotificationFlagKind] = []
+    private var measuredSize: UIContentSizeCategory?
 
     init() {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 4
         translatesAutoresizingMaskIntoConstraints = false
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKNotificationFlagsView, _) in
+            if view.measuredSize != nil { view.rebuildFlags() }
+        }
     }
 
     @available(*, unavailable)
@@ -596,11 +602,21 @@ final class UKNotificationFlagsView: UIStackView {
 
     /// Binds a notification's flags.
     func configure(notification: AppNotification) {
+        let nextKinds = notification.flagGroups.isEmpty ? notification.flags : []
+        guard measuredSize != traitCollection.preferredContentSizeCategory
+                || groups != notification.flagGroups || kinds != nextKinds else { return }
+        groups = notification.flagGroups
+        kinds = nextKinds
+        rebuildFlags()
+    }
+
+    private func rebuildFlags() {
+        measuredSize = traitCollection.preferredContentSizeCategory
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         flows = []
         iconWidth = [:]
-        if !notification.flagGroups.isEmpty {
-            for group in notification.flagGroups {
+        if !groups.isEmpty {
+            for group in groups {
                 let icon = UKInstrumentIconView(group.instrument, size: 20, hidesFromAccessibility: true)
                 icon.setContentHuggingPriority(.required, for: .horizontal)
                 let flow = UKChipFlowView(kinds: group.flags)
@@ -612,8 +628,8 @@ final class UKNotificationFlagsView: UIStackView {
                 addArrangedSubview(line)
                 flows.append(flow)
             }
-        } else if !notification.flags.isEmpty {
-            let flow = UKChipFlowView(kinds: notification.flags)
+        } else if !kinds.isEmpty {
+            let flow = UKChipFlowView(kinds: kinds)
             addArrangedSubview(flow)
             flows.append(flow)
         }
