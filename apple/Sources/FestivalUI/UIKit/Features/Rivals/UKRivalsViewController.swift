@@ -238,10 +238,10 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
         configuration.image = UIImage(systemName: "arrow.up.arrow.down")
         configuration.imagePadding = 6
         configuration.baseForegroundColor = BrandUIColors.textPrimary
-        var title = AttributedString(rankBy.label)
-        title.font = UKFont.font(.footnote, weight: .semibold)
-        configuration.attributedTitle = title
+        configuration.title = rankBy.label
+        configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.footnote, weight: .semibold)
         let button = UIButton(configuration: configuration)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.menu = UIMenu(children: RivalRankMetric.enabled(experimentalRanks: experimentalRanks).map { metric in
             UIAction(title: metric.label) { [weak self] _ in
                 self?.selectedRankBy = metric

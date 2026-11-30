@@ -420,7 +420,8 @@
           "glob": "apple/Sources/**/*.swift",
           "regex": "ListScrollNudger\\s*\\(",
           "allow": [
-            "apple/Sources/FestivalUI/Features/Songs/SongsScrollChrome.swift"
+            "apple/Sources/FestivalUI/Features/Songs/SongsScrollChrome.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift"
           ],
           "debt": [],
           "message": "List landing correction belongs to SongsScrollChrome and the shared Quick Links path (section-jump-landing R1)."

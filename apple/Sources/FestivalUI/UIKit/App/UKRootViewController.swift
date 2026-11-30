@@ -112,6 +112,7 @@ final class UKRootViewController: UIViewController {
         view.addSubview(tabs.view)
         background.install(in: view) // Background lane: the one shared backdrop, beneath the tabs.
         tabs.didMove(toParent: self)
+        installFocusTrace()
         if #available(iOS 26.0, *) { tabs.tabBarMinimizeBehavior = .onScrollDown }
         floatingTools.translatesAutoresizingMaskIntoConstraints = false
         placeFloatingToolsInSelectedStack()
@@ -157,6 +158,20 @@ final class UKRootViewController: UIViewController {
 
     @objc private func sceneForeground() { session.acquireLiveUpdates(liveToken) }
     @objc private func sceneBackground() { session.releaseLiveUpdates(liveToken) }
+
+    /// The Debug focus-trace element (`FST_DEBUG_A11Y_FOCUS_TRACE=1`) at the window's top
+    /// trailing corner, above every page, so a journey reads the last focus move on any
+    /// page or pane (the SwiftUI shell's root overlay did the same).
+    private func installFocusTrace() {
+        guard let trace = UKFocusTraceView.makeIfEnabled() else { return }
+        trace.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(trace)
+        NSLayoutConstraint.activate([
+            trace.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            trace.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            trace.widthAnchor.constraint(equalToConstant: 1), trace.heightAnchor.constraint(equalToConstant: 1),
+        ])
+    }
 
     override var canBecomeFirstResponder: Bool { true }
 
