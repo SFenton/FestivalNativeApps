@@ -43,12 +43,14 @@ Examples::
     python3 tools/apple_perf.py ipad --tab songs --stress
     python3 tools/apple_perf.py ipad --device iphone27 --probe --fling --tab leaderboards
     python3 tools/apple_perf.py frame-lifetimes lifetimes.xml --swaps swaps.xml --per-second 70
+    python3 tools/apple_perf.py sealed-scroll CAPTURE --page song-paths --controller UKSongPathsViewController
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import statistics
@@ -560,6 +562,115 @@ def cmd_frame_lifetimes(args: argparse.Namespace) -> int:
     return 0
 
 
+def sealed_scroll_passes(receipt: str, clock: list[dict], frames: list[dict], page: str,
+                         controller: str, expected_counters: dict[str, int]) -> list[dict]:
+    """Grade both complete Pro journey scrolls from the same run's receipt, Mach clock and displayed frames.
+
+    An admission counter counts attempted upstream work, not successful replies. Extra scope-specific
+    counters must be present at the seal and unchanged in motion. This offline check does not attest
+    to the executable's pre-seal transport policy or replace verification of the signed app and PID.
+    """
+    records = [line.split("\t") for line in receipt.splitlines()]
+
+    def boundary(tag: str) -> tuple[int, int, list[str]]:
+        hits = [(i, row) for i, row in enumerate(records) if row[0] == tag]
+        if len(hits) != 1 or len(hits[0][1]) < 2 or not hits[0][1][1].isdecimal():
+            raise ValueError(f"Expected one timestamped {tag} receipt.")
+        i, row = hits[0]
+        return i, int(row[1]), row
+
+    def fields(parts: list[str]) -> dict[str, str]:
+        values = {}
+        for field in parts:
+            name, sep, value = field.partition("=")
+            if not sep or name in values:
+                raise ValueError("Malformed or duplicate journey receipt field.")
+            values[name] = value
+        return values
+
+    def counter(values: dict[str, str], key: str) -> int:
+        value = values.get(key, "")
+        if not value.isascii() or not value.isdecimal():
+            raise ValueError(f"Missing or invalid counter: {key}")
+        return int(value)
+
+    if any(row[0] == "render-invalid" for row in records):
+        raise ValueError("The recorder marked the journey invalid.")
+    seal_index, previous_end, raw_seal = boundary("render-sealed")
+    end_index, ended, _ = boundary("journey-end")
+    seal = fields(raw_seal[2:])
+    if seal.get("sealed") != "true" or counter(seal, "inflight") or counter(seal, "policy_denials"):
+        raise ValueError("The transport did not drain and seal without policy denials.")
+    counts = {key: counter(seal, key) for key in ("admitted", "service_reads", "image_reads", "service_bytes", "image_bytes")}
+    if not all(counts.values()):
+        raise ValueError("Missing real service data or artwork.")
+    counts.update(inflight=0, policy_denials=0)
+    if page in ("global-search", "global-search-songs"):
+        searches = 0 if page == "global-search-songs" else 2
+        counts.update(search_admissions=searches, search_replies=searches)
+    for key, value in expected_counters.items():
+        if value < 0 or value != counts.get(key, value):
+            raise ValueError(f"Conflicting counter expectation: {key}")
+        counts[key] = value
+    if any(counter(seal, key) != value for key, value in counts.items()):
+        raise ValueError("Seal does not prove the requested read scope.")
+    report = []
+    for index, row in enumerate(records):
+        if row[0] != "journey-motion":
+            continue
+        motion = fields(row[1:])
+        if motion.get("page") != page:
+            continue
+        if not seal_index < index < end_index or motion.get("sealed") != "true" or any(
+            counter(motion, key) != value for key, value in counts.items()
+        ):
+            raise ValueError("Motion occurred outside the seal or upstream counters changed.")
+        travel, distance = (float(motion.get(key, "0")) for key in ("travelled", "range_y"))
+        if (motion.get("controller") != controller or motion.get("qualified_art") != "true"
+                or not counter(motion, "rows") or motion.get("no_op") != "0"
+                or not math.isfinite(distance) or distance <= 0 or not math.isfinite(travel) or travel < 2500):
+            raise ValueError("Missing loaded viewport, real artwork or sufficient motion.")
+        start, end = counter(motion, "mach_t0"), counter(motion, "mach_t1")
+        if not previous_end <= start < end <= ended or counter(motion, "pass") != len(report) + 1:
+            raise ValueError("Overlapping, repeated or out-of-order motion windows.")
+        previous_end = end
+        left, right = mach_window_ns(clock, start, end)
+        if not 5 * 10**9 <= right - left <= 7 * 10**9:
+            raise ValueError("Expected a complete nominal six-second journey scroll.")
+        displayed = [f for f in frames if left <= f["presented_ns"] < right]
+        gaps = sorted(b["presented_ns"] - a["presented_ns"] for a, b in zip(displayed, displayed[1:]))
+        if len(gaps) < 300 or gaps[0] <= 0:
+            raise ValueError("Insufficient ordered frame presentations.")
+        p99 = gaps[(99 * len(gaps) + 99) // 100 - 1]
+        limit = 10**9 // 120 + 50_000
+        report.append({"pass": len(report) + 1, "intervals": len(gaps), "p99_ns": p99,
+                       "within_budget": p99 <= limit, "late": sum(g > limit for g in gaps),
+                       "max_gap_ms": gaps[-1] / 1e6, "max_hitch_ms": max(f["hitch_ms"] for f in displayed),
+                       "range_pt": distance, "travel_pt": travel})
+    if len(report) != 2:
+        raise ValueError("Expected two complete scrolls of the requested page.")
+    return report
+
+
+def cmd_sealed_scroll(args: argparse.Namespace) -> int:
+    """Verify an exported public journey without a device or network; return 1 for a measured miss."""
+    expected = {}
+    for item in args.expect_counter:
+        key, sep, value = item.partition("=")
+        if not sep or not key or key in expected or not value.isdecimal():
+            raise ValueError("--expect-counter requires unique NAME=COUNT arguments.")
+        expected[key] = int(value)
+    try:
+        clock = read_trace_table((args.directory / "time-info.xml").read_text())
+        frames = frame_presentations(read_trace_table((args.directory / "coreanimation-lifetime-interval.xml").read_text()))
+        receipt = (args.directory / "app.tsv").read_text()
+    except OSError as error:
+        raise ValueError(f"Cannot read the exported journey: {error}") from error
+    results = sealed_scroll_passes(receipt, clock, frames, args.page, args.controller, expected)
+    print(json.dumps(results, indent=2))
+    return 0 if all(p["within_budget"] for p in results) else 1
+
+
 def top_symbols(samples: list[tuple[str, list[tuple[str, str]]]], limit: int = 25,
                 app_only: bool = False, main_only: bool = False) -> list[tuple[str, int]]:
     """Heaviest symbols of parsed time-profile samples.
@@ -978,6 +1089,14 @@ def main(argv: list[str] | None = None) -> int:
     lifetimes.add_argument("--per-second", type=int, metavar="MIN_FRAMES",
                            help="Also summarize each second that presented at least this many frames")
     lifetimes.set_defaults(func=cmd_frame_lifetimes)
+
+    sealed = sub.add_parser("sealed-scroll", help="Grade two post-seal device scrolls from exported journey evidence")
+    sealed.add_argument("directory", type=Path, help="Contains app.tsv, time-info.xml and coreanimation-lifetime-interval.xml")
+    sealed.add_argument("--page", required=True, help="Expected journey-motion page")
+    sealed.add_argument("--controller", required=True, help="Expected native controller")
+    sealed.add_argument("--expect-counter", action="append", default=[], metavar="NAME=COUNT",
+                        help="Require a scope-specific admission or response receipt (repeatable)")
+    sealed.set_defaults(func=cmd_sealed_scroll)
 
     build = sub.add_parser("build", help="Build a target in a flavour")
     build.add_argument("target", choices=["mac", "ipad"])

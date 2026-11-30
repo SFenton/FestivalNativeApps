@@ -22,6 +22,7 @@ from tools.apple_perf import (
     parse_time_profile,
     profile_window,
     read_trace_table,
+    sealed_scroll_passes,
     summarize_cpu,
     summarize_frames,
     summarize_stalls,
@@ -242,6 +243,53 @@ class FrameLifetimeTests(unittest.TestCase):
         self.assertEqual(whole["hitches"], [{"at_ns": 200 * self.MS, "hitch_ms": 16.7,
                                              "type": "Complex Layer Tree", "render_ms": 10.5}])
         self.assertEqual(summarize_frames(frames, 0, 50 * self.MS)["frames"], 0)
+
+
+class SealedScrollTests(unittest.TestCase):
+    """Public p99 is a property of each complete post-seal pass, never of pooled intervals."""
+
+    def setUp(self):
+        self.page, self.controller = "global-search-songs", "UKGlobalSearchViewController"
+        self.clock = [{"update-time": "0", "mabs-epoch": "0", "timebase-info": "1/1"}]
+        self.counts = ("admitted=4\tservice_reads=2\timage_reads=2\tservice_bytes=500\timage_bytes=900"
+                       "\tinflight=0\tpolicy_denials=0\tsealed=true\tsearch_admissions=0\tsearch_replies=0")
+        self.frames = []
+        self.lines = [f"render-sealed\t1\t{self.counts}"]
+        for i, count in enumerate([700, 699], 1):
+            start = 10**10 * i
+            tick = start
+            self.frames.append({"presented_ns": tick, "hitch_ms": 0})
+            for gap in [8_333_333] * (count - 7) + [16_666_667] * 7:
+                tick += gap
+                self.frames.append({"presented_ns": tick, "hitch_ms": 0})
+            self.lines.append(f"journey-motion\tpage={self.page}\tcontroller={self.controller}\tpass={i}\trows=10"
+                              f"\tqualified_art=true\tno_op=0\trange_y=750\ttravelled=5300\tmach_t0={start}"
+                              f"\tmach_t1={tick + 1}\t{self.counts}")
+        self.lines.append(f"journey-end\t{tick + 2}")
+
+    def grade(self, lines):
+        return sealed_scroll_passes("\n".join(lines), self.clock, self.frames, self.page, self.controller, {})
+
+    def test_seventh_late_interval_depends_on_each_pass_count(self):
+        first, second = self.grade(self.lines)
+        self.assertEqual((first["p99_ns"], first["late"], first["within_budget"]), (8_333_333, 7, True))
+        self.assertEqual((second["p99_ns"], second["late"], second["within_budget"]), (16_666_667, 7, False))
+
+    def test_successful_reply_count_is_not_proof_of_zero_search_admissions(self):
+        for altered in ([line.replace("\tsearch_admissions=0", "") for line in self.lines],
+                        [line.replace("search_admissions=0", "search_admissions=2") for line in self.lines]):
+            with self.subTest(altered=altered[0]), self.assertRaises(ValueError):
+                self.grade(altered)
+
+    def test_invalid_partial_or_unsealed_evidence_cannot_pass(self):
+        for bad in ([*self.lines, "render-invalid\tpresentation-changed"],
+                    self.lines[:2] + self.lines[3:],
+                    [self.lines[1], self.lines[0], *self.lines[2:]],
+                    [*self.lines[:2], self.lines[2].replace("admitted=4", "admitted=5"), self.lines[-1]],
+                    [*self.lines[:2], self.lines[2].replace("travelled=5300", "travelled=inf"), self.lines[-1]],
+                    [*self.lines[:2], self.lines[2].replace("qualified_art=true", "qualified_art=false"), self.lines[-1]]):
+            with self.subTest(last=bad[-1]), self.assertRaises(ValueError):
+                self.grade(bad)
 
 
 if __name__ == "__main__":
