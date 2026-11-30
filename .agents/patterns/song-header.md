@@ -30,6 +30,8 @@ A song page names its song once, the same way everywhere, at full width, like th
 5. **R5. Song Detail's scrolled subtitle (owner decision, 2026-11-24; UIKit).** The canonical compact header shows the title, then `Artist · Year` (`Artist` alone if the year is missing). The combined spoken heading and Large Content Viewer use the same caption. It appears only once the hero title scrolls away; the scroller uses the shared native soft top edge, or the hard accessibility variant ([scroll-edge](scroll-edge.md)), instead of a translucent header fill. A leaderboard retains its own caption or its split-pane title. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) recommends using the system scroll edge effect for legibility.
 6. **R6. Keep a modal task suffix visible.** When the [Duo Paths variant](modal-shell.md#rules) uses the compact song header, `UKSongBarTitleView` reserves the measured task suffix before truncating the metadata on the caption line. It announces the full song and caption as one heading.
 
+UIKit fits the pinned caption before indenting it to the title. If the caption needs the space below the artwork, the cover stays beside the title and the caption can use the full bar slot. Do not shrink the caption font or split the spoken heading. This also applies when UIKit caps the navigation bar's own text category. [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography) recommends adapting layout for larger text.
+
 ## Canonical implementation
 
 | Sub-behavior | Apple | Android | Windows |

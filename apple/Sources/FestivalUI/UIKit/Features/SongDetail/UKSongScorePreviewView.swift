@@ -13,7 +13,7 @@ import UIKit
 /// The page reads every chart before it appears and hands the result in as `preloaded`; the
 /// card adopts it once and thereafter reloads itself only for a new publication, Filter
 /// Invalid Scores / leeway change or Retry, keeping loaded rows when it reappears.
-final class UKSongScorePreviewView: UIView {
+final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     typealias LoadState = SongScorePreview.LoadState
 
     private struct RequestKey: Equatable {
@@ -35,9 +35,13 @@ final class UKSongScorePreviewView: UIView {
     private var loadedKey: RequestKey?
     private var adoptedPreload = false
     private var task: Task<Void, Never>?
-    private var renderedWidth: CGFloat = 0
-    private var renderedSignature: String = ""
-    private var currentBody: UIView?
+    private struct RowLayout: Equatable {
+        let showsSeason: Bool
+        let textSize: UIContentSizeCategory
+    }
+    private var renderedLayout: RowLayout?
+    private var layoutRenderPending = false
+    private(set) var currentBody: UIView?
     private var started = false
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var loadingKey: RequestKey?
@@ -184,16 +188,24 @@ final class UKSongScorePreviewView: UIView {
 
     // MARK: Rendering
 
-    /// The body's width arrives after this view's own layout pass: re-render the rows once it
-    /// changes (the season column and the rank and score columns depend on it).
+    /// The native rows stretch with their card. Rebuild only when the width changes the
+    /// enabled columns, or when Dynamic Type changes the row hierarchy.
     private func bodyLaidOut() {
+        guard case .loaded = state, rowLayout != renderedLayout, !layoutRenderPending else { return }
+        layoutRenderPending = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.bodyWidth != self.renderedWidth, case .loaded = self.state else { return }
+            guard let self else { return }
+            self.layoutRenderPending = false
+            guard case .loaded = self.state, self.rowLayout != self.renderedLayout else { return }
             self.render()
         }
     }
 
     private var bodyWidth: CGFloat { body.bounds.width.rounded() }
+    private var rowLayout: RowLayout {
+        RowLayout(showsSeason: ScoreRowSeasonPolicy.showsColumn(.topScores, width: Double(bodyWidth)),
+                  textSize: traitCollection.preferredContentSizeCategory)
+    }
 
     private var showsViewFull: Bool {
         switch state {
@@ -209,7 +221,7 @@ final class UKSongScorePreviewView: UIView {
         subtitleLabel.text = subtitle
         subtitleLabel.isHidden = subtitle == nil
         header.accessibilityLabel = [instrument.label, subtitle].compactMap { $0 }.joined(separator: ", ")
-        renderedWidth = bodyWidth
+        renderedLayout = rowLayout
         let next: UIView
         switch state {
         case .loading:

@@ -14,6 +14,193 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    private actor DensePreviewTransport: HTTPTransport {
+        private(set) var chartReads = 0
+
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            let body: String
+            switch request.url?.path {
+            case "/api/publication":
+                body = #"{"contractVersion":1,"publicationId":1,"publishedScrapeId":1,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#
+            case "/api/shop": body = #"{"count":0,"songs":[]}"#
+            case "/api/leaderboard/dense/bands/all": body = #"{"songId":"dense","bands":[]}"#
+            default:
+                guard let url = request.url, url.path.hasPrefix("/api/leaderboard/dense/"),
+                      let instrument = Instrument(rawValue: url.lastPathComponent) else { throw FestivalAPIError.invalidResource }
+                chartReads += 1
+                let entries = (1...10).map { #"{"accountId":"fixture-\#($0)","score":100,"rank":\#($0)}"# }
+                body = #"{"songId":"dense","instrument":"\#(instrument.rawValue)","count":10,"totalEntries":10,"entries":[\#(entries.joined(separator: ","))]}"#
+            }
+            return HTTPResult(status: 200, data: Data(body.utf8), headers: ["X-FST-Publication-Id": "1"])
+        }
+    }
+
+    @Test("An interrupted dense song opening resumes with all its current charts and tools")
+    func densePreviewMountSurvivesNavigationAndSettings() async throws {
+        let transport = DensePreviewTransport()
+        let api = try FestivalAPI(baseURL: #require(URL(string: "http://127.0.0.1:9")), transport: transport)
+        let session = FestivalSession(factory: { api })
+        let song = try JSONDecoder().decode(Song.self, from: Data("""
+            {"songId":"dense","title":"Fixture","artist":"Fixture","difficulty":{"guitar":4,"bass":4,"drums":4,"vocals":4,
+            "proGuitar":4,"proBass":4,"proVocals":4,"proCymbals":4,"proDrums":4}}
+            """.utf8))
+        let bassKey = "fst.settings.showBass"
+        let saved = UserDefaults.standard.object(forKey: bassKey)
+        UserDefaults.standard.set(true, forKey: bassKey)
+        defer { UserDefaults.standard.set(saved, forKey: bassKey) }
+        let page = UKSongDetailViewController(song: song, context: UKContext(session: session))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        let nav = UINavigationController(rootViewController: page)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        func wait(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
+            try #require(condition())
+        }
+        func mounting() -> Bool {
+            page.ukPageTools.isEmpty && !descendants(of: UKSongScorePreviewView.self, in: page.view).isEmpty
+        }
+        try await wait(mounting)
+        let reads = await transport.chartReads
+        nav.pushViewController(UIViewController(), animated: false)
+        nav.popViewController(animated: false)
+        try await wait(mounting)
+        #expect(await transport.chartReads == reads)
+
+        UserDefaults.standard.set(false, forKey: bassKey)
+        NotificationCenter.default.post(name: UKSettings.didChange, object: nil)
+        try await wait { !page.ukPageTools.isEmpty }
+        let cards = descendants(of: UKSongScorePreviewView.self, in: page.view)
+        #expect(!cards.contains { $0.accessibilityIdentifier == "fst.song-detail.card.Solo_Bass" })
+        #expect(cards.count == SongDetailPlan.previewInstruments(song, visible: UKSettings.visibleInstruments()).count)
+        #expect(descendants(of: UKSongBandPreviewView.self, in: page.view).count == BandType.allCases.count)
+        let list = try #require(descendants(of: UIScrollView.self, in: page.view).first { $0.accessibilityIdentifier == "fst.song-detail.scroll" })
+        #expect(list.isUserInteractionEnabled && !list.accessibilityElementsHidden && list.alpha == 1)
+    }
+
+    @Test("Song Detail retains score controls across compatible widths and restores the season at its real breakpoint")
+    func songDetailPreviewOnlyRebuildsForChangedColumns() async throws {
+        let song = try songsReuseFixture(id: "fixture-width", title: "Width fixture")
+        let wire = Data("""
+            {"songId":"fixture-width","instrument":"Solo_Guitar","count":1,"totalEntries":1,
+             "entries":[{"accountId":"fixture-person","displayName":"Fixture Person","score":123456,"rank":1,"season":4}]}
+            """.utf8)
+        let response = try JSONDecoder().decode(LeaderboardResponse.self, from: wire)
+        let payload = LeaderboardPayload(page: 1, leaderboard: response, publicationId: 1, observedPublicationId: 1, isStale: false)
+        let context = UKContext(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
+        let card = UKSongScorePreviewView(song: song, instrument: .lead, context: context, preloaded: .loaded(payload))
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 650, height: 600))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.addSubview(card)
+        let proposedWidth = card.widthAnchor.constraint(equalToConstant: 370)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: host.view.leadingAnchor), card.topAnchor.constraint(equalTo: host.view.topAnchor),
+            proposedWidth,
+        ])
+        func at(_ width: CGFloat) async throws -> UKSongLeaderboardEntryRowView {
+            proposedWidth.constant = width
+            host.view.layoutIfNeeded()
+            card.layoutIfNeeded()
+            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+            host.view.layoutIfNeeded()
+            #expect(abs(card.bounds.width - width) < 0.1)
+            return try #require(descendants(of: UKSongLeaderboardEntryRowView.self, in: card).first)
+        }
+        let initial = try await at(370)
+        let narrow = try await at(519)
+        #expect(narrow === initial)
+        #expect(descendants(of: UKSeasonPillView.self, in: narrow).isEmpty)
+        let wide = try await at(520)
+        #expect(wide !== narrow)
+        #expect(descendants(of: UKSeasonPillView.self, in: wide).count == 1)
+        #expect(wide.accessibilityLabel?.contains("Fixture Person") == true)
+        let wider = try await at(580)
+        #expect(wider === wide)
+        let compactAgain = try await at(402)
+        #expect(descendants(of: UKSeasonPillView.self, in: compactAgain).isEmpty)
+    }
+
+    @Test("The score chart keeps all three legend keys readable as the text size changes")
+    func scoreChartLegendReflowsWithDynamicType() throws {
+        let rows = [
+            historyReuseEntry(score: 100, accuracy: 980_000, fullCombo: false, season: nil, changedAt: "2026-01-01"),
+            historyReuseEntry(score: 120, accuracy: 1_000_000, fullCombo: true, season: nil, changedAt: "2026-01-02"),
+        ]
+        let chart = UKScoreHistoryChartView(rows: rows, instrument: .lead, chartWidth: 342, reservesPager: false, currentSeason: nil)
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.addSubview(chart)
+        NSLayoutConstraint.activate([
+            chart.topAnchor.constraint(equalTo: host.view.topAnchor), chart.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            chart.widthAnchor.constraint(equalToConstant: 342),
+        ])
+        let titles = ["Accuracy", "Accuracy (FC)", "Score"]
+        func frames(_ size: UIContentSizeCategory) throws -> [CGRect] {
+            host.traitOverrides.preferredContentSizeCategory = size
+            host.updateTraitsIfNeeded()
+            host.view.layoutIfNeeded()
+            return try titles.map { title in
+                let label = try #require(descendants(of: UKLabel.self, in: chart).first { $0.text == title })
+                let frame = label.convert(label.bounds, to: chart)
+                #expect(frame.width > 0 && frame.minX >= -0.5 && frame.maxX <= chart.bounds.width + 0.5, "\(title), \(size): \(frame) in \(chart.bounds)")
+                let required = label.sizeThatFits(CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+                #expect(frame.height >= required.height - 0.5)
+                return frame
+            }
+        }
+        let regular = try frames(.large)
+        #expect(abs(regular[0].midY - regular[2].midY) < 1)
+        let accessible = try frames(.accessibilityExtraExtraExtraLarge)
+        #expect(accessible[0].maxY <= accessible[1].minY && accessible[1].maxY <= accessible[2].minY)
+        let restored = try frames(.large)
+        #expect(abs(restored[0].midY - restored[2].midY) < 1)
+    }
+
+    @Test("Pinned metadata borrows the cover's width without painting over it in either reading direction")
+    func pinnedMetadataFitsBelowArtwork() throws {
+        let song = try songsReuseFixture(id: "fixture-caption", title: "Short")
+        let caption = "Fixture Artist and Ensemble · 2026"
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        for direction in [UISemanticContentAttribute.forceLeftToRight, .forceRightToLeft] {
+            let bar = UKSongBarTitleView(song: song, session: session, caption: caption)
+            let host = UIViewController()
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.semanticContentAttribute = direction
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            host.view.addSubview(bar)
+            let label = try #require(descendants(of: UKLabel.self, in: bar).first { $0.text == caption })
+            let art = try #require(descendants(of: UKArtworkTileView.self, in: bar).first)
+            NSLayoutConstraint.activate([
+                bar.widthAnchor.constraint(equalToConstant: ceil(label.intrinsicContentSize.width) + 2),
+                bar.leadingAnchor.constraint(equalTo: host.view.leadingAnchor), bar.centerYAnchor.constraint(equalTo: host.view.centerYAnchor),
+            ])
+            host.view.layoutIfNeeded()
+            bar.setNeedsLayout()
+            bar.layoutIfNeeded()
+            let text = label.convert(label.bounds, to: bar)
+            let cover = art.convert(art.bounds, to: bar)
+            #expect(text.width >= label.intrinsicContentSize.width - 0.5)
+            #expect(text.height >= label.intrinsicContentSize.height - 0.5)
+            #expect(cover.maxY <= text.minY + 0.5, "\(cover) overlaps \(text)")
+            #expect(bar.largeContentTitle == "Short, \(caption)")
+        }
+    }
+
     @Test("An offscreen compact score scrolls to the score, not its surrounding block")
     func compactScoreBlockKeepsIndividualLanding() throws {
         let host = UIViewController()

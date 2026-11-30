@@ -63,6 +63,8 @@ final class UKSongHeaderRowView: UIView {
 /// (``SongBarTitle``): a 28 pt cover, the title as a headline marquee (never wrapping) and
 /// an optional caption with a small instrument icon. One combined heading element.
 final class UKSongBarTitleView: UIView {
+    private var fitCaption: (() -> Void)?
+
     /// Song Details' bar caption: artist, then year when the catalogue supplies one.
     ///
     /// - Parameter song: The page's song.
@@ -99,9 +101,18 @@ final class UKSongBarTitleView: UIView {
         )
         let title = UKMarqueeLabel(song.title, font: titleFont)
         title.wrapsAtAccessibilitySizes = false
-        let column = UIStackView(arrangedSubviews: [title])
+        let artInset = art.intrinsicContentSize.width + 8
+        let titleLine = UIStackView(arrangedSubviews: [title])
+        titleLine.isLayoutMarginsRelativeArrangement = true
+        titleLine.insetsLayoutMarginsFromSafeArea = false
+        titleLine.directionalLayoutMargins = .init(top: 0, leading: artInset, bottom: 0, trailing: 0)
+        let column = UIStackView(arrangedSubviews: [titleLine])
         column.axis = .vertical
         column.alignment = .fill
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        addSubview(art)
+        art.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
         if caption != nil || captionSuffix != nil {
             let line = UIStackView()
             line.spacing = 4
@@ -120,16 +131,36 @@ final class UKSongBarTitleView: UIView {
                 suffix.setContentCompressionResistancePriority(.required, for: .horizontal)
                 line.addArrangedSubview(suffix)
             }
-            column.addArrangedSubview(line)
+            let lane = UIView()
+            line.translatesAutoresizingMaskIntoConstraints = false
+            lane.addSubview(line)
+            let indent = line.leadingAnchor.constraint(equalTo: lane.leadingAnchor, constant: artInset)
+            indent.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 1)
+            let artByTitle = art.bottomAnchor.constraint(equalTo: titleLine.bottomAnchor)
+            let artByColumn = art.centerYAnchor.constraint(equalTo: centerYAnchor)
+            column.addArrangedSubview(lane)
+            NSLayoutConstraint.activate([
+                line.topAnchor.constraint(equalTo: lane.topAnchor), line.bottomAnchor.constraint(equalTo: lane.bottomAnchor),
+                line.leadingAnchor.constraint(greaterThanOrEqualTo: lane.leadingAnchor), line.trailingAnchor.constraint(equalTo: lane.trailingAnchor),
+                indent, artByColumn,
+            ])
+            fitCaption = {
+                let inset = line.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                    ? lane.bounds.width - line.frame.maxX : line.frame.minX
+                let besideTitle = line.bounds.width > 0 && inset < artInset - 0.5
+                if artByTitle.isActive != besideTitle {
+                    artByColumn.isActive = false
+                    artByTitle.isActive = false
+                    (besideTitle ? artByTitle : artByColumn).isActive = true
+                }
+            }
+        } else {
+            art.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         }
-        let row = UIStackView(arrangedSubviews: [art, column])
-        row.spacing = 8
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor), column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            column.centerYAnchor.constraint(equalTo: centerYAnchor), column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: art.intrinsicContentSize.height),
         ])
         let captionText = [caption, captionSuffix].compactMap { $0 }.joined(separator: " · ")
         let identity = captionText.isEmpty ? song.title : "\(song.title), \(captionText)"
@@ -144,5 +175,10 @@ final class UKSongBarTitleView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fitCaption?()
+    }
 }
 #endif

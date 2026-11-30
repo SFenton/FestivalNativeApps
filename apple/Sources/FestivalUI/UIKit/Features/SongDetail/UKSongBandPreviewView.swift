@@ -10,7 +10,7 @@ import UIKit
 /// with the ranked-band total, then up to ten band cards in one group card (the selected
 /// player's band highlighted, or appended when outside the top ten), ending with "View Full
 /// Leaderboard". All three sections share the page's one band read.
-final class UKSongBandPreviewView: UIView {
+final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private let song: Song
     private let bandType: BandType
     private let context: UKContext
@@ -19,7 +19,7 @@ final class UKSongBandPreviewView: UIView {
     private let subtitleLabel = UKLabel(style: .subheadline)
     private let header = UIView()
     private let body = UIView()
-    private var currentBody: UIView?
+    private(set) var currentBody: UIView?
 
     /// The shared band read's state; setting it redraws the section.
     var state: SongBandPreviewState {

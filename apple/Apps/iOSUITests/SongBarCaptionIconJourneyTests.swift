@@ -196,7 +196,8 @@ final class SongBarCaptionIconJourneyTests: XCTestCase {
             let offset = (y * width + x) * 4
             return pixels[offset] > 215 && pixels[offset + 1] > 215 && pixels[offset + 2] > 215
         }
-        // Right of the 28 pt art and its 8 pt spacing.
+        // Locate the text bands away from the album art. On a tight bar the instrument
+        // disc can start under the cover's column, so measure the entire caption band.
         let left = min(width, Int((31 * scale).rounded()))
         let rows = (0..<height).map { y in (left..<width).contains { bright($0, y) } }
         // Bands of bright rows; a one-point gap separates the title from the caption.
@@ -215,7 +216,7 @@ final class SongBarCaptionIconJourneyTests: XCTestCase {
             y = end + 1
         }
         guard bands.count >= 2, let line = bands.last else { return nil }
-        let columns = (left..<width).map { x in line.contains { bright(x, $0) } }
+        let columns = (0..<width).map { x in line.contains { bright(x, $0) } }
         // A glyph run from `start`, tolerating sub-point gaps from antialiasing.
         let tolerance = max(1, Int((scale * 0.7).rounded()))
         func runEnd(from start: Int) -> Int {
@@ -232,7 +233,7 @@ final class SongBarCaptionIconJourneyTests: XCTestCase {
         guard let textStart = columns[(leadEnd + 1)...].firstIndex(of: true) else { return nil }
         let textEnd = runEnd(from: textStart)
         func verticalExtent(_ xs: ClosedRange<Int>) -> Int {
-            let ys = line.filter { y in xs.contains { bright(left + $0, y) } }
+            let ys = line.filter { y in xs.contains { bright($0, y) } }
             return (ys.max() ?? 0) - (ys.min() ?? 0) + 1
         }
         return CaptionLine(

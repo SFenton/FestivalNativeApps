@@ -441,6 +441,8 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["fst.song-detail.pinned-title"].exists)
         let row = app.buttons["fst.song-detail.preview-row.Solo_Guitar.fixture-player-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let quad = app.descendants(matching: .any)["fst.song-detail.band-header.Band_Quad"]
+        XCTAssertTrue(quad.exists, "The last preview stays reachable to accessibility before scrolling it into view")
         XCTAssertGreaterThan(row.frame.height, 80, "the row did not grow at AX5")
         XCTAssertLessThanOrEqual(row.frame.maxX, app.windows.firstMatch.frame.maxX + 1)
         try assertHeroStartsAtPageTop(hero, in: app)

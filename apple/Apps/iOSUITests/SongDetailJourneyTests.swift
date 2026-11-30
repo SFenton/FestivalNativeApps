@@ -775,7 +775,7 @@ final class SongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(selected.label.hasPrefix("Your band, Rank 29, "), selected.label)
         let viewFull = app.buttons["fst.song-detail.band-leaderboard.Band_Duets"]
         for _ in 0..<4 where !viewFull.isHittable { app.swipeUp() }
-        XCTAssertEqual(viewFull.label, "View full Duos leaderboard")
+        XCTAssertEqual(viewFull.label, "View Full Leaderboard, Duos")
         if UIDevice.current.userInterfaceIdiom == .phone {
             // Text scrolled under a bar's scroll-edge fade is intentionally dimmed. The
             // auditor also flags wrapped text on translucent glass cards that renders
