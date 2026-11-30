@@ -695,6 +695,104 @@ No new request was admitted in either pass; one attempt was blocked locally
 over the entire sealed run. Retail was not replaced. This comparison covers
 only the standalone Leaderboards overview: `evidence/pro99-loaded-render-1129-140017/`.
 
+**First complete p99 fixture pass:** `ab11d876d…` met the 120 Hz budget on both
+scrolls on **25/25** moving destinations (34,880 presented intervals, 97 late).
+Bands, Licenses and the Settings instrument topic fit; Home redirected to Songs.
+This is not hitch-free: the largest moving gap was **37.51 ms** on Item Shop.
+The previously missed Search, Score History, Suggestions and both song boards
+all passed. Compatible row contents, exact card-height reuse and keeping the
+song title installed at the pin boundary reduced row-entry work. Only compact
+one-column solo scores share collection cells; each score still has its own
+action and measured jump target. Whole-page cells moved work into opening and
+were rejected. See `evidence/pro99-integrated-tail/{per-pass.tsv,opening-inventory.json}`.
+
+On this sweep Compete opened without a flagged hitch (previously 100.02 ms).
+Privacy's maximum fell from 95.85 to **45.84 ms** with the whole selectable
+document prepared during sheet presentation. Notifications (**79.18 ms**) and
+Song Detail (**66.68 ms**) still hitched on opening. The opening measurement
+includes process launch: for several other routes the largest frame coincided
+with resolving the root tabs, not rendering the destination. Removing a duplicate
+Notifications snapshot did not improve its 79.18 ms maximum; it was not adopted.
+
+**Real data is a separate workload.** After a normal anonymous Leaderboards load
+on build 12, the full-range Songs scroll reached **16.67 / 8.34 ms p99**.
+Eight of its nine late intervals on the first pass began in the first 0.52 s,
+while UIKit was mounting cells. A catalogue cell used to create both official
+Shop buttons even when it had no external link. After deferring those buttons,
+a direct Songs launch on build 14 loaded five public replies and 33 image replies;
+both scrolls measured **8.34 ms p99**, with 5/682 and 2/699 late intervals.
+This was a different launch, not a matched causal reversal. Ten real covers
+were visible at the start; new covers could not load once the transport closed,
+and none was visible at the end. Real catalogue data, remote backdrop and a
+warm first viewport are proved, not continued image delivery during scrolling.
+Build 13's post-seal Songs and Shop pages had no populated scroll range and
+are **not** passes. Build 12 Settings and Privacy measured 8.34 ms on each
+pass but are local content within a live process, not remote-data feeds.
+
+**November 30, final compact card batches:** build `5cf2d2a1f` passed all 25
+moving fixtures on both windows, with 89/34,910 intervals over budget. The
+interrupted Paths capture contained only the launch receipt; it was replaced
+on the same installed executable and the same dense fixture. No valid miss was
+replaced. The longest moving gap was 37.51 ms (All Rivals); the largest flagged
+moving hitch was 25.01 ms (solo song leaderboard). Earlier complete repeats
+at 23/25 and 24/25 remain in the comparison. A 16.67 ms p99 on those builds
+was a missed refresh at row entry, not a 60 Hz lock; the final scroll driver
+requested no slow intervals. Rivals' 19 cards mount behind the gate instead
+of being built when it reveals. Its previous 133.36 ms opening hitch was
+absent on this run, as was Compete's. These are individual trace results.
+
+**Build 15, anonymous service and art:** Leaderboards, Songs, and Item Shop
+each measured 8.34 ms p99 on both full scrolls. In a separate pair on each list,
+at least nine Songs covers or six Shop covers were on screen at all 25 samples
+per window. These pairs used a fixed 524 pt range; they did not replace the
+full-range measurements. Settings and Privacy also passed in the live process
+with local content. The overview's post-seal attempt to open Songs and Shop
+had no populated range; their successful numbers are from direct normal loads.
+The three captures are `evidence/pro99-loaded-render-1130-{090203,090433,090640}`.
+
+**Build 16, actual thumbnail arrivals:** after one normal Songs load (five
+public API and 33 image replies), the probe sealed network admission and
+evicted only offscreen 132 px decoded thumbnails, not the downloaded bytes.
+Each 1,748 pt-range scroll decoded and visibly presented **20 distinct covers**
+inside the measured window. Both ran at **8.34 ms p99**, with 2/678 late
+intervals each and zero flagged motion hitches. Decode and presentation were
+matched by image identity and device clock. This proves app-side image arrival
+under motion, not CDN delivery during scrolling; no new request went upstream.
+Raw evidence: `evidence/pro99-loaded-render-1130-091720`.
+
+**Notifications and the repeat inventory.** Laying out the compact list at the
+presenter's width before animating the sheet reduced the largest presentation
+hitch from **79.18 ms** to **16.67 and 37.50 ms** in two treatments. The 24
+rows, 2,488 pt range and bell-to-appearance time stayed comparable
+(593.6 / 592.0 / 582.9 ms). Signed `9c29f7aef` then passed both full scrolls on
+**25/25** moving fixture destinations, with **94/34,762** late intervals;
+Notifications opened with a 37.50 ms hitch. These are not zero-hitch claims:
+the largest pre-scroll hitch across that run was 70.84 ms during scene launch.
+Full inventory: `evidence/pro99-resumed-final`.
+
+**Public song drill-down, control (build 17).** One anonymous Songs → Song
+Detail → Lead board journey loaded nine solo previews, one band preview, one
+25-score board and focused song artwork. No new request was admitted during
+either board scroll, Back, or either detail scroll. The board measured
+**12.50 / 8.34 ms p99**, and the returned detail **16.67 / 16.67 ms**. Its
+9,667.33 pt range was over six times the standard fixture's 1,465.33 pt.
+The board transition included **229.21 and 125.02 ms** hitches, with outgoing
+preview-grid reconstruction in the latter. The local-only Search attempt
+didn't produce a verified result list and was not scored. Raw trace:
+`evidence/pro99-loaded-render-1130-100417`.
+
+**Dense reproduction.** Nine solo charts and three band sizes with ten rows
+each reproduce the public detail range without retaining any service payload.
+Mounting the settled grids beneath the existing spinner and suppressing only
+distant preview bodies cut the worst pre-scroll hitch to **33.34 ms** twice;
+reverting the treatment restored a **275.05 ms** hitch. Data-to-built took
+about **231 ms instead of 61 ms**. Those are construction times, not
+action-to-appearance times. Gating that work on density left the 120-row
+reproduction at **8.342 / 8.342 ms p99**, 2/685 and 1/720 late intervals,
+with unchanged range and a 33.34 ms pre-scroll maximum.
+Comparisons: `evidence/p99-detail-combined-reversal.json` and
+`evidence/p99-protected-dense-score.json`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
