@@ -178,7 +178,7 @@ final class UKSuggestionSongRowView: UIControl {
     private var compactMetadata: UIView?
     private var metaSize: CGSize = .zero
     private var stacksMetadata = false
-    private static let artworkSide: CGFloat = 44
+    static let artworkSide: CGFloat = 44
     private static let labelSpacing: CGFloat = 2
     private static let inlineSpacing: CGFloat = 12
     private static let stackedSpacing: CGFloat = 6

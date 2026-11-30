@@ -137,6 +137,12 @@ final class UKSuggestionsViewController:
     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
     private var loadedAccountId: String?
     private var toolSignature: [Bool] = []
+    private let artworkOwner = UUID()
+    private var artworkHandles: [String: ArtworkPrefetchHandle] = [:]
+    private var artworkVisible = false
+    private var artworkDirection: SongsArtworkDirection = .forward
+    private var lastArtworkOffset: CGFloat?
+    nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
 
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (0, 0) }
@@ -161,12 +167,22 @@ final class UKSuggestionsViewController:
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        observations.observe { [weak self] in
+            _ = FestivalSheetCoverage.shared.count
+            self?.updateArtworkWindow()
+        }
+        artworkObservers = UKThumbnailArtworkPolicy.notifications.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateArtworkWindow() }
+            }
+        }
         observations.observe { [weak self] in self?.refreshState() }
         observations.observe { [weak self] in
             guard let self else { return }
             let revision = self.session.publicationRevision
             guard self.handledPublication != revision else { return }
             self.handledPublication = revision
+            self.cancelArtworkWindow()
             guard self.mode == .list else { return }
             self.runTask { [weak self] in
                 guard let self else { return }
@@ -177,13 +193,64 @@ final class UKSuggestionsViewController:
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        artworkVisible = true
+        updateArtworkWindow()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.refresh() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        artworkVisible = false
+        cancelArtworkWindow()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         UKRefreshCommands.shared.unregister(self)
         stopBatchEntrances()
+    }
+
+    deinit { artworkObservers.forEach(NotificationCenter.default.removeObserver) }
+
+    // MARK: Artwork
+
+    private func cancelArtworkWindow() {
+        guard !artworkHandles.isEmpty else { return }
+        session.cancelArtworkPrefetches(owner: artworkOwner)
+        artworkHandles.removeAll()
+    }
+
+    /// Warms only the generated cards in the next two visible windows. Never generates a new category.
+    ///
+    /// - Parameter index: A card about to appear that isn't yet in the visible index paths.
+    private func updateArtworkWindow(entering index: Int? = nil) {
+        let visible = artworkVisible && viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+        let policy = UKThumbnailArtworkPolicy.current(visible: visible)
+        guard policy.mayLoad, mode == .list, collection.window != nil, !collection.isHidden else {
+            cancelArtworkWindow()
+            return
+        }
+        var showing = Set(collection.indexPathsForVisibleItems.filter { $0.section == 0 }.map(\.item))
+        if let index { showing.insert(index) }
+        guard let anchor = artworkDirection == .forward ? showing.max() : showing.min() else {
+            cancelArtworkWindow()
+            return
+        }
+        let plan = SongsArtworkLookaheadPlan.make(
+            anchor: anchor, visibleItemCount: showing.count, direction: artworkDirection,
+            itemCount: visibleList.count, active: [], policy: policy
+        )
+        let paths = plan.desired.flatMap { visibleList[$0].songs.compactMap(\.song.albumArt) }
+        let wanted = Set(paths)
+        for path in Array(artworkHandles.keys) where !wanted.contains(path) {
+            if let handle = artworkHandles.removeValue(forKey: path) { session.cancelArtworkPrefetch(handle) }
+        }
+        for path in paths where artworkHandles[path] == nil {
+            artworkHandles[path] = session.prefetchArtwork(
+                raw: path, maxPixels: ArtworkTile.decodedEdge(for: UKSuggestionSongRowView.artworkSide),
+                policy: policy, owner: artworkOwner
+            )
+        }
     }
 
     // MARK: Tools
@@ -249,6 +316,7 @@ final class UKSuggestionsViewController:
             next = .list
         }
         if next != mode {
+            if next != .list { cancelArtworkWindow() }
             mode = next
             switch next {
             case .noProfile:
@@ -378,7 +446,7 @@ final class UKSuggestionsViewController:
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
             initialBatch = (mix, generation)
         }
-        guard showsCollection, let dataSource else { return }
+        guard showsCollection, let dataSource else { cancelArtworkWindow(); return }
         // A prefetched continuation must be painted on its first visible frame, even during a fling.
         let playsEntrance = initialBatch?.batch == generation && !settledGenerations.contains(generation)
         fadeIndexes = FadeStagger.batchIndexes(
@@ -404,6 +472,7 @@ final class UKSuggestionsViewController:
         snapshot.appendItems([.footer], toSection: .footer)
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
+        updateArtworkWindow()
     }
 
     private func overlay(_ view: UIView) {
@@ -470,6 +539,7 @@ final class UKSuggestionsViewController:
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         enterSuggestion(cell, at: indexPath)
+        if indexPath.section == 0 { updateArtworkWindow(entering: indexPath.item) }
     }
 
     func collectionView(
@@ -495,6 +565,12 @@ final class UKSuggestionsViewController:
             return
         }
         entranceScopes.values.forEach { $0.noteContentOffset(scrollView.contentOffset.y) }
+        let offset = scrollView.contentOffset.y
+        if let lastArtworkOffset, let next = SongsArtworkDirection.changed(from: lastArtworkOffset, to: offset), next != artworkDirection {
+            artworkDirection = next
+            updateArtworkWindow()
+        }
+        lastArtworkOffset = offset
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
         let remaining = scrollView.contentSize.height - visibleBottom
@@ -557,6 +633,9 @@ final class UKSuggestionsViewController:
 
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
+        cancelArtworkWindow()
+        lastArtworkOffset = nil
+        artworkDirection = .forward
         stopBatchEntrances()
         cards = [:]
         entered = []
