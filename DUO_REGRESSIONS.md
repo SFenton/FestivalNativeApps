@@ -793,6 +793,31 @@ with unchanged range and a 33.34 ms pre-scroll maximum.
 Comparisons: `evidence/p99-detail-combined-reversal.json` and
 `evidence/p99-protected-dense-score.json`.
 
+**Matched public treatment (build 21).** All 25 moving standard destinations
+passed twice on fixture executable `31e35df4e` (90 late out of 34,791,
+worst per-pass p99 8.3422 ms). The extra dense fixture passed at its original
+9,667.33 pt range with a 33.34 ms pre-scroll maximum. With real scores and
+focused art, the 25-row Lead board measured **8.3421 / 8.3420 ms** and the
+returned Song Detail **8.3419 / 8.3420 ms**. Both ranges matched build 17.
+The largest board transition hitch fell **229.21 → 16.67 ms** and navigation
+to confirmed board readiness fell **1,466.69 → 1,079.38 ms**. Detail readiness
+took **623.52 rather than 451.19 ms**. A 58.34 ms frame occurred on the first
+push to Detail; the same trace's largest *scrolling* hitch was 33.34 ms on
+the board. The fixture run also had a 70.84 ms scene-launch hitch: meeting the
+scroll budget does not remove all visible stalls.
+
+The public treatment admitted 16 service and 31 artwork replies before sealing
+(nine solo previews, one band preview, one full board), no requests afterwards.
+Build 22 independently repeated the dense Detail result but exposed a Duos
+board miss at **16.67 / 16.67 ms**, 33/665 and 27/691 late. It had the same
+25 rows and 2,091 pt range as the standard fixture. The real member instrument
+combinations change between rows; the original fixture used Lead/Bass for
+every pair. Both live scroll windows sampled `rebuildMembers` repeatedly.
+The sealed Search attempt still lacked qualified content. No account was
+selected and none of these measurements certifies profile-only routes.
+Evidence: `evidence/pro99-bar-fit-qualified` and
+`evidence/pro99-loaded-render-1130-{122308,122853}`.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
