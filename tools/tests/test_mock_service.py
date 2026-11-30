@@ -58,6 +58,7 @@ class MockServiceTests(unittest.TestCase):
             "shopDense": False,
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
+            "denseSongDetail": False,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
             "tools/mock_service.py",
@@ -498,6 +499,40 @@ class MockServiceTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_dense_song_detail_has_realistic_previews_and_matching_boards(self):
+        """Exercise all 120 preview rows, their drill-downs, and the unchanged sparse control."""
+        from tools.mock_service import INSTRUMENTS
+
+        def read(base, path):
+            with urlopen(base + path) as response:
+                return json.load(response)
+
+        chart = "/api/leaderboard/fixture-pulse/"
+        self.assertEqual(read(self.base, chart + "Solo_Bass?top=10")["count"], 0)
+        with FixtureServer(("127.0.0.1", 0), FixtureHandler, dense_song_detail=True) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                songs = read(base, "/api/songs")["songs"]
+                pulse = next(song for song in songs if song["songId"] == "fixture-pulse")
+                self.assertEqual(len([v for v in pulse["difficulty"].values() if v != 99 and v is not None]), 9)
+                for instrument in INSTRUMENTS:
+                    preview = read(base, chart + instrument + "?top=10")
+                    board = read(base, chart + instrument + "?top=25")
+                    self.assertEqual((preview["count"], board["count"]), (10, 25))
+                    self.assertEqual(preview["entries"], board["entries"][:10])
+                bands = read(base, chart + "bands/all?top=10")["bands"]
+                self.assertEqual([b["bandType"] for b in bands], ["Band_Duets", "Band_Trios", "Band_Quad"])
+                for size, band in enumerate(bands, 2):
+                    board = read(base, chart + "bands/" + band["bandType"] + "?top=25")
+                    self.assertEqual((band["count"], board["count"]), (10, 25))
+                    self.assertEqual(band["entries"], board["entries"][:10])
+                    self.assertTrue(all(len(e["members"]) == size for e in band["entries"]))
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
 
     def test_song_leaderboard_paging_mode_slows_later_pages_and_fails_the_last(self):
         """`--song-leaderboard-paging`: four Lead pages, later ones slow, page 4 fails (#316)."""

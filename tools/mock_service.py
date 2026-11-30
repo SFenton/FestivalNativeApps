@@ -533,7 +533,25 @@ def _selected_song_band_entry(account_id: str | None, band_type: str) -> dict | 
     return selected
 
 
-def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) -> dict:
+def _dense_song_band_entries(band_type: str) -> list[dict]:
+    """Return one full synthetic board with a complete roster for its band size."""
+    size = {"Band_Duets": 2, "Band_Trios": 3, "Band_Quad": 4}[band_type]
+    instruments = ("Solo_Guitar", "Solo_Bass", "Solo_Drums", "Solo_Vocals")
+    rows = []
+    for rank in range(1, 26):
+        entry = _song_band_leaderboard_entry(rank, band_type)
+        key = f"fixture-dense-{size}-{rank}"
+        members = [
+            {**entry["members"][0], "accountId": f"{key}-{i}", "displayName": f"Fixture Member {rank} {i + 1}",
+             "instruments": [instrument], "score": 94_500 - 350 * (rank - 1) - 100 * i}
+            for i, instrument in enumerate(instruments[:size])
+        ]
+        rows.append({**entry, "bandId": key, "teamKey": key, "members": members,
+                     "score": sum(member["score"] for member in members)})
+    return rows
+
+
+def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None, *, dense: bool = False) -> dict:
     """Song Detail's band previews for `GET /api/leaderboard/{songId}/bands/all`.
 
     `fixture-pulse` has two Duos rows; every other size and song is empty. A
@@ -544,6 +562,7 @@ def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) 
         song_id: Requested fixture song.
         top: Rows per band size (1-50).
         account_id: Optional selected player from the `accountId` query.
+        dense: Use all three populated synthetic boards for the anonymous rendering workload.
 
     Returns:
         A JSON-ready `{songId, showLeaderboardEntryTotals, bands}` object.
@@ -552,7 +571,9 @@ def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) 
     for band_type in ("Band_Duets", "Band_Trios", "Band_Quad"):
         rows = ([_song_band_leaderboard_entry(rank, band_type) for rank in (1, 2)]
                 if song_id == "fixture-pulse" and band_type == "Band_Duets" else [])
-        selected = _selected_song_band_entry(account_id, band_type) if rows else None
+        if dense:
+            rows = _dense_song_band_entries(band_type)
+        selected = _selected_song_band_entry(account_id, band_type) if rows and not dense else None
         entries = rows[:top]
         bands.append({
             "bandType": band_type, "count": len(entries),
@@ -834,6 +855,7 @@ class FixtureServer(ThreadingHTTPServer):
         shop_dense: bool = False,
         song_leaderboard_paging: bool = False,
         song_leaderboard_jump: bool = False,
+        dense_song_detail: bool = False,
     ) -> None:
         """Create a deterministic, bounded service fixture.
 
@@ -863,6 +885,7 @@ class FixtureServer(ThreadingHTTPServer):
                 last one with 500 (issue #316 paging journeys).
             song_leaderboard_jump: A different four-page Lead board with a selected
                 player on a delayed, successful page 4 and different column widths on page 1.
+            dense_song_detail: Populate all nine charts and three band sizes on `fixture-pulse`.
         """
         if metadata_edge and (
             unpinned or rollover_on_read is not None or rollover_on_command
@@ -889,6 +912,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.shop_dense = shop_dense
         self.song_leaderboard_paging = song_leaderboard_paging
         self.song_leaderboard_jump = song_leaderboard_jump
+        self.dense_song_detail = dense_song_detail
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
@@ -911,6 +935,7 @@ class FixtureServer(ThreadingHTTPServer):
             "shopDense": shop_dense,
             "songLeaderboardPaging": song_leaderboard_paging,
             "songLeaderboardJump": song_leaderboard_jump,
+            "denseSongDetail": dense_song_detail,
         }
         self._publication_reads = 0
         self._publication_id = 7
@@ -2504,6 +2529,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 etag = '"fst-fixture-long-titles-v1"'
             else:
                 songs, etag = DEMO_SONGS, SONGS_ETAG
+            if self.fixture.dense_song_detail and any(s["songId"] == "fixture-pulse" for s in songs["songs"]):
+                songs = {**songs, "songs": [
+                    {**s, "difficulty": {**s["difficulty"], "proGuitar": 4, "proBass": 3,
+                                         "proVocals": 2, "proDrums": 3, "proCymbals": 4}}
+                    if s["songId"] == "fixture-pulse" else s for s in songs["songs"]
+                ]}
+                etag = etag.removesuffix('"') + '-dense-detail"'
             pin = self.headers.get("X-FST-Publication-Id")
             if pin is not None and pin != str(self.fixture.publication_id):
                 self._json(409, {"status": "publication_changed"})
@@ -2567,7 +2599,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_query"})
                 return
             self._json(200, _song_band_leaderboards_all(
-                match.group(1), top, account_ids[0] if account_ids else None
+                match.group(1), top, account_ids[0] if account_ids else None,
+                dense=self.fixture.dense_song_detail and match.group(1) == "fixture-pulse",
             ))
         elif match := SONG_BAND_LEADERBOARD.fullmatch(path):
             song_id, band_type = match.groups()
@@ -2584,7 +2617,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if not 1 <= top <= 100 or offset < 0 or len(account_ids) > 1:
                 self._json(400, {"status": "invalid_pagination"})
                 return
-            if song_id == "fixture-pulse" and band_type == "Band_Duets":
+            dense = self.fixture.dense_song_detail and song_id == "fixture-pulse"
+            if dense:
+                all_entries = _dense_song_band_entries(band_type)
+            elif song_id == "fixture-pulse" and band_type == "Band_Duets":
                 # Ranks 1-29; rank 29 (page 2) is `fixture-player-1`'s band, the row
                 # Song Detail appends to its Duos preview, so its jump lands on a real
                 # row and the pinned footer can jump or open (#307). `--large-rankings`
@@ -2602,7 +2638,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             # `selectedPlayerEntry` (the service's pure-read
             # `GetSongBandLeaderboardEntryForAccount`), pinned as the page footer.
             selected = (_selected_song_band_entry(account_ids[0] if account_ids else None, band_type)
-                        if all_entries else None)
+                        if all_entries and not dense else None)
             total = len(all_entries)
 
             entries = all_entries[offset:offset + top]
@@ -2665,8 +2701,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     self._json(500, {"status": "fixture_page_failed"})
                     return
             last_rank = SONG_LEADERBOARD_PAGING_ENTRIES if paging or jumping else 26
+            dense = self.fixture.dense_song_detail and song_id == "fixture-pulse"
             ranks = (range(offset + 1, min(offset + top, last_rank) + 1)
-                     if instrument == "Solo_Guitar" else ())
+                     if dense or instrument == "Solo_Guitar" else ())
             entries = [
                 {
                     "accountId": f"fixture-player-{rank}",
@@ -2698,8 +2735,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 for entry in entries:
                     if entry["rank"] == 2:
                         entry["score"] = ROLLOVER_PLAYER_2_LEAD_SCORE
-            total = last_rank if instrument == "Solo_Guitar" else 0
-            if song_id == "fixture-pulse" and instrument == "Solo_Drums":
+            total = last_rank if dense or instrument == "Solo_Guitar" else 0
+            if not dense and song_id == "fixture-pulse" and instrument == "Solo_Drums":
                 total = 1
                 if offset == 0:
                     entries = [{
@@ -3012,6 +3049,10 @@ def main() -> None:
     )
     board_modes = parser.add_mutually_exclusive_group()
     board_modes.add_argument(
+        "--dense-song-detail", action="store_true",
+        help="fixture-pulse: nine solo top tens, three band top tens with complete rosters, and their full boards",
+    )
+    board_modes.add_argument(
         "--song-leaderboard-paging", action="store_true",
         help="fixture-pulse Lead: four pages, later pages slow, the last one fails (500)",
     )
@@ -3059,6 +3100,7 @@ def main() -> None:
         shop_dense=args.shop_dense,
         song_leaderboard_paging=args.song_leaderboard_paging,
         song_leaderboard_jump=args.song_leaderboard_jump,
+        dense_song_detail=args.dense_song_detail,
     ) as server:
         print(f"Local test fixture service on 127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
