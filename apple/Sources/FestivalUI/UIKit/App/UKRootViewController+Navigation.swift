@@ -239,6 +239,8 @@ extension UKRootViewController: UKNavigating {
     /// - Parameter revealsRouteWithDismissal: True for the standalone bell, which reveals the destination
     ///   as it closes. The horizontal account pill and menu commands push after dismissal.
     func presentNotifications(revealsRouteWithDismissal: Bool) {
+        let presenter = presentedViewController ?? self
+        guard !(presenter is UIAlertController) else { return }
         let stack = stacks[selected]
         let page = UKShellSheets.notifications(session) { [weak stack] route, sheet in
             guard let stack, let presenter = sheet.presentingViewController, !sheet.isBeingDismissed else { return }
@@ -247,6 +249,17 @@ extension UKRootViewController: UKNavigating {
                 presenter.dismiss(animated: true)
             } else {
                 presenter.dismiss(animated: true) { [weak stack] in stack?.push(route) }
+            }
+        }
+        // Fit the compact list before the system starts animating the sheet. UIKit still
+        // lays it out at its final detent and safe area during presentation.
+        if let navigation = page as? UINavigationController, let surface = presenter.viewIfLoaded,
+           surface.window != nil, !surface.bounds.isEmpty, presenter.traitCollection.horizontalSizeClass == .compact {
+            presenter.traitCollection.performAsCurrent {
+                navigation.view.bounds.size = surface.bounds.size
+                navigation.topViewController?.loadViewIfNeeded()
+                navigation.view.setNeedsLayout()
+                navigation.view.layoutIfNeeded()
             }
         }
         presentSheet(page, detents: [.large()])

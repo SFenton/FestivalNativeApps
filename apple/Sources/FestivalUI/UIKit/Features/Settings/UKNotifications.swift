@@ -29,6 +29,7 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
     private var startsAtCoverPinLine = false
+    private var needsVisibleEntrance = false
 
     var ukModalScrollView: UIScrollView? { collection }
 
@@ -132,6 +133,14 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if needsVisibleEntrance {
+            needsVisibleEntrance = false
+            if !collection.isHidden { fadeInRows() }
+        }
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
@@ -207,12 +216,13 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             snapshot.appendSections([section])
             snapshot.appendItems(older, toSection: section)
         }
-        let first = dataSource.snapshot().itemIdentifiers.isEmpty
+        let existing = Set(dataSource.snapshot().itemIdentifiers)
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false)
-        var reconfigure = snapshot
-        reconfigure.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource.apply(reconfigure, animatingDifferences: false)
-        if first { fadeInRows() }
+        if existing.isEmpty {
+            if view.window == nil { needsVisibleEntrance = true }
+            else { fadeInRows() }
+        }
     }
 
     private func updatePinnedRows() {
