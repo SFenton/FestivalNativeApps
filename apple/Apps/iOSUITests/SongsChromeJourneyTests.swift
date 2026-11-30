@@ -1557,9 +1557,12 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [reached], timeout: FestivalApp.budget(10)), .completed,
                            "The app never simulated \(duoWindow)")
         }
-        // The index: one named, adjustable element whose value is the current letter.
-        XCTAssertEqual(rail.label, "Jump to section")
-        XCTAssertEqual(rail.value as? String, "#")
+        // The index: one named, adjustable element whose value is the current letter (the
+        // UIKit rail's adjustable stop inside it, as `UKSongsJourneyTests` reads it).
+        let named = app.descendants(matching: .any)["fst.songs.section-index.adjustable"]
+        let adjustable = named.exists ? named : rail
+        XCTAssertEqual(adjustable.label, "Jump to section")
+        XCTAssertEqual(adjustable.value as? String, "#")
         XCTAssertGreaterThanOrEqual(rail.frame.height, 44, "Index target \(rail.frame)")
 
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
@@ -1605,8 +1608,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertGreaterThanOrEqual(first.frame.height, 44, "\(letter) first row \(first.frame)")
             XCTAssertTrue(window.intersects(first.frame), "\(letter) first row off screen: \(first.frame)")
-            waitUntil("Index value \(String(describing: rail.value)), not \(letter)") {
-                rail.value as? String == letter
+            waitUntil("Index value \(String(describing: adjustable.value)), not \(letter)") {
+                adjustable.value as? String == letter
             }
         }
 
@@ -2300,8 +2303,10 @@ final class SongsChromeJourneyTests: XCTestCase {
             atRest
         )
 
-        // Accessibility: nothing the title or a row covers loses its target.
-        for button in [drawer, profile] {
+        // Accessibility: nothing the title or a row covers loses its target. The UIKit
+        // shell collapses Open Navigation into the bar's More button in this window.
+        let leading = drawer.exists ? drawer : ShellUITestSupport.overflowButton(in: app)
+        for button in [leading, profile] {
             XCTAssertTrue(button.isHittable, "\(button.identifier) is covered")
             XCTAssertGreaterThanOrEqual(button.frame.height, 36, "\(button.identifier) target shrank")
             XCTAssertFalse(
@@ -2442,10 +2447,17 @@ struct PinnedRowProbe {
             height: max(0, min(inside.maxY, visibleBottom) - inside.minY)
         )
         let rail = flat.firstIndex { $0.identifier == "fst.songs.section-index" }.map { $0..<ends[$0] } ?? 0..<0
+        // The UIKit Songs row exposes its parts (`fst.songs.<part>.<song>`) as the row
+        // cell's sibling elements while VoiceOver is off (`UKSongRowCell`); they are the
+        // row's own parts, not a rim or mask.
+        let songID = identifier.hasPrefix("fst.songs.row.") ? String(identifier.dropFirst("fst.songs.row.".count)) : nil
+        let isOwnPart = { (element: XCUIElementSnapshot) in
+            songID.map { element.identifier.hasPrefix("fst.songs.") && element.identifier.hasSuffix(".\($0)") } ?? false
+        }
         let overlapping = flat.indices.filter { other in
             let element = flat[other]
             let isContainer = other < index && ends[other] > index
-            return !own.contains(other) && !isContainer && !rail.contains(other)
+            return !own.contains(other) && !isContainer && !rail.contains(other) && !isOwnPart(element)
                 && !separateChrome.contains(element.identifier)
                 && element.elementType != .cell && !element.frame.isEmpty && inside.contains(element.frame)
         }

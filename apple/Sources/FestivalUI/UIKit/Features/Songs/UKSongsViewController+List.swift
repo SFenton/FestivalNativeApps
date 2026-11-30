@@ -124,6 +124,7 @@ extension UKSongsViewController {
         ) { [weak self] header, _, indexPath in
             guard let self, case let ids = self.dataSource.snapshot().sectionIdentifiers, ids.indices.contains(indexPath.section), case let id = ids[indexPath.section],
                   case let .group(key) = id, let group = self.groups?.first(where: { "\($0.id)" == key }) else { return }
+            header.trailingReserve = self.scrubberExtraInset
             header.configure(group: group)
         }
         dataSource.supplementaryViewProvider = { collection, _, indexPath in
@@ -346,7 +347,7 @@ extension UKSongsViewController {
         }
         let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
         let columns = songColumns
-        let layoutKey = ["\(columns)", "\(showsIndex)", "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)"]
+        let layoutKey = ["\(columns)", "\(showsIndex)", "\(scrubberExtraInset)", "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)"]
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         if key != lastSnapshotKey || layoutKey != lastLayoutKey {
             let top = reorderKey != lastReorderKey
@@ -354,6 +355,11 @@ extension UKSongsViewController {
             let layoutChanged = layoutKey != lastLayoutKey
             if layoutChanged {
                 lastLayoutKey = layoutKey
+                for case let header as UKSongsSectionHeaderView in collectionView.visibleSupplementaryViews(
+                    ofKind: UKSongsSectionHeaderView.kind
+                ) {
+                    header.trailingReserve = scrubberExtraInset
+                }
                 collectionView.collectionViewLayout.invalidateLayout()
             }
             // A filter can change both membership and the content of surviving cells.
@@ -413,6 +419,17 @@ extension UKSongsViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateScrollChrome()
+    }
+
+    /// The section bar hangs from the adjusted top inset, which the large title changes
+    /// without a view layout when a programmatic jump collapses it (#710).
+    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        layoutChrome()
+        updateScrollChrome()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        hideIfCut(cell)
     }
 }
 

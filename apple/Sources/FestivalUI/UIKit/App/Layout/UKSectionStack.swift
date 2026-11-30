@@ -55,6 +55,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
     var onSplitOpenChanged: ((Bool) -> Void)?
     private var reportedOpen = false
+    /// Moves VoiceOver to the open item's title when the trailing pane opens.
+    private let paneFocusAnchor = AccessibilityFocusAnchor.AnchorView()
+    private var paneFocusToken = 0
 
     /// Creates a stack.
     ///
@@ -275,8 +278,28 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         if open != reportedOpen {
             reportedOpen = open
             onSplitOpenChanged?(open)
+            if open { requestPaneHeadingFocus() }
         }
         host.stackDidChangePath(self)
+    }
+
+    /// Sends VoiceOver focus to the top heading of the trailing pane once it has slid in, as
+    /// the SwiftUI split did (`AccessibilityFocusMove`; HIG VoiceOver: inform VoiceOver of
+    /// layout changes). Only the person's own open asks for it, never a page update.
+    private func requestPaneHeadingFocus() {
+        guard let pane = trailing else { return }
+        if paneFocusAnchor.superview !== pane.view {
+            paneFocusAnchor.removeFromSuperview()
+            paneFocusAnchor.isUserInteractionEnabled = false
+            paneFocusAnchor.isAccessibilityElement = false
+            paneFocusAnchor.frame = pane.view.bounds
+            paneFocusAnchor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            pane.view.insertSubview(paneFocusAnchor, at: 0)
+        }
+        paneFocusToken += 1
+        let request = AccessibilityFocusRequest(target: .topHeading, token: paneFocusToken)
+        paneFocusAnchor.handled = request
+        paneFocusAnchor.schedule(request, attempt: 0)
     }
 
     private func applyFrames(animated: Bool) {
