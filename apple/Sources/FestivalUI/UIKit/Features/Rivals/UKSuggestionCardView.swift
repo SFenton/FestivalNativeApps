@@ -171,6 +171,8 @@ final class UKSuggestionSongRowView: UIControl {
     private let currentSeason: Int?
     private let visibleInstruments: Set<Instrument>
     private let presentation: Presentation
+    private var defersArtwork: Bool
+    private weak var artwork: UKArtworkTileView?
     private let contentInsets: NSDirectionalEdgeInsets
     private var content: UIView?
     private typealias Info = (art: UKArtworkTileView, title: UKRowLabel, artist: UKRowLabel)
@@ -196,10 +198,11 @@ final class UKSuggestionSongRowView: UIControl {
     ///   - visibleInstruments: Settings-visible charts for the status chips.
     ///   - presentation: A live row, or an inert guide illustration with gated art.
     ///   - contentInsets: Card seam padding around the row's content.
+    ///   - defersArtwork: Wait for the containing batch to expose the card before loading its cover.
     init(
         item: SuggestionSongItem, session: FestivalSession, categoryKey: String, categoryInstrument: Instrument?,
         currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live,
-        contentInsets: NSDirectionalEdgeInsets = .zero
+        contentInsets: NSDirectionalEdgeInsets = .zero, defersArtwork: Bool = false
     ) {
         self.item = item
         self.session = session
@@ -208,6 +211,7 @@ final class UKSuggestionSongRowView: UIControl {
         self.currentSeason = currentSeason
         self.visibleInstruments = visibleInstruments
         self.presentation = presentation
+        self.defersArtwork = defersArtwork
         self.contentInsets = contentInsets
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -325,9 +329,17 @@ final class UKSuggestionSongRowView: UIControl {
 
     private func makeInfo() -> Info {
         let art = UKArtworkTileView(size: Self.artworkSide)
-        art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
+        artwork = art
+        if !defersArtwork { art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session) }
         return (art, UKRowLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold)),
                 UKRowLabel(subtitle, font: UKFont.font(.caption1)))
+    }
+
+    /// Performs the row's normal cached-or-async cover lookup on the first visible frame.
+    func beginDeferredArtwork() {
+        guard defersArtwork else { return }
+        defersArtwork = false
+        artwork?.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
     }
 
     override var intrinsicContentSize: CGSize {
@@ -487,6 +499,14 @@ final class UKSuggestionSongRowView: UIControl {
 /// the title, description and (for a single-instrument category) its instrument icon above
 /// the card, the song rows flat inside it.
 final class UKSuggestionCardView: UIView {
+    private var deferredRows: [UKSuggestionSongRowView] = []
+
+    /// A compact batch may mount a real card before its cover images are needed.
+    func beginDeferredArtwork() {
+        for row in deferredRows { row.beginDeferredArtwork() }
+        deferredRows.removeAll()
+    }
+
     /// One actual cell measurement belongs to this immutable category; stale widths
     /// and traits never share a fit, and accessibility text always measures afresh.
     var measuredCell: (width: CGFloat, traits: UITraitCollection, height: CGFloat)?
@@ -501,9 +521,14 @@ final class UKSuggestionCardView: UIView {
     ///   - context: The page's context (session, navigation).
     ///   - currentSeason: Effective current season.
     ///   - visibleInstruments: Settings-visible charts.
-    convenience init(category: SuggestionCategory, context: UKContext, currentSeason: Int?, visibleInstruments: Set<Instrument>) {
+    ///   - defersArtwork: Keep the real rows without starting offscreen demand loads.
+    convenience init(
+        category: SuggestionCategory, context: UKContext, currentSeason: Int?,
+        visibleInstruments: Set<Instrument>, defersArtwork: Bool = false
+    ) {
         self.init(
-            category: category, session: context.session, currentSeason: currentSeason, visibleInstruments: visibleInstruments
+            category: category, session: context.session, currentSeason: currentSeason,
+            visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
         ) { [weak navigator = context.navigator] song in
             navigator?.push(.songDetail(song))
         }
@@ -517,11 +542,12 @@ final class UKSuggestionCardView: UIView {
     ///   - currentSeason: Effective current season; omitted for sample data.
     ///   - visibleInstruments: Charts used to lay out the status chips.
     ///   - presentation: Live rows or decorative guide illustrations.
+    ///   - defersArtwork: Whether the containing batch starts cover loading on visibility.
     ///   - onSelect: Live navigation action.
     init(
         category: SuggestionCategory, session: FestivalSession, currentSeason: Int? = nil,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases),
-        presentation: UKSuggestionSongRowView.Presentation = .live, onSelect: ((Song) -> Void)? = nil
+        presentation: UKSuggestionSongRowView.Presentation = .live, defersArtwork: Bool = false, onSelect: ((Song) -> Void)? = nil
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -548,8 +574,9 @@ final class UKSuggestionCardView: UIView {
                 contentInsets: NSDirectionalEdgeInsets(
                     top: Self.rowVerticalInset, leading: Self.rowHorizontalInset,
                     bottom: Self.rowVerticalInset, trailing: Self.rowHorizontalInset
-                )
+                ), defersArtwork: defersArtwork
             )
+            if defersArtwork { deferredRows.append(row) }
             if let onSelect { row.onSelect = { onSelect(item.song) } }
             return row
         })

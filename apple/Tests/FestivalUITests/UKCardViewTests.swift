@@ -36,6 +36,48 @@ private actor UKArtworkFailingFixtureTransport: HTTPTransport {
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
+    @Test("Mounting the first compact Suggestions batch preserves individual heights without demanding offscreen covers")
+    func initialSuggestionsBatchDemandsOnlyTheShownCard() async throws {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+            _ in UIColor.systemBlue.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let session = try fixtureSession(artwork: UKArtworkPrefetchFixtureTransport(data: data))
+        func card(_ id: String) throws -> UKSuggestionCardView {
+            let song = try JSONDecoder().decode(Song.self, from: Data("""
+                {"songId":"\(id)","title":"Fixture \(id)","artist":"Fixture artist","albumArt":"/__fixture__/art/\(id).png"}
+                """.utf8))
+            let category = SuggestionCategory(key: id, title: id, description: "Fixture description", type: .unplayed,
+                                              instrument: nil, songs: [SuggestionSongItem(song: song)])
+            return UKSuggestionCardView(category: category, session: session, defersArtwork: true)
+        }
+        let top = try card("first")
+        let bottom = try card("second")
+        let cell = UKSuggestionInitialBatchCell(frame: CGRect(x: 0, y: 0, width: 370, height: 1))
+        cell.show([top, bottom])
+        let proposed = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        proposed.size = cell.bounds.size
+        let fit = cell.preferredLayoutAttributesFitting(proposed)
+        cell.bounds.size = fit.size
+        cell.layoutIfNeeded()
+        #expect(top.frame.height == UKSelfSizing.fittingHeight(of: top, width: 370))
+        #expect(bottom.frame.minY == top.frame.maxY + UKSuggestionInitialBatchCell.spacing)
+        #expect(bottom.frame.maxY == fit.size.height)
+        top.beginDeferredArtwork()
+        let first = "/__fixture__/art/first.png", second = "/__fixture__/art/second.png"
+        for _ in 0..<100 {
+            if session.cachedArtwork(raw: first, maxPixels: 132) != nil { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(session.cachedArtwork(raw: first, maxPixels: 132) != nil)
+        #expect(session.cachedArtwork(raw: second, maxPixels: 132) == nil)
+        let single = UKSuggestionCell()
+        single.show(bottom)
+        cell.prepareForReuse()
+        #expect(bottom.superview === single.contentView)
+        #expect(top.superview == nil)
+    }
+
     @Test("A covered page blocks speculation but not a visible tile's own artwork load")
     func coveredPageStillLoadsVisibleTile() async throws {
         let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
