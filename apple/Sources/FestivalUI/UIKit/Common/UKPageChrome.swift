@@ -418,6 +418,71 @@ class UKSelfSizingCell: UICollectionViewCell {
     }
 }
 
+/// A bounded batch of separately fitted native cards, with one collection-cell realization.
+/// Each card keeps its own control, accessibility children and measured frame.
+class UKFittedCardBatchCell<Card: UIView>: UKSelfSizingCell {
+    private(set) var cards: [Card] = []
+    private var gap: CGFloat = 0
+    private var fit: (width: CGFloat, traits: UITraitCollection, heights: [CGFloat])?
+    var didPositionCards: (() -> Void)?
+
+    /// Installs the current cards without detaching views another cell has since claimed.
+    ///
+    /// - Parameters:
+    ///   - next: Native cards in reading order.
+    ///   - spacing: Space between cards, not part of any card's action.
+    ///   - contentChanged: Invalidate measurements after rebinding retained views.
+    func setCards(_ next: [Card], spacing: CGFloat, contentChanged: Bool = false) {
+        let same = next.elementsEqual(cards) { $0 === $1 && $0.superview === contentView }
+        guard !same || contentChanged || gap != spacing else { return }
+        if !same {
+            let keep = Set(next.map(ObjectIdentifier.init))
+            for card in cards where card.superview === contentView && !keep.contains(ObjectIdentifier(card)) {
+                card.removeFromSuperview()
+            }
+            for card in next {
+                card.translatesAutoresizingMaskIntoConstraints = true
+                contentView.addSubview(card)
+            }
+            cards = next
+        }
+        gap = spacing
+        fit = nil
+        setNeedsLayout()
+    }
+
+    /// The height one card needs at the actual proposed width. Immutable card types may reuse a previous fit.
+    func fittedHeight(_ card: Card, width: CGFloat) -> CGFloat {
+        UKSelfSizing.fittingHeight(of: card, width: width)
+    }
+
+    private func heights(at width: CGFloat) -> [CGFloat] {
+        let cacheable = !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if cacheable, let fit, fit.width == width && fit.traits == traitCollection { return fit.heights }
+        let heights = cards.map { fittedHeight($0, width: width) }
+        if cacheable { fit = (width, traitCollection, heights) }
+        return heights
+    }
+
+    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        let result = proposed.copy() as! UICollectionViewLayoutAttributes
+        guard proposed.size.width > 0 else { return result }
+        result.size.height = heights(at: proposed.size.width).reduce(0, +) + CGFloat(max(0, cards.count - 1)) * gap
+        return result
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard contentView.bounds.width > 0 else { return }
+        var y: CGFloat = 0
+        for (card, height) in zip(cards, heights(at: contentView.bounds.width)) {
+            card.frame = CGRect(x: 0, y: y, width: contentView.bounds.width, height: height)
+            y += height + gap
+        }
+        didPositionCards?()
+    }
+}
+
 /// Measurement helpers for self-sizing views.
 enum UKSelfSizing {
     /// The height `view` needs at `width`.

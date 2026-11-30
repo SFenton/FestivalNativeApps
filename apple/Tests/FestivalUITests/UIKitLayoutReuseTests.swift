@@ -160,6 +160,23 @@ struct UIKitLayoutReuseTests {
         #expect(try icons(nextTo: "second 0") == [.lead])
         #expect(try icons(nextTo: "second 1") == [.bass])
         #expect(!descendants(of: UKRowLabel.self, in: row).contains { $0.text == "Third Member" })
+
+        cell.configure([first, trio], spacing: 8) { opened = AnyHashable($0) }
+        let attrs = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+        attrs.size = CGSize(width: 350, height: 1)
+        cell.bounds.size = cell.preferredLayoutAttributesFitting(attrs).size
+        cell.layoutIfNeeded()
+        let last = try #require(cell.cards.last)
+        #expect(cell.cards.count == 2 && cell.cards[0] === row)
+        #expect(last.frame.minY == row.frame.maxY + 8)
+        #expect(last.frame.maxY == cell.bounds.height)
+        #expect(last.accessibilityLabel == PlayerBandRow.spokenLabel(trio))
+        last.sendActions(for: .touchUpInside)
+        #expect(opened == trioRoute)
+        cell.configure([second], spacing: 8) { opened = AnyHashable($0) }
+        #expect(cell.cards.count == 1 && last.superview == nil)
+        row.sendActions(for: .touchUpInside)
+        #expect(opened == expectedRoute)
     }
 
     @Test("Song band cards rebind compatible contents without rebuilding and keep AX values current")

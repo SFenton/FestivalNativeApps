@@ -44,24 +44,15 @@ final class UKSuggestionCell: UKSelfSizingCell {
 }
 
 /// Hosts the first compact batch so new collection cells need not be mounted on its first traversal.
-final class UKSuggestionInitialBatchCell: UKSelfSizingCell {
+final class UKSuggestionInitialBatchCell: UKFittedCardBatchCell<UKSuggestionCardView> {
     static let reuse = "UKSuggestionInitialBatchCell"
     static let spacing: CGFloat = 20
-    private(set) var cards: [UKSuggestionCardView] = []
-    var didPositionCards: (() -> Void)?
-
     /// Replaces the displayed cards without removing a card already claimed by another cell.
     func show(_ cards: [UKSuggestionCardView]) {
-        guard !cards.elementsEqual(self.cards, by: { $0 === $1 && $0.superview === contentView }) else { return }
-        for card in self.cards where card.superview === contentView { card.removeFromSuperview() }
-        self.cards = cards
-        for card in cards {
-            card.translatesAutoresizingMaskIntoConstraints = true
-            contentView.addSubview(card)
-        }
-        setNeedsLayout()
+        setCards(cards, spacing: Self.spacing)
     }
-    private func height(_ card: UKSuggestionCardView, width: CGFloat) -> CGFloat {
+
+    override func fittedHeight(_ card: UKSuggestionCardView, width: CGFloat) -> CGFloat {
         let standard = !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         if standard, let fit = card.measuredCell, fit.width == width && fit.traits == traitCollection { return fit.height }
         let height = UKSelfSizing.fittingHeight(of: card, width: width)
@@ -69,24 +60,6 @@ final class UKSuggestionInitialBatchCell: UKSelfSizingCell {
         return height
     }
 
-    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        let result = proposed.copy() as! UICollectionViewLayoutAttributes
-        guard proposed.size.width > 0 else { return result }
-        result.size.height = cards.reduce(0) { $0 + height($1, width: proposed.size.width) }
-            + CGFloat(max(0, cards.count - 1)) * Self.spacing
-        return result
-    }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard contentView.bounds.width > 0 else { return }
-        var y: CGFloat = 0
-        for card in cards {
-            let h = height(card, width: contentView.bounds.width)
-            card.frame = CGRect(x: 0, y: y, width: contentView.bounds.width, height: h)
-            y += h + Self.spacing
-        }
-        didPositionCards?()
-    }
     override func prepareForReuse() {
         super.prepareForReuse()
         didPositionCards = nil

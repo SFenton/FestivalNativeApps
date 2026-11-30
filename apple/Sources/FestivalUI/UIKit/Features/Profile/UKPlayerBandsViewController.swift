@@ -51,10 +51,15 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
     private lazy var pagerHost = ukPadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
     private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
-    private var dataSource: UICollectionViewDiffableDataSource<Section, String>?
+    private var dataSource: UICollectionViewDiffableDataSource<Section, [String]>?
+    private var positions: [String: Int] = [:]
+    private var appliedBatchSize = 1
     private var bottomEdge: UKScrollEdge?
 
     private var requestKey: RequestKey { RequestKey(accountId: accountId, group: group, page: page) }
+    private var batchSize: Int {
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory || traitCollection.horizontalSizeClass == .regular ? 1 : Self.pageSize
+    }
 
     // MARK: Init
 
@@ -93,6 +98,10 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         ukInstallAccountItems()
         buildPicker()
         buildContent()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitHorizontalSizeClass.self]) { (self: UKPlayerBandsViewController, _) in
+            guard self.batchSize != self.appliedBatchSize, case let .loaded(payload) = self.state else { return }
+            self.apply(payload.list.entries, resettingOffset: false)
+        }
         pager.onChange = { [weak self] destination in self?.go(to: destination) }
         load()
     }
@@ -149,9 +158,11 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         collection.delegate = self
         collection.alwaysBounceVertical = true
         collection.accessibilityIdentifier = "fst.player-bands.list"
-        let registration = UICollectionView.CellRegistration<UKPlayerBandCell, String> { [weak self] cell, _, id in
-            guard let self, let entry = self.entries[id] else { return }
-            cell.configure(entry: entry) { [weak self] route in self?.context.navigator?.push(route) }
+        let registration = UICollectionView.CellRegistration<UKPlayerBandCell, [String]> { [weak self] cell, _, ids in
+            guard let self else { return }
+            cell.configure(ids.compactMap { self.entries[$0] }, spacing: Self.rowGap) { [weak self] route in
+                self?.context.navigator?.push(route)
+            }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { collection, indexPath, id in
             collection.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
@@ -249,13 +260,23 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         view.setNeedsLayout()
     }
 
-    private func apply(_ rows: [PlayerBandEntry]) {
+    private func apply(_ rows: [PlayerBandEntry], resettingOffset: Bool = true) {
         entries = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var snapshot = NSDiffableDataSourceSnapshot<Section, String>()
+        let ids = rows.map(\.id)
+        positions = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        appliedBatchSize = batchSize
+        let batches = stride(from: 0, to: ids.count, by: appliedBatchSize).map {
+            Array(ids[$0..<min($0 + appliedBatchSize, ids.count)])
+        }
+        let existing = Set(dataSource?.snapshot().itemIdentifiers ?? [])
+        var snapshot = NSDiffableDataSourceSnapshot<Section, [String]>()
         snapshot.appendSections([.bands])
-        snapshot.appendItems(rows.map(\.id))
+        snapshot.appendItems(batches)
+        snapshot.reconfigureItems(batches.filter(existing.contains))
         dataSource?.apply(snapshot, animatingDifferences: false)
-        collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
+        if resettingOffset {
+            collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
+        }
     }
 
     /// The first stagger is over once the last shown card has faded in; cards rebuilt after
@@ -267,16 +288,17 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        guard !staggerSettled, let cell = cell as? UKPlayerBandCell else { return }
-        UKFadeIn.fadeIn(cell.contentView, staggerIndex: indexPath.item)
+        guard !staggerSettled, let cell = cell as? UKPlayerBandCell, let ids = dataSource?.itemIdentifier(for: indexPath) else { return }
+        for (id, row) in zip(ids, cell.cards) {
+            if let index = positions[id] { UKFadeIn.fadeIn(row, staggerIndex: index) }
+        }
     }
 }
 
 // MARK: - Cell
 
-/// A Player Bands list cell: one ``UKPlayerBandRowView`` on its own card.
-final class UKPlayerBandCell: UKSelfSizingCell {
-    private var row: UKPlayerBandRowView?
+/// The bounded compact page, or an individual card at large text or regular width.
+final class UKPlayerBandCell: UKFittedCardBatchCell<UKPlayerBandRowView> {
 
     /// Shows a band.
     ///
@@ -284,15 +306,31 @@ final class UKPlayerBandCell: UKSelfSizingCell {
     ///   - entry: The band.
     ///   - onOpen: Opens the band's page.
     func configure(entry: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) {
-        if let row {
-            row.update(entry, onOpen: onOpen)
-            return
+        configure([entry], spacing: 0, onOpen: onOpen)
+    }
+
+    /// Binds every native card's current members, spoken values and destination before measuring.
+    func configure(_ entries: [PlayerBandEntry], spacing: CGFloat, onOpen: @escaping (AppRoute) -> Void) {
+        let next = entries.enumerated().map { index, entry in
+            if index < cards.count {
+                let row = cards[index]
+                row.update(entry, onOpen: onOpen)
+                return row
+            }
+            return UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
         }
-        let next = UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
-        contentView.ukPin(next)
-        row = next
+        setCards(next, spacing: spacing, contentChanged: true)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        for row in cards {
+            row.layer.removeAllAnimations()
+            row.alpha = 1
+            row.transform = .identity
+        }
     }
 }
 #endif
