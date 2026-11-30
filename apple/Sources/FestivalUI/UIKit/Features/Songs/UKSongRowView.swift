@@ -56,6 +56,7 @@ final class UKSongInfoView: UIView {
     private var wraps = false
     private var displayScale: CGFloat = 1
     private let lineSpacing: CGFloat = 4
+    private var fontRefresh: UKFontRefresh?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -65,9 +66,14 @@ final class UKSongInfoView: UIView {
             label.isAccessibilityElement = false
             addSubview(label)
         }
+        applyFonts()
+        isAccessibilityElement = false
+        fontRefresh = UKFontRefresh(self) { [weak self] in self?.applyFonts() }
+    }
+
+    private func applyFonts() {
         titleLabel.font = UKFont.font(.headline)
         subtitleLabel.font = UKFont.font(.subheadline)
-        isAccessibilityElement = false
     }
 
     @available(*, unavailable)
@@ -232,7 +238,6 @@ final class UKSongRowView: UIView {
             label.numberOfLines = 0
             label.isAccessibilityElement = false
         }
-        statusLabel.adjustsFontForContentSizeCategory = false
         statusLabel.lineBreakMode = .byWordWrapping
         statusSymbol.contentMode = .center
         statusSymbol.isAccessibilityElement = false
