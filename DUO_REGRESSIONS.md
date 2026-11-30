@@ -818,6 +818,47 @@ selected and none of these measurements certifies profile-only routes.
 Evidence: `evidence/pro99-bar-fit-qualified` and
 `evidence/pro99-loaded-render-1130-{122308,122853}`.
 
+**Mixed Duos rosters (build 23).** A nonperiodic synthetic mix reproduced both
+16.67 ms p99s, with 35/680 and 20/655 late frames. A repeating four-pair mix
+had not reproduced them. Keeping the member lines and rebinding the actual
+instrument glyphs cut sampled main-thread time in `rebuildMembers` from
+**200 to 8 ms** across two scrolls. Without changing the 2,091 pt range,
+fixture p99 became **8.3420 / 8.3419 ms**. The public repeat matched both
+the 25 Duos scores and the range: **8.3421 / 8.3418 ms**, 7/701 and 1/705
+late (control 33/665 and 27/691). Returned dense Song Detail passed again,
+with 1/688 and 0/680 late. No upstream requests occurred in any moving window.
+The same product passed the full standard fixture inventory on executable
+`047012c92`: **25/25 twice, 102/34,779 late**, maximum per-pass p99
+**8.3421 ms**. Three fitting screens and Home's redirect remain unscored.
+Evidence: `evidence/p99-nonperiodic-member-slots.json`,
+`evidence/pro99-duos-slots-final` and `evidence/pro99-loaded-render-1130-131729`.
+
+**Remaining opening hitches.** The real Duos push still hit **62.50 ms**.
+The nearby samples included 57 main-thread ms in board rendering and 40 ms
+in snapshot application (inclusive, not additive). Removing the first hidden
+snapshot moved fitting to reveal: time from reveal to the final fitted snapshot
+rose from **16 to 52 ms**. Waiting for the native push before preparing the
+snapshot also failed a matched fixture experiment: the largest transition
+hitch went from **33.34 to 37.51 ms**, and reveal was **162 ms later**.
+Neither treatment shipped. Deferring inactive tab stacks improved one startup
+but worsened another; that change did not ship either. The final inventory's
+largest pre-scroll hitch was **61.80 ms at scene creation**, not during Paths
+scrolling. Keep startup, page transition and motion evidence separate.
+
+**Search and combo rankings.** A direct Songs-scope Search loaded 12 real
+results and artwork. On its 191 pt range it traveled 5,341 / 5,196 pt (repeated
+reversals), with 11→11 / 11→9 presented row covers and **8.3421 / 8.3418 ms**
+p99. No account or band query could reach the service in that trial. An earlier
+mixed-scope trial received no verified search replies and remains unscored.
+A direct Lead + Bass combo board admitted one 25-row ranking page, showed the
+real carousel, and passed at **8.3421 / 8.3421 ms** on a 740 pt range.
+Its opening still reached 41.67 ms. Neither trial selected a person or a band.
+`evidence/pro99-loaded-render-1130-{132008,132603,134725}` retains the failed
+and qualified observations. Across the investigation, **ten** destinations
+have passing service-backed observations (including local Settings and
+Privacy, and only the Songs scope of Search); **15** moving destinations
+remain fixture-only. This is not a full production or retail certification.
+
 ## Ownership boundaries
 
 - Use the canonical FestivalNativeApps patterns for account/tool order, titles and soft edges, split route ownership, backdrop materials, and page loading. Sweep their UIKit consumers rather than patching individual screens.
