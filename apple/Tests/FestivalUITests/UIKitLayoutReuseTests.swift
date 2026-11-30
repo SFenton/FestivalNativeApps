@@ -438,6 +438,8 @@ struct UIKitLayoutReuseTests {
         })
         #expect(accuracy.accessibilityLabel == "99%" && accuracy.isAccessibilityElement == false)
 
+        let iconRows = descendants(of: UKInstrumentIconRow.self, in: card)
+        let firstSlots = try iconRows.map { try #require($0.arrangedSubviews.first as? UKInstrumentIconView) }
         let third = songBandEntry(
             id: "third", names: ["Gold One", "Gold Two"],
             instruments: [[.drums], [.vocals]], rank: 20, score: 765_432,
@@ -448,6 +450,13 @@ struct UIKitLayoutReuseTests {
             route: SongBandRowNavigation.bandRoute(third), footerLayout: .inline
         ))
         child.view.layoutIfNeeded()
+        #expect(descendants(of: UKLeaderboardNameView.self, in: card).map(ObjectIdentifier.init) == names.map(ObjectIdentifier.init))
+        #expect(descendants(of: UKInstrumentIconRow.self, in: card).map(ObjectIdentifier.init) == iconRows.map(ObjectIdentifier.init))
+        for (row, slot) in zip(iconRows, firstSlots) {
+            #expect(row.arrangedSubviews.count == 1 && row.arrangedSubviews.first === slot)
+            #expect(slot.image === UKInstrumentIconView.image(for: slot.instrument))
+            #expect(slot.accessibilityLabel == slot.instrument.label && !slot.isAccessibilityElement)
+        }
         #expect(descendants(of: UKLeaderboardNameView.self, in: card).allSatisfy {
             $0.accessibilityLabel?.contains("Replacement") != true
         })

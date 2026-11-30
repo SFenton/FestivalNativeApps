@@ -535,16 +535,20 @@ def _selected_song_band_entry(account_id: str | None, band_type: str) -> dict | 
 
 def _dense_song_band_entries(band_type: str) -> list[dict]:
     """Return one full synthetic board with a complete roster for its band size."""
+    from random import Random
+
     size = {"Band_Duets": 2, "Band_Trios": 3, "Band_Quad": 4}[band_type]
-    instruments = ("Solo_Guitar", "Solo_Bass", "Solo_Drums", "Solo_Vocals")
+    instruments = sorted(INSTRUMENTS)
+    lineup = Random(31 + size)
     rows = []
     for rank in range(1, 26):
         entry = _song_band_leaderboard_entry(rank, band_type)
         key = f"fixture-dense-{size}-{rank}"
         members = [
             {**entry["members"][0], "accountId": f"{key}-{i}", "displayName": f"Fixture Member {rank} {i + 1}",
-             "instruments": [instrument], "score": 94_500 - 350 * (rank - 1) - 100 * i}
-            for i, instrument in enumerate(instruments[:size])
+             "instruments": lineup.sample(instruments, 2 if (rank + i) % 4 == 0 else 1),
+             "score": 94_500 - 350 * (rank - 1) - 100 * i}
+            for i in range(size)
         ]
         rows.append({**entry, "bandId": key, "teamKey": key, "members": members,
                      "score": sum(member["score"] for member in members)})

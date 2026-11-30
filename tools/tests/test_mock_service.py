@@ -530,6 +530,7 @@ class MockServiceTests(unittest.TestCase):
                     self.assertEqual((band["count"], board["count"]), (10, 25))
                     self.assertEqual(band["entries"], board["entries"][:10])
                     self.assertTrue(all(len(e["members"]) == size for e in band["entries"]))
+                    self.assertGreater(len({tuple(m["instruments"]) for e in band["entries"] for m in e["members"]}), 1)
             finally:
                 server.shutdown()
                 worker.join(timeout=2)

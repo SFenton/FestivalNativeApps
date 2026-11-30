@@ -417,11 +417,12 @@ final class UKSongBandCardContentsView: UIView {
 
     private struct MemberShape: Equatable {
         var wraps: Bool
-        var instruments: [[Instrument]]
+        var count: Int
     }
 
     private struct MemberContent {
         var name: UKLeaderboardNameView
+        var icons: UKInstrumentIconRow
     }
 
     private let outer = UIStackView()
@@ -483,7 +484,7 @@ final class UKSongBandCardContentsView: UIView {
             let accessibilitySize = UKFont.isAccessibilitySize(traits)
             let nextShape = MemberShape(
                 wraps: accessibilitySize || wrapsMembers,
-                instruments: entry.members.map(\.chartedInstruments)
+                count: entry.members.count
             )
             let resolvedFooterLayout = accessibilitySize
                 ? UKSongBandScoreFooterView.Layout.accessibility
@@ -493,6 +494,7 @@ final class UKSongBandCardContentsView: UIView {
             } else {
                 for (content, member) in zip(memberContent, entry.members) {
                     content.name.apply(name: member.resolvedName, emphasized: highlighted)
+                    content.icons.setInstruments(member.chartedInstruments)
                 }
             }
             if let footer {
@@ -553,7 +555,7 @@ final class UKSongBandCardContentsView: UIView {
             line.spacing = Self.columnGap
             line.alignment = .center
             members.addArrangedSubview(line)
-            return MemberContent(name: name)
+            return MemberContent(name: name, icons: icons)
         }
         memberShape = shape
     }

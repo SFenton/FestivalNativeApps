@@ -10,6 +10,7 @@ import UIKit
 final class UKInstrumentIconView: UIImageView {
     /// The instrument drawn.
     private(set) var instrument: Instrument
+    private var keyboard: Bool
     private let side: CGFloat
 
     /// Creates an icon.
@@ -21,6 +22,7 @@ final class UKInstrumentIconView: UIImageView {
     ///   - hidesFromAccessibility: Decorative use beside a text label.
     init(_ instrument: Instrument, keyboard: Bool = false, size: CGFloat = 20, hidesFromAccessibility: Bool = false) {
         self.instrument = instrument
+        self.keyboard = keyboard
         self.side = size
         super.init(frame: .zero)
         contentMode = .scaleAspectFit
@@ -39,6 +41,15 @@ final class UKInstrumentIconView: UIImageView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Rebinds the art and spoken name in an existing square without changing its layout.
+    func setInstrument(_ instrument: Instrument, keyboard: Bool = false) {
+        guard self.instrument != instrument || self.keyboard != keyboard else { return }
+        self.instrument = instrument
+        self.keyboard = keyboard
+        image = Self.image(for: instrument, keyboard: keyboard)
+        accessibilityLabel = instrument.label
+    }
+
     /// The bundled artwork.
     ///
     /// - Parameters:
@@ -52,6 +63,9 @@ final class UKInstrumentIconView: UIImageView {
 
 /// A row of non-spoken icons (``InstrumentIconRow``).
 final class UKInstrumentIconRow: UIStackView {
+    private let side: CGFloat
+    private var icons: [UKInstrumentIconView] = []
+
     /// Creates a row.
     ///
     /// - Parameters:
@@ -59,19 +73,32 @@ final class UKInstrumentIconRow: UIStackView {
     ///   - side: Icon edge length.
     ///   - spacing: Gap between icons.
     init(instruments: [Instrument], side: CGFloat, spacing: CGFloat = 4) {
+        self.side = side
         super.init(frame: .zero)
         axis = .horizontal
         self.spacing = spacing
         alignment = .center
-        for instrument in instruments {
-            addArrangedSubview(UKInstrumentIconView(instrument, size: side, hidesFromAccessibility: true))
-        }
+        setInstruments(instruments)
         isAccessibilityElement = false
         accessibilityElementsHidden = true
     }
 
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Keeps existing slots, changing only the glyphs and any difference in count.
+    func setInstruments(_ instruments: [Instrument]) {
+        while icons.count > instruments.count { icons.removeLast().removeFromSuperview() }
+        for (index, instrument) in instruments.enumerated() {
+            if index < icons.count {
+                icons[index].setInstrument(instrument)
+            } else {
+                let icon = UKInstrumentIconView(instrument, size: side, hidesFromAccessibility: true)
+                icons.append(icon)
+                addArrangedSubview(icon)
+            }
+        }
+    }
 }
 
 // MARK: - Star rating
