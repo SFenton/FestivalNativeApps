@@ -845,19 +845,38 @@ but worsened another; that change did not ship either. The final inventory's
 largest pre-scroll hitch was **61.80 ms at scene creation**, not during Paths
 scrolling. Keep startup, page transition and motion evidence separate.
 
-**Search and combo rankings.** A direct Songs-scope Search loaded 12 real
-results and artwork. On its 191 pt range it traveled 5,341 / 5,196 pt (repeated
-reversals), with 11→11 / 11→9 presented row covers and **8.3421 / 8.3418 ms**
-p99. No account or band query could reach the service in that trial. An earlier
-mixed-scope trial received no verified search replies and remains unscored.
-A direct Lead + Bass combo board admitted one 25-row ranking page, showed the
-real carousel, and passed at **8.3421 / 8.3421 ms** on a 740 pt range.
-Its opening still reached 41.67 ms. Neither trial selected a person or a band.
-`evidence/pro99-loaded-render-1130-{132008,132603,134725}` retains the failed
-and qualified observations. Across the investigation, **ten** destinations
-have passing service-backed observations (including local Settings and
-Privacy, and only the Songs scope of Search); **15** moving destinations
-remain fixture-only. This is not a full production or retail certification.
+**Correction to builds 24–26.** Their general HTTPS/GET/header checks and
+permanent post-load network seal were active. The diagnostic's additional
+pre-seal Search/rankings check, however, was nested inside a different,
+mutually exclusive mode. A zero Search reply count in those builds did **not**
+establish zero admissions. Their frames are retained, but they no longer count
+toward scoped service qualification. The replacement probes exercise the actual
+Swift transport actor offline (wrong endpoint, duplicate request, selected
+header and post-seal refusal) before recording. `tools/apple_perf.py sealed-scroll`
+also refuses the old Songs-scope receipt because it lacks `search_admissions`.
+
+**Guarded anonymous rankings, Search and Paths.** Each ranking session in build
+27 admitted exactly one full 25-row ranking page, displayed real carousel
+art and sealed before both scrolls. Lead Full Rankings passed at **8.3419 /
+8.3420 ms** (758 pt range), Duos Band Rankings **8.3421 / 8.3420 ms** (645 pt),
+and Lead + Bass Combo Rankings **8.3418 / 8.3419 ms** (740 pt). Build 28
+retested 12 actual Songs-scope Search results at **8.3418 / 8.3420 ms**, with
+zero search admissions and two requests blocked locally. A separate All-scope
+query returned successfully from both endpoints, but its settled native model
+had 12 songs, zero players and zero bands; it did not exercise a mixed list.
+Build 29 opened a real song's Lead/Expert text path, loaded nine activations
+and measured **8.3419 / 8.3420 ms** on its 1,081 pt range. Neither scroll
+admitted traffic or had a flagged hitch.
+
+Receipts: `evidence/pro99-loaded-render-1130-{140126,140303,140443,140641,141332,142830}`.
+Across the investigation **13 of the 25** moving destinations now have passing
+service-backed observations, including local Settings and Privacy. The other
+12 need a populated player or band workload: Compete, Player Profile,
+Statistics, Rivals, All Rivals, Rival Detail, Rivalry, Suggestions, Player
+Bands, Band Detail, Player History and Notifications. No service-sanctioned
+synthetic player/band was supplied or identified. Do not select an arbitrary
+person, count an anonymous empty state, or call a blocked endpoint to fill
+these rows. This is not full production certification.
 
 ## Ownership boundaries
 
