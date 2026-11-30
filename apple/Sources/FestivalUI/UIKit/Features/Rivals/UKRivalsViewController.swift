@@ -20,6 +20,9 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     private var revealed = false
     private var selectedRankBy: RivalRankMetric = .totalscore
     private var songCardCount = 0
+    private var preparing = false
+    private var initialSections: (song: UIView, leaderboard: UIView)?
+    private var entrances: [(UIView, Int)] = []
 
     private struct SettingsSnapshot: Hashable {
         let instruments: [Instrument]
@@ -75,6 +78,9 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     override func build() {
         loadingObservation?.cancel()
         loadingObservation = nil
+        preparing = false
+        initialSections = nil
+        entrances.removeAll()
         guard session.selectedPlayer != nil else {
             key = nil
             gate = nil
@@ -88,8 +94,9 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
         )
         self.key = key
         revealed = false
+        let initiallyLoading = model.isLoading(for: key)
         let gate = UKReloadGate(
-            key: key, isLoading: model.isLoading(for: key),
+            key: key, isLoading: initiallyLoading,
             spinnerLabel: "Loading Rivals", spinnerIdentifier: "fst.rivals.loading"
         )
         gate.spinnerHingeProvider = { [weak self] in self?.ukLayout.splitHinge }
@@ -98,6 +105,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
         showFill(gate, edgeToEdge: true)
         scrollView.isHidden = true
         placeScrollView(in: gate.contentView)
+        if !initiallyLoading { revealPage() }
         let model = model
         let session = session
         runTask { [weak self] in
@@ -108,9 +116,6 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
             track: { _ = model.isLoading(for: key) },
             apply: { [weak self] in self?.loadSettled() }
         )
-        if !model.isLoading(for: key) {
-            revealPage()
-        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -130,19 +135,80 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     }
 
     private func loadSettled() {
-        guard let key else { return }
-        gate?.update(key: key, isLoading: model.isLoading(for: key))
+        guard let key, let gate else { return }
+        let loading = model.isLoading(for: key)
+        guard !loading, !revealed, !key.instruments.isEmpty else {
+            gate.update(key: key, isLoading: loading)
+            return
+        }
+        guard !preparing, initialSections == nil else { return }
+        preparing = true
+        runTask { [weak self] in
+            let frame = UKOpeningFrame()
+            await frame.next()
+            guard let self, self.gate === gate, !Task.isCancelled else { return }
+            var songs: [UIView] = []
+            var boards: [UIView] = []
+            let batches = cardBatches(for: key)
+            for (index, make) in batches.enumerated() {
+                if index > 0 {
+                    await frame.next()
+                    guard self.gate === gate, !Task.isCancelled else { return }
+                }
+                let batch = make()
+                songs += batch.songs
+                boards += batch.boards
+            }
+            let songSlots = songs.map { _ in UIView() }
+            let boardSlots = boards.map { _ in UIView() }
+            render(key, songs: songSlots, boards: boardSlots)
+            column.layoutIfNeeded()
+            let mounts = zip(songSlots + boardSlots, songs + boards)
+            for (index, pair) in mounts.enumerated() {
+                if index.isMultiple(of: 2) {
+                    await frame.next()
+                    guard self.gate === gate, !Task.isCancelled else { return }
+                }
+                pair.0.ukPin(pair.1)
+                if !index.isMultiple(of: 2) { column.layoutIfNeeded() }
+            }
+            column.layoutIfNeeded()
+            preparing = false
+            gate.update(key: key, isLoading: false)
+        }
     }
 
     private func revealPage() {
         revealed = true
-        render()
+        if let initialSections {
+            self.initialSections = nil
+            publishSections(initialSections.song, initialSections.leaderboard)
+            for (view, index) in entrances { UKFadeIn.fadeIn(view, staggerIndex: index) }
+            entrances.removeAll()
+        } else if let key {
+            let batches = cardBatches(for: key).map { $0() }
+            render(key, songs: batches.flatMap(\.songs), boards: batches.flatMap(\.boards))
+        }
     }
 
     // MARK: Render
 
-    private func render() {
-        guard let key else { return }
+    /// Builds both cards for each instrument together, keeping each section in Settings order.
+    private func cardBatches(for key: UKRivalsHubLoadKey) -> [() -> (songs: [UIView], boards: [UIView])] {
+        guard !key.instruments.isEmpty else { return [] }
+        let detail = RivalDetailScopes.hubScope(visible: key.instruments)
+        return [{ [self] in
+            let common = key.instruments.count >= 2 ? commonCard(key) : nil
+            return ([common, comboCard(key)].compactMap { $0 }, [])
+        }] + key.instruments.map { instrument in
+            { [self] in
+                ([songCard(instrument, detailScope: detail)].compactMap { $0 },
+                 [leaderboardCard(instrument, key: key)].compactMap { $0 })
+            }
+        }
+    }
+
+    private func render(_ key: UKRivalsHubLoadKey, songs: [UIView], boards: [UIView]) {
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         songCardCount = 0
         clearQuickLinks()
@@ -156,15 +222,21 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
             return
         }
 
-        let song = songSection(key)
+        songCardCount = max(1, songs.count)
+        let song = section(title: "Song Rivals", cards: songs, fadeIndex: 0, emptyMessage: "No song rivals found yet.")
         add(song)
+        let leaderboard = leaderboardSection(boards)
+        add(leaderboard)
+        if preparing { initialSections = (song, leaderboard) } else { publishSections(song, leaderboard) }
+        prepareCardGrids()
+    }
+
+    private func publishSections(_ song: UIView, _ leaderboard: UIView) {
         registerQuickLink(
             QuickLinkSection(id: "song-rivals", title: "Song Rivals", icon: .system("music.note")),
             view: song
         )
 
-        let leaderboard = leaderboardSection(key)
-        add(leaderboard)
         registerQuickLink(
             QuickLinkSection(
                 id: "leaderboard-rivals", title: "Leaderboard Rivals",
@@ -172,31 +244,14 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
             ),
             view: leaderboard
         )
-        prepareCardGrids()
     }
 
-    private func songSection(_ key: UKRivalsHubLoadKey) -> UIView {
-        var cards: [UIView] = []
-        if key.instruments.count >= 2, let card = commonCard(key) { cards.append(card) }
-        if let card = comboCard(key) { cards.append(card) }
-        let detailScope = RivalDetailScopes.hubScope(visible: key.instruments)
-        for instrument in key.instruments {
-            if let card = songCard(instrument, detailScope: detailScope) {
-                cards.append(card)
-            }
-        }
-        songCardCount = max(1, cards.count)
-        return section(
-            title: "Song Rivals", cards: cards, fadeIndex: 0,
-            emptyMessage: "No song rivals found yet."
-        )
+    private func enter(_ view: UIView, at index: Int) {
+        if preparing { entrances.append((view, index)) }
+        else { UKFadeIn.fadeIn(view, staggerIndex: index) }
     }
 
-    private func leaderboardSection(_ key: UKRivalsHubLoadKey) -> UIView {
-        var cards: [UIView] = []
-        for instrument in key.instruments {
-            if let card = leaderboardCard(instrument, key: key) { cards.append(card) }
-        }
+    private func leaderboardSection(_ cards: [UIView]) -> UIView {
         let headerIndex = songCardCount + 1
         var leading: [UIView] = []
         if experimentalRanks { leading.append(rankByMenu()) }
@@ -216,17 +271,17 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
         let header = sectionHeader(title, index: fadeIndex)
         var views = [header]
         for (offset, control) in leading.enumerated() {
-            UKFadeIn.fadeIn(control, staggerIndex: fadeIndex + 1 + offset)
+            enter(control, at: fadeIndex + 1 + offset)
             views.append(control)
         }
         let contentIndex = fadeIndex + 1 + leading.count
         if cards.isEmpty {
             let empty = UKFootnoteLabel(emptyMessage).ukPadded()
-            UKFadeIn.fadeIn(empty, staggerIndex: contentIndex)
+            enter(empty, at: contentIndex)
             views.append(empty)
         } else {
             for (offset, card) in cards.enumerated() {
-                UKFadeIn.fadeIn(card, staggerIndex: contentIndex + offset)
+                enter(card, at: contentIndex + offset)
             }
             views.append(cardGrid(cards))
         }
@@ -238,7 +293,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
             title, hingeProvider: { [weak self] in self?.ukLayout.splitHinge }
         )
         let padded = UKProfileInset(header, horizontal: 16)
-        UKFadeIn.fadeIn(padded, staggerIndex: index)
+        enter(padded, at: index)
         return padded
     }
 

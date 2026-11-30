@@ -91,12 +91,16 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "sections wait for the first settle")
         XCTAssertFalse(app.staticTexts["Leaderboard Rivals"].exists)
         XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Quick Links waits with the cards")
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row."))
+        XCTAssertFalse(rows.firstMatch.exists, "The covered hub must not expose a partially mounted row")
 
         try await Self.setSongRivalsHold("release")
         XCTAssertTrue(app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists)
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         XCTAssertEqual(app.activityIndicators.count, 0, "cards never replace the page spinner with local spinners")
+        XCTAssertTrue(rows.firstMatch.exists)
+        XCTAssertTrue(rows.firstMatch.label.contains(" songs ahead, "))
         XCTAssertTrue(app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.leaderboard.")
         ).firstMatch.waitForExistence(timeout: FestivalApp.budget(10)))
