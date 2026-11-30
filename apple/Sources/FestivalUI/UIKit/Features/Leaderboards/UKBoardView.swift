@@ -88,7 +88,21 @@ final class UKBoardMaterialDecorationView: UICollectionReusableView {
 final class UKBoardHostCell: UKSelfSizingCell {
     /// Reuse identifier.
     static let reuseIdentifier = "UKBoardHostCell"
+    /// Separate reuse pool for rows that draw their own card, without a cell-owned rim or separator.
+    static let bareReuseIdentifier = "UKBoardBareRow"
     private var hosted: UIView?
+    private var bareKind: UKLeaderboardRow.Kind?
+
+    /// Rebinds flat content without allocating group-card decorations that would always be hidden.
+    ///
+    /// - Parameter row: The read-only row owning its complete surface.
+    func bindBare(_ row: UKLeaderboardRow) {
+        if bareKind != row.kind || hosted == nil {
+            host(row.make())
+            bareKind = row.kind
+        }
+        if let hosted { row.apply(hosted) }
+    }
 
     /// Hosts a view, replacing the previous one.
     ///
@@ -108,6 +122,7 @@ final class UKBoardHostCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        guard bareKind == nil else { return }
         hosted?.removeFromSuperview()
         hosted = nil
     }
@@ -292,6 +307,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
         collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.reuseIdentifier)
+        collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.bareReuseIdentifier)
         collectionView.register(UKScoreBlockCell.self, forCellWithReuseIdentifier: UKScoreBlockCell.reuse)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         listHost.translatesAutoresizingMaskIntoConstraints = false
@@ -356,6 +372,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
             guard let self else { return nil }
             if item.isRow {
+                if separateCards, let row = rows[item.id], row.bare, row.kind == .history {
+                    let cell = collectionView.dequeueReusableCell(withReuseIdentifier: UKBoardHostCell.bareReuseIdentifier, for: indexPath) as! UKBoardHostCell
+                    cell.bindBare(row)
+                    return cell
+                }
                 if item.isBlock, let start = rowIndex[item.id] {
                     let cell = collectionView.dequeueReusableCell(withReuseIdentifier: UKScoreBlockCell.reuse, for: indexPath) as! UKScoreBlockCell
                     let inputs = rowOrder[start..<min(start + UKScoreBlockCell.capacity, rowOrder.count)].compactMap { rows[$0] }
