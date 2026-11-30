@@ -136,7 +136,17 @@ final class UKLabel: UILabel {
         textAlignment = alignment
         lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
         translatesAutoresizingMaskIntoConstraints = false
-        if wrapsToLayoutWidth { setContentCompressionResistancePriority(.required, for: .vertical) }
+        if wrapsToLayoutWidth {
+            setContentCompressionResistancePriority(.required, for: .vertical)
+            // The wrap width measured at the old text size caps the label's own width: release
+            // it, or a label that a smaller size narrowed stays narrow and wraps a letter per
+            // line in a stack that doesn't stretch it (#709).
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (label: UKLabel, _) in
+                label.preferredMaxLayoutWidth = 0
+                label.invalidateIntrinsicContentSize()
+                label.setNeedsLayout()
+            }
+        }
         if usesSwiftUILeading, let text {
             func updateLeading(_ label: UKLabel) {
                 let paragraph = UKFont.swiftUILeading(style, traits: label.traitCollection)

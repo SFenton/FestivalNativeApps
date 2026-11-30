@@ -298,11 +298,15 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
         return true
     }
 
-    /// Drag the button into the middle of the screen, clear of the scroll-edge fades and
-    /// the bottom chrome, from the leading margin (a drag on Score History's chart selects
-    /// a bar). Never from the trailing edge: a held drag there grabs the scroll indicator
-    /// and scrubs the page back towards the top. A drag that barely moves the button moves
-    /// the next one to the middle. After a Quick Links jump it pages with system swipes.
+    /// Drag the button into the middle of the screen, clear of the scroll-edge fades, the
+    /// floating page tools and the tab bar (`SongsUITestSupport.clearsBottomChrome`, #687),
+    /// from the leading margin (a drag on Score History's chart selects a bar). Never from
+    /// the trailing edge: a held drag there grabs the scroll indicator and scrubs the page
+    /// back towards the top. A drag that barely moves the button moves the next one to the
+    /// middle. After a Quick Links jump it pages with system swipes only while the button
+    /// is off screen, then places it with held drags: a swipe's fling moves more than the
+    /// band's height at AX5, so swipes alone bounced Lead's button above and below the band
+    /// and left it under the page tools (#709).
     ///
     /// - Parameters:
     ///   - card: The button under test.
@@ -319,10 +323,12 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
         var lane = 0
         for _ in 0..<20 {
             let frame = button.frame
-            if button.isHittable, frame.minY >= window.height * 0.2, frame.maxY <= window.height * 0.7 { break }
+            let hittable = button.isHittable
+            if hittable, frame.minY >= window.height * 0.2, frame.maxY <= window.height * 0.7,
+               SongsUITestSupport.clearsBottomChrome(button, in: app) { break }
             // Move the button's centre towards the middle of the screen, at most 0.4 screens per drag.
             let offset = max(-window.height * 0.4, min(window.height * 0.4, window.height * 0.45 - frame.midY))
-            if jumped {
+            if jumped, !hittable {
                 // From a Quick Links landing, page with the system swipe, as the precedent does.
                 if offset < 0 { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
                 continue
@@ -335,8 +341,10 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
         }
         // Let the drag's deceleration and the card's fade-in finish before reading pixels.
         sleep(UInt32(FestivalApp.budget(1)))
-        if !button.isHittable { record(app, name: "\(card.name)-not-revealed") }
+        let clear = SongsUITestSupport.clearsBottomChrome(button, in: app)
+        if !button.isHittable || !clear { record(app, name: "\(card.name)-not-revealed") }
         XCTAssertTrue(button.isHittable, "\(card.name): scrolls on screen: \(button.frame)")
+        XCTAssertTrue(clear, "\(card.name): rests above the page tools and tab bar: \(button.frame)")
         return button
     }
 
