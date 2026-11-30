@@ -151,6 +151,7 @@ final class UKPinnedTitleSlot {
     /// - Parameter view: The compact title.
     func setTitle(_ view: UIView?) {
         title = view
+        item?.titleView = view ?? placeholder
         apply(animated: false)
     }
 
@@ -166,17 +167,14 @@ final class UKPinnedTitleSlot {
     }
 
     private func apply(animated: Bool) {
-        guard let item else { return }
-        let target: UIView = (isShown ? title : nil) ?? placeholder
-        guard item.titleView !== target else { return }
-        if animated, let host = item.titleView {
-            target.alpha = 0
-            item.titleView = target
-            UIView.animate(withDuration: 0.2) { target.alpha = 1 }
-            _ = host
-        } else {
-            item.titleView = target
-        }
+        guard let title else { return }
+        title.layer.removeAnimation(forKey: "opacity")
+        title.accessibilityElementsHidden = !isShown
+        title.isHidden = !isShown
+        if isShown && animated {
+            title.alpha = 0
+            UIView.animate(withDuration: 0.2) { title.alpha = 1 }
+        } else { title.alpha = 1 }
     }
 }
 

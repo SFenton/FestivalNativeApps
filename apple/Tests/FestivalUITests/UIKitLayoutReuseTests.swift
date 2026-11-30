@@ -14,6 +14,92 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @Test("An offscreen compact score scrolls to the score, not its surrounding block")
+    func compactScoreBlockKeepsIndividualLanding() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 330))
+        window.rootViewController = host
+        let board = UKBoardView(gateKey: 0, isLoading: false, spinnerLabel: "Scores", spinnerIdentifier: nil,
+                                retainsFrame: true, shell: nil)
+        host.view.ukPin(board)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        let rows = (0..<25).map { index in
+            ("row\(index)", UKLeaderboardRow(kind: .song, make: {
+                let label = UKLabel(style: .body)
+                label.heightAnchor.constraint(equalToConstant: 48).isActive = true
+                return label
+            }, apply: { view in
+                (view as? UKLabel)?.text = "Rank \(index + 1)"
+            }, onTap: {}))
+        }
+        board.setContent(headViews: [], rowItems: rows)
+        let list = board.collectionView
+        list.layoutIfNeeded()
+        #expect(list.numberOfItems(inSection: 1) == 7)
+        let before = try #require(board.rowFrame("row15"))
+        #expect(before.minY > list.bounds.maxY)
+        board.scrollToRow("row15", animated: false)
+        list.layoutIfNeeded()
+        let after = try #require(board.rowFrame("row15"))
+        let inset = list.adjustedContentInset
+        let center = list.bounds.midY + (inset.top - inset.bottom) / 2
+        #expect(abs(after.midY - center) <= 1)
+
+        board.scrollToRow("row24", animated: false, position: .bottom)
+        let last = try #require(list.cellForItem(at: IndexPath(item: 6, section: 1)))
+        let visible = descendants(of: UKCardRowControl.self, in: last).filter { !$0.isHidden }
+        #expect(visible.count == 1)
+        #expect(visible.first.flatMap { descendants(of: UKLabel.self, in: $0).first?.text } == "Rank 25")
+        board.setColumns(2)
+        #expect(list.numberOfItems(inSection: 1) == rows.count)
+        board.setColumns(1)
+        #expect(list.numberOfItems(inSection: 1) == 7)
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        host.updateTraitsIfNeeded()
+        board.reconfigureRows()
+        list.layoutIfNeeded()
+        #expect(list.numberOfItems(inSection: 1) == rows.count)
+    }
+
+    @Test("A moved Suggestions card stays in its current cell and refits for width and text size")
+    func suggestionsCardFitsItsCurrentHost() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let previous = UKSuggestionCell()
+        let current = UKSuggestionCell()
+        host.view.addSubview(previous)
+        host.view.addSubview(current)
+        let song = try songsReuseFixture(id: "fixture-suggestion-fit", title: "Test song")
+        let category = SuggestionCategory(
+            key: "unplayed", title: "Unplayed songs", description: String(repeating: "A measured category description. ", count: 6),
+            type: .unplayed, instrument: nil, songs: [SuggestionSongItem(song: song)]
+        )
+        let card = UKSuggestionCardView(category: category, session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
+        previous.show(card)
+        current.show(card)
+        previous.prepareForReuse()
+        #expect(card.superview === current.contentView)
+        func height(at width: CGFloat) -> CGFloat {
+            let proposed = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+            proposed.size = CGSize(width: width, height: 1)
+            return current.preferredLayoutAttributesFitting(proposed).size.height
+        }
+        let wide = height(at: 385)
+        let narrow = height(at: 220)
+        #expect(narrow > wide)
+        #expect(height(at: 385) == wide)
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        host.view.layoutIfNeeded()
+        #expect(height(at: 385) > wide)
+    }
+
     @Test("Player Bands rebinds member names, count and destination without keeping the old band")
     func playerBandReuseUpdatesValuesAndNavigation() throws {
         func entry(_ id: String, count: Int, firstInstrument: Instrument) -> PlayerBandEntry {

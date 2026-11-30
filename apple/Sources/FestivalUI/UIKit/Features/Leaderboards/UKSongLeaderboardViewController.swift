@@ -239,14 +239,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
             heads.append(("result", resultArea(status)))
         }
         for entry in rowsPayload?.leaderboard.entries ?? [] {
+            let route = playerRoute(for: entry)
+            let open: () -> Void = { [weak self] in self?.context.navigator?.push(route) }
             let model = UKSongScoreRowView.Model(
                 entry: entry, isPlayer: isSelectedAccount(entry.accountId), currentSeason: session.catalogCurrentSeason,
-                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)"
+                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open
             )
-            let route = playerRoute(for: entry)
             rows.append((entry.id, UKLeaderboardRow(
                 kind: .song, make: { UKSongScoreRowView() }, apply: { ($0 as? UKSongScoreRowView)?.apply(model) },
-                isSelectedBand: false, onTap: { [weak self] in self?.context.navigator?.push(route) }
+                isSelectedBand: false, onTap: open
             )))
         }
         let footer = makeFooter(columns: columns)

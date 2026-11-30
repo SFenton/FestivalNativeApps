@@ -1221,6 +1221,28 @@ final class SongDetailJourneyTests: XCTestCase {
 
     // MARK: - Song header while paging (issue #316)
 
+    /// Two scores realized in the same compact block must keep separate actions and spoken values.
+    @MainActor
+    func testCompactSoloScoresOpenTheTappedPlayer() throws {
+        continueAfterFailure = false
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_SONG": "fixture-pulse", "FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        let first = element("fst.song-leaderboard.row.fixture-player-1", in: app)
+        let second = element("fst.song-leaderboard.row.fixture-player-2", in: app)
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.staticTexts["Fixture Player 1"].exists)
+        XCTAssertTrue(second.staticTexts["Fixture Player 2"].exists)
+        XCTAssertGreaterThanOrEqual(second.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 0.5)
+        second.tap()
+        XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 10))
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 2", in: app)
+    }
+
     /// Origin of the `--song-leaderboard-paging` fixture: `fixture-pulse` Lead has four
     /// pages, pages after the first take 3 s and page 4 fails with 500.
     private static let pagingOrigin = "http://127.0.0.1:18937"

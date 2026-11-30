@@ -164,7 +164,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         let hidden = SongHeaderScrollAway.isHidden(offset: offset, headerBottom: frame.maxY)
         if hidden != headerHidden {
             headerHidden = hidden
-            updatePinnedTitle()
+            titleSlot.setShown(hidden, animated: true)
         }
     }
 

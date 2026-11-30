@@ -20,6 +20,7 @@ final class UKSongScoreRowView: UKRowHostView {
         var identifier: String
         var seasonColumn = false
         var hint: String?
+        var onOpen: (() -> Void)?
     }
 
     private var model: Model?
@@ -48,6 +49,8 @@ final class UKSongScoreRowView: UKRowHostView {
         }
         row?.accessibilityContainerType = .semanticGroup
         row?.accessibilityIdentifier = model.identifier
+        row?.onTap = model.onOpen
+        row?.isUserInteractionEnabled = model.onOpen != nil
         accessibilityIdentifier = nil
     }
 

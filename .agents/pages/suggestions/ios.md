@@ -44,6 +44,7 @@ Source: `FortniteFestivalWeb/src/pages/suggestions/SuggestionsPage.tsx`, `.../su
 ## Scroll cost (issue #28)
 
 - UIKit reconfigures existing card cells when filtering changes their content without changing their category IDs. Hidden instruments disappear from the visible and spoken rows immediately; retained categories keep their place.
+- A standard-size card can reuse its last measured height only for the same card, proposed width and traits. Accessibility sizes fit afresh. A recycling cell removes a card only if it still hosts it.
 - Standard-size rows may lay out fixed artwork, the two single-line labels and bounded metadata directly. Keep the same insets, RTL order and one-button accessibility name. Rival names, instrument-chip flows, guides and accessibility text sizes still use the wrapping layout. Test rendered titles independently of whether VoiceOver exposes the row's decorative labels as children.
 - UIKit rows leave vertical clearance above and below artwork, including single rows and the first and last rows of a card. Generate the next categories before the viewport reaches the current end, for both slow scrolling and flings. Do not start a new load entrance when a prefetched card first scrolls into view. Keep the shared top scroll edge on the collection that owns scrolling so rows remain readable when the large header reappears.
 

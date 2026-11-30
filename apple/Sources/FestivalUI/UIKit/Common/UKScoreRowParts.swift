@@ -1009,12 +1009,14 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             }
             isAccessibilityElement = true
             accessibilityTraits = .button
-            accessibilityLabel = spokenParts.joined(separator: ", ")
-            accessibilityHint = hint
         } else {
             isAccessibilityElement = false
             isUserInteractionEnabled = false
             line.isUserInteractionEnabled = false
+        }
+        if chevron == true {
+            accessibilityLabel = spokenParts.joined(separator: ", ")
+            accessibilityHint = hint
         }
         layout = Self.makeLayout(
             entry: entry, columns: columns, chevron: chevron, separateParts: separateParts,
@@ -1088,7 +1090,7 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             ) else { return false }
             spokenParts.append(accuracy.accessibilityLabel ?? "")
         }
-        if chevron == true, !separateParts {
+        if chevron == true {
             accessibilityLabel = spokenParts.joined(separator: ", ")
             accessibilityHint = hint
         }

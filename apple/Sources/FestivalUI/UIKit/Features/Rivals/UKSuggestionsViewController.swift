@@ -6,14 +6,14 @@ import UIKit
 // MARK: - Cells
 
 /// Hosts one category card in the Suggestions list.
-private final class UKSuggestionCell: UKSelfSizingCell {
+final class UKSuggestionCell: UKSelfSizingCell {
     static let reuse = "UKSuggestionCell"
-    private var card: UIView?
+    private var card: UKSuggestionCardView?
 
     /// Shows a card, replacing the previous one.
-    func show(_ view: UIView) {
-        if card === view { return }
-        card?.removeFromSuperview()
+    func show(_ view: UKSuggestionCardView) {
+        if card === view, view.superview === contentView { return }
+        if card?.superview === contentView { card?.removeFromSuperview() }
         view.removeFromSuperview()
         view.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(view)
@@ -23,8 +23,23 @@ private final class UKSuggestionCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        card?.removeFromSuperview()
+        if card?.superview === contentView { card?.removeFromSuperview() }
         card = nil
+    }
+
+    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        let width = proposed.size.width
+        guard let card, card.superview === contentView, width > 0, !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else {
+            return super.preferredLayoutAttributesFitting(proposed)
+        }
+        if let fit = card.measuredCell, fit.width == width, fit.traits == traitCollection {
+            let result = proposed.copy() as! UICollectionViewLayoutAttributes
+            result.size.height = fit.height
+            return result
+        }
+        let result = super.preferredLayoutAttributesFitting(proposed)
+        card.measuredCell = (width, traitCollection, result.size.height)
+        return result
     }
 }
 

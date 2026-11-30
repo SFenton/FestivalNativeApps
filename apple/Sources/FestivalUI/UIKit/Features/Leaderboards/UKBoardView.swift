@@ -113,6 +113,58 @@ final class UKBoardHostCell: UKSelfSizingCell {
     }
 }
 
+// MARK: - Compact solo score rows
+
+/// Amortizes collection-cell realization across four compact solo scores. Every score
+/// still has its own native action, spoken parts, separator and exact fitted height.
+private final class UKScoreBlockCell: UKSelfSizingCell {
+    static let reuse = "UKScoreBlockCell"
+    static let capacity = 4
+    private let stack = UIStackView()
+    private var slots: [(part: UIView, control: UKCardRowControl, divider: UKHairlineView)] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        stack.axis = .vertical
+        contentView.ukPin(stack)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Rebinds the current chunk, hiding any surplus slots on an incomplete last chunk.
+    func bind(_ inputs: [UKLeaderboardRow], startsAt start: Int) {
+        for (i, row) in inputs.enumerated() {
+            if i == slots.count {
+                let part = row.make()
+                let control = UKCardRowControl(content: part, selectedBand: row.isSelectedBand, onTap: row.onTap)
+                if part is UKSongScoreRowView { part.isUserInteractionEnabled = true }
+                let divider = UKHairlineView(leadingInset: UKLeaderboardMetrics.horizontalPadding)
+                stack.addArrangedSubview(divider)
+                stack.addArrangedSubview(control)
+                slots.append((part, control, divider))
+            }
+            let slot = slots[i]
+            row.apply(slot.part)
+            slot.control.onTap = row.onTap
+            slot.control.isUserInteractionEnabled = row.onTap != nil
+            slot.control.isHidden = false
+            slot.divider.isHidden = start + i == 0
+        }
+        for slot in slots.dropFirst(inputs.count) {
+            slot.control.isHidden = true
+            slot.control.onTap = nil
+            slot.divider.isHidden = true
+        }
+    }
+
+    /// The individual score's frame, not the chunk used to realize it.
+    func frame(of index: Int, in view: UIView) -> CGRect? {
+        guard slots.indices.contains(index), !slots[index].control.isHidden else { return nil }
+        let control = slots[index].control
+        return control.convert(control.bounds, to: view)
+    }
+}
+
 // MARK: - Board view
 
 /// The scaffold of a paginated board (Full Rankings, Band Rankings, the song boards, Score
@@ -120,7 +172,7 @@ final class UKBoardHostCell: UKSelfSizingCell {
 /// ``UKReloadGate``, with bottom chrome (the player's footer and the pager) pinned over
 /// the bottom edge above the scrolling rows.
 ///
-/// Rows are one ``UKLeaderboardRowCell`` for every board, laid out in `columns` columns
+/// Rows use ``UKLeaderboardRowCell`` or a small chunk of compact solo scores, laid out in `columns` columns
 /// (row-major pairs in wide landscape, pattern `wide-columns`), each column one group
 /// card (leaderboard-row R10). Headers scroll with the rows.
 @MainActor
@@ -129,6 +181,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     private struct Item: Hashable {
         let id: String
         let isRow: Bool
+        var isBlock = false
     }
     private static let tailPrefix = "tail:"
 
@@ -147,6 +200,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     private var rows: [String: UKLeaderboardRow] = [:]
     private var rowOrder: [String] = []
     private var rowIndex: [String: Int] = [:]
+    private var blockSize = 1
+    private var pendingBlockLanding: (id: String, position: UICollectionView.ScrollPosition)?
     private var chromeHeightConstraint: NSLayoutConstraint?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
@@ -237,6 +292,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
         collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.reuseIdentifier)
+        collectionView.register(UKScoreBlockCell.self, forCellWithReuseIdentifier: UKScoreBlockCell.reuse)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         listHost.translatesAutoresizingMaskIntoConstraints = false
         listHost.addSubview(collectionView)
@@ -300,6 +356,12 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
             guard let self else { return nil }
             if item.isRow {
+                if item.isBlock, let start = rowIndex[item.id] {
+                    let cell = collectionView.dequeueReusableCell(withReuseIdentifier: UKScoreBlockCell.reuse, for: indexPath) as! UKScoreBlockCell
+                    let inputs = rowOrder[start..<min(start + UKScoreBlockCell.capacity, rowOrder.count)].compactMap { rows[$0] }
+                    cell.bind(inputs, startsAt: start)
+                    return cell
+                }
                 let cell = collectionView.dequeueReusableCell(
                     withReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier, for: indexPath
                 ) as! UKLeaderboardRowCell
@@ -334,6 +396,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         headViews: [(id: String, view: UIView)], rowItems: [(id: String, row: UKLeaderboardRow)],
         tailViews: [(id: String, view: UIView)] = [], keepingHeadUnderBar: String? = nil
     ) {
+        pendingBlockLanding = nil
         heads = Dictionary(uniqueKeysWithValues: (headViews + tailViews).map { ($0.id, $0.view) })
         headOrder = headViews.map(\.id)
         let tailIDs = tailViews.map(\.id)
@@ -343,7 +406,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.head, .rows, .tail])
         let headItems = headOrder.map { Item(id: $0, isRow: false) }
-        let rowItemsList = rowOrder.map { Item(id: $0, isRow: true) }
+        let rowItemsList = snapshotRowItems()
         let tailItems = tailIDs.map { Item(id: $0, isRow: false) }
         snapshot.appendItems(headItems, toSection: .head)
         snapshot.appendItems(rowItemsList, toSection: .rows)
@@ -368,6 +431,14 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     /// The row ids in display order.
     var rowIDs: [String] { rowOrder }
 
+    private func snapshotRowItems() -> [Item] {
+        let chunked = columns == 1 && !separateCards && rowSpacing == 0
+            && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory && !rowOrder.isEmpty
+            && rows.values.allSatisfy { $0.kind == .song && !$0.bare && !$0.isSelectedBand }
+        blockSize = chunked ? UKScoreBlockCell.capacity : 1
+        return stride(from: 0, to: rowOrder.count, by: blockSize).map { Item(id: rowOrder[$0], isRow: true, isBlock: chunked) }
+    }
+
     /// Sets the number of columns and re-segments the rows.
     ///
     /// - Parameter count: Columns of rows.
@@ -375,18 +446,23 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         let next = max(1, count)
         guard next != columns else { return }
         columns = next
-        var snapshot = dataSource.snapshot()
-        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(\.isRow))
-        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
-            self?.refreshMaterialDecorations()
-        }
+        reconfigureRows()
         collectionView.collectionViewLayout.invalidateLayout()
     }
 
     /// Re-binds every visible row, e.g. after a selection or width change.
     func reconfigureRows() {
         var snapshot = dataSource.snapshot()
-        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        let existing = Set(snapshot.itemIdentifiers)
+        if snapshot.sectionIdentifiers.contains(.rows) {
+            let old = snapshot.itemIdentifiers(inSection: .rows)
+            let next = snapshotRowItems()
+            if old != next {
+                snapshot.deleteItems(old)
+                snapshot.appendItems(next, toSection: .rows)
+            }
+        }
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
             self?.refreshMaterialDecorations()
         }
@@ -408,8 +484,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         if count > 1 {
             group = makeRowGroup(columns: count, width: environment.container.effectiveContentSize.width)
         } else {
-            let single = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(isRows ? UKLeaderboardMetrics.minHeight : 44)))
-            group = .vertical(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(isRows ? UKLeaderboardMetrics.minHeight : 44)), subitems: [single])
+            let estimate = isRows ? UKLeaderboardMetrics.minHeight * CGFloat(blockSize) : 44
+            let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(estimate))
+            let single = NSCollectionLayoutItem(layoutSize: size)
+            group = .vertical(layoutSize: size, subitems: [single])
         }
         let section = NSCollectionLayoutSection(group: group)
         section.contentInsets = isRows ? rowsInsets : (index == 2 ? tailInsets : headInsets)
@@ -524,6 +602,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+        guard blockSize == 1 else { return false }
         guard let item = dataSource.itemIdentifier(for: indexPath), item.isRow else { return false }
         return rows[item.id]?.onTap != nil
     }
@@ -547,10 +626,43 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     ///   - animated: Animate the scroll (not under Reduce Motion).
     ///   - position: The row's alignment in the viewport.
     func scrollToRow(_ id: String, animated: Bool, position: UICollectionView.ScrollPosition = .centeredVertically) {
+        if blockSize > 1 {
+            guard let frame = rowFrame(id) else { return }
+            pendingBlockLanding = (id, position)
+            align(frame, at: position, animated: animated)
+            if !animated {
+                collectionView.layoutIfNeeded()
+                finishBlockLanding()
+            }
+            return
+        }
         guard let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.id == id && $0.isRow }),
               let path = dataSource.indexPath(for: item) else { return }
         collectionView.scrollToItem(at: path, at: position, animated: animated)
     }
+
+    private func align(_ frame: CGRect, at position: UICollectionView.ScrollPosition, animated: Bool) {
+        let list = collectionView
+        let insets = list.adjustedContentInset
+        let usable = list.bounds.height - insets.top - insets.bottom
+        let desired: CGFloat
+        if position.contains(.centeredVertically) { desired = frame.midY - usable / 2 }
+        else if position.contains(.bottom) { desired = frame.maxY - usable }
+        else { desired = frame.minY }
+        let y = max(-insets.top, min(endOffset, desired - insets.top))
+        if abs(list.contentOffset.y - y) > 0.5 {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: animated)
+        }
+    }
+
+    private func finishBlockLanding() {
+        guard let landing = pendingBlockLanding else { return }
+        pendingBlockLanding = nil
+        if let frame = rowFrame(landing.id) { align(frame, at: landing.position, animated: false) }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { finishBlockLanding() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pendingBlockLanding = nil }
 
     /// Brings the result immediately below a scrolled-away header to the top.
     ///
@@ -578,8 +690,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     /// - Parameter id: The header id.
     /// - Returns: The frame in the list's content coordinates, or nil when not laid out.
     func headFrame(_ id: String) -> CGRect? {
-        guard let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.id == id && !$0.isRow }),
-              let path = dataSource.indexPath(for: item),
+        guard let path = dataSource.indexPath(for: Item(id: id, isRow: false)),
               let attributes = collectionView.layoutAttributesForItem(at: path) else { return nil }
         return attributes.frame
     }
@@ -588,6 +699,24 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     ///
     /// - Parameter id: The row id.
     func rowFrame(_ id: String) -> CGRect? {
+        if blockSize > 1, let i = rowIndex[id] {
+            let path = IndexPath(item: i / blockSize, section: 1)
+            if let cell = collectionView.cellForItem(at: path) as? UKScoreBlockCell, cell.window != nil {
+                cell.layoutIfNeeded()
+                return cell.frame(of: i % blockSize, in: collectionView)
+            }
+            // A jump may target a score in a never-mounted block. Measure only that
+            // block, without first jumping to the collection item's leading edge.
+            guard let attributes = collectionView.layoutAttributesForItem(at: path), attributes.size.width > 0 else { return nil }
+            let start = i - i % blockSize
+            let inputs = rowOrder[start..<min(start + blockSize, rowOrder.count)].compactMap { rows[$0] }
+            let sample = UKScoreBlockCell(frame: CGRect(origin: .zero, size: attributes.size))
+            traitCollection.performAsCurrent { sample.bind(inputs, startsAt: start) }
+            sample.bounds.size.height = UKSelfSizing.fittingHeight(of: sample.contentView, width: attributes.size.width)
+            sample.layoutIfNeeded()
+            return sample.frame(of: i % blockSize, in: sample.contentView)?
+                .offsetBy(dx: attributes.frame.minX, dy: attributes.frame.minY)
+        }
         guard let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.id == id && $0.isRow }),
               let path = dataSource.indexPath(for: item) else { return nil }
         return collectionView.layoutAttributesForItem(at: path)?.frame
@@ -640,11 +769,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             guard let first = collectionView.layoutAttributesForItem(
                 at: IndexPath(item: range.first, section: 1)
             ), let last = collectionView.layoutAttributesForItem(
-                at: IndexPath(item: range.last, section: 1)
+                at: IndexPath(item: range.last / blockSize, section: 1)
             ) else { return nil }
-            return UKBoardMaterialColumn(
-                frame: first.frame.union(last.frame), firstRowHeight: first.frame.height
-            )
+            let firstHeight = blockSize == 1 ? first.frame.height : UKLeaderboardMetrics.minHeight
+            return UKBoardMaterialColumn(frame: first.frame.union(last.frame), firstRowHeight: firstHeight)
         }
     }
 

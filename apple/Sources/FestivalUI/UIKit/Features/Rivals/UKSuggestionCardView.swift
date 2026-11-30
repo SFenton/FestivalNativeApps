@@ -487,6 +487,9 @@ final class UKSuggestionSongRowView: UIControl {
 /// the title, description and (for a single-instrument category) its instrument icon above
 /// the card, the song rows flat inside it.
 final class UKSuggestionCardView: UIView {
+    /// One actual cell measurement belongs to this immutable category; stale widths
+    /// and traits never share a fit, and accessibility text always measures afresh.
+    var measuredCell: (width: CGFloat, traits: UITraitCollection, height: CGFloat)?
     /// Vertical breathing room between a Suggestions row and its material card edge.
     static let rowVerticalInset: CGFloat = 10
     private static let rowHorizontalInset: CGFloat = 16
