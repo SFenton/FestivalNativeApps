@@ -60,7 +60,7 @@ enum UKThumbnailArtworkPolicy {
 final class UKArtworkTileView: UIView {
     private let imageView = UIImageView()
     private let placeholder = UIImageView()
-    private let loadingArc = UKArcView(size: .small)
+    private let loadingArc = UKArcView(size: .small, frameSized: true)
     private let size: CGFloat
     private var raw: String?
     private var loadedRaw: String?
@@ -89,12 +89,12 @@ final class UKArtworkTileView: UIView {
             addSubview(view)
         }
         loadingArc.isHidden = true
+        loadingArc.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        loadingArc.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         addSubview(loadingArc)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: size), heightAnchor.constraint(equalToConstant: size),
-            loadingArc.centerXAnchor.constraint(equalTo: centerXAnchor),
-            loadingArc.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 

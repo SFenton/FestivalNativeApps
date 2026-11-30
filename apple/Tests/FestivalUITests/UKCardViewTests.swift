@@ -127,6 +127,11 @@ struct UKCardViewTests {
         #expect(!arc.isHidden)
         #expect(arc.bounds.width == FestivalArcMetrics.small.diameter)
         #expect(arc.bounds.height == FestivalArcMetrics.small.diameter)
+        tile.bounds.size = CGSize(width: 72, height: 54)
+        tile.setNeedsLayout()
+        tile.layoutIfNeeded()
+        #expect(arc.center == CGPoint(x: tile.bounds.midX, y: tile.bounds.midY))
+        #expect(arc.bounds.size == CGSize(width: FestivalArcMetrics.small.diameter, height: FestivalArcMetrics.small.diameter))
         #expect(descendants(of: tile).allSatisfy { !($0 is UIActivityIndicatorView) })
         expectDecorative(tile)
     }

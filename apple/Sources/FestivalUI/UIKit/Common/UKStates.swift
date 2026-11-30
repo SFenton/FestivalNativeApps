@@ -323,13 +323,19 @@ final class UKArcView: UIView {
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates an arc of a size.
-    init(size: UKLoadingView.Size) {
+    ///
+    /// - Parameters:
+    ///   - size: The shared track and diameter.
+    ///   - frameSized: The host positions the fixed-size arc without Auto Layout.
+    init(size: UKLoadingView.Size, frameSized: Bool = false) {
         metrics = size.metrics
         super.init(frame: CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter))
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
-        ])
+        translatesAutoresizingMaskIntoConstraints = frameSized
+        if !frameSized {
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
+            ])
+        }
         let inset = metrics.lineWidth / 2
         let rect = CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter).insetBy(dx: inset, dy: inset)
         let circle = UIBezierPath(ovalIn: rect)
