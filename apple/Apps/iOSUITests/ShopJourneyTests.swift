@@ -773,6 +773,29 @@ final class ShopJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "shop-compact-rows")
     }
 
+    /// At AX5 the first realized offer has two distinct destinations, not a leftover compact bag.
+    @MainActor
+    func testLargeTextShopLinkSitsBelowItsSongAction() {
+        continueAfterFailure = false
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_DEBUG_ROUTE": "shop",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+        app.launch()
+        let row = app.buttons["fst.shop.song.fixture-orbit"]
+        let links = app.links.matching(identifier: "fst.shop.external.fixture-orbit")
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertEqual(links.count, 1)
+        let link = links.firstMatch
+        XCTAssertTrue(row.isHittable && link.isHittable)
+        XCTAssertTrue(link.label.contains("Fixture Orbit"))
+        XCTAssertGreaterThanOrEqual(link.frame.minY, row.frame.maxY - 0.5)
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Intensity"].waitForExistence(timeout: 10))
+    }
+
     /// Empty Shop and a real service failure must never look like the same state.
     ///
     /// - Throws: Hidden empty text, silent HTTP error or unreadable Retry action.
