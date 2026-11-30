@@ -97,6 +97,20 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var quickLinksKey: [String] = []
     var teleporting = false
     var debugPushed = false
+    var debugParked = false
+    /// The section bar's bottom in content coordinates while rows under it are hidden.
+    var cutRowsBottom: CGFloat?
+    /// Moves the list for the large-title rest check and the Debug park (issue #560).
+    let titleNudger = ListScrollNudger()
+    /// Finishes a large title's part-way collapse once the list rests (issue #560).
+    lazy var titleRest = LargeTitleRestWatch(
+        isInteracting: { [weak self] in self?.titleNudger.isInteracting ?? false },
+        settle: { [weak self] target in
+            if self?.titleNudger.settleLargeTitle(at: target) == true {
+                MainThreadStallMonitor.count("songs.largeTitle.settle")
+            }
+        }
+    )
     lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
     var dataSource: UICollectionViewDiffableDataSource<UKSongsSectionID, UKSongsItem>!
     let sectionBar = UKSongsSectionBar()
@@ -201,6 +215,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         installFilterPlacement()
         #if DEBUG
         startDebugPush()
+        startDebugPark()
         #endif
     }
 
@@ -257,6 +272,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
+        // A vertical list: no horizontal indicator to flash or expose to VoiceOver over a row (#710).
+        collectionView.showsHorizontalScrollIndicator = false
+        titleNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
         collectionView.keyboardDismissMode = .onDrag

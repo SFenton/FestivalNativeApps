@@ -104,8 +104,47 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
         }
     }
 
-    private func close() {
+    /// Closes the sheet as its Close button does: the replacement action when one was
+    /// given (the feedback form's discard confirmation), otherwise a plain dismissal.
+    func close() {
         if let closeAction { closeAction() } else { dismiss(animated: true) }
+    }
+
+    // MARK: Keyboard and VoiceOver dismissal
+
+    /// The iPadOS menu bar's View › Close (Escape, ``UKMenuBar``) and the sheet's own ⌘. close
+    /// the sheet like its Close button (modal-shell R3).
+    @objc func ukCloseOverlay() { close() }
+
+    /// ⌘. ("Cancel an operation", HIG Keyboards) always closes the sheet; Escape too when no
+    /// menu bar offers it (an iPhone with a hardware keyboard). A SwiftUI sheet's cancel
+    /// action answered both; a UIKit sheet answers neither by itself (#710).
+    override var keyCommands: [UIKeyCommand]? {
+        let cancel = UIKeyCommand(title: "Close", action: #selector(ukCloseOverlay), input: ".", modifierFlags: .command)
+        cancel.wantsPriorityOverSystemBehavior = true
+        var commands = (super.keyCommands ?? []) + [cancel]
+        if !MenuBarCommandsSupport.isAvailable {
+            commands.append(UIKeyCommand(title: "Close", action: #selector(ukCloseOverlay), input: UIKeyCommand.inputEscape))
+        }
+        return commands
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// Takes the keyboard from the page behind once shown, so the sheet's commands are on
+    /// the responder chain (a field inside it that takes focus keeps the sheet on its chain).
+    private func takeKeyboardCommands() {
+        if presentedViewController == nil, !Self.holdsFirstResponder(view) { becomeFirstResponder() }
+    }
+
+    private static func holdsFirstResponder(_ view: UIView) -> Bool {
+        view.isFirstResponder || view.subviews.contains(where: holdsFirstResponder)
+    }
+
+    /// The VoiceOver escape gesture (two-finger scrub) closes the sheet like Close.
+    override func accessibilityPerformEscape() -> Bool {
+        close()
+        return true
     }
 
     // MARK: Background
@@ -142,6 +181,7 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
             FestivalSheetCoverage.shared.begin()
         }
         installFade(for: topViewController)
+        takeKeyboardCommands()
     }
 
     override func viewDidDisappear(_ animated: Bool) {

@@ -390,14 +390,23 @@ extension UKSongsViewController {
     ///
     /// - Parameter barBottom: The bar's bottom in content coordinates.
     func hideCutRows(barBottom: CGFloat?) {
-        for cell in collectionView.visibleCells {
-            cell.accessibilityElementsHidden = barBottom.map { cell.frame.maxY <= $0 && cell is UKSongRowCell } ?? false
-        }
+        cutRowsBottom = barBottom
+        for cell in collectionView.visibleCells { hideIfCut(cell) }
+    }
+
+    /// Applies the last ``hideCutRows(barBottom:)`` to one cell, so a reused cell entering the
+    /// list after the scroll callback does not keep the hidden state of its previous position.
+    func hideIfCut(_ cell: UICollectionViewCell) {
+        cell.accessibilityElementsHidden = cutRowsBottom.map { cell.frame.maxY <= $0 && cell is UKSongRowCell } ?? false
     }
 
     /// Updates the section bar, the row fade under it, Quick Links and the rail position.
     func updateScrollChrome() {
         quickLinks?.scrollViewDidScroll()
+        titleRest.record(
+            offsetY: collectionView.contentOffset.y, topInset: collectionView.adjustedContentInset.top,
+            width: collectionView.bounds.width
+        )
         guard presented.isList, let groups else {
             sectionBar.isHidden = true
             barBlocker.isHidden = true
@@ -449,6 +458,7 @@ extension UKSongsViewController {
         _ = outgoing
         outgoing = nil
         let group = groups[current]
+        sectionBar.trailingReserve = scrubberExtraInset
         sectionBar.update(
             current: (group.label, group.spokenLabel ?? group.label), currentY: currentY, outgoing: outgoing, outgoingY: 0,
             incoming: incoming, incomingY: incomingY
@@ -635,6 +645,25 @@ extension UKSongsViewController {
 
     #if DEBUG
     /// `FST_DEBUG_SONG=<title or songId>` pushes that song's page once the catalogue loads.
+    /// `FST_DEBUG_SONGS_PARK_TOP=<points>[@<seconds>|@<trigger path>]`: once the list
+    /// shows, moves it up programmatically, as a landing correction does, to park it
+    /// part-way through the large title's collapse (issue #560).
+    func startDebugPark() {
+        guard !debugParked, let park = SongsScrollStress.parkRequest else { return }
+        debugParked = true
+        Task { @MainActor [weak self] in
+            await SongsScrollStress.waitForPark(park)
+            for _ in 0..<200 {
+                guard let self else { return }
+                if self.presented.isList, self.collectionView.window != nil {
+                    self.titleNudger.moveContent(by: -park.points)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
     func startDebugPush() {
         guard debugPushed == false, let target = FestivalDebugLaunch.songTitleOrId else { return }
         Task { @MainActor [weak self] in

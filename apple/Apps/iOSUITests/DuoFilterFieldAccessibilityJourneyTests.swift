@@ -250,6 +250,11 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             .map(\.identifier)
         XCTAssertEqual(order, [Self.field, Self.clear], "\(label): reading order \(order)")
         attach(app, name: "\(label)-typed")
+        // The pixel check behind the audit's accepted clipping prediction (see `audit`).
+        let reading = RecognizedText.recognize(element, label: "zq", frame: element.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("zq", in: reading.text), "\(label): the field paints '\(reading.text ?? "")', not 'zq'")
+        let line = try XCTUnwrap(reading.lineHeight, "\(label): no text line read from the field")
+        XCTAssertLessThanOrEqual(line, element.frame.height, "\(label): a \(line) pt text line in a \(element.frame.height) pt field")
         try audit(app, name: label)
 
         clear.tap()
@@ -326,6 +331,13 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             guard let element = issue.element,
                   [Self.field, Self.clear].contains(element.identifier) || element.elementType == .searchField
             else { return true }
+            if issue.auditType == .textClipped, element.identifier == Self.field,
+               issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
+                // This UIKit text-field prediction does not inspect the query; the pixel check
+                // before the audit does, as SongsBottomFilterFieldJourneyTests (#710).
+                XCTContext.runActivity(named: issue.detailedDescription) { _ in }
+                return true
+            }
             issues.append("\(issue.auditType) \(element.identifier): \(issue.compactDescription)")
             return false
         }

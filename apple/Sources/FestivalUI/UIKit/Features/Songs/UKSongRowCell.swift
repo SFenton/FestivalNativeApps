@@ -170,8 +170,16 @@ final class UKSongRowCell: UICollectionViewCell {
         linkConfiguration.baseForegroundColor = BrandUIColors.textPrimary
         linkConfiguration.background.backgroundColor = BrandUIColors.cardBackground
         linkConfiguration.background.cornerRadius = 12
+        linkConfiguration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UKFont.preferredFont(.body)
+            return outgoing
+        }
         linkButton.configuration = linkConfiguration
         linkButton.contentHorizontalAlignment = .leading
+        // The hidden link's title still sits in every row; a fixed-size label there is an
+        // element-less Dynamic Type finding in the Songs audit (#710).
+        linkButton.titleLabel?.adjustsFontForContentSizeCategory = true
         linkButton.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
         isAccessibilityElement = false
         voiceOver = NotificationCenter.default.addObserver(

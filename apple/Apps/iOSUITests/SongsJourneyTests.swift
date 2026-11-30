@@ -2207,12 +2207,21 @@ final class SongsJourneyTests: XCTestCase {
             .matching(identifier: "fst.songs.shop-section.in-shop").firstMatch
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
         let list = app.collectionViews["fst.songs.list"]
+        // At AX5 Orbit and Pulse do not fit on screen together, and the list drops rows it
+        // has scrolled away (#710): read In Shop against Orbit while both are on screen.
+        var orbitEnd: (title: CGFloat, song: CGFloat)?
+        func readOrder() {
+            if orbitEnd == nil, inShop.exists, orbit.exists { orbitEnd = (inShop.frame.minY, orbit.frame.maxY) }
+        }
+        readOrder()
         for _ in 0..<6 where !(inShop.exists && pulse.exists && pulse.isHittable) {
             list.swipeUp(velocity: .slow)
+            readOrder()
         }
         XCTAssertTrue(inShop.exists && pulse.exists)
         XCTAssertEqual(inShop.label, "In Shop")
-        XCTAssertGreaterThanOrEqual(inShop.frame.minY, orbit.frame.maxY - 1, "In Shop must read after Leaving Tomorrow's song")
+        let order = try XCTUnwrap(orbitEnd, "In Shop and Orbit were never on screen together")
+        XCTAssertGreaterThanOrEqual(order.title, order.song - 1, "In Shop must read after Leaving Tomorrow's song")
         XCTAssertLessThanOrEqual(inShop.frame.maxY, pulse.frame.minY + 1, "In Shop must read above its song")
         try auditSectionTitlePage(app)
     }

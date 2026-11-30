@@ -460,10 +460,10 @@ final class UKServiceStatusView: UIView {
 
     private func updateRetryTitle() {
         var configuration = retryButton.configuration ?? .plain()
-        var title = AttributedString(remaining == nil ? "Retry" : "Retry Now")
-        title.font = UKFont.font(.body)
-        configuration.attributedTitle = title
+        configuration.title = remaining == nil ? "Retry" : "Retry Now"
+        configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
         retryButton.configuration = configuration
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
     }
 
     override func didMoveToWindow() {
@@ -631,10 +631,10 @@ final class UKServiceStatusInlineView: UIView {
         var configuration = UIButton.Configuration.plain()
         configuration.contentInsets = .zero
         configuration.baseForegroundColor = BrandUIColors.accentBlue
-        var title = AttributedString(remaining == nil ? "Retry" : "Retry Now")
-        title.font = UKFont.font(.footnote, weight: .semibold)
-        configuration.attributedTitle = title
+        configuration.title = remaining == nil ? "Retry" : "Retry Now"
+        configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.footnote, weight: .semibold)
         retryButton.configuration = configuration
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
     }
 
     override func didMoveToWindow() {

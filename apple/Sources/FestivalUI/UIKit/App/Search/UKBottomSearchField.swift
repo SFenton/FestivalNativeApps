@@ -107,6 +107,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         tap.delegate = self
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardDidHide), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 
     @available(*, unavailable)
@@ -162,7 +165,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     /// Re-reads the hinge and section chrome and moves the field's edges and height.
-    func refreshPlacement() {
+    ///
+    /// A keyboard dismissal moves the field without resizing it, so `layoutSubviews`
+    /// does not run again; the keyboard notifications re-place it instead (#710).
+    ///
+    /// - Parameter keyboardHidden: Places the field as if the keyboard were already
+    ///   hidden, for the keyboard's will-hide animation.
+    func refreshPlacement(keyboardHidden: Bool = false) {
         guard let host, let layout = layoutProvider?() else { return }
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
@@ -176,7 +185,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
-        let keyboardTop = keyboard.minY < container.maxY - 1 ? keyboard.minY : nil
+        let keyboardTop = !keyboardHidden && keyboard.minY < container.maxY - 1 ? keyboard.minY : nil
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
             chrome: layout.sectionChrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
@@ -188,6 +197,14 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         super.layoutSubviews()
         refreshPlacement()
         onTopChange?(convert(bounds, to: nil).minY)
+    }
+
+    @objc private func keyboardWillHide() {
+        refreshPlacement(keyboardHidden: true)
+    }
+
+    @objc private func keyboardDidHide() {
+        refreshPlacement()
     }
 
     @objc private func focusField() {
@@ -220,6 +237,8 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         onSubmit?()
+        // Return ends editing and lowers the keyboard, as the system search field does.
+        textField.resignFirstResponder()
         return true
     }
 }

@@ -109,14 +109,14 @@ final class UKFirstRunStatisticsPreview: UIView {
                 increasedContrast: UKAccessibility.moreContrast || UKAccessibility.systemIncreasedContrast(traits)
             )
             var configuration = UIButton.Configuration.filled()
-            var title = AttributedString(ProfileIdentityAction.select.shortTitle)
-            title.font = UKFont.font(.body, weight: .semibold)
-            configuration.attributedTitle = title
+            configuration.title = ProfileIdentityAction.select.shortTitle
+            configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.body, weight: .semibold)
             configuration.baseBackgroundColor = colors.fill
             configuration.baseForegroundColor = colors.label
             configuration.cornerStyle = .capsule
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12)
             button.configuration = configuration
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         button.registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
             (button: UIButton, _) in button.setNeedsUpdateConfiguration()

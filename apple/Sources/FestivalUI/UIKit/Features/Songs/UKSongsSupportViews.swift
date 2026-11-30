@@ -13,6 +13,12 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     static let topPadding: CGFloat = 8
     static let bottomPadding: CGFloat = 2
     private let label = UILabel()
+    private var fontRefresh: UKFontRefresh?
+    /// Width kept clear of the A–Z rail beyond the 20 pt margin, as the SwiftUI List's
+    /// trailing safe-area inset does (`scrubberExtraInset`).
+    var trailingReserve: CGFloat = 0 {
+        didSet { if trailingReserve != oldValue { setNeedsLayout() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -23,10 +29,20 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
         addSubview(label)
         isAccessibilityElement = true
         accessibilityTraits = [.staticText, .header]
+        fontRefresh = UKFontRefresh(self) { [weak self] in
+            self?.label.font = UKFont.font(.subheadline, weight: .bold)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The title text's own frame, as the floating bar's `current` label reports it, so the
+    /// in-list title and its pinned copy measure and land alike (section-headers R4–R6, #710).
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(label.frame, in: self) }
+        set { super.accessibilityFrame = newValue }
+    }
 
     /// Sets the title.
     func configure(group: SongsListGroup) {
@@ -38,14 +54,19 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        let text = label.sizeThatFits(CGSize(width: layoutAttributes.size.width - 40, height: .greatestFiniteMagnitude))
+        let text = label.sizeThatFits(
+            CGSize(width: layoutAttributes.size.width - 40 - trailingReserve, height: .greatestFiniteMagnitude)
+        )
         attributes.size.height = ceil(text.height) + Self.topPadding + Self.bottomPadding
         return attributes
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 20, y: Self.topPadding, width: max(0, bounds.width - 40), height: max(0, bounds.height - Self.topPadding - Self.bottomPadding))
+        label.frame = CGRect(
+            x: 20, y: Self.topPadding, width: max(0, bounds.width - 40 - trailingReserve),
+            height: max(0, bounds.height - Self.topPadding - Self.bottomPadding)
+        )
     }
 }
 
@@ -61,6 +82,8 @@ final class UKSongsSectionBar: UIView {
     /// The bar's own height.
     private(set) var barHeight: CGFloat = 0
     private var currentText = ""
+    /// Width kept clear of the A–Z rail, as the in-list titles keep it.
+    var trailingReserve: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -104,7 +127,7 @@ final class UKSongsSectionBar: UIView {
         barHeight = Self.height()
         guard let current else { isHidden = true; return }
         isHidden = false
-        let width = bounds.width - 40
+        let width = bounds.width - 40 - trailingReserve
         self.current.text = current.label
         self.current.accessibilityLabel = current.spoken
         place(self.current, y: currentY, width: width)
@@ -353,6 +376,22 @@ final class UKSongSectionIndexView: UIView {
         return points / 11
     }
 
+    /// The rail's semibold letter font at `size` points, built through `UIFontMetrics` so
+    /// its labels follow Dynamic Type: the accessibility audit reports a fixed-size label
+    /// as partially unsupported (#710). ``configure(sections:availableHeight:)`` re-sizes
+    /// it to the rail's own scale whenever the text size changes.
+    ///
+    /// - Parameters:
+    ///   - size: The point size at the current text size.
+    ///   - traits: The rail's trait collection.
+    /// - Returns: A metrics-scaled font of `size` points.
+    static func letterFont(size: CGFloat, traits: UITraitCollection) -> UIFont {
+        let metrics = UIFontMetrics(forTextStyle: .caption2)
+        let unit = metrics.scaledValue(for: size, compatibleWith: traits)
+        let base = unit > 0 ? size * size / unit : size
+        return metrics.scaledFont(for: UIFont.systemFont(ofSize: base, weight: .semibold), compatibleWith: traits)
+    }
+
     /// The rail's width for a text size.
     static func width(for category: UIContentSizeCategory) -> CGFloat {
         (SongSectionIndexScrubber.baseWidth * scale(for: category)).rounded()
@@ -369,8 +408,7 @@ final class UKSongSectionIndexView: UIView {
         self.sections = sections
         let category = traitCollection.preferredContentSizeCategory
         let scale = Self.scale(for: category)
-        let font = UKFont.font(.caption2, weight: .semibold)
-        let sized = UIFont(descriptor: font.fontDescriptor, size: 11 * scale)
+        let sized = Self.letterFont(size: 11 * scale, traits: traitCollection)
         let displayScale = max(1, traitCollection.displayScale)
         labelHeight = ceil(sized.lineHeight * displayScale) / displayScale
         let limit = SongSectionIndexScrubber.heightLimit(labelCount: sections.count, labelHeight: labelHeight, scale: scale)
@@ -380,6 +418,7 @@ final class UKSongSectionIndexView: UIView {
         while labels.count < entries.count {
             let label = UILabel()
             label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = true
             card.contentView.addSubview(label)
             labels.append(label)
         }
