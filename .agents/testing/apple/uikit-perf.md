@@ -25,6 +25,8 @@ Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Rel
 ### Suggestions continuation stress
 
 - Select `Suggestions` with `--dense-suggestions`. The fixture uses `fixture-suggestions-dense` (432 scores across 108 generated catalogue songs), varied loopback PNG covers and staggered 0–160 ms arrivals. Run the cold first pass, sustained/continued paging, and reverse pass with the same simulator geometry, profile and artwork bytes.
+- Preserve the original arm's four motifs × five delays (20 cache keys) as a control. Add `--distinct-suggestions-art` for the production-shaped 108-key arm; each URL has an independently generated, decodable PNG. `--reverse-every 1.2` forces matched cold reversals while art and an appended page can still be in flight.
+- `--suggestions-interrupt filter` applies one live instrument-filter update 32 ms after the first continuation warmup; `--suggestions-interrupt leave` pushes Statistics at the same point. Read `suggestions_warmup_cancellations` and post-interruption card builds, not the destination page's latency, to verify no old work restarts.
 - Use `--uikit-costs` only to attribute generation, list snapshot application, card-tree construction and per-scroll visible scans. Validate final CPU/GPU numbers in a no-census/no-counter repeat; the opt-in counters add Debug overhead.
 - On a simulator, guest `Time Profiler --device <UDID> --all-processes` may export only a schema if ktrace cannot start, and host attach cannot find the simulator app PID. Record the attempt; use `sample` for app stacks and the probe's thread CPU counters, not a fabricated app Time Profiler result. Host `xctrace --template "Time Profiler" --attach <SimRenderServer PID>` is valid for simulator-render-service CPU attribution. `Metal System Trace`/Core Animation host attachments may fail to finalize or yield no exportable template on this runtime; do not call `iokit_user_client_trap`, host-wide GPU %, elapsed render duration or `sim_gpu_s` per-phone GPU milliseconds. Report `SimRenderServer`/`SimMetalHost` GPU-time deltas only as aggregate simulator-host render work.
 
@@ -130,6 +132,9 @@ python3 tools/uikit_perf.py --swiftui-reference "$SWIFTUI_CHECKOUT" --family duo
 python3 tools/uikit_perf.py --family iphone --only "Songs (long list),Settings" --apps uikit --rounds 1 --no-build
 python3 tools/uikit_perf.py --family duo --only Suggestions --apps uikit --rounds 3 --dense-suggestions \
   --cold-scroll --probe-continuation --uikit-costs --speed 2500 --seconds 10 --label suggestions-stress
+python3 tools/uikit_perf.py --family duo --only Suggestions --apps uikit --rounds 3 --dense-suggestions \
+  --distinct-suggestions-art --cold-scroll --probe-continuation --reverse-every 1.2 \
+  --uikit-costs --speed 2500 --seconds 10 --label suggestions-distinct-art
 
 # Re-print the tables of a finished run
 python3 tools/uikit_perf.py --report apple/build/perf/<label>

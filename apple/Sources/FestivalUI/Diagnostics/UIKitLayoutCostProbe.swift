@@ -34,6 +34,7 @@ enum UIKitLayoutCostProbe {
         case suggestionListUpdate
         case suggestionCardBuild
         case suggestionVisibleScan
+        case suggestionWarmupCancellation
     }
 
     /// A monotonic start marker for one enabled operation.
@@ -86,6 +87,7 @@ enum UIKitLayoutCostProbe {
         var suggestionCardBuildNanoseconds: UInt64 = 0
         var suggestionVisibleScans = 0
         var suggestionVisibleScanNanoseconds: UInt64 = 0
+        var suggestionWarmupCancellations = 0
     }
 
     private static let environmentEnabled =
@@ -180,6 +182,7 @@ enum UIKitLayoutCostProbe {
             "suggestions_card_build_ms=\(milliseconds(values.suggestionCardBuildNanoseconds))",
             "suggestions_visible_scans=\(values.suggestionVisibleScans)",
             "suggestions_visible_scan_ms=\(milliseconds(values.suggestionVisibleScanNanoseconds))",
+            "suggestions_warmup_cancellations=\(values.suggestionWarmupCancellations)",
         ].joined(separator: " ")
     }
 
@@ -266,6 +269,8 @@ enum UIKitLayoutCostProbe {
         case .suggestionVisibleScan:
             values.suggestionVisibleScans += 1
             values.suggestionVisibleScanNanoseconds += nanoseconds
+        case .suggestionWarmupCancellation:
+            values.suggestionWarmupCancellations += 1
         }
     }
 }

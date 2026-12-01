@@ -481,5 +481,48 @@ struct SuggestionsPaginationPolicyTests {
         model.startNewMix()
         #expect(model.mixGeneration > invalidated)
     }
+
+    @Test func cardWarmupIsLimitedToTheNewBatch() throws {
+        let category = { (number: Int) in
+            SuggestionCategory(
+                key: "warm-\(number)", title: "Warm \(number)", description: "",
+                type: .nearFC, instrument: .lead, songs: []
+            )
+        }
+        let categories = (0..<12).map(category)
+        let pending = SuggestionCardWarmupPolicy.appended(
+            categories: categories,
+            latestBatchIDs: Set(categories.dropFirst(2).map(\.id)),
+            previousIDs: Set([categories[0].id, categories[2].id]),
+            builtIDs: Set([categories[3].id]),
+            maximum: 10
+        )
+        #expect(pending.map(\.id) == categories.dropFirst(4).map(\.id))
+        #expect(pending.count == 8)
+    }
+
+    @Test func cardWarmupRejectsEveryStalePresentationInput() {
+        let token = SuggestionCardWarmupPolicy.Token(
+            presentation: 4, mix: 7, batch: 11, forward: true
+        )
+        #expect(SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 5, mix: 7, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 8, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 12, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: false, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: true, active: false
+        ))
+    }
 }
 #endif

@@ -184,6 +184,7 @@ INSTRUMENTS = frozenset({
 })
 BAND_TYPES = frozenset({"Band_Duets", "Band_Trios", "Band_Quad"})
 DENSE_SUGGESTIONS_ACCOUNT = "fixture-suggestions-dense"
+DENSE_SUGGESTIONS_SONG_COUNT = 108
 # `--large-rankings`: enough synthetic rows for multi-page pagers (48 pages of 25).
 LARGE_RANKINGS_ACCOUNTS = 1_200
 LARGE_RANKINGS_TEAMS = 600
@@ -226,19 +227,23 @@ def _large_catalogue_songs() -> list[dict]:
 LARGE_CATALOGUE_SONGS = _large_catalogue_songs()
 
 
-def _dense_suggestions_songs() -> list[dict]:
+def _dense_suggestions_songs(distinct_artwork: bool = False) -> list[dict]:
     """Give the large catalogue varied generated covers and staggered loopback arrivals.
 
     Returns:
-        The large synthetic catalogue with four original cover motifs and bounded
-        query delays so cached and uncached rows reach the renderer in a mixed order.
+        The large synthetic catalogue with either the original four cover motifs or
+        one generated cover per song, plus bounded query delays.
     """
     motifs = ("pulse", "orbit", "white", "ice")
     return [
         {
             **song,
             "albumArt": (
-                f"/__fixture__/art/{motifs[index % len(motifs)]}.png"
+                (
+                    f"/__fixture__/art/suggestion-{index + 1}.png"
+                    if distinct_artwork
+                    else f"/__fixture__/art/{motifs[index % len(motifs)]}.png"
+                ) +
                 f"?delayMs={(index % 5) * 40}"
             ),
         }
@@ -914,6 +919,7 @@ class FixtureServer(ThreadingHTTPServer):
         service_info_discovery: bool = False,
         shop_dense: bool = False,
         dense_suggestions: bool = False,
+        distinct_suggestions_art: bool = False,
         song_leaderboard_paging: bool = False,
         song_leaderboard_jump: bool = False,
         dense_song_detail: bool = False,
@@ -943,6 +949,8 @@ class FixtureServer(ThreadingHTTPServer):
             shop_dense: Add a third synthetic Shop offer for grid-density measurement.
             dense_suggestions: Stagger four generated cover variants across the large
                 catalogue for selected-player Suggestions scroll and decode probes.
+            distinct_suggestions_art: Give every dense Suggestions song its own
+                deterministic generated PNG cache key and artwork pixels.
             song_leaderboard_paging: Give `fixture-pulse` Lead four full pages, delay every
                 page after the first by ``SLOW_SONG_LEADERBOARD_PAGE_SECONDS`` and fail the
                 last one with 500 (issue #316 paging journeys).
@@ -974,6 +982,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.service_info_discovery = service_info_discovery
         self.shop_dense = shop_dense
         self.dense_suggestions = dense_suggestions
+        self.distinct_suggestions_art = distinct_suggestions_art
         self.song_leaderboard_paging = song_leaderboard_paging
         self.song_leaderboard_jump = song_leaderboard_jump
         self.dense_song_detail = dense_song_detail
@@ -998,6 +1007,7 @@ class FixtureServer(ThreadingHTTPServer):
             "serviceInfoDiscovery": service_info_discovery,
             "shopDense": shop_dense,
             "denseSuggestions": dense_suggestions,
+            "distinctSuggestionsArt": distinct_suggestions_art,
             "songLeaderboardPaging": song_leaderboard_paging,
             "songLeaderboardJump": song_leaderboard_jump,
             "denseSongDetail": dense_song_detail,
@@ -1409,6 +1419,42 @@ def fixture_artwork(name: str) -> bytes:
     return fixture_png(128, 128, rows)
 
 
+@lru_cache(maxsize=DENSE_SUGGESTIONS_SONG_COUNT)
+def fixture_suggestions_artwork(index: int) -> bytes:
+    """Generate one distinct synthetic Suggestions cover.
+
+    Args:
+        index: One-based synthetic song cover index.
+
+    Returns:
+        A 128-by-128 RGBA PNG with stable, original geometric pixels.
+
+    Raises:
+        ValueError: For an index outside the bounded dense Suggestions catalogue.
+    """
+    if not 1 <= index <= DENSE_SUGGESTIONS_SONG_COUNT:
+        raise ValueError(f"Unknown Suggestions fixture artwork: {index}")
+    rows = []
+    for y in range(128):
+        row = bytearray(b"\x00")
+        for x in range(128):
+            ring = (x - 20 - index % 17) ** 2 + (y - 108 + index % 29) ** 2
+            stripe = ((x * (index % 11 + 2) + y * (index % 7 + 1)) // 19) % 3
+            pixel = (
+                18 + ((index * 37 + x * 2) % 112),
+                22 + ((index * 19 + y * 3 + stripe * 21) % 96),
+                38 + ((index * 53 + x + y) % 118),
+                255,
+            )
+            if 90**2 <= ring <= 96**2:
+                pixel = (244, 184 + index % 54, 74 + index % 31, 255)
+            elif stripe == 0 and (x + index) % 23 < 3:
+                pixel = (80 + index % 80, 190 + index % 44, 226 + index % 29, 255)
+            row.extend(pixel)
+        rows.append(bytes(row))
+    return fixture_png(128, 128, rows)
+
+
 @lru_cache(maxsize=2)
 def fixture_path_image(difficulty: str) -> bytes:
     """Paint a tall synthetic chart with original lines and activation bands.
@@ -1486,17 +1532,24 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if data:
             self.wfile.write(data)
 
-    def _art(self, name: str, delay_ms: int = 0) -> None:
+    def _art(
+        self, name: str, delay_ms: int = 0, suggestions_index: int | None = None
+    ) -> None:
         """Serve artwork generated in memory without saving a cold-launch cache.
 
         Args:
             name: Valid fixture artwork identifier.
             delay_ms: Bounded local-only arrival delay.
+            suggestions_index: Distinct dense-Suggestions cover number, if applicable.
 
         Returns:
             None; the PNG response is written to the local socket.
         """
-        data = fixture_artwork(name)
+        data = (
+            fixture_suggestions_artwork(suggestions_index)
+            if suggestions_index is not None
+            else fixture_artwork(name)
+        )
         if delay_ms:
             time.sleep(delay_ms / 1_000)
         self.send_response(200)
@@ -2522,6 +2575,27 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 path.split("/")[-1].removesuffix(".png"),
                 int(delay_values[0]) if delay_values else 0,
             )
+        elif match := re.fullmatch(r"/__fixture__/art/suggestion-(\d+)\.png", path):
+            suggestions_index = int(match.group(1))
+            delay_values = query.get("delayMs", [])
+            if (
+                not self.fixture.dense_suggestions
+                or not self.fixture.distinct_suggestions_art
+                or not 1 <= suggestions_index <= DENSE_SUGGESTIONS_SONG_COUNT
+                or set(query) - {"delayMs"}
+                or len(delay_values) > 1
+                or (delay_values and (
+                    not delay_values[0].isdigit()
+                    or not 0 <= int(delay_values[0]) <= 200
+                ))
+            ):
+                self._json(400, {"status": "invalid_distinct_suggestions_art"})
+                return
+            self._art(
+                "",
+                int(delay_values[0]) if delay_values else 0,
+                suggestions_index=suggestions_index,
+            )
         elif path == "/api/songs":
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
@@ -2601,13 +2675,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 etag = '"fst-fixture-art-white-v1"'
             elif self.fixture.large_catalogue:
                 catalogue = (
-                    _dense_suggestions_songs()
+                    _dense_suggestions_songs(self.fixture.distinct_suggestions_art)
                     if self.fixture.dense_suggestions else LARGE_CATALOGUE_SONGS
                 )
                 rows = DEMO_SONGS["songs"] + catalogue
                 songs = {**DEMO_SONGS, "count": len(rows), "songs": rows}
                 etag = (
-                    '"fst-fixture-dense-suggestions-v1"'
+                    (
+                        '"fst-fixture-dense-suggestions-distinct-art-v1"'
+                        if self.fixture.distinct_suggestions_art
+                        else '"fst-fixture-dense-suggestions-v1"'
+                    )
                     if self.fixture.dense_suggestions
                     else '"fst-fixture-large-catalogue-v1"'
                 )
@@ -3127,6 +3205,10 @@ def main() -> None:
         help="with --large-catalogue, select 108 scored songs, four cover motifs, and 0-160 ms loopback art arrivals",
     )
     parser.add_argument(
+        "--distinct-suggestions-art", action="store_true",
+        help="with --dense-suggestions, serve 108 distinct generated per-song PNG cache keys",
+    )
+    parser.add_argument(
         "--long-titles", action="store_true",
         help="retitle fixture-pulse wider than any bar for pinned-title width journeys",
     )
@@ -3162,6 +3244,8 @@ def main() -> None:
         parser.error("rollover-on-read must be at least 2")
     if args.dense_suggestions and not args.large_catalogue:
         parser.error("dense Suggestions requires --large-catalogue")
+    if args.distinct_suggestions_art and not args.dense_suggestions:
+        parser.error("distinct Suggestions art requires --dense-suggestions")
     one_shot_count = sum((
         args.stop_after_first_songs, args.stop_after_first_score,
         args.stop_after_first_shop,
@@ -3196,6 +3280,7 @@ def main() -> None:
         service_info_discovery=args.service_info_discovery,
         shop_dense=args.shop_dense,
         dense_suggestions=args.dense_suggestions,
+        distinct_suggestions_art=args.distinct_suggestions_art,
         song_leaderboard_paging=args.song_leaderboard_paging,
         song_leaderboard_jump=args.song_leaderboard_jump,
         dense_song_detail=args.dense_song_detail,

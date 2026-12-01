@@ -78,6 +78,7 @@ struct PerfProbeTests {
         #expect(config?.settle == 9)
         #expect(config?.seconds == 8 && config?.speed == 900 && config?.horizontal == false)
         #expect(config?.coldScroll == false)
+        #expect(config?.reverseEvery == 0)
         #expect(config?.scrollID == nil)
         #expect(config?.navRoutes == [] && config?.navCycles == 6)
         #expect(config?.file == nil && config?.name == "surface")
@@ -91,6 +92,7 @@ struct PerfProbeTests {
             "FST_PERF_AUTORUN": "12", "FST_PERF_FILE": "/tmp/x.tsv", "FST_PERF_NAME": "Songs", "FST_PERF_SECONDS": "0.1",
             "FST_PERF_SPEED": "450", "FST_PERF_AXIS": "horizontal", "FST_PERF_SCROLL_ID": "fst.player.available",
             "FST_PERF_COLD_SCROLL": "1",
+            "FST_PERF_REVERSE_EVERY": "1.25",
             "FST_PERF_NAV": "leaderboards;rivals",
             "FST_PERF_NAV_CYCLES": "0",
             "FST_PERF_LAYER_CENSUS": "1",
@@ -99,6 +101,7 @@ struct PerfProbeTests {
         #expect(config?.seconds == 0.5)  // clamped
         #expect(config?.speed == 450 && config?.horizontal == true)
         #expect(config?.coldScroll == true)
+        #expect(config?.reverseEvery == 1.25)
         #expect(config?.scrollID == "fst.player.available")
         #expect(config?.navRoutes == ["leaderboards", "rivals"])
         #expect(config?.navCycles == 1)  // clamped
@@ -146,9 +149,11 @@ struct PerfProbeTests {
         let generation = UIKitLayoutCostProbe.begin(.suggestionGeneration)
         UIKitLayoutCostProbe.end(generation)
         UIKitLayoutCostProbe.record(.suggestionCardBuild)
+        UIKitLayoutCostProbe.record(.suggestionWarmupCancellation)
         #expect(UIKitLayoutCostProbe.summary.contains("suggestions_generations=1"))
         #expect(UIKitLayoutCostProbe.summary.contains("suggestions_generation_ms="))
         #expect(UIKitLayoutCostProbe.summary.contains("suggestions_card_builds=1"))
+        #expect(UIKitLayoutCostProbe.summary.contains("suggestions_warmup_cancellations=1"))
     }
     #endif
 

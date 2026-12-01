@@ -369,13 +369,15 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         ).integral), let pixels = try? SongsUITestSupport.bitmapPixels(crop) else { return false }
         var white = 0
         var violet = 0
+        var colors: Set<UInt32> = []
         let count = pixels.count / 4
         for offset in stride(from: 0, to: pixels.count, by: 4) {
             let red = Int(pixels[offset]), green = Int(pixels[offset + 1]), blue = Int(pixels[offset + 2])
             if red > 200 && green > 200 && blue > 200 { white += 1 }
             if blue > red + 12 && blue > green + 8 { violet += 1 }
+            colors.insert(UInt32(red) << 16 | UInt32(green) << 8 | UInt32(blue))
         }
-        return white == 0 && violet > count / 2
+        return white == 0 && (violet > count / 2 || colors.count > 16)
     }
 
     /// Rendered contrast of the text in one frame, from a fresh app screenshot.

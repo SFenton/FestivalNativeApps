@@ -173,12 +173,19 @@ final class UKSuggestionsViewController:
     private let artworkOwner = UUID()
     private var artworkHandles: [String: ArtworkPrefetchHandle] = [:]
     private var cardWarmTask: Task<Void, Never>?
+    private var cardWarmInterruptionTask: Task<Void, Never>?
+    private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
+    private var presentationGeneration = 0
+    private var renderedBatchGeneration: Int?
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
     #if DEBUG
     private let drivesPerfContinuation =
         ProcessInfo.processInfo.environment["FST_PERF_PROBE_CONTINUATION"] == "1"
+    private let perfWarmupInterruption =
+        ProcessInfo.processInfo.environment["FST_PERF_SUGGESTIONS_INTERRUPT"]
+    private var didPerfInterruptWarmup = false
     #endif
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
@@ -232,6 +239,7 @@ final class UKSuggestionsViewController:
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        presentationGeneration &+= 1
         artworkVisible = true
         if groupSize > 1 { refreshVisibleBatch() }
         updateArtworkWindow()
@@ -253,8 +261,7 @@ final class UKSuggestionsViewController:
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        cardWarmTask?.cancel()
-        cardWarmTask = nil
+        cancelCardWarmup()
         artworkVisible = false
         cancelArtworkWindow()
     }
@@ -480,6 +487,7 @@ final class UKSuggestionsViewController:
     }
 
     private func updateList() {
+        cancelCardWarmup()
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
         defer { UIKitLayoutCostProbe.end(measurement) }
@@ -516,6 +524,7 @@ final class UKSuggestionsViewController:
         }
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
+        let appendedBatch = renderedBatchGeneration != generation
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
             initialBatch = (mix, generation)
         }
@@ -549,7 +558,8 @@ final class UKSuggestionsViewController:
         snapshot.appendItems([.footer], toSection: .footer)
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
-        warmAppendedCards(after: existing)
+        warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation)
+        renderedBatchGeneration = generation
         updateArtworkWindow()
     }
 
@@ -613,26 +623,106 @@ final class UKSuggestionsViewController:
     /// its synchronous fallback for a card that reaches the viewport before the warmup.
     ///
     /// - Parameter existing: Snapshot items present before the current batch applied.
-    private func warmAppendedCards(after existing: Set<Item>) {
-        cardWarmTask?.cancel()
-        guard !existing.isEmpty else { return }
-        let pending = visibleList.filter { category in
-            cards[category.id]?.category != category
-        }
-        guard !pending.isEmpty else { cardWarmTask = nil; return }
+    private func warmAppendedCards(
+        after existing: Set<Item>, appendedBatch: Bool, mix: Int, batch: Int
+    ) {
+        guard appendedBatch, canWarmCards() else { return }
+        let previousIDs = Set(existing.flatMap {
+            if case let .categories(ids) = $0 { return ids }
+            return []
+        })
+        let pending = SuggestionCardWarmupPolicy.appended(
+            categories: visibleList,
+            latestBatchIDs: viewModel.latestBatchIds,
+            previousIDs: previousIDs,
+            builtIDs: Set(cards.keys),
+            maximum: SuggestionsViewModel.pageSize
+        )
+        guard !pending.isEmpty else { return }
+        let token = SuggestionCardWarmupPolicy.Token(
+            presentation: presentationGeneration, mix: mix, batch: batch,
+            forward: artworkDirection == .forward
+        )
+        cardWarmToken = token
         cardWarmTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.cardWarmToken == token {
+                    self?.cardWarmToken = nil
+                    self?.cardWarmTask = nil
+                }
+            }
             for category in pending {
                 do {
                     try await Task.sleep(for: .milliseconds(16))
                 } catch {
                     return
                 }
-                guard let self, self.cards[category.id]?.category != category,
+                guard let self else { return }
+                guard self.canWarm(token) else { return }
+                guard self.cards[category.id]?.category != category,
                       self.renderedCategories[category.id] == category else { continue }
                 _ = self.card(for: category, defersArtwork: true)
             }
-            self?.cardWarmTask = nil
         }
+        #if DEBUG
+        schedulePerfWarmupInterruption(token)
+        #endif
+    }
+
+    private func cancelCardWarmup() {
+        guard cardWarmTask != nil || cardWarmToken != nil || cardWarmInterruptionTask != nil else { return }
+        presentationGeneration &+= 1
+        cardWarmTask?.cancel()
+        cardWarmInterruptionTask?.cancel()
+        cardWarmTask = nil
+        cardWarmInterruptionTask = nil
+        cardWarmToken = nil
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.suggestionWarmupCancellation)
+        #endif
+    }
+
+    #if DEBUG
+    private func schedulePerfWarmupInterruption(_ token: SuggestionCardWarmupPolicy.Token) {
+        guard !didPerfInterruptWarmup, let perfWarmupInterruption,
+              ["filter", "leave"].contains(perfWarmupInterruption) else { return }
+        didPerfInterruptWarmup = true
+        cardWarmInterruptionTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(32))
+            } catch {
+                return
+            }
+            guard let self, self.canWarm(token) else { return }
+            if perfWarmupInterruption == "filter" {
+                var filter = self.viewModel.filter
+                filter.setInstrumentEnabled(.bass, enabled: false)
+                self.viewModel.filter = filter
+                self.refreshState()
+            } else {
+                self.context.navigator?.push(.statistics)
+            }
+        }
+    }
+    #endif
+
+    private func canWarmCards() -> Bool {
+        artworkVisible
+            && mode == .list
+            && viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+            && !FestivalSheetCoverage.shared.isCovered
+            && !collection.isHidden
+    }
+
+    private func canWarm(_ token: SuggestionCardWarmupPolicy.Token) -> Bool {
+        SuggestionCardWarmupPolicy.isLive(
+            token,
+            presentation: presentationGeneration,
+            mix: viewModel.mixGeneration,
+            batch: viewModel.batchGeneration,
+            forward: artworkDirection == .forward,
+            active: canWarmCards()
+        )
     }
 
     private func makeLayout() -> UICollectionViewLayout {
@@ -800,8 +890,8 @@ final class UKSuggestionsViewController:
 
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
-        cardWarmTask?.cancel()
-        cardWarmTask = nil
+        cancelCardWarmup()
+        renderedBatchGeneration = nil
         cancelArtworkWindow()
         lastArtworkOffset = nil
         artworkDirection = .forward

@@ -266,12 +266,15 @@ def reference_apple_dir(worktree: Path) -> Path:
     return worktree / "apple"
 
 
-def fixture_args(large: bool = True, dense_suggestions: bool = False) -> list[str]:
+def fixture_args(
+    large: bool = True, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+) -> list[str]:
     """Arguments of the fixture service.
 
     Args:
         large: Pad the Songs catalogue (108 more songs) and the rankings so the lists are long.
         dense_suggestions: Vary and stagger the large catalogue's artwork for Suggestions.
+        distinct_suggestions_art: Give every dense Suggestions song a unique PNG.
 
     Returns:
         ``mock_service.py`` arguments (an OS-assigned port).
@@ -281,6 +284,10 @@ def fixture_args(large: bool = True, dense_suggestions: bool = False) -> list[st
         if not large:
             raise ValueError("--dense-suggestions requires a large fixture")
         args.append("--dense-suggestions")
+    elif distinct_suggestions_art:
+        raise ValueError("--distinct-suggestions-art requires a dense Suggestions fixture")
+    if distinct_suggestions_art:
+        args.append("--distinct-suggestions-art")
     return args
 
 
@@ -323,12 +330,15 @@ def build_apps(apps: list[str], swiftui_apple: Path | None) -> int:
 
 
 @contextmanager
-def fixture_service(enabled: bool, dense_suggestions: bool = False):
+def fixture_service(
+    enabled: bool, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+):
     """Run the fixture service for a block.
 
     Args:
         enabled: False yields None (the public service is used).
         dense_suggestions: Stagger generated Suggestions artwork arrivals.
+        distinct_suggestions_art: Serve 108 generated per-song cover images.
 
     Yields:
         The service origin (``http://127.0.0.1:<port>``) or None.
@@ -338,7 +348,10 @@ def fixture_service(enabled: bool, dense_suggestions: bool = False):
         return
     process = subprocess.Popen([
         sys.executable, str(TOOLS_DIR / "mock_service.py"),
-        *fixture_args(dense_suggestions=dense_suggestions),
+        *fixture_args(
+            dense_suggestions=dense_suggestions,
+            distinct_suggestions_art=distinct_suggestions_art,
+        ),
     ],
                                stdout=subprocess.PIPE, text=True)
     try:
@@ -422,12 +435,17 @@ def run_all(args: argparse.Namespace, surfaces: list[Surface], out: Path) -> int
     extra_env = {}
     if args.cold_scroll:
         extra_env["FST_PERF_COLD_SCROLL"] = "1"
+    if args.reverse_every:
+        extra_env["FST_PERF_REVERSE_EVERY"] = f"{args.reverse_every:g}"
+    if args.suggestions_interrupt:
+        extra_env["FST_PERF_SUGGESTIONS_INTERRUPT"] = args.suggestions_interrupt
     if args.probe_continuation:
         extra_env["FST_PERF_PROBE_CONTINUATION"] = "1"
     if args.uikit_costs:
         extra_env["FST_PERF_UIKIT_COSTS"] = "1"
     with ios_sim.sim_lock(udid, f"uikit perf {args.family}"), fixture_service(
-        not args.live, dense_suggestions=args.dense_suggestions
+        not args.live, dense_suggestions=args.dense_suggestions,
+        distinct_suggestions_art=args.distinct_suggestions_art,
     ) as base_url:
         ios_sim.boot_exclusive(udid)
         simctl("bootstatus", udid, "-b")
@@ -477,6 +495,16 @@ def main(argv: list[str] | None = None) -> int:
         "--dense-suggestions", action="store_true",
         help="stagger four generated cover motifs for a production-density Suggestions scroll",
     )
+    parser.add_argument(
+        "--distinct-suggestions-art", action="store_true",
+        help="use 108 distinct generated PNG cache keys for Suggestions",
+    )
+    parser.add_argument("--reverse-every", type=float, default=0.0,
+                        help="reverse the programmatic scroll every N seconds")
+    parser.add_argument(
+        "--suggestions-interrupt", choices=("filter", "leave"),
+        help="interrupt the first continuation warmup with a live page change",
+    )
     parser.add_argument("--report", type=Path, help="only print the report of this results folder")
     args = parser.parse_args(argv)
     import uikit_perf_report  # sibling tool
@@ -485,6 +513,10 @@ def main(argv: list[str] | None = None) -> int:
         return uikit_perf_report.main([str(args.report)])
     if args.dense_suggestions and args.live:
         parser.error("--dense-suggestions requires the loopback fixture service")
+    if args.distinct_suggestions_art and not args.dense_suggestions:
+        parser.error("--distinct-suggestions-art requires --dense-suggestions")
+    if args.reverse_every < 0:
+        parser.error("--reverse-every must be nonnegative")
     only = [n.strip() for n in args.only.split(",")] if args.only else None
     surfaces = parse_surfaces(args.surfaces.read_text(), only)
     if not surfaces:

@@ -54,7 +54,10 @@ final class ScrollCostDriver {
         let machStart = mach_absolute_time()
         var distance = 0.0
         if let scrollView {
-            let mover = Mover(scrollView: scrollView, speed: config.speed, horizontal: config.horizontal)
+            let mover = Mover(
+                scrollView: scrollView, speed: config.speed, horizontal: config.horizontal,
+                reverseEvery: config.reverseEvery
+            )
             mover.restingTop = restingTop
             start(mover)
             try? await Task.sleep(until: end, clock: .continuous)
@@ -302,17 +305,31 @@ final class ScrollCostDriver {
         private(set) var travelled = 0.0
         private var direction = 1.0
         private var last: CFTimeInterval?
+        private let reverseEvery: Double
+        private var reversePeriods = 0
+        private var startedAt: CFTimeInterval?
         var restingTop: CGFloat = 0
 
-        init(scrollView: UIScrollView, speed: Double, horizontal: Bool = false) {
+        init(
+            scrollView: UIScrollView, speed: Double, horizontal: Bool = false,
+            reverseEvery: Double = 0
+        ) {
             self.scrollView = scrollView
             self.speed = speed
             self.horizontal = horizontal
+            self.reverseEvery = reverseEvery
         }
 
         func step(_ link: CADisplayLink) {
             defer { last = link.timestamp }
-            guard let last else { return }
+            guard let last else { startedAt = link.timestamp; return }
+            if reverseEvery > 0, let startedAt {
+                let nextPeriod = Int((link.timestamp - startedAt) / reverseEvery)
+                while reversePeriods < nextPeriod {
+                    direction *= -1
+                    reversePeriods += 1
+                }
+            }
             move(by: min(link.timestamp - last, 0.1) * speed)
         }
 

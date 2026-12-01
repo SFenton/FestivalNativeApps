@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.client import IncompleteRead
 from unittest.mock import patch
@@ -15,8 +16,8 @@ from urllib.request import Request, urlopen
 from tools.mock_service import (
     DEMO_SONGS, DENSE_SUGGESTIONS_ACCOUNT, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S,
     FixtureHandler, FixtureServer, ROOT, RIVALS_FREEZE_RETRY_AFTER,
-    dense_suggestions_profile,
-    fixture_artwork, fixture_path_image,
+    dense_suggestions_profile, fixture_artwork, fixture_path_image,
+    fixture_suggestions_artwork,
     _band_detail, _band_ranking_entry, _ranking_entry, _song_band_leaderboard_entry,
 )
 
@@ -58,6 +59,7 @@ class MockServiceTests(unittest.TestCase):
             "serviceInfoDiscovery": False,
             "shopDense": False,
             "denseSuggestions": False,
+            "distinctSuggestionsArt": False,
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
             "denseSongDetail": False,
@@ -128,6 +130,60 @@ class MockServiceTests(unittest.TestCase):
             thread.join(timeout=2)
         with self.assertRaises(HTTPError) as error:
             urlopen(self.base + "/__fixture__/art/pulse.png?delayMs=40")
+        self.assertEqual(error.exception.code, 400)
+
+    def test_dense_suggestions_distinct_art_has_108_decodable_cache_keys(self):
+        """The production-shaped variant emits 108 unique PNG payloads and URLs."""
+        server = FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            large_catalogue=True, dense_suggestions=True,
+            distinct_suggestions_art=True,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base + "/api/songs") as response:
+                songs = json.load(response)["songs"][2:]
+            paths = [song["albumArt"] for song in songs]
+            self.assertEqual(len(set(paths)), 108)
+            self.assertEqual(
+                len(set(
+                    hashlib.sha256(fixture_suggestions_artwork(index)).digest()
+                    for index in range(1, 109)
+                )),
+                108,
+            )
+            for path in (paths[0], paths[-1]):
+                with urlopen(base + path) as response:
+                    data = response.read()
+                self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+                offset = 8
+                compressed = b""
+                while offset < len(data):
+                    length = int.from_bytes(data[offset:offset + 4], "big")
+                    kind = data[offset + 4:offset + 8]
+                    payload = data[offset + 8:offset + 8 + length]
+                    if kind == b"IDAT":
+                        compressed += payload
+                    offset += 12 + length
+                scanlines = zlib.decompress(compressed)
+                self.assertEqual(len(scanlines), 128 * (1 + 128 * 4))
+                pixels = {
+                    tuple(scanlines[row + 1 + column:row + 5 + column])
+                    for row in range(0, len(scanlines), 513)
+                    for column in range(0, 512, 4)
+                }
+                self.assertGreater(len(pixels), 16)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(
+                self.base
+                + "/__fixture__/art/suggestion-1.png?delayMs=40"
+            )
         self.assertEqual(error.exception.code, 400)
 
     def test_service_info_and_version_are_idle_operational_reads(self):
