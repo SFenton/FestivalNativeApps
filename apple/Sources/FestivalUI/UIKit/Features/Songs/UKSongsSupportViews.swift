@@ -82,8 +82,12 @@ final class UKSongsSectionBar: UIView {
     /// The bar's own height.
     private(set) var barHeight: CGFloat = 0
     private var currentText = ""
+    /// Each shown title's top within the bar, from the last ``update(current:currentY:outgoing:outgoingY:incoming:incomingY:)``.
+    private var tops: [ObjectIdentifier: CGFloat] = [:]
     /// Width kept clear of the A–Z rail, as the in-list titles keep it.
-    var trailingReserve: CGFloat = 0
+    var trailingReserve: CGFloat = 0 {
+        didSet { if trailingReserve != oldValue { setNeedsLayout() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -103,10 +107,23 @@ final class UKSongsSectionBar: UIView {
         current.accessibilityIdentifier = "fst.songs.section-bar"
         isAccessibilityElement = false
         isHidden = true
+        // The titles' fonts follow a new text size at once; their frames follow at the next layout.
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: UKSongsSectionBar, _) in
+            bar.setNeedsLayout()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Re-places the shown titles at their fonts' current line height and the bar's width, so
+    /// a text-size or width change between scroll updates never leaves a title clipped (#711).
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for label in [current, outgoing, incoming] where !label.isHidden {
+            if let top = tops[ObjectIdentifier(label)] { place(label, y: top) }
+        }
+    }
 
     /// The bar's height for the current text size.
     static func height() -> CGFloat {
@@ -127,27 +144,30 @@ final class UKSongsSectionBar: UIView {
         barHeight = Self.height()
         guard let current else { isHidden = true; return }
         isHidden = false
-        let width = bounds.width - 40 - trailingReserve
         self.current.text = current.label
         self.current.accessibilityLabel = current.spoken
-        place(self.current, y: currentY, width: width)
+        place(self.current, y: currentY)
         if let outgoing {
             self.outgoing.text = outgoing
-            place(self.outgoing, y: outgoingY, width: width)
+            place(self.outgoing, y: outgoingY)
         } else {
             self.outgoing.isHidden = true
         }
         if let incoming {
             self.incoming.text = incoming
-            place(self.incoming, y: incomingY, width: width)
+            place(self.incoming, y: incomingY)
         } else {
             self.incoming.isHidden = true
         }
     }
 
-    private func place(_ label: UILabel, y: CGFloat, width: CGFloat) {
+    private func place(_ label: UILabel, y: CGFloat) {
         label.isHidden = false
-        label.frame = CGRect(x: 20, y: y + UKSongsSectionHeaderView.topPadding, width: max(0, width), height: ceil(label.font.lineHeight))
+        tops[ObjectIdentifier(label)] = y
+        label.frame = CGRect(
+            x: 20, y: y + UKSongsSectionHeaderView.topPadding, width: max(0, bounds.width - 40 - trailingReserve),
+            height: ceil(label.font.lineHeight)
+        )
     }
 }
 
