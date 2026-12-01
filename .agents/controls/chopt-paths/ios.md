@@ -13,7 +13,10 @@
   not change. An open viewer updates its title, menu labels and hinge placement without
   reopening the modal or reloading an unchanged chart. It uses the scene window's
   observation even when the full-screen cover detaches the shell's root
-  ([hinge-columns](../../patterns/hinge-columns.md) R4; [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo):
+  and refreshes that retained shell geometry before reading a covered pose. Pane and
+  selector constraints are laid out in the same publication, so flat, book and flat-return
+  never paint the preceding pose ([hinge-columns](../../patterns/hinge-columns.md) R4;
+  [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo):
   keep the same functionality and state between displays).
   `DuoPathsSelectorJourneyTests.testPathsFollowsPhysicalHingeWithoutReopening`
   checks the live hinge, window and lit panel on a dedicated iOS 27.3 or later

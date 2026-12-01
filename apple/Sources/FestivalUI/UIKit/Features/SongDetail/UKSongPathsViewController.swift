@@ -240,7 +240,9 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if layout != lastLayout { refresh() }
+        refreshCoveredShellLayout()
+        refresh()
+        publishCurrentGeometry()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -286,6 +288,20 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             tasks[display]?.cancel()
             tasks[display] = Task { [weak self] in await self?.loadPath(display) }
         }
+        publishCurrentGeometry()
+    }
+
+    private func refreshCoveredShellLayout() {
+        guard coverage == .fullScreen, let shell = ukShell, shell.view.window == nil else { return }
+        shell.refreshLayout(initial: false)
+    }
+
+    private func publishCurrentGeometry() {
+        guard isViewLoaded, view.window != nil else { return }
+        panesHolder.layoutIfNeeded()
+        columns.setNeedsLayout()
+        columns.layoutIfNeeded()
+        selectorHolder.layoutIfNeeded()
     }
 
     /// Give the full-window viewer song context without changing the folded sheet's
@@ -333,7 +349,6 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
                 columns.leadingAnchor.constraint(equalTo: panesHolder.leadingAnchor), columns.trailingAnchor.constraint(equalTo: panesHolder.trailingAnchor),
                 columns.topAnchor.constraint(equalTo: panesHolder.topAnchor), columns.bottomAnchor.constraint(equalTo: panesHolder.bottomAnchor),
             ])
-            columns.layoutIfNeeded()
             place(imagePane, in: columns.leadingContent)
             place(textPane, in: columns.trailingContent)
         } else {

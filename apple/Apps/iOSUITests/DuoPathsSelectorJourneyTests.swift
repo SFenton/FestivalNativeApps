@@ -142,6 +142,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10), "Side by Side shows no table")
         XCTAssertLessThan(image.frame.midX, text.frame.midX, "Image is not before the table")
         XCTAssertEqual(view.value as? String, "Side by Side")
+        assertPaneWidths(image, text, book: false, phase: "flat")
 
         // Book pose: Side by Side is the only mode, so the View menu goes, and the panes
         // sit on either side of the fold (`DebugDuoWindow.book` runs it down the middle of
@@ -154,18 +155,19 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         let viewport = menu("fst.paths.image-viewport", in: app)
         XCTAssertTrue(viewport.waitForExistence(timeout: 10), "Book pose shows no image")
         XCTAssertTrue(text.waitForExistence(timeout: 10), "Book pose shows no table")
-        let settled = NSPredicate { _, _ in
-            viewport.frame.maxX <= hinge && text.frame.minX >= hinge
-        }
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 10)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "paths-book-pose"
         shot.lifetime = .keepAlways
         add(shot)
-        XCTAssertLessThanOrEqual(viewport.frame.maxX, hinge,
-                                 "Image (\(viewport.frame)) crosses the hinge at x=\(hinge)")
-        XCTAssertGreaterThanOrEqual(text.frame.minX, hinge,
-                                    "Table (\(text.frame)) crosses the hinge at x=\(hinge)")
+        XCTAssertLessThanOrEqual(
+            viewport.frame.maxX, hinge,
+            "Image (\(viewport.frame)) crosses the hinge at x=\(hinge)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            text.frame.minX, hinge,
+            "Table (\(text.frame)) crosses the hinge at x=\(hinge)"
+        )
+        assertPaneWidths(viewport, text, book: true, phase: "book")
 
         // Closed onto the outer display: the viewer stays open; Side by Side doesn't fit,
         // so the View menu returns showing the Settings default (Image).
@@ -242,6 +244,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertEqual(image.label, "Lead Expert CHOpt path")
         XCTAssertLessThan(image.frame.midX, text.frame.midX)
         assertPathsImageFits(image, in: viewport, phase: "flat")
+        assertPaneWidths(viewport, text, book: false, phase: "flat")
         if size == .large { assertEqualFlatSelectorWidths(in: app) }
         assertSongPathsTitle(in: app, phase: "flat")
         try recordPhysicalPaths("flat", in: app, angle: hinge.angle)
@@ -256,6 +259,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(viewport.frame.maxX, window.frame.midX + 1)
         XCTAssertGreaterThanOrEqual(text.frame.minX, window.frame.midX - 1)
         assertPathsImageFits(image, in: viewport, phase: "book")
+        assertPaneWidths(viewport, text, book: true, phase: "book")
         assertSongPathsTitle(in: app, phase: "book")
         XCTAssertLessThan(menu("fst.paths.title", in: app).frame.maxX, window.frame.midX,
                           "The shared song heading must stay on the leading side of the book hinge")
@@ -280,6 +284,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Unfolding dismissed the viewer")
         assertPathsImageFits(image, in: viewport, phase: "flat return")
+        assertPaneWidths(viewport, text, book: false, phase: "flat return")
         if size == .large { assertEqualFlatSelectorWidths(in: app) }
         assertSongPathsTitle(in: app, phase: "flat return")
         try recordPhysicalPaths("flat-return", in: app, angle: hinge.angle)
@@ -307,6 +312,26 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertGreaterThan(paneFrame.width, 256, "The \(phase) pane must exceed the fixture's 256 px width")
         XCTAssertEqual(imageFrame.minX, paneFrame.minX, accuracy: 1, "Leading gap at 100% in \(phase)")
         XCTAssertEqual(imageFrame.maxX, paneFrame.maxX, accuracy: 1, "Trailing gap at 100% in \(phase)")
+    }
+
+    /// The pane widths change with the current shell publication, not the next pose.
+    @MainActor
+    private func assertPaneWidths(
+        _ image: XCUIElement, _ text: XCUIElement, book: Bool, phase: String
+    ) {
+        let imageWidth = image.frame.width
+        let textWidth = text.frame.width
+        if book {
+            XCTAssertGreaterThan(
+                abs(imageWidth - textWidth), 20,
+                "\(phase) pane widths still use the flat equal split: \(image.frame), \(text.frame)"
+            )
+        } else {
+            XCTAssertEqual(
+                imageWidth, textWidth, accuracy: 1,
+                "\(phase) pane widths retain the previous book split: \(image.frame), \(text.frame)"
+            )
+        }
     }
 
     /// Each named selector gets an equal, reachable third of the flat inner row.
