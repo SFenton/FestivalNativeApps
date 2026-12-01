@@ -129,7 +129,7 @@ struct UIKitLayoutReuseTests {
         let flat = RailActions().chromeLayout
         var layout = flat
         let owner = UIViewController()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let window = try reflowWindow()
         window.rootViewController = owner
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -154,6 +154,10 @@ struct UIKitLayoutReuseTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let initialRows = cards.map(\.superview)
+        let ready = await FrameTicker.wait(timeout: 2) {
+            cards.last?.layer.presentation() != nil && window.layer.presentation() != nil
+        }
+        _ = try #require(ready, "The fixture must have been presented before starting motion")
         let before = try #require(cards.last.flatMap { card in
             card.window.map { card.convert(card.bounds, to: $0) }
         })
@@ -198,12 +202,13 @@ struct UIKitLayoutReuseTests {
         let flat = RailActions().chromeLayout
         var layout = flat
         let owner = UIViewController()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let window = try reflowWindow()
         window.rootViewController = owner
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
         let scroll = UIScrollView(frame: owner.view.bounds)
+        scroll.contentInsetAdjustmentBehavior = .never
         scroll.contentSize = CGSize(width: 951, height: 1800)
         scroll.accessibilityIdentifier = "fst.compete.test.scroll"
         owner.view.addSubview(scroll)
@@ -236,6 +241,10 @@ struct UIKitLayoutReuseTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         scroll.setContentOffset(CGPoint(x: 0, y: 250), animated: false)
+        let ready = await FrameTicker.wait(timeout: 2) {
+            cards.last?.layer.presentation() != nil && window.layer.presentation() != nil
+        }
+        _ = try #require(ready)
 
         let source = StackReflowSource([
             ("leaderboards", header),
@@ -285,6 +294,15 @@ struct UIKitLayoutReuseTests {
         #expect(retained.accessibilityTraits.contains(.button))
         _ = await FrameTicker.wait(timeout: 1) { !scroll.ukScrollReflowIsActive }
         #expect(!scroll.ukScrollReflowIsActive)
+    }
+
+    /// Host motion fixtures in an actual foreground scene so they have painted layers.
+    private func reflowWindow() throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        return window
     }
 
     @Test("A split-forwarded page action retains the installed rail item")

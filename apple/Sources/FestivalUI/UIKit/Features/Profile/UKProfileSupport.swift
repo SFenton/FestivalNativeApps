@@ -270,8 +270,12 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // A fold only shows once the grid has a frame in the window.
-        if bounds.width > 0, abs(bounds.width - width) < 1 { replan(force: false) }
+        // A parent preparing its next size can still see the previous frame.
+        // Once the grid is laid out, its actual width is authoritative.
+        if bounds.width > 0 {
+            width = bounds.width
+            replan(force: false)
+        }
         playReflow()
     }
 
@@ -450,11 +454,22 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         }
         if appliedColumnCount == count, placements.count == cells.count,
            zip(placements, cells).allSatisfy({ $0.cell === $1 }) {
-            for (index, placement) in placements.enumerated() {
-                let offset = index % count
-                placement.leading.constant = plan.offsets[offset]
-                placement.width.constant = plan.widths[offset]
-                placement.cell.ukPrepare(width: plan.widths[offset])
+            let refit = {
+                for (index, placement) in self.placements.enumerated() {
+                    let offset = index % count
+                    placement.leading.constant = plan.offsets[offset]
+                    placement.width.constant = plan.widths[offset]
+                    placement.cell.ukPrepare(width: plan.widths[offset])
+                }
+            }
+            if UKAccessibility.reduceMotion {
+                UIView.performWithoutAnimation {
+                    refit()
+                    self.rows.setNeedsLayout()
+                    self.rows.layoutIfNeeded()
+                }
+            } else {
+                refit()
             }
             setNeedsLayout()
             return
