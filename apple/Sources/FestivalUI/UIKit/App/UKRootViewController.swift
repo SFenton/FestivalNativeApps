@@ -49,6 +49,7 @@ final class UKRootViewController: UIViewController {
     var windowRouteApplied = false
     var liveToken = UUID()
     var chromeControllers = NSHashTable<UIViewController>.weakObjects()
+    let chromeOwners = NSMapTable<UKSectionStack, UIViewController>.weakToWeakObjects()
     var accessoryFocusToken = 0
     weak var layoutWindow: UIWindow?
     /// The simulated Duo window readout (`UKDebugDuoWindowReadout`), Debug only.

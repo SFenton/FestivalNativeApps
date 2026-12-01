@@ -58,13 +58,31 @@ struct UIKitLayoutReuseTests {
     func splitRailOwnershipTiming() {
         #expect(UKSplitRailTransition.resolve(
             animated: true, hadTrailingPane: true, hasTrailingPane: false
-        ) == UKSplitRailTransition(retainsOutgoingOwner: true, trailingAlpha: 0))
+        ) == UKSplitRailTransition(
+            owner: .trailing, retainsOutgoingOwner: true, trailingAlpha: 0
+        ))
         #expect(UKSplitRailTransition.resolve(
             animated: false, hadTrailingPane: true, hasTrailingPane: false
-        ) == UKSplitRailTransition(retainsOutgoingOwner: false, trailingAlpha: 0))
+        ) == UKSplitRailTransition(
+            owner: .automatic, retainsOutgoingOwner: false, trailingAlpha: 0
+        ))
         #expect(UKSplitRailTransition.resolve(
             animated: true, hadTrailingPane: false, hasTrailingPane: true
-        ) == UKSplitRailTransition(retainsOutgoingOwner: false, trailingAlpha: 1))
+        ) == UKSplitRailTransition(
+            owner: .leading, retainsOutgoingOwner: false, trailingAlpha: 1
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: false,
+            currentOwner: .leading
+        ) == UKSplitRailTransition(
+            owner: .leading, retainsOutgoingOwner: true, trailingAlpha: 0
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: true,
+            currentOwner: .trailing
+        ) == UKSplitRailTransition(
+            owner: .trailing, retainsOutgoingOwner: false, trailingAlpha: 1
+        ))
     }
 
     private actor DensePreviewTransport: HTTPTransport {

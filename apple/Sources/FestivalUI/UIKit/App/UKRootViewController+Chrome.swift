@@ -129,8 +129,10 @@ extension UKRootViewController {
     /// the trailing page is the native display-edge owner; the placeholder can own Settings.
     private func refreshChrome(for stack: UKSectionStack) {
         guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
-        for page in stack.chromeManagedPages where page !== owner {
-            UKRootChrome.clear(on: page)
+        if chromeOwners.object(forKey: stack) !== owner {
+            for page in stack.chromeManagedPages where page !== owner {
+                UKRootChrome.clear(on: page)
+            }
         }
         placeLeadingRailItems(leadingRailItems(for: stack), on: owner)
         let provider = windowPage as? UKPageToolsProviding
@@ -140,6 +142,7 @@ extension UKRootViewController {
             forwardsPageItems: stack.showsSideBySidePages,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
+        chromeOwners.setObject(owner, forKey: stack)
         chromeControllers.add(owner)
     }
 

@@ -258,6 +258,42 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                 "\(route) \(edge): no real in-between rail-owner opacity: \(raw)"
             )
         }
+        func captureVisibleRailFrames(route: String, edge: String) {
+            let window = app.windows.firstMatch.frame
+            var captures: [XCUIScreenshot] = []
+            var pixels: [Data] = []
+            let deadline = Date.now.addingTimeInterval(0.45)
+            repeat {
+                let capture = XCUIScreen.main.screenshot()
+                let image = capture.image
+                if let bitmap = image.cgImage {
+                    let scale = CGFloat(bitmap.width) / window.width
+                    let railWidth = min(CGFloat(bitmap.width), 100 * scale)
+                    let rail = CGRect(
+                        x: CGFloat(bitmap.width) - railWidth, y: 0,
+                        width: railWidth, height: CGFloat(bitmap.height)
+                    )
+                    if let crop = bitmap.cropping(to: rail),
+                       let data = crop.dataProvider?.data as Data? {
+                        if pixels.last != data {
+                            pixels.append(data)
+                            captures.append(capture)
+                        }
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.025)
+            } while Date.now < deadline
+            captures.prefix(4).enumerated().forEach { index, capture in
+                let attachment = XCTAttachment(screenshot: capture)
+                attachment.name = "duo-rail-\(route)-\(edge)-visible-\(index)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertGreaterThanOrEqual(
+                captures.count, 3,
+                "\(route) \(edge): visible Duo rail did not paint at least three distinct frames"
+            )
+        }
         struct RailCycle {
             let route: String
             let action: String
@@ -293,6 +329,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             XCTAssertTrue(action.isHittable, "\(cycle.route): opener did not become visible")
             let openingGeneration = generation()
             action.tap()
+            captureVisibleRailFrames(route: cycle.route, edge: "open")
             XCTAssertTrue(
                 SplitBandUITestSupport.waitForPane(app, open: true),
                 "\(cycle.route): split did not open"
@@ -320,6 +357,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             XCTAssertLessThan(profileIndex, contextualIndex, "\(cycle.route): account must lead contextual")
             let closingGeneration = generation()
             back.tap()
+            captureVisibleRailFrames(route: cycle.route, edge: "back")
             XCTAssertTrue(
                 SplitBandUITestSupport.waitForPane(app, open: false),
                 "\(cycle.route): actual Back did not close"
