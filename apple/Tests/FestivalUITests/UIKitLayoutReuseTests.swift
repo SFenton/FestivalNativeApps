@@ -257,6 +257,48 @@ struct UIKitLayoutReuseTests {
         #expect(harness.pathNotifications == changes)
     }
 
+    @Test("An already-paired content host glides its real horizontal edge without a vertical detour")
+    func pairedHostGlidesItsHorizontalEdge() async throws {
+        let host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: .zero)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        window.rootViewController = host
+        let pair = UKHingeColumnsView()
+        host.view.addSubview(pair)
+        pair.frame = CGRect(x: 16, y: 94, width: 835, height: 400)
+        var layout = RailActions().chromeLayout
+        pair.layoutProvider = { layout }
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        pair.layoutIfNeeded()
+        let flat = pair.trailingContent.frame
+        try await Task.sleep(for: .milliseconds(50))
+        layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        pair.setNeedsLayout()
+        pair.layoutIfNeeded()
+        let book = pair.trailingContent.frame
+        #expect(book.minX > flat.minX + 10)
+        var intermediate: [CGFloat] = []
+        let clock = ContinuousClock()
+        let deadline = clock.now + .milliseconds(650)
+        while clock.now < deadline {
+            if let frame = pair.trailingContent.layer.presentation()?.frame {
+                #expect(abs(frame.minY - flat.minY) <= 1)
+                if frame.minX > flat.minX + 1, frame.minX < book.minX - 1,
+                   intermediate.allSatisfy({ abs($0 - frame.minX) > 0.75 }) {
+                    intermediate.append(frame.minX)
+                }
+            }
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        #expect(intermediate.count >= 2)
+    }
+
     private actor DensePreviewTransport: HTTPTransport {
         private(set) var chartReads = 0
 

@@ -241,8 +241,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         refreshCoveredShellLayout()
-        refresh()
-        publishCurrentGeometry()
+        if layout != lastLayout { refresh() } else { publishCurrentGeometry() }
     }
 
     override func viewDidAppear(_ animated: Bool) {

@@ -15,7 +15,11 @@
   observation even when the full-screen cover detaches the shell's root
   and refreshes that retained shell geometry before reading a covered pose. Pane and
   selector constraints are laid out in the same publication, so flat, book and flat-return
-  never paint the preceding pose ([hinge-columns](../../patterns/hinge-columns.md) R4;
+  never paint the preceding pose. If Side by Side remains selected, the shared
+  `UKHingeColumnsView` moves the two live pane edges in the native transaction,
+  or supplies a short interruptible glide when UIKit provides no animation.
+  The table keeps its vertical place; Reduce Motion uses the same final fit
+  without adding a glide ([hinge-columns](../../patterns/hinge-columns.md) R4;
   [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo):
   keep the same functionality and state between displays).
   `DuoPathsSelectorJourneyTests.testPathsFollowsPhysicalHingeWithoutReopening`

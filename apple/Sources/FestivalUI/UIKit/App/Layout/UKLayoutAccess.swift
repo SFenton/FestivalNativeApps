@@ -1,6 +1,7 @@
 #if os(iOS)
 import FestivalAppSupport
 import FestivalCore
+import FentonAppleCore
 import UIKit
 
 // MARK: - Layout for pages
@@ -108,6 +109,7 @@ final class UKHingeColumnsView: UIView {
     var spacing: CGFloat = 12 { didSet { setNeedsLayout() } }
     /// The window layout provider.
     var layoutProvider: () -> DeviceLayout = { .standardPhone } { didSet { setNeedsLayout() } }
+    private var fittedLayout: DeviceLayout?
 
     /// Creates the container.
     init() {
@@ -119,17 +121,26 @@ final class UKHingeColumnsView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        fittedLayout = nil
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         guard showsTrailingContent else {
+            fittedLayout = nil
             leadingContent.frame = bounds
             return
         }
+        let layout = layoutProvider()
+        let previous = fittedLayout
+        fittedLayout = layout
         let width = bounds.width
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let leadingWidth: CGFloat
         let gap: CGFloat
-        if let band = UKHinge.band(in: self, layout: layoutProvider(), gutter: spacing) {
+        if let band = UKHinge.band(in: self, layout: layout, gutter: spacing) {
             leadingWidth = band.leadingWidth
             gap = band.gap
         } else {
@@ -139,8 +150,26 @@ final class UKHingeColumnsView: UIView {
         let trailingWidth = max(0, width - leadingWidth - gap)
         let first = CGRect(x: rtl ? width - leadingWidth : 0, y: 0, width: leadingWidth, height: bounds.height)
         let second = CGRect(x: rtl ? 0 : leadingWidth + gap, y: 0, width: trailingWidth, height: bounds.height)
-        leadingContent.frame = first
-        trailingContent.frame = second
+        guard leadingContent.frame != first || trailingContent.frame != second else { return }
+        let fit = {
+            self.leadingContent.frame = first
+            self.trailingContent.frame = second
+        }
+        guard let previous, previous.size == layout.size,
+              previous.splitHinge != layout.splitHinge,
+              DuoScrollReflowPolicy.tracks(from: previous, to: layout),
+              window != nil, !leadingContent.bounds.isEmpty, !trailingContent.bounds.isEmpty else {
+            fit()
+            return
+        }
+        if UKAccessibility.reduceMotion {
+            UIView.performWithoutAnimation(fit)
+        } else if UIView.inheritedAnimationDuration > 0 {
+            fit()
+        } else {
+            UIView.animate(withDuration: FentonMotion().standard.duration, delay: 0,
+                           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: fit)
+        }
     }
 }
 #endif
