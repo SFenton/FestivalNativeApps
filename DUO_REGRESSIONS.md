@@ -89,7 +89,7 @@ Smooth horizontal motion, actual content wrapping, and final reading position
 must be checked separately. No production service or physical device is part
 of these comparisons.
 
-**Fix and native results (`integration/duo-simulator-candidate`, `8e09ad6c3`).**
+**Fix and native results (`integration/duo-simulator-candidate`, `61871237e`).**
 Songs, Shop, Suggestions and wide boards now refit the installed collection
 layout rather than swapping away its vertical measurements. The stack grids
 used by Profile, Statistics, Compete, Rivals and Song Detail retain their row
@@ -106,9 +106,14 @@ each went from **244.33 pt to 0 pt** of round-trip reading-position drift. The
 scrolled Leaderboards/Rankings, Song Detail/Duos and Rivals/detail splits also
 returned to their original widths and reading positions. These are measurements
 of the named targets, **not** an FPS result or a claim about unsampled frames.
-The [source map](apple/build/perf/duo-global-axis-20261201/verified/sources.json)
-distinguishes captures of the collection fix from the final width/Reduce Motion
-refinement. Raw evidence and GIFs are local ignored artifacts.
+The [capture receipt](apple/build/perf/duo-global-axis-20261201/complete/receipt.json)
+records all 24 configurations from the same product revision. For unchanged
+pane arrangements, both painted edges stayed within 1 pt of the interval
+between their endpoints. Edges moving at least 8 pt showed at least two
+intermediate positions; with app Reduce Motion enabled they had none.
+Paths switching from Text to Side by Side changes the arrangement and is not
+a horizontal-glide test; the already-paired Paths recording is. Raw evidence
+and GIFs are local ignored artifacts.
 
 Recordings: [matched before/after](apple/build/perf/duo-global-axis-20261201/gifs/before-after.gif)
 · [four pages](apple/build/perf/duo-global-axis-20261201/gifs/pages.gif)
