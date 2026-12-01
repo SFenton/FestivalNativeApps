@@ -365,9 +365,8 @@ extension UKSongsViewController {
 
     func layoutChrome() {
         let top = barTop
-        let barHeight = UKSongsSectionBar.height()
         sectionBar.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, view.bounds.height - top))
-        barBlocker.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: barHeight)
+        barBlocker.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: sectionBar.barHeight)
         if let field = bottomField, !field.isHidden {
             let fadeTop = bottomContainer.convert(field.bounds, from: field).minY
             if bottomFade?.chromeTop != fadeTop { bottomFade?.chromeTop = fadeTop }
@@ -442,7 +441,9 @@ extension UKSongsViewController {
             hideCutRows(barBottom: nil)
             return
         }
-        let barHeight = UKSongsSectionBar.height()
+        let group = groups[current]
+        sectionBar.trailingReserve = scrubberExtraInset
+        let barHeight = sectionBar.height(for: group.label, width: view.bounds.width)
         var currentY: CGFloat = 0
         var incoming: String?
         var incomingY: CGFloat = 0
@@ -457,12 +458,11 @@ extension UKSongsViewController {
         }
         _ = outgoing
         outgoing = nil
-        let group = groups[current]
-        sectionBar.trailingReserve = scrubberExtraInset
         sectionBar.update(
             current: (group.label, group.spokenLabel ?? group.label), currentY: currentY, outgoing: outgoing, outgoingY: 0,
             incoming: incoming, incomingY: incomingY
         )
+        barBlocker.frame.size.height = barHeight
         barBlocker.isHidden = false
         edgeFade?.update(edge: inset + barHeight, scrollOffset: visibleTop)
         hideCutRows(barBottom: visibleTop + barHeight)

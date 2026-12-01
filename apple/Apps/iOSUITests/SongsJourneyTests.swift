@@ -2214,8 +2214,12 @@ final class SongsJourneyTests: XCTestCase {
             if orbitEnd == nil, inShop.exists, orbit.exists { orbitEnd = (inShop.frame.minY, orbit.frame.maxY) }
         }
         readOrder()
-        for _ in 0..<6 where !(inShop.exists && pulse.exists && pulse.isHittable) {
-            list.swipeUp(velocity: .slow)
+        // A quarter-list drag held at its end has no momentum: a swipe's fling carried the
+        // AX5 Orbit row off screen before In Shop arrived on the CI runner (#712).
+        for _ in 0..<16 where !(inShop.exists && pulse.exists && pulse.isHittable) {
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -list.frame.height / 4)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
             readOrder()
         }
         XCTAssertTrue(inShop.exists && pulse.exists)
