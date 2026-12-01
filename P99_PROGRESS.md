@@ -94,6 +94,25 @@ is `SimRenderServer`, not the app. Use the [per-round evidence](apple/build/perf
 for comparison. The simulator runs do not establish that the reported live
 Suggestions stutter is fixed.
 
+### Distinct-cover reversals
+
+`09b8980d4` limits advance card construction to the newly appended batch and
+discards it when the page, filter, batch or scroll direction changes. A second
+fixture gives all 108 songs different URLs **and** different decoded images.
+With direction reversals every 1.2 s, the median across six 10 s windows per
+arm fell from **525 to 473 ms of main-thread CPU**, **596 to 565 ms of process
+CPU**, and **0.96 to 0.75 ms for run-loop p95**. Simulator render-server CPU
+fell from **2,094 to 1,995 ms/window**; host GPU time was effectively unchanged
+at **121.6 vs 119.9 ms/s**.
+
+The worst reverse turn did **not** improve consistently: the three instrumented
+rounds were **10.84 / 22.35 / 9.07 ms** before and **11.07 / 15.78 / 16.25 ms**
+after. Three lower-overhead candidate rounds still reached **24.13 / 22.15 /
+12.95 ms**. Filter and page-departure probes each recorded one cancellation.
+This is evidence of less CPU work, not a physical frame-pacing verdict.
+[Per-round receipts](apple/build/perf/suggestions-simulator-20261201/distinct-art/)
+include the unchanged comparison and both interruption runs.
+
 ## Next physical day
 
 1. Establish the exact source, executable hash, signing/install receipt and
