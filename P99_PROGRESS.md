@@ -1,11 +1,86 @@
 # Physical iPhone 18 Pro p99 snapshot
 
-Physical observations through 2026-11-30; the December 1 artifact checks and
-simulator comparison below did not use a physical device. This is not a production
+Physical observations through 2026-12-01; the Suggestions simulator comparison
+below is separate from the new physical measurements. This is not a production
 qualification or a claim that all hitches are gone. Binary identifiers below
 are executable SHA-256 prefixes, not source commits. The scroll gate is
 nearest-rank p99 at 120 Hz-class cadence on **each** of two moving windows;
 opening, launch and transition hitches are separate measurements.
+
+## December 1: Suggestions on the physical 18 Pro
+
+**Fixed a native pagination burst, not the whole frame budget.** In eight
+XCTest-driven pans on a populated Suggestions tab, one visible ten-category
+batch claimed **16** continuations in **266 ms**. The backing list went from
+10 to 157 categories even though the same tenth category was still the
+visible boundary. Checking the visible index alone reproduced the burst.
+`d0a6ae018` ties each request to the mix, batch, filter and visible instruments
+in the **installed collection snapshot**. The same eight gestures now issue
+**one** continuation and reach **20** categories, in two independent runs.
+The [before](apple/build/perf/pro18-suggestions-20261201/native-boundary-off/boundaries.tsv)
+and [after](apple/build/perf/pro18-suggestions-20261201/release-native-boundary/boundaries.tsv)
+receipts record the claims, not inferred fetches: generating suggestions is local.
+
+**What was live:** a signed, optimized comparison app on the actual 18 Pro,
+with native materials, fades, artwork, real HTTP transfers and the production
+anonymous WebSocket client. The server and selected profile were synthetic:
+1,512 songs, 6,048 scores and 108 distinct cover images. The socket delivered
+a notice during each driven window. An unchanged generation re-read publication;
+a changed generation also reloaded the catalogue, scores and rivals. API replies
+had 80 ms fixture delay; covers arrived with 0–160 ms delay. No personal
+production profile was selected, and the retail app was not replaced.
+
+| Final Suggestions tab workload | First p99 | Second p99 | Late / total, by window |
+|---|---:|---:|---|
+| Standard, 900 pt/s | 8.34 ms | 16.67 ms | 6/716 · 13/726 |
+| Fast continuation, 2,500 pt/s | 16.67 ms | 16.67 ms | 25/701 · 38/692 |
+| Fast, reversing every 1.2 s | 8.34 ms | 8.34 ms | 4/718 · 7/710 |
+| Fast, publication changes during window one | 16.67 ms | 16.67 ms | 26/688 · 34/687 |
+| Publication change, independent repeat | 16.67 ms | 16.67 ms | 28/703 · 33/690 |
+
+These are complete low-overhead programmatic scroll windows, **not** pooled
+samples. Actual finger-path automation was separate and did not request 120 Hz:
+on the first fixed [native run](apple/build/perf/pro18-suggestions-20261201/release-native-boundary/report.json),
+all eight contact p99s were 16.67 ms; coast p99s ranged from 16.67 to 33.34 ms.
+Short contact windows include display ramp-up, and coast includes deliberate
+variable refresh. Neither should be substituted for sustained-scroll p99.
+
+**Attribution and retained changes.**
+
+- An earlier 108-song fast run missed on first traversal even with no socket
+  notices (30/714 late). With unchanged-generation notices, it missed at
+  16.67/16.67 ms; the largest gaps did not coincide with the two publication
+  responses. Notification timing alone does not explain the stutter.
+- `a8673159d` moves the mutable generator onto one serial actor per source;
+  it also shuffles candidate indices instead of copying whole songs and scores.
+  At large-library scale, matched Time Profiler windows moved **111/93 ms**
+  of sampled `getNext` work off the main thread (candidate: **0/0 ms on main**).
+  Full output fingerprints matched for 901 categories across three seeds and
+  two mixes each. That removes a source of UI blocking, not every hitch:
+  card creation, self-sizing and cell attachment remained in the late-frame
+  stacks. Two-card grouping and alternate card layouts were not retained.
+- Overlapping catalogue requests were real, not thumbnail lookups. Without
+  sharing, a rollover on the tab returned the same **403,560-byte** catalogue
+  three times. `bf5e65ae8` shares only a pending same-revision read; sequential
+  revalidation, cancellation and publication checks are preserved. The final
+  two runs transferred the catalogue **twice and once**, respectively; the
+  selected scores and rivals still loaded. This did not make rollover pass p99.
+
+**Broader p99:** the previously unrun bounded-board fixture binary `7ef5df2d0`
+[completed all 29 destinations](apple/build/perf/pro18-suggestions-20261201/bounded-inventory-grade/per-pass.tsv):
+**24/25** moving pages passed both windows. The first standalone Leaderboards
+scroll missed at 16.67 ms (14/704 late); its second passed at 8.34 ms, and
+four nonmoving routes remain unscored. Build 35 is **not** cleared for a live
+rerun. A separate [ordinary anonymous production navigation on installed build 33](apple/build/perf/pro18-pages-20261128/evidence/pro99-loaded-render-1201-130801/results.json)
+confirmed the Duos song-board miss again (16.67/8.34 ms); returned Song Detail
+passed both at 8.34 ms. There were 15 service and 32 image replies before
+sealing, **zero** new admissions during scroll. This was **not** production
+Suggestions evidence.
+
+[Physical measurements](apple/build/perf/pro18-suggestions-20261201/physical-results.tsv)
+· [main vs worker samples](apple/build/perf/pro18-suggestions-20261201/generator-sample-ms.json)
+· [arrival timing](apple/build/perf/pro18-suggestions-20261201/arrival-offsets.json).
+Raw captures are ignored local artifacts under the operator checkout.
 
 ## Current standing
 
@@ -24,15 +99,15 @@ opening, launch and transition hitches are separate measurements.
 - **Later bounded first-page work:** the retained fixture (`7ef5df2d0`) and
   service comparison (build 35, `f1c8fab0b`) both passed local
   `codesign --verify --deep --strict` on December 1, and their executable
-  hashes match the build logs. This was an offline artifact check, not an
-  install or run. Neither binary has a verified physical p99 result.
+  hashes match the build logs. The later physical fixture gate passed 24/25
+  moving routes, so build 35 has no production p99 result.
   Earlier first-page experiments have separate receipts: one full-page-fit
   fixture missed its first scroll (16.6694 / 8.3412 ms); a mounted-page
   experiment passed twice (8.3419 / 8.3419 ms). Neither qualifies the final
   bounded candidate.
-- **User report:** live physical selected-profile Suggestions remains highly
-  stuttery. The fixture pass is not live qualification, and the cause has not
-  been established by these receipts.
+- **User report:** the physical network fixture reproduced fast-scroll
+  stutter and isolated a pagination burst. A populated production-account
+  session has not been measured; it is not qualified by the fixture results.
 
 ## Destination inventory
 
@@ -113,7 +188,7 @@ This is evidence of less CPU work, not a physical frame-pacing verdict.
 [Per-round receipts](apple/build/perf/suggestions-simulator-20261201/distinct-art/)
 include the unchanged comparison and both interruption runs.
 
-## Next physical day
+## November 30 handoff (historical)
 
 1. Establish the exact source, executable hash, signing/install receipt and
    active build before testing; do not treat an artifact hash or fixture
