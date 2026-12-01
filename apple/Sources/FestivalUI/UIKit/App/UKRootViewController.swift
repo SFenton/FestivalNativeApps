@@ -65,6 +65,7 @@ final class UKRootViewController: UIViewController {
     /// asserts in `-[UITab viewController]` (selecting a player rebuilt the set and crashed).
     var sectionTabs: [FestivalSection: AnyObject] = [:]
     let floatingTools = UKFloatingPageToolsView()
+    let scrollReflow = UKScrollReflowCoordinator()
     var floatingConstraints: [NSLayoutConstraint] = []
     var floatingBottom: NSLayoutConstraint?
     var expandedBarInset: CGFloat = 0
@@ -102,6 +103,7 @@ final class UKRootViewController: UIViewController {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = BrandUIColors.appBackground
+        scrollReflow.installDebugTrace(in: view)
         addChild(tabs)
         tabs.view.frame = view.bounds
         tabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

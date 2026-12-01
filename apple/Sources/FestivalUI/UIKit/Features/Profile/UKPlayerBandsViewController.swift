@@ -14,7 +14,8 @@ import UIKit
 /// `usePageTransition`); the cards stagger in on first reveal, fade out above the pinned pager
 /// and are not drawn beneath it (issue #305).
 @MainActor
-final class UKPlayerBandsViewController: UIViewController, UICollectionViewDelegate {
+final class UKPlayerBandsViewController:
+    UIViewController, UICollectionViewDelegate, UKScrollReflowSource {
     // MARK: Types
 
     private struct RequestKey: Hashable {
@@ -50,7 +51,9 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private let gate: UKReloadGate
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
     private lazy var pagerHost = ukPadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
-    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private lazy var collection = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: makeLayout()
+    )
     private var dataSource: UICollectionViewDiffableDataSource<Section, [String]>?
     private var positions: [String: Int] = [:]
     private var appliedBatchSize = 1
@@ -158,6 +161,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         collection.delegate = self
         collection.alwaysBounceVertical = true
         collection.accessibilityIdentifier = "fst.player-bands.list"
+        ukRegisterScrollReflow(collection, source: self)
         let registration = UICollectionView.CellRegistration<UKPlayerBandCell, [String]> { [weak self] cell, _, ids in
             guard let self else { return }
             cell.configure(ids.compactMap { self.entries[$0] }, spacing: Self.rowGap) { [weak self] route in
@@ -168,6 +172,37 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
             collection.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
         }
         bottomEdge = UKScrollEdge(scrollView: collection, bottomOverlays: pagerHost)
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, let dataSource else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let ids = dataSource.itemIdentifier(for: indexPath),
+                  let first = ids.first,
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return ("band:\(first)", frame)
+        }.sorted { $0.1.minY < $1.1.minY }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  $0.first.map { "band:\($0)" } == anchor.identifier
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {
@@ -275,6 +310,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         snapshot.reconfigureItems(batches.filter(existing.contains))
         dataSource?.apply(snapshot, animatingDifferences: false)
         if resettingOffset {
+            collection.ukScrollReflowIntentDidChange()
             collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
         }
     }

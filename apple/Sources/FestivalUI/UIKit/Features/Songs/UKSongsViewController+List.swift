@@ -414,6 +414,7 @@ extension UKSongsViewController {
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         if key != lastSnapshotKey || layoutChanged {
             if key != lastSnapshotKey {
+                collectionView.ukScrollReflowIntentDidChange()
                 cancelSongArtworkPrefetches()
                 rebuildSongArtworkLookahead(from: snapshot)
             }
@@ -507,9 +508,45 @@ extension UKSongsViewController {
 
     func scrollToTop() {
         let top = -collectionView.adjustedContentInset.top
+        collectionView.ukScrollReflowIntentDidChange()
         artworkScrollDirection = .forward
         lastArtworkScrollOffset = top
         UIView.performWithoutAnimation { collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false) }
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, let dataSource else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return (item.ukScrollReflowIdentifier, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  $0.ukScrollReflowIdentifier == anchor.identifier
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     // MARK: Delegate
@@ -666,6 +703,15 @@ extension UKSongsViewController {
 extension UKSongsViewController.Presented {
     var isList: Bool {
         if case .list = self { true } else { false }
+    }
+}
+
+extension UKSongsItem {
+    var ukScrollReflowIdentifier: String {
+        switch self {
+        case let .notice(index, token): "notice:\(index):\(token)"
+        case let .song(identifier): "song:\(identifier)"
+        }
     }
 }
 

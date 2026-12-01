@@ -1,0 +1,552 @@
+#if os(iOS)
+import UIKit
+
+// MARK: - Anchor contracts
+
+/// A stable place in one registered page scroller.
+@MainActor
+struct UKScrollReflowAnchor {
+    /// Stable collection item/row token, or a diagnostic name for a retained stack view.
+    let identifier: String
+    fileprivate let retainedView: UKScrollReflowWeakView?
+
+    /// A collection item or row that can be resolved through layout attributes.
+    ///
+    /// - Parameter identifier: Stable item identifier, not an index path.
+    init(identifier: String) {
+        self.identifier = identifier
+        retainedView = nil
+    }
+
+    /// A direct, retained section of a scrolling stack.
+    ///
+    /// - Parameters:
+    ///   - view: The direct section view.
+    ///   - identifier: Stable diagnostic name.
+    init(view: UIView, identifier: String) {
+        self.identifier = identifier
+        retainedView = UKScrollReflowWeakView(view)
+    }
+
+    fileprivate var view: UIView? { retainedView?.value }
+}
+
+/// The semantic item position in the scroller's coordinate system.
+@MainActor
+struct UKScrollReflowPosition {
+    /// Stable logical anchor.
+    let anchor: UKScrollReflowAnchor
+    /// The anchor's top relative to the adjusted visible top.
+    let viewportY: CGFloat
+}
+
+/// A page-owned resolver for a registered scroller. Sources may use collection layout
+/// attributes or a bounded list of direct stack sections; they must never discover
+/// arbitrary descendant views.
+@MainActor
+protocol UKScrollReflowSource: AnyObject {
+    /// The leading semantic place currently visible in the scroller.
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition?
+    /// The anchor's real frame in the scroller's content coordinate system.
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect?
+}
+
+/// Capture/resolve helpers for direct sections owned by one scrolling stack.
+@MainActor
+enum UKScrollReflowStack {
+    /// Captures the leading direct section that intersects the adjusted viewport.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The page scroller.
+    ///   - sections: Stable names paired with direct stack-section views.
+    /// - Returns: The first semantic section at the visible edge.
+    static func position(
+        in scrollView: UIScrollView, sections: [(String, UIView)]
+    ) -> UKScrollReflowPosition? {
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let candidates = sections.compactMap { identifier, view -> (String, UIView, CGRect)? in
+            guard view.window != nil, view.superview != nil,
+                  !view.isHidden, view.alpha > 0.01 else { return nil }
+            let frame = view.convert(view.bounds, to: scrollView)
+            guard frame.maxY > top && frame.minY < bottom else { return nil }
+            return (identifier, view, frame)
+        }.sorted {
+            if abs($0.2.minY - $1.2.minY) < 0.5 { return $0.2.minX < $1.2.minX }
+            return $0.2.minY < $1.2.minY
+        }
+        guard let leading = candidates.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(view: leading.1, identifier: leading.0),
+            viewportY: leading.2.minY - top
+        )
+    }
+
+    /// Resolves a retained stack section's current frame.
+    ///
+    /// - Parameters:
+    ///   - anchor: Captured direct section.
+    ///   - scrollView: The registered page scroller.
+    /// - Returns: Its frame in the scroller's content coordinate system.
+    static func frame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let view = anchor.view, view.window != nil,
+              view.isDescendant(of: scrollView), !view.isHidden else { return nil }
+        return view.convert(view.bounds, to: scrollView)
+    }
+}
+
+/// A collection view that reports one completed native layout event. It has no timers,
+/// hierarchy search or work between layout passes.
+@MainActor
+final class UKScrollReflowCollectionView: UICollectionView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        ukScrollReflowLayoutDidFinish()
+    }
+}
+
+// MARK: - Registration
+
+@MainActor
+private final class UKScrollReflowWeakView {
+    weak var value: UIView?
+    init(_ value: UIView) { self.value = value }
+}
+
+@MainActor
+private final class UKScrollReflowActivity {
+    var intentRevision = 0
+    weak var coordinator: UKScrollReflowCoordinator?
+    weak var owner: UIViewController?
+
+    func intentDidChange() { intentRevision &+= 1 }
+}
+
+nonisolated(unsafe) private var scrollReflowActivityKey: UInt8 = 0
+
+extension UIScrollView {
+    fileprivate var ukScrollReflowActivity: UKScrollReflowActivity? {
+        get { objc_getAssociatedObject(self, &scrollReflowActivityKey) as? UKScrollReflowActivity }
+        set { objc_setAssociatedObject(self, &scrollReflowActivityKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
+    /// Invalidates any captured scroll place before a Quick Link, explicit jump, refresh
+    /// or other programmatic move that expresses newer reader intent.
+    func ukScrollReflowIntentDidChange() {
+        ukScrollReflowActivity?.intentDidChange()
+    }
+
+    /// Tells the registered coordinator that native layout has reached this scroller.
+    func ukScrollReflowLayoutDidFinish() {
+        guard let activity = ukScrollReflowActivity,
+              let coordinator = activity.coordinator, let owner = activity.owner else { return }
+        coordinator.layoutDidFinish(for: owner, scrollView: self)
+    }
+}
+
+extension UIViewController {
+    /// Registers the one authoritative page scroller with its page-owned anchor resolver.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The scroller, or nil to release registration.
+    ///   - source: Page, board or collection resolver.
+    func ukRegisterScrollReflow(
+        _ scrollView: UIScrollView?, source: any UKScrollReflowSource
+    ) {
+        ukShell?.scrollReflow.register(scrollView, owner: self, source: source)
+    }
+}
+
+// MARK: - Coordinator
+
+/// Preserves one logical leading item per explicitly registered visible page scroller
+/// during an iPhone Duo reserved-region reflow. It runs only when a layout publication
+/// captures anchors and a registered scroller reports its completed layout.
+@MainActor
+final class UKScrollReflowCoordinator {
+    #if DEBUG
+    /// Accessibility element emitted by the opt-in transition trace.
+    static let traceIdentifier = "fst.debug.duo-scroll-reflow"
+    private var generation = 0
+    private var trace: UKScrollReflowTraceView?
+    #endif
+
+    private final class WeakController {
+        weak var value: UIViewController?
+        init(_ value: UIViewController) { self.value = value }
+    }
+
+    private final class WeakSource {
+        weak var value: (any UKScrollReflowSource)?
+        init(_ value: any UKScrollReflowSource) { self.value = value }
+    }
+
+    private final class Registration {
+        weak var scrollView: UIScrollView?
+        let owner: WeakController
+        let source: WeakSource
+
+        init(scrollView: UIScrollView, owner: UIViewController, source: any UKScrollReflowSource) {
+            self.scrollView = scrollView
+            self.owner = WeakController(owner)
+            self.source = WeakSource(source)
+        }
+    }
+
+    private struct Snapshot {
+        weak var scrollView: UIScrollView?
+        weak var ownerView: UIViewController?
+        let source: WeakSource
+        let position: UKScrollReflowPosition
+        let intentRevision: Int
+        let revision: Int
+        let offset: CGFloat
+        let range: CGFloat
+        #if DEBUG
+        var identifier = "unidentified-scroll"
+        var wasDeep = false
+        weak var dataSource: NSObject?
+        var layoutSamples = 0
+        var restoreCount = 0
+        var clamped = false
+        var gestureInterrupted = false
+        var dataChanged = false
+        var anchorMissing = false
+        #endif
+    }
+
+    private var registrations: [Registration] = []
+    private var activePass: DuoScrollReflowPolicy.Pass<Snapshot>?
+    private var revisionProvider: (() -> Int)?
+    #if DEBUG
+    private var traceFrom = ""
+    private var traceTo = ""
+    #endif
+
+    /// Adds or replaces a page's authoritative scroller registration.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The page scroller, or nil to unregister the owner.
+    ///   - owner: The visible page controller.
+    ///   - source: Page-owned semantic anchor resolver.
+    func register(
+        _ scrollView: UIScrollView?, owner: UIViewController, source: any UKScrollReflowSource
+    ) {
+        for registration in registrations where registration.owner.value === owner {
+            if let previous = registration.scrollView, previous !== scrollView {
+                previous.ukScrollReflowActivity?.coordinator = nil
+                previous.ukScrollReflowActivity?.owner = nil
+            }
+        }
+        registrations.removeAll {
+            $0.owner.value == nil || $0.source.value == nil || $0.scrollView == nil
+                || $0.owner.value === owner
+        }
+        guard let scrollView else { return }
+        let activity = scrollView.ukScrollReflowActivity ?? UKScrollReflowActivity()
+        scrollView.ukScrollReflowActivity = activity
+        activity.coordinator = self
+        activity.owner = owner
+        registrations.append(Registration(
+            scrollView: scrollView, owner: owner, source: source
+        ))
+    }
+
+    /// Installs the one-element Debug trace without affecting Release.
+    ///
+    /// - Parameter root: Shell root view.
+    func installDebugTrace(in root: UIView) {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["FST_DEBUG_DUO_SCROLL_REFLOW"] == "1",
+              trace == nil else { return }
+        let probe = UKScrollReflowTraceView()
+        root.addSubview(probe)
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            probe.topAnchor.constraint(equalTo: root.topAnchor),
+            probe.widthAnchor.constraint(equalToConstant: 1),
+            probe.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        trace = probe
+        #endif
+    }
+
+    /// Captures registered visible panes before publishing a new reserved-region layout.
+    ///
+    /// - Parameters:
+    ///   - pages: The currently visible leading/trailing page controllers.
+    ///   - from: Previous layout.
+    ///   - to: Next layout.
+    ///   - revision: Current publication revision.
+    func begin(
+        visiblePages pages: [UIViewController], from: DeviceLayout, to: DeviceLayout,
+        revision: @escaping () -> Int
+    ) {
+        var tracks = DuoScrollReflowPolicy.tracks(from: from, to: to)
+        #if DEBUG
+        // An explicitly instrumented iPad resize can exercise the same layout callbacks.
+        if trace != nil, UIDevice.current.userInterfaceIdiom == .pad,
+           from.pose == .standard, to.pose == .standard, from.size != to.size {
+            tracks = true
+        }
+        #endif
+        activePass = nil
+        guard tracks else { revisionProvider = nil; return }
+        revisionProvider = revision
+        registrations.removeAll {
+            $0.owner.value == nil || $0.source.value == nil || $0.scrollView == nil
+        }
+        let snapshots: [Snapshot] = registrations.compactMap { registration in
+            guard let owner = registration.owner.value,
+                  pages.contains(where: { $0 === owner }),
+                  owner.view.window != nil,
+                  owner.navigationController?.topViewController == nil
+                    || owner.navigationController?.topViewController === owner,
+                  let scrollView = registration.scrollView,
+                  scrollView.window != nil, scrollView.isScrollEnabled,
+                  !scrollView.isHidden, scrollView.alpha > 0.01,
+                  let source = registration.source.value,
+                  let position = source.ukScrollReflowPosition(in: scrollView) else { return nil }
+            let activity = scrollView.ukScrollReflowActivity
+            var snapshot = Snapshot(
+                scrollView: scrollView, ownerView: owner, source: registration.source,
+                position: position, intentRevision: activity?.intentRevision ?? 0,
+                revision: revision(), offset: scrollView.contentOffset.y,
+                range: maximumOffset(scrollView) - minimumOffset(scrollView)
+            )
+            #if DEBUG
+            snapshot.identifier = scrollView.accessibilityIdentifier ?? "unidentified-scroll"
+            snapshot.wasDeep = scrollRange(scrollView) > 1
+                && scrollView.contentOffset.y > minimumOffset(scrollView) + 1
+            snapshot.dataSource = (scrollView as? UICollectionView)?.dataSource as? NSObject
+            #endif
+            return snapshot
+        }
+        #if DEBUG
+        generation += 1
+        traceFrom = poseName(from.pose)
+        traceTo = poseName(to.pose)
+        trace?.begin(generation: generation, from: poseName(from.pose), to: poseName(to.pose))
+        if snapshots.isEmpty {
+            trace?.finish([
+                "format": "duo-scroll-reflow-v2",
+                "generation": generation,
+                "from": traceFrom,
+                "to": traceTo,
+                "scrolls": [],
+                "scrollsBefore": 0,
+                "scrollsRetained": 0,
+            ])
+        }
+        #endif
+        if snapshots.isEmpty {
+            revisionProvider = nil
+        } else {
+            activePass = DuoScrollReflowPolicy.Pass(snapshots)
+        }
+    }
+
+    /// Restores one page scroller after that scroller's completed native layout event.
+    ///
+    /// - Parameters:
+    ///   - owner: Page whose scroller completed layout.
+    ///   - scrollView: Registered scroller.
+    func layoutDidFinish(for owner: UIViewController, scrollView: UIScrollView) {
+        guard let pass = activePass else { return }
+        let complete = pass.restore(where: { $0.ownerView === owner && $0.scrollView === scrollView }) { snapshot in
+            #if DEBUG
+            snapshot.layoutSamples += 1
+            #endif
+            guard scrollView.window != nil,
+                  owner.navigationController?.topViewController == nil
+                    || owner.navigationController?.topViewController === owner else { return }
+            guard let source = snapshot.source.value else {
+                #if DEBUG
+                snapshot.anchorMissing = true
+                #endif
+                return
+            }
+            let revisionUnchanged = revisionProvider?() == snapshot.revision
+            let intentUnchanged = scrollView.ukScrollReflowActivity?.intentRevision == snapshot.intentRevision
+            guard revisionUnchanged, intentUnchanged else {
+                #if DEBUG
+                snapshot.dataChanged = !revisionUnchanged
+                #endif
+                return
+            }
+            guard !scrollView.isTracking, !scrollView.isDecelerating else {
+                #if DEBUG
+                snapshot.gestureInterrupted = true
+                #endif
+                return
+            }
+            guard scrollRange(scrollView) > 1,
+                  snapshot.offset > minimumOffset(scrollView) + 1 else { return }
+            guard let frame = source.ukScrollReflowFrame(
+                for: snapshot.position.anchor, in: scrollView
+            ) else {
+                #if DEBUG
+                snapshot.anchorMissing = true
+                #endif
+                return
+            }
+            let currentY = frame.minY - scrollView.contentOffset.y
+                - scrollView.adjustedContentInset.top
+            guard let correction = DuoScrollReflowPolicy.correction(
+                capturedViewportY: snapshot.position.viewportY,
+                currentViewportY: currentY,
+                offset: scrollView.contentOffset.y,
+                minimumOffset: minimumOffset(scrollView),
+                maximumOffset: maximumOffset(scrollView)
+            ), abs(correction.delta) > 0.5, activePass === pass else { return }
+            #if DEBUG
+            let wanted = scrollView.contentOffset.y
+                + currentY - snapshot.position.viewportY
+            snapshot.clamped = abs(correction.offset - wanted) > 0.5
+            snapshot.restoreCount += 1
+            #endif
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: correction.offset), animated: false
+            )
+        }
+        guard complete, activePass === pass else { return }
+        activePass = nil
+        revisionProvider = nil
+        #if DEBUG
+        finishTrace(pass.snapshots)
+        #endif
+    }
+
+    #if DEBUG
+    private func finishTrace(_ snapshots: [Snapshot]) {
+        let reports = snapshots.map { snapshot -> [String: Any] in
+            let scrollView = snapshot.scrollView
+            let frame = scrollView.flatMap {
+                snapshot.source.value?.ukScrollReflowFrame(
+                    for: snapshot.position.anchor, in: $0
+                )
+            }
+            let currentY = scrollView.flatMap { scroll -> CGFloat? in
+                guard let frame else { return nil }
+                return frame.minY - scroll.contentOffset.y - scroll.adjustedContentInset.top
+            }
+            let dataSourceRetained: Any = {
+                guard let before = snapshot.dataSource else { return NSNull() }
+                guard let current = (scrollView as? UICollectionView)?.dataSource as? NSObject
+                else { return false }
+                return before === current
+            }()
+            return [
+                "identifier": snapshot.identifier,
+                "scrollIdentityRetained": scrollView?.window != nil,
+                "dataSourceIdentityRetained": dataSourceRetained,
+                "ownerIdentityRetained": snapshot.ownerView?.view.window != nil,
+                "anchor": snapshot.position.anchor.identifier,
+                "anchorYBefore": Double(snapshot.position.viewportY),
+                "anchorYAfter": currentY.map(Double.init) ?? NSNull(),
+                "anchorDelta": currentY.map {
+                    Double($0 - snapshot.position.viewportY)
+                } ?? NSNull(),
+                "offsetBefore": Double(snapshot.offset),
+                "offsetAfter": Double(scrollView?.contentOffset.y ?? snapshot.offset),
+                "rangeBefore": Double(snapshot.range),
+                "rangeAfter": Double(scrollView.map(scrollRange) ?? snapshot.range),
+                "offsetDelta": Double((scrollView?.contentOffset.y ?? snapshot.offset) - snapshot.offset),
+                "rangeDelta": Double((scrollView.map(scrollRange) ?? snapshot.range) - snapshot.range),
+                "anchorViewIdentityRetained":
+                    snapshot.position.anchor.view.map { $0.window != nil } ?? NSNull(),
+                "layoutSamples": snapshot.layoutSamples,
+                "restoreCount": snapshot.restoreCount,
+                "wasDeep": snapshot.wasDeep,
+                "clamped": snapshot.clamped,
+                "gestureInterrupted": snapshot.gestureInterrupted,
+                "dataChanged": snapshot.dataChanged,
+                "anchorMissing": snapshot.anchorMissing,
+            ]
+        }
+        trace?.finish([
+            "format": "duo-scroll-reflow-v2",
+            "generation": generation,
+            "from": traceFrom,
+            "to": traceTo,
+            "scrolls": reports,
+            "scrollsBefore": snapshots.count,
+            "scrollsRetained": snapshots.reduce(into: 0) {
+                $0 += $1.scrollView?.window == nil ? 0 : 1
+            },
+        ])
+    }
+    #endif
+
+    private func minimumOffset(_ scrollView: UIScrollView) -> CGFloat {
+        -scrollView.adjustedContentInset.top
+    }
+
+    private func maximumOffset(_ scrollView: UIScrollView) -> CGFloat {
+        max(
+            minimumOffset(scrollView),
+            scrollView.contentSize.height - scrollView.bounds.height
+                + scrollView.adjustedContentInset.bottom
+        )
+    }
+
+    private func scrollRange(_ scrollView: UIScrollView) -> CGFloat {
+        maximumOffset(scrollView) - minimumOffset(scrollView)
+    }
+
+    #if DEBUG
+    private func poseName(_ pose: DeviceLayout.Pose) -> String {
+        switch pose {
+        case .standard: "standard"
+        case .folded: "folded"
+        case .unfolded: "unfolded"
+        case .partiallyFolded: "partiallyFolded"
+        }
+    }
+    #endif
+}
+
+#if DEBUG
+/// One-pixel accessibility probe carrying the last completed Duo reflow report.
+@MainActor
+private final class UKScrollReflowTraceView: UIView {
+    override init(frame: CGRect = .zero) {
+        super.init(frame: frame)
+        alpha = 0.02
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = UKScrollReflowCoordinator.traceIdentifier
+        accessibilityLabel = "Duo scroll reflow trace"
+        accessibilityTraits = .staticText
+        accessibilityValue = "{\"format\":\"duo-scroll-reflow-v2\",\"state\":\"idle\"}"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func begin(generation: Int, from: String, to: String) {
+        publish([
+            "format": "duo-scroll-reflow-v2", "state": "running",
+            "generation": generation, "from": from, "to": to,
+        ])
+    }
+
+    func finish(_ report: [String: Any]) {
+        var settled = report
+        settled["state"] = "complete"
+        publish(settled)
+    }
+
+    private func publish(_ report: [String: Any]) {
+        let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+        accessibilityValue = data.flatMap { String(data: $0, encoding: .utf8) }
+    }
+}
+#endif
+#endif

@@ -142,7 +142,9 @@ final class UKSuggestionsViewController:
     }
 
     private let viewModel = SuggestionsViewModel(filter: .defaults())
-    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private lazy var collection = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: makeLayout()
+    )
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
     private var gate: UKReloadGate?
     private var inner: UIView?
@@ -212,6 +214,7 @@ final class UKSuggestionsViewController:
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        collection.accessibilityIdentifier = "fst.suggestions.collection"
         observations.observe { [weak self] in
             _ = FestivalSheetCoverage.shared.count
             self?.updateArtworkWindow()
@@ -257,6 +260,52 @@ final class UKSuggestionsViewController:
             }
         }
         if groupSize > 1 { refreshVisibleBatch() }
+    }
+
+    override func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, collection === self.collection,
+              let dataSource else {
+            return super.ukScrollReflowPosition(in: scrollView)
+        }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource.itemIdentifier(for: indexPath),
+                  let identifier = scrollIdentifier(item),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return (identifier, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    override func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, collection === self.collection,
+              let item = dataSource?.snapshot().itemIdentifiers.first(where: {
+                  self.scrollIdentifier($0) == anchor.identifier
+              }), let dataSource,
+              let indexPath = dataSource.indexPath(for: item) else {
+            return super.ukScrollReflowFrame(for: anchor, in: scrollView)
+        }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
+    }
+
+    private func scrollIdentifier(_ item: Item) -> String? {
+        switch item {
+        case let .categories(ids): "categories:\(ids.joined(separator: ","))"
+        case .footer: "footer"
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -556,6 +605,9 @@ final class UKSuggestionsViewController:
         snapshot.appendSections([.cards, .footer])
         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
         snapshot.appendItems([.footer], toSection: .footer)
+        if instrumentsChanged || Set(snapshot.itemIdentifiers) != existing {
+            collection.ukScrollReflowIntentDidChange()
+        }
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
         warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation)

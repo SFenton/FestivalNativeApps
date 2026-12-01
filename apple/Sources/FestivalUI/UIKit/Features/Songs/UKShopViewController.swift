@@ -206,7 +206,8 @@ final class UKShopFilterSheetController: UKFormViewController {
 /// The Item Shop page (``ShopScreen``): public Shop offers as song rows or a cover grid, with
 /// Sort, Filter and the List/Grid switch, the loading, failed, empty and paused states, and the
 /// official bag link on every offer.
-final class UKShopViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKPageMenuProviding {
+final class UKShopViewController:
+    UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKPageMenuProviding, UKScrollReflowSource {
     private let context: UKContext
     private let pushed: Bool
     private var session: FestivalSession { context.session }
@@ -257,7 +258,9 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private lazy var collectionView = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: makeLayout()
+    )
     private let rowHeightMeasurer = UKSongRowHeightMeasurer()
     private var dataSource: UICollectionViewDiffableDataSource<ShopSection, ShopItem>!
     private var gate: UKReloadGate!
@@ -325,6 +328,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
         setContentScrollView(collectionView)
+        ukRegisterScrollReflow(collectionView, source: self)
         configureDataSource()
         gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
         gate.onReveal = { [weak self] in self?.revealOffers() }
@@ -378,6 +382,47 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         super.viewDidLayoutSubviews()
         if lastOfferLayout != offerLayout { recompute() }
         updateScrollRoomProbe()
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource?.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            let identifier = switch item {
+            case let .notice(index): "notice:\(index)"
+            case let .offer(id): "offer:\(id)"
+            }
+            return (identifier, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView,
+              let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  switch $0 {
+                  case let .notice(index): anchor.identifier == "notice:\(index)"
+                  case let .offer(id): anchor.identifier == "offer:\(id)"
+                  }
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     // MARK: Load
@@ -790,6 +835,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let items = snapshot.itemIdentifiers.map { "\($0)" } + disclosureItems.map(\.0)
         if layout != lastOfferLayout || items != lastItems {
             let reordered = items != lastItems
+            if modeChanged || reordered { collectionView.ukScrollReflowIntentDidChange() }
             if modeChanged {
                 // The same offer uses a different cell and action when List becomes Grid.
                 let retained = Set(dataSource.snapshot().itemIdentifiers)

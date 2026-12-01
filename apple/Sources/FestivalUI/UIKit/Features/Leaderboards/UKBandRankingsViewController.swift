@@ -77,10 +77,12 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         view.backgroundColor = .clear
         ukInstallAccountItems()
         ukSetPageTitle("\(bandType.label) Rankings")
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)
         }
+        boardView.collectionView.accessibilityIdentifier = "fst.band-rankings.rows"
         boardView.rowsInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16)
         boardView.headInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 0, trailing: 16)
         boardView.onLayout = { [weak self] in
@@ -88,6 +90,11 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(verticalBar)"
             if key != lastFitKey {
                 lastFitKey = key
+                if case let .loaded(payload) = state,
+                   boardView.rebindFittedRows(makeRows(payload)) {
+                    applyChrome()
+                    return
+                }
                 render()
             }
         }
@@ -257,13 +264,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                 )
                 heads.append(("empty", ukPadded(empty, UIEdgeInsets(top: 0, left: 0, bottom: 6, right: 0))))
             }
-            for entry in entries {
-                let route = BandRankingRow.route(entry, bandType: bandType)
-                let model = UKRankingRowModels.band(entry: entry, metric: rankBy, columns: columns)
-                rows.append((entry.teamKey, UKRankingRowModels.row(model, selectedBand: false) { [weak self] in
-                    self?.context.navigator?.push(route)
-                }))
-            }
+            rows = makeRows(payload, columns: columns)
         }
         boardView.setContent(headViews: heads, rowItems: rows)
         statusHost?.removeFromSuperview()
@@ -279,6 +280,21 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             ])
         }
         applyChrome()
+    }
+
+    private func makeRows(
+        _ payload: BandRankingsPayload, columns: LeaderboardRowColumns? = nil
+    ) -> [(id: String, row: UKLeaderboardRow)] {
+        let fitted = columns ?? (payload.rankings.entries.isEmpty
+            ? nil
+            : LeaderboardRowColumns.bandRankings(payload.rankings.entries, metric: rankBy))
+        return payload.rankings.entries.map { entry in
+            let route = BandRankingRow.route(entry, bandType: bandType)
+            let model = UKRankingRowModels.band(entry: entry, metric: rankBy, columns: fitted)
+            return (entry.teamKey, UKRankingRowModels.row(model, selectedBand: false) { [weak self] in
+                self?.context.navigator?.push(route)
+            })
+        }
     }
 
     private func applyChrome() {

@@ -85,6 +85,10 @@ extension UKRootViewController {
         HingePresence.shared.record(hinge: signals.hinge, verticalBarEdge: signals.verticalBarEdge)
         let next = DeviceLayout.resolve(signals.applyingDebugOverrides())
         if next != layout {
+            scrollReflow.begin(
+                visiblePages: scrollReflowPages(), from: layout, to: next,
+                revision: { [weak self] in self?.session.publicationRevision ?? -1 }
+            )
             layout = next
             shellState.layout = next
             layoutDidChange()
@@ -131,6 +135,15 @@ extension UKRootViewController {
         searchController?.refreshFieldPlacement()
         updateEdgeSwipe()
         drawer?.view.setNeedsLayout()
+    }
+
+    /// Only the pages actually visible in the selected section participate in a
+    /// reflow capture. Both panes of an on-demand split are included independently.
+    private func scrollReflowPages() -> [UIViewController] {
+        if searchActive, let searchController { return [searchController] }
+        guard let stack = stacks[selected] else { return [] }
+        if stack.chromePages.isEmpty { return [] }
+        return stack.chromePages
     }
 
     // MARK: Section set
