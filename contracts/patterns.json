@@ -4706,6 +4706,10 @@
           {
             "path": "apple/Sources/FestivalAppSupport/SettingsTopic.swift",
             "symbol": "SettingsTopic"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
+            "symbol": "placeBand"
           }
         ],
         "android": [
