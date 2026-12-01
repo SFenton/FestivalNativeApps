@@ -697,11 +697,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     @MainActor
     private func assertSplitCloseAnimation(_ trace: SplitAnimationTrace, phase: String) {
         XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
-        guard let target = trace.target, target.trailing == .zero,
+        guard let target = trace.target, target.trailing.width > 0, target.trailing.height > 0,
               trace.targetTrailingOpacity == 0,
               let first = trace.samples.first,
               let last = trace.samples.last else {
-            XCTFail("\(phase): close did not settle with the outgoing rail at zero opacity: \(trace.raw)")
+            XCTFail("\(phase): close did not keep the outgoing pane's valid geometry at zero opacity: \(trace.raw)")
             return
         }
         XCTAssertEqual(last.frames, target)

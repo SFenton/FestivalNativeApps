@@ -85,6 +85,99 @@ struct UIKitLayoutReuseTests {
         ))
     }
 
+    @Test("A root split restores its flyout after an interrupted opening close")
+    func rootSplitRestoresFlyoutAndReleasesDetail() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.ownsRootWithoutAllocation)
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.openRootDetail()
+        #expect(harness.hasTrailingNavigationResource)
+        #expect(harness.railOwnerIsRoot)
+        #expect(harness.rootBackIdentifier == "fst.split.close")
+        #expect(harness.splitBackItemCount == 1)
+
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(harness.closeDetail())
+        for _ in 0..<30 where harness.hasTrailingPane {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(harness.railOwnerIsRoot)
+        #expect(!harness.hasTrailingPane)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(!harness.rootHidesBack)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("A settled pushed-list split keeps both Back roles and releases on close")
+    func pushedListSplitRestoresNativeBackAndReleasesDetail() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(harness.ownsRootWithoutAllocation)
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.openListDetail()
+        #expect(harness.hasTrailingNavigationResource)
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.railOwnerIsDetail)
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.detailDiffersFromList)
+        #expect(harness.splitBackItemCount == 1)
+        #expect(harness.listBackItemCount == 1)
+
+        harness.closeDetail()
+        #expect(harness.outgoingPaneHasValidSize)
+        #expect(harness.splitBackItemCount == 1)
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(!harness.hasTrailingPane)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("Ordinary phone navigation never allocates the split stack or changes Back")
+    func ordinaryPhoneKeepsNativeNavigationOnly() async throws {
+        let harness = UKSectionStackLifecycleHarness(.ordinaryPhone)
+        let window = harness.mount(size: CGSize(width: 402, height: 874))
+        defer { harness.unmount(window) }
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.pushList()
+        #expect(harness.leadingPageDiffersFromRoot)
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        for _ in 0..<30 where harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!harness.leadingTransitionIsActive)
+
+        harness.pop()
+        for _ in 0..<20 where !harness.railOwnerIsRoot {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(harness.railOwnerIsRoot)
+        #expect(!harness.hasTrailingNavigationResource)
+    }
+
     private actor DensePreviewTransport: HTTPTransport {
         private(set) var chartReads = 0
 
