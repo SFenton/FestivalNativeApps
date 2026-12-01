@@ -65,6 +65,27 @@ window missed. The earlier public Lead board transition fell from 229.21 to
 16.67 ms in a matched comparison, while another Detail push still hit 58.34 ms.
 These are individual trace observations, not population percentiles.
 
+## Suggestions simulator comparison — not a physical p99 result
+
+The folded 466 × 678 pt Duo simulator ran an optimized build with 108 synthetic
+songs, 432 scores, staggered cover arrivals, and a 2,500 pt/s scroll through
+continuation batches. `62b123eb4` prepares newly appended card views before the
+collection needs them and avoids requesting already decoded covers. Across the
+instrumented cold passes, main-thread turns over 8 ms went from **36 and 47**
+to **16, 18 and 16**; the worst turn went from **18.39–19.29 ms** to
+**14.72–15.22 ms**. This spreads work rather than removing all of it: cold
+run-loop p95 rose from **0.77–0.83 ms** to **2.71–2.79 ms**.
+
+The render-service CPU and GPU data are simulator-host measurements. Aggregate
+GPU time was **116 vs 115 ms/s** in the instrumented comparison and **132 ms/s**
+in the lower-overhead candidate runs; there is no demonstrated GPU win.
+Those repeat runs still had cold turns over 8 ms (24, 37, 40), and their
+reverse passes peaked at **23.64–33.03 ms**. The guest app Time Profiler stream
+did not return usable samples; the [exported Instruments trace](apple/build/perf/suggestions-simulator-20261201/suggestions-render-profiler/time-profile.xml)
+is `SimRenderServer`, not the app. Use the [per-round evidence](apple/build/perf/suggestions-simulator-20261201/)
+for comparison. The simulator runs do not establish that the reported live
+Suggestions stutter is fixed.
+
 ## Next physical day
 
 1. Establish the exact source, executable hash, signing/install receipt and
