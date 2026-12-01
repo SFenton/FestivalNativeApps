@@ -517,6 +517,10 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         column.axis = .vertical
         column.spacing = 16
         column.isUserInteractionEnabled = false
+        // The card is the element and speaks every value; its drawn labels are decoration
+        // (`.accessibilityElement(children: .ignore)`), as in Song and Notifications rows. Left
+        // exposed, the audit reports each one as element-less "partially unsupported" (#711).
+        column.accessibilityElementsHidden = true
         card.embed(column, insets: UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))
         card.isAccessibilityElement = true
         card.accessibilityLabel = "Activation \(row.number)"
