@@ -476,17 +476,22 @@ struct SuggestionsPaginationPolicyTests {
             mixGeneration: 1, batchGeneration: 1, filter: filter, visibleInstruments: [.lead]
         )
         var claims = SuggestionsPaginationPolicy.Claims()
-        let firstClaim = claims.claim(first, canContinue: true)
+        let notPresented = claims.claim(first, rendered: nil, canContinue: true)
+        #expect(!notPresented)
+        let firstClaim = claims.claim(first, rendered: first, canContinue: true)
         #expect(firstClaim)
-        let duplicate = claims.claim(first, canContinue: true)
+        let duplicate = claims.claim(first, rendered: first, canContinue: true)
         #expect(!duplicate)
-        let unavailable = claims.claim(first, canContinue: false)
+        let unavailable = claims.claim(first, rendered: first, canContinue: false)
         #expect(!unavailable)
 
         let nextBatch = SuggestionsPaginationPolicy.Token(
             mixGeneration: 1, batchGeneration: 2, filter: filter, visibleInstruments: [.lead]
         )
-        let batchClaim = claims.claim(nextBatch, canContinue: true)
+        let stillShowingFirst = claims.claim(nextBatch, rendered: first, canContinue: true)
+        #expect(!stillShowingFirst,
+                "Another scroll callback for the old snapshot must not consume the next model batch")
+        let batchClaim = claims.claim(nextBatch, rendered: nextBatch, canContinue: true)
         #expect(batchClaim)
 
         var changedFilter = filter
@@ -494,16 +499,18 @@ struct SuggestionsPaginationPolicyTests {
         let filtered = SuggestionsPaginationPolicy.Token(
             mixGeneration: 1, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
         )
-        let filterClaim = claims.claim(filtered, canContinue: true)
+        let staleFilter = claims.claim(filtered, rendered: nextBatch, canContinue: true)
+        #expect(!staleFilter)
+        let filterClaim = claims.claim(filtered, rendered: filtered, canContinue: true)
         #expect(filterClaim)
 
         let refreshed = SuggestionsPaginationPolicy.Token(
             mixGeneration: 2, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
         )
-        let refreshClaim = claims.claim(refreshed, canContinue: true)
+        let refreshClaim = claims.claim(refreshed, rendered: refreshed, canContinue: true)
         #expect(refreshClaim)
         claims.reset()
-        let resetClaim = claims.claim(first, canContinue: true)
+        let resetClaim = claims.claim(first, rendered: first, canContinue: true)
         #expect(resetClaim)
     }
 

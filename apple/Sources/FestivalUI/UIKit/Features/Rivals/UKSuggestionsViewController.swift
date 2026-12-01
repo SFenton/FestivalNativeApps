@@ -176,7 +176,7 @@ final class UKSuggestionsViewController:
     private var cardWarmInterruptionTask: Task<Void, Never>?
     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
     private var presentationGeneration = 0
-    private var renderedBatchGeneration: Int?
+    private var renderedBoundary: SuggestionsPaginationPolicy.Token?
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
@@ -524,11 +524,11 @@ final class UKSuggestionsViewController:
         }
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
-        let appendedBatch = renderedBatchGeneration != generation
+        let appendedBatch = renderedBoundary?.batchGeneration != generation
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
             initialBatch = (mix, generation)
         }
-        guard showsCollection, let dataSource else { cancelArtworkWindow(); return }
+        guard showsCollection, let dataSource else { renderedBoundary = nil; cancelArtworkWindow(); return }
         // A prefetched continuation must be painted on its first visible frame, even during a fling.
         let playsEntrance = initialBatch?.batch == generation && !settledGenerations.contains(generation)
         fadeIndexes = FadeStagger.batchIndexes(
@@ -559,7 +559,9 @@ final class UKSuggestionsViewController:
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
         warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation)
-        renderedBatchGeneration = generation
+        renderedBoundary = SuggestionsPaginationPolicy.Token(
+            mixGeneration: mix, batchGeneration: generation, filter: viewModel.filter, visibleInstruments: instruments
+        )
         updateArtworkWindow()
     }
 
@@ -891,7 +893,7 @@ final class UKSuggestionsViewController:
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
         cancelCardWarmup()
-        renderedBatchGeneration = nil
+        renderedBoundary = nil
         cancelArtworkWindow()
         lastArtworkOffset = nil
         artworkDirection = .forward
@@ -913,7 +915,8 @@ final class UKSuggestionsViewController:
             visibleInstruments: visibleInstruments
         )
         guard continuationClaims.claim(
-            token, canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+            token, rendered: renderedBoundary,
+            canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
         ) else { return }
         runTask { [weak self] in
             guard let self else { return }
@@ -923,7 +926,7 @@ final class UKSuggestionsViewController:
                 filter: self.viewModel.filter,
                 visibleInstruments: self.visibleInstruments
             )
-            guard current == token else { return }
+            guard current == token, self.renderedBoundary == token else { return }
             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
         }
     }

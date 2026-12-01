@@ -71,11 +71,12 @@ enum SuggestionsPaginationPolicy {
         /// Claims a token if no identical request has already been scheduled.
         ///
         /// - Parameters:
-        ///   - token: Current list boundary.
+        ///   - token: Latest model boundary.
+        ///   - rendered: Boundary in the installed collection snapshot that requested more content.
         ///   - canContinue: Whether more categories are currently available.
         /// - Returns: True for the one request that should run.
-        mutating func claim(_ token: Token, canContinue: Bool) -> Bool {
-            guard canContinue, latest != token else { return false }
+        mutating func claim(_ token: Token, rendered: Token?, canContinue: Bool) -> Bool {
+            guard canContinue, rendered == token, latest != token else { return false }
             latest = token
             return true
         }
