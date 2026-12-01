@@ -58,6 +58,62 @@ absence of every animation or a result for the pending fix. For candidate
 acceptance, measure the contextual actions themselves in both directions;
 neither bell blur nor pane opacity is a substitute.
 
+The combined candidate is `integration/duo-simulator-candidate` at `9ff19193e`.
+It installs the native contextual items during the pane animation, keeps one
+Back owner through interruptions and releases the outgoing controller at
+settlement. An ordinary iPhone 18 Pro simulator verified the native item group
+held View Profile and Quick Links during Open, and only Quick Links during Back.
+It also restored two independently scrolled boards after an offset clamp.
+[Hosted verdicts](apple/build/perf/duo-reflow-20261201/combined-hosted/tests.tsv)
+do not measure the system-rendered vertical bar on a Duo. Keep the candidate off
+the integration branch until the real Duo journeys and synchronized glyph
+captures can run.
+
+## Inner-display fold: vertical motion and reading position
+
+The [real hinge recording](apple/build/perf/duo-reflow-20261201/reflow-gif/duo-reflow.gif)
+at `9ff19193e` reproduced two different problems. Songs kept the same two
+columns, but replacing the entire collection layout moved a 64 pt card about
+121 pt upward before returning it to its original Y. In a separate stack
+reproduction, Compete's content briefly measured 113 pt rather than 5,227 pt;
+UIKit clamped the offset from 162 pt to the top (-82 pt). A settled snapshot
+alone misses the Songs motion; a test that starts at the top misses the stack
+regression. Both require a real scrolled, same-scene flat → book → flat journey.
+
+The [baseline recordings and per-frame measurements](apple/build/perf/duo-global-axis-20261201/before/)
+cover populated native pages, split panes, a sheet, largest text and Reduce Motion
+on the 951 × 669 pt Duo simulator. Three independent accessibility-frame
+checks failed on the original candidate: Compete, Player Profile and Song
+Detail each returned **244.33 pt** away from the original reading position.
+Smooth horizontal motion, actual content wrapping, and final reading position
+must be checked separately. No production service or physical device is part
+of these comparisons.
+
+**Fix and native results (`integration/duo-simulator-candidate`, `8e09ad6c3`).**
+Songs, Shop, Suggestions and wide boards now refit the installed collection
+layout rather than swapping away its vertical measurements. The stack grids
+used by Profile, Statistics, Compete, Rivals and Song Detail retain their row
+containers and constraints when only the column widths change. Split panes
+resize without publishing navigation; the full-screen Paths viewer follows the
+current reserved region. Genuine text wrapping, topology changes and end clamps
+still use native layout. With Reduce Motion, no extra glide is added.
+
+Across [24 fixture page and mode configurations, both directions](apple/build/perf/duo-global-axis-20261201/motion-matrix.tsv),
+no sampled retained top edge went outside its two settled Y positions. The
+independently measured Songs card stayed at **Y = 363 pt** while changing width;
+previously it reached **242 pt**. Compete, Profile, Song Detail and Statistics
+each went from **244.33 pt to 0 pt** of round-trip reading-position drift. The
+scrolled Leaderboards/Rankings, Song Detail/Duos and Rivals/detail splits also
+returned to their original widths and reading positions. These are measurements
+of the named targets, **not** an FPS result or a claim about unsampled frames.
+The [source map](apple/build/perf/duo-global-axis-20261201/verified/sources.json)
+distinguishes captures of the collection fix from the final width/Reduce Motion
+refinement. Raw evidence and GIFs are local ignored artifacts.
+
+Recordings: [matched before/after](apple/build/perf/duo-global-axis-20261201/gifs/before-after.gif)
+· [four pages](apple/build/perf/duo-global-axis-20261201/gifs/pages.gif)
+· [three split views and Paths](apple/build/perf/duo-global-axis-20261201/gifs/splits.gif).
+
 ## Physical Duo performance
 
 Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
