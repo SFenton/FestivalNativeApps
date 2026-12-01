@@ -47,6 +47,29 @@ import Testing
     #expect(complete)
     #expect(pass.snapshots == ["leading-restored", "trailing-restored"])
 }
+
+@Test @MainActor func animatedScrollReflowCorrectsEveryInFlightLayoutBeforeSettling() {
+    let pass = DuoScrollReflowPolicy.Pass(["anchor"])
+    #expect(pass.sample(where: { $0 == "anchor" }) { $0 += "-1" })
+    #expect(pass.sample(where: { $0 == "anchor-1" }) { $0 += "-2" })
+    #expect(pass.snapshots == ["anchor-1-2"])
+    #expect(pass.settle(where: { $0 == "anchor-1-2" }))
+    #expect(!pass.sample(where: { _ in true }) { _ in Issue.record("Settled twice") })
+}
+
+@Test func horizontalReflowTranslationNeverCarriesVerticalFlight() throws {
+    let offset = try #require(DuoScrollReflowPolicy.horizontalTransitionOffset(
+        presentedMinX: 312, targetMinX: 284
+    ))
+    #expect(offset == CGPoint(x: 28, y: 0))
+    #expect(DuoScrollReflowPolicy.horizontalTransitionOffset(
+        presentedMinX: 10.25, targetMinX: 10
+    ) == nil)
+    #expect(DuoScrollReflowPolicy.horizontalTransitionOffset(
+        presentedMinX: .nan, targetMinX: 10
+    ) == nil)
+}
+
 @Test func scrollCorrectionUsesASignedSemanticDeltaAndClampsToTheNewRange() throws {
     let moved = try #require(DuoScrollReflowPolicy.correction(
         capturedViewportY: 72, currentViewportY: 106, offset: 800,

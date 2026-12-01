@@ -75,6 +75,7 @@ struct UIKitLayoutReuseTests {
         coordinator.begin(visiblePages: panes.map(\.owner), from: flat, to: book, revision: { 1 })
         for (owner, board, expected) in panes.reversed() {
             let list = board.collectionView
+            let token = try #require(coordinator.layoutTransitionWillBegin(for: list))
             owner.view.frame.size.width += 24
             // Reproduce a collection's temporary clamp into the first screen while it refits.
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
@@ -85,7 +86,93 @@ struct UIKitLayoutReuseTests {
             let actual = try #require(board.ukScrollReflowPosition(in: list))
             #expect(actual.anchor.identifier == expected.anchor.identifier)
             #expect(abs(actual.viewportY - expected.viewportY) <= 1)
+            let firstCorrection = list.contentOffset.y
+            list.setContentOffset(
+                CGPoint(x: 0, y: list.contentOffset.y - 37), animated: false
+            )
+            coordinator.layoutDidFinish(for: owner, scrollView: list)
+            let repeated = try #require(board.ukScrollReflowPosition(in: list))
+            #expect(repeated.anchor.identifier == expected.anchor.identifier)
+            #expect(abs(repeated.viewportY - expected.viewportY) <= 1)
+            #expect(abs(list.contentOffset.y - firstCorrection) <= 1)
+            coordinator.layoutTransitionDidFinish(token, for: owner, scrollView: list)
         }
+    }
+
+    @Test("A retained Duo grid paints intermediate X frames without vertical flight or AX replacement")
+    func retainedGridReflowsHorizontallyWithStableAccessibility() async throws {
+        let reduceMotion = UserDefaults.standard.object(forKey: "fst.accessibility.reduceMotion")
+        UserDefaults.standard.set(false, forKey: "fst.accessibility.reduceMotion")
+        defer {
+            if let reduceMotion {
+                UserDefaults.standard.set(reduceMotion, forKey: "fst.accessibility.reduceMotion")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "fst.accessibility.reduceMotion")
+            }
+        }
+        let flat = RailActions().chromeLayout
+        var layout = flat
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let grid = UKProfileColumnGrid(
+            columns: .fixed(2), spacing: WideColumns.spacing, rowSpacing: 12
+        )
+        grid.layoutProvider = { layout }
+        grid.frame = CGRect(x: 16, y: 80, width: 835, height: 160)
+        grid.translatesAutoresizingMaskIntoConstraints = true
+        owner.view.addSubview(grid)
+        let cards = (0..<2).map { index in
+            let card = UIControl()
+            card.isAccessibilityElement = true
+            card.accessibilityIdentifier = "fst.test.reflow.card.\(index)"
+            card.accessibilityLabel = "Card \(index)"
+            card.accessibilityTraits = .button
+            card.heightAnchor.constraint(equalToConstant: 72).isActive = true
+            return card
+        }
+        grid.setCells(cards)
+        grid.prepare(width: grid.bounds.width)
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
+        let before = try #require(cards.last.flatMap { card in
+            card.window.map { card.convert(card.bounds, to: $0) }
+        })
+        layout = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        grid.prepare(width: grid.bounds.width)
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
+        let after = try #require(cards.last.flatMap { card in
+            card.window.map { card.convert(card.bounds, to: $0) }
+        })
+        #expect(abs(before.minX - after.minX) > 10)
+        #expect(abs(before.minY - after.minY) <= 0.5)
+
+        let animated = try #require(cards.last)
+        let presentation = try #require(animated.layer.presentation())
+        let paintedWindow = try #require(window.layer.presentation())
+        var xSamples = [Double(presentation.convert(presentation.bounds, to: paintedWindow).minX)]
+        var ySamples = [Double(presentation.convert(presentation.bounds, to: paintedWindow).minY)]
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(20))
+            guard let presented = animated.layer.presentation(),
+                  let paintedWindow = window.layer.presentation() else { continue }
+            let frame = presented.convert(presented.bounds, to: paintedWindow)
+            xSamples.append(Double(frame.minX))
+            ySamples.append(Double(frame.minY))
+        }
+        let lowX = Double(min(before.minX, after.minX)) + 0.5
+        let highX = Double(max(before.minX, after.minX)) - 0.5
+        #expect(xSamples.contains { $0 > lowX && $0 < highX })
+        #expect(ySamples.allSatisfy { abs($0 - Double(after.minY)) <= 0.5 })
+        #expect(animated.accessibilityIdentifier == "fst.test.reflow.card.1")
+        #expect(animated.accessibilityLabel == "Card 1")
+        #expect(animated.accessibilityTraits.contains(.button))
     }
 
     @Test("A split-forwarded page action retains the installed rail item")

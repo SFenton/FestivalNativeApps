@@ -1,4 +1,5 @@
 #if os(iOS)
+import FentonAppleCore
 import UIKit
 
 // MARK: - Anchor contracts
@@ -100,13 +101,101 @@ enum UKScrollReflowStack {
     }
 }
 
-/// A collection view that reports one completed native layout event. It has no timers,
-/// hierarchy search or work between layout passes.
+/// A collection view that reports native layout events and keeps retained visible cells
+/// on the shared horizontal-only reflow path.
 @MainActor
 final class UKScrollReflowCollectionView: UICollectionView {
+    private final class WeakCell {
+        weak var value: UICollectionViewCell?
+        init(_ value: UICollectionViewCell) { self.value = value }
+    }
+
+    private static let horizontalReflowKey = "festival.collection-hinge-reflow"
+    private var horizontalOrigins: [(WeakCell, CGFloat)] = []
+    private var accessibilityObserver: UKAccessibilityObserver?
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        ukPlayHorizontalScrollReflow()
         ukScrollReflowLayoutDidFinish()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, accessibilityObserver == nil {
+            accessibilityObserver = UKAccessibilityObserver { [weak self] in
+                if UKAccessibility.reduceMotion || UIAccessibility.isReduceMotionEnabled {
+                    self?.ukCancelHorizontalScrollReflow()
+                }
+            }
+        } else if window == nil {
+            ukCancelHorizontalScrollReflow()
+            accessibilityObserver = nil
+        }
+    }
+
+    override func setCollectionViewLayout(
+        _ layout: UICollectionViewLayout, animated: Bool
+    ) {
+        setCollectionViewLayout(layout, animated: animated, completion: nil)
+    }
+
+    override func setCollectionViewLayout(
+        _ layout: UICollectionViewLayout, animated: Bool,
+        completion: ((Bool) -> Void)?
+    ) {
+        let token = animated ? ukScrollReflowLayoutTransitionWillBegin() : nil
+        if token != nil { ukCancelHorizontalScrollReflow() }
+        super.setCollectionViewLayout(layout, animated: animated) { [weak self] completed in
+            if let token { self?.ukScrollReflowLayoutTransitionDidFinish(token) }
+            completion?(completed)
+        }
+    }
+
+    /// Captures only currently painted collection cells so invalidating an installed
+    /// layout can still glide real cards horizontally without a snapshot or hierarchy search.
+    func ukBeginHorizontalScrollReflow() {
+        ukCancelHorizontalScrollReflow()
+        guard !UKAccessibility.reduceMotion, !UIAccessibility.isReduceMotionEnabled,
+              !isTracking, !isDecelerating, let window,
+              let paintedWindow = window.layer.presentation() else { return }
+        horizontalOrigins = visibleCells.compactMap { cell in
+            guard !cell.isHidden, cell.alpha > 0.01,
+                  let presented = cell.layer.presentation() else { return nil }
+            return (WeakCell(cell), presented.convert(presented.bounds, to: paintedWindow).minX)
+        }
+    }
+
+    func ukCancelHorizontalScrollReflow() {
+        horizontalOrigins.removeAll()
+        visibleCells.forEach { $0.layer.removeAnimation(forKey: Self.horizontalReflowKey) }
+    }
+
+    private func ukPlayHorizontalScrollReflow() {
+        guard !horizontalOrigins.isEmpty else { return }
+        let origins = horizontalOrigins
+        horizontalOrigins.removeAll()
+        guard !UKAccessibility.reduceMotion, !UIAccessibility.isReduceMotionEnabled,
+              !isTracking, !isDecelerating, let window else { return }
+        for (retained, presentedMinX) in origins {
+            guard let cell = retained.value, cell.window === window, cell.transform.isIdentity,
+                  !cell.bounds.isEmpty else { continue }
+            let targetMinX = cell.convert(cell.bounds, to: window).minX
+            guard let offset = DuoScrollReflowPolicy.horizontalTransitionOffset(
+                presentedMinX: presentedMinX, targetMinX: targetMinX
+            ) else {
+                horizontalOrigins.append((retained, presentedMinX))
+                continue
+            }
+            cell.layer.removeAnimation(forKey: Self.horizontalReflowKey)
+            let animation = CABasicAnimation(keyPath: "position")
+            animation.isAdditive = true
+            animation.fromValue = NSValue(cgPoint: offset)
+            animation.toValue = NSValue(cgPoint: .zero)
+            animation.duration = FentonMotion().standard.duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cell.layer.add(animation, forKey: Self.horizontalReflowKey)
+        }
     }
 }
 
@@ -139,6 +228,7 @@ extension UIScrollView {
     /// or other programmatic move that expresses newer reader intent.
     func ukScrollReflowIntentDidChange() {
         ukScrollReflowActivity?.intentDidChange()
+        (self as? UKScrollReflowCollectionView)?.ukCancelHorizontalScrollReflow()
     }
 
     /// Tells the registered coordinator that native layout has reached this scroller.
@@ -146,6 +236,17 @@ extension UIScrollView {
         guard let activity = ukScrollReflowActivity,
               let coordinator = activity.coordinator, let owner = activity.owner else { return }
         coordinator.layoutDidFinish(for: owner, scrollView: self)
+    }
+
+    fileprivate func ukScrollReflowLayoutTransitionWillBegin() -> UInt64? {
+        guard let coordinator = ukScrollReflowActivity?.coordinator else { return nil }
+        return coordinator.layoutTransitionWillBegin(for: self)
+    }
+
+    fileprivate func ukScrollReflowLayoutTransitionDidFinish(_ token: UInt64) {
+        guard let activity = ukScrollReflowActivity,
+              let coordinator = activity.coordinator, let owner = activity.owner else { return }
+        coordinator.layoutTransitionDidFinish(token, for: owner, scrollView: self)
     }
 }
 
@@ -223,6 +324,12 @@ final class UKScrollReflowCoordinator {
     private var registrations: [Registration] = []
     private var activePass: DuoScrollReflowPolicy.Pass<Snapshot>?
     private var revisionProvider: (() -> Int)?
+    private var nextPassGeneration: UInt64 = 0
+    private var activePassGeneration: UInt64 = 0
+    private var nextTransitionToken: UInt64 = 0
+    private var collectionTransitions: [ObjectIdentifier: (token: UInt64, pass: UInt64)] = [:]
+    private var pendingSettlements: [ObjectIdentifier: UInt64] = [:]
+    private let transitionTicker = FrameTicker()
     #if DEBUG
     private var traceFrom = ""
     private var traceTo = ""
@@ -296,6 +403,13 @@ final class UKScrollReflowCoordinator {
             tracks = true
         }
         #endif
+        transitionTicker.stop()
+        collectionTransitions.removeAll()
+        pendingSettlements.removeAll()
+        for registration in registrations {
+            (registration.scrollView as? UKScrollReflowCollectionView)?
+                .ukCancelHorizontalScrollReflow()
+        }
         activePass = nil
         guard tracks else { revisionProvider = nil; return }
         revisionProvider = revision
@@ -320,6 +434,7 @@ final class UKScrollReflowCoordinator {
                 revision: revision(), offset: scrollView.contentOffset.y,
                 range: maximumOffset(scrollView) - minimumOffset(scrollView)
             )
+            (scrollView as? UKScrollReflowCollectionView)?.ukBeginHorizontalScrollReflow()
             #if DEBUG
             snapshot.identifier = scrollView.accessibilityIdentifier ?? "unidentified-scroll"
             snapshot.wasDeep = scrollRange(scrollView) > 1
@@ -348,8 +463,61 @@ final class UKScrollReflowCoordinator {
         if snapshots.isEmpty {
             revisionProvider = nil
         } else {
+            nextPassGeneration &+= 1
+            activePassGeneration = nextPassGeneration
             activePass = DuoScrollReflowPolicy.Pass(snapshots)
         }
+    }
+
+    /// Marks a real animated collection-layout transition so the semantic anchor is
+    /// re-applied on every intermediate native layout instead of only the first one.
+    func layoutTransitionWillBegin(for scrollView: UIScrollView) -> UInt64? {
+        guard let pass = activePass, pass.snapshots.contains(where: {
+            $0.scrollView === scrollView
+        }) else { return nil }
+        nextTransitionToken &+= 1
+        let token = nextTransitionToken
+        let startsTicker = collectionTransitions.isEmpty
+        let key = ObjectIdentifier(scrollView)
+        pendingSettlements[key] = nil
+        collectionTransitions[key] = (token, activePassGeneration)
+        if startsTicker {
+            transitionTicker.start { [weak self] _ in
+                self?.sampleActiveCollectionTransitions()
+            }
+        }
+        return token
+    }
+
+    private func sampleActiveCollectionTransitions() {
+        guard let pass = activePass else {
+            transitionTicker.stop()
+            return
+        }
+        let samples = pass.snapshots.compactMap {
+            snapshot -> (UIViewController, UIScrollView)? in
+            guard let owner = snapshot.ownerView, let scrollView = snapshot.scrollView,
+                  collectionTransitions[ObjectIdentifier(scrollView)]?.pass == activePassGeneration
+            else { return nil }
+            return (owner, scrollView)
+        }
+        for (owner, scrollView) in samples {
+            layoutDidFinish(for: owner, scrollView: scrollView)
+        }
+    }
+
+    /// Settles the newest animated transition after restoring its final model frame.
+    func layoutTransitionDidFinish(
+        _ token: UInt64, for owner: UIViewController, scrollView: UIScrollView
+    ) {
+        let key = ObjectIdentifier(scrollView)
+        guard let transition = collectionTransitions[key], transition.token == token else { return }
+        collectionTransitions[key] = nil
+        if collectionTransitions.isEmpty { transitionTicker.stop() }
+        guard transition.pass == activePassGeneration else { return }
+        sampleLayoutCompletion(
+            for: owner, scrollView: scrollView, settleImmediately: true
+        )
     }
 
     /// Restores one page scroller after that scroller's completed native layout event.
@@ -358,18 +526,34 @@ final class UKScrollReflowCoordinator {
     ///   - owner: Page whose scroller completed layout.
     ///   - scrollView: Registered scroller.
     func layoutDidFinish(for owner: UIViewController, scrollView: UIScrollView) {
+        sampleLayoutCompletion(
+            for: owner, scrollView: scrollView, settleImmediately: false
+        )
+    }
+
+    private func sampleLayoutCompletion(
+        for owner: UIViewController, scrollView: UIScrollView,
+        settleImmediately: Bool
+    ) {
         guard let pass = activePass else { return }
-        let complete = pass.restore(where: { $0.ownerView === owner && $0.scrollView === scrollView }) { snapshot in
+        var abandon = false
+        let sampled = pass.sample(where: {
+            $0.ownerView === owner && $0.scrollView === scrollView
+        }) { snapshot in
             #if DEBUG
             snapshot.layoutSamples += 1
             #endif
             guard scrollView.window != nil,
                   owner.navigationController?.topViewController == nil
-                    || owner.navigationController?.topViewController === owner else { return }
+                    || owner.navigationController?.topViewController === owner else {
+                abandon = true
+                return
+            }
             guard let source = snapshot.source.value else {
                 #if DEBUG
                 snapshot.anchorMissing = true
                 #endif
+                abandon = true
                 return
             }
             let revisionUnchanged = revisionProvider?() == snapshot.revision
@@ -378,12 +562,14 @@ final class UKScrollReflowCoordinator {
                 #if DEBUG
                 snapshot.dataChanged = !revisionUnchanged
                 #endif
+                abandon = true
                 return
             }
             guard !scrollView.isTracking, !scrollView.isDecelerating else {
                 #if DEBUG
                 snapshot.gestureInterrupted = true
                 #endif
+                abandon = true
                 return
             }
             guard scrollRange(scrollView) > 1,
@@ -415,9 +601,54 @@ final class UKScrollReflowCoordinator {
                 CGPoint(x: scrollView.contentOffset.x, y: correction.offset), animated: false
             )
         }
-        guard complete, activePass === pass else { return }
+        guard sampled else { return }
+        let transition = collectionTransitions[ObjectIdentifier(scrollView)]
+        if abandon || transition == nil || transition?.pass != activePassGeneration {
+            if abandon || settleImmediately {
+                settle(pass, for: owner, scrollView: scrollView)
+            } else {
+                scheduleSettlement(pass, for: owner, scrollView: scrollView)
+            }
+        } else {
+            return
+        }
+    }
+
+    private func scheduleSettlement(
+        _ pass: DuoScrollReflowPolicy.Pass<Snapshot>,
+        for owner: UIViewController, scrollView: UIScrollView
+    ) {
+        let key = ObjectIdentifier(scrollView)
+        guard pendingSettlements[key] != activePassGeneration else { return }
+        let generation = activePassGeneration
+        pendingSettlements[key] = generation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activePass === pass,
+                  self.activePassGeneration == generation else { return }
+            if self.collectionTransitions[ObjectIdentifier(scrollView)]?.pass == generation {
+                self.pendingSettlements[key] = nil
+                return
+            }
+            self.settle(pass, for: owner, scrollView: scrollView)
+        }
+    }
+
+    private func settle(
+        _ pass: DuoScrollReflowPolicy.Pass<Snapshot>,
+        for owner: UIViewController, scrollView: UIScrollView
+    ) {
+        guard activePass === pass else { return }
+        pendingSettlements[ObjectIdentifier(scrollView)] = nil
+        let complete = pass.settle(where: {
+            $0.ownerView === owner && $0.scrollView === scrollView
+        })
+        guard complete else { return }
         activePass = nil
         revisionProvider = nil
+        transitionTicker.stop()
+        collectionTransitions = collectionTransitions.filter {
+            $0.value.pass != activePassGeneration
+        }
         #if DEBUG
         finishTrace(pass.snapshots)
         #endif

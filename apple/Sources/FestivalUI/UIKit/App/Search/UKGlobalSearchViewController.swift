@@ -569,6 +569,10 @@ final class UKGlobalSearchViewController:
                 return false
             })
         }
+        if !reflowing, let previous = dataSource?.snapshot(),
+           previous.itemIdentifiers != snapshot.itemIdentifiers {
+            collection.ukScrollReflowIntentDidChange()
+        }
         dataSource?.apply(snapshot, animatingDifferences: false)
         resultsHost.isHidden = items.isEmpty
         if !reflowing { scheduleAnnouncement(model.resultAnnouncement) }

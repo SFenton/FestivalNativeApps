@@ -156,6 +156,7 @@ final class UKSuggestionsViewController:
     private var previousVisible: Set<Int> = []
     private var previousDirection: SongsArtworkDirection?
     private var reflowPending = false
+    private var lastGridBand: HingeBand?
     private var desiredGroupSize: Int {
         collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || ukLayout.widthClass == .regular ? 1 : SuggestionsViewModel.pageSize
     }
@@ -251,6 +252,11 @@ final class UKSuggestionsViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let band = suggestionsGridBand
+        if band != lastGridBand {
+            lastGridBand = band
+            collection.collectionViewLayout.invalidateLayout()
+        }
         if mode == .list, dataSource != nil, desiredGroupSize != groupSize, !reflowPending {
             reflowPending = true
             DispatchQueue.main.async { [weak self] in
@@ -781,14 +787,28 @@ final class UKSuggestionsViewController:
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
             let grid = sectionIndex == 0 && (self?.ukLayout.widthClass == .regular)
             let columns = grid ? 2 : 1
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(320)
-            ))
-            let group = NSCollectionLayoutGroup.horizontal(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(320)),
-                repeatingSubitem: item, count: columns
+            let height = NSCollectionLayoutDimension.estimated(320)
+            let groupSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1), heightDimension: height
             )
-            group.interItemSpacing = .fixed(20)
+            let group: NSCollectionLayoutGroup
+            if columns == 2, let band = self?.suggestionsGridBand {
+                let subitems = [band.leadingWidth, band.trailingWidth].map {
+                    NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                        widthDimension: .absolute($0), heightDimension: height
+                    ))
+                }
+                group = .horizontal(layoutSize: groupSize, subitems: subitems)
+                group.interItemSpacing = .fixed(band.gap)
+            } else {
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: height
+                ))
+                group = .horizontal(
+                    layoutSize: groupSize, repeatingSubitem: item, count: columns
+                )
+                group.interItemSpacing = .fixed(20)
+            }
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = UKSuggestionInitialBatchCell.spacing
             section.contentInsets = NSDirectionalEdgeInsets(
@@ -796,6 +816,14 @@ final class UKSuggestionsViewController:
             )
             return section
         }
+    }
+
+    private var suggestionsGridBand: HingeBand? {
+        guard ukLayout.widthClass == .regular else { return nil }
+        let content = collection.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 16, dy: 0)
+        return UKHinge.band(
+            in: collection, layout: ukLayout, gutter: 20, contentFrame: content
+        )
     }
 
     // MARK: Delegate

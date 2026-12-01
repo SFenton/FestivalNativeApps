@@ -375,9 +375,11 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             let origin = row.convert(start, from: window)
             // The new leading constraint can precede the new frame during this layout pass.
             let targetX = plan.offsets[index % plan.offsets.count]
-            let offset = CGPoint(x: origin.x - targetX, y: origin.y - cell.frame.minY)
+            let offset = DuoScrollReflowPolicy.horizontalTransitionOffset(
+                presentedMinX: origin.x, targetMinX: targetX
+            )
             cell.layer.removeAnimation(forKey: Self.reflowKey)
-            guard abs(offset.x) > 0.5 || abs(offset.y) > 0.5 else { continue }
+            guard let offset else { continue }
             // An additive position does not scale the chart's text or change its fitted bounds.
             let animation = CABasicAnimation(keyPath: "position")
             animation.isAdditive = true

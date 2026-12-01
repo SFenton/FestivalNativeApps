@@ -23,11 +23,13 @@ enum DuoScrollReflowPolicy {
     final class Pass<Snapshot> {
         private(set) var snapshots: [Snapshot]
         private var pending: IndexSet
+        private var visiting: IndexSet
         private var remaining: Int
 
         init(_ snapshots: [Snapshot]) {
             self.snapshots = snapshots
             pending = IndexSet(integersIn: snapshots.indices)
+            visiting = []
             remaining = snapshots.count
         }
 
@@ -41,6 +43,38 @@ enum DuoScrollReflowPolicy {
             var snapshot = snapshots[index]
             apply(&snapshot)
             snapshots[index] = snapshot
+            remaining -= 1
+            return remaining == 0
+        }
+
+        /// Samples one pane without settling it, allowing an animated collection layout
+        /// to keep its reader anchor corrected on every intermediate layout callback.
+        ///
+        /// - Parameters:
+        ///   - matches: The pane represented by this callback.
+        ///   - apply: The correction for this layout frame.
+        /// - Returns: Whether a snapshot was sampled.
+        @discardableResult
+        func sample(
+            where matches: (Snapshot) -> Bool,
+            using apply: (inout Snapshot) -> Void
+        ) -> Bool {
+            guard let index = pending.first(where: {
+                !visiting.contains($0) && matches(snapshots[$0])
+            }) else { return false }
+            visiting.insert(index)
+            defer { visiting.remove(index) }
+            var snapshot = snapshots[index]
+            apply(&snapshot)
+            snapshots[index] = snapshot
+            return true
+        }
+
+        /// Settles a pane after an instantaneous layout or the final animated-layout
+        /// callback. Returns true only for the callback that finishes the whole pass.
+        func settle(where matches: (Snapshot) -> Bool) -> Bool {
+            guard let index = pending.first(where: { matches(snapshots[$0]) }) else { return false }
+            pending.remove(index)
             remaining -= 1
             return remaining == 0
         }
@@ -65,6 +99,22 @@ enum DuoScrollReflowPolicy {
         let wanted = offset + currentViewportY - capturedViewportY
         let target = min(max(minimumOffset, wanted), maximumOffset)
         return (target, target - offset)
+    }
+
+    /// The additive layer offset for a retained real card moving to a new horizontal
+    /// slot. Vertical model geometry belongs to the new layout and is never animated.
+    ///
+    /// - Parameters:
+    ///   - presentedMinX: The card's current painted leading edge.
+    ///   - targetMinX: The card's destination in the new layout.
+    /// - Returns: A finite horizontal-only translation, or `nil` below subpixel motion.
+    static func horizontalTransitionOffset(
+        presentedMinX: CGFloat, targetMinX: CGFloat
+    ) -> CGPoint? {
+        guard presentedMinX.isFinite, targetMinX.isFinite else { return nil }
+        let delta = presentedMinX - targetMinX
+        guard abs(delta) > 0.5 else { return nil }
+        return CGPoint(x: delta, y: 0)
     }
 
     private static func isInnerPose(_ pose: DeviceLayout.Pose) -> Bool {
