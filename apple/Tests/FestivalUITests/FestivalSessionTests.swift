@@ -10,15 +10,19 @@ private actor PublicationTransitionTransport: HTTPTransport {
     private var scoreQueries: [String] = []
     private let pinned: Bool
     private let advances: Bool
+    private let holdFirstCatalogue: Bool
+    private var held: CheckedContinuation<Void, Never>?
+    private var pending: CheckedContinuation<Void, Never>?
 
     /// Control whether the fixture supplies bound headers and a new generation.
     ///
     /// - Parameters:
     ///   - pinned: Simulate a publication-bound service response.
     ///   - advances: Move publication seven to eight on the second status read.
-    init(pinned: Bool = true, advances: Bool = true) {
+    init(pinned: Bool = true, advances: Bool = true, holdFirstCatalogue: Bool = false) {
         self.pinned = pinned
         self.advances = advances
+        self.holdFirstCatalogue = holdFirstCatalogue
     }
 
     /// Return a generation-tagged catalogue after each publication refresh.
@@ -42,6 +46,13 @@ private actor PublicationTransitionTransport: HTTPTransport {
                 throw FestivalAPIError.invalidPublication
             }
             songsReads.append(id)
+            if holdFirstCatalogue && songsReads.count == 1 {
+                await withCheckedContinuation { continuation in
+                    held = continuation
+                    pending?.resume()
+                    pending = nil
+                }
+            }
             return HTTPResult(
                 status: 200, data: Data("""
                 {"count":1,"songs":[{"songId":"fixture-\(id)",
@@ -73,6 +84,52 @@ private actor PublicationTransitionTransport: HTTPTransport {
     ///
     /// - Returns: Recorded solo chart query strings.
     func recordedScoreQueries() -> [String] { scoreQueries }
+
+    func waitForCatalogue() async {
+        if held == nil { await withCheckedContinuation { pending = $0 } }
+    }
+
+    func releaseCatalogue() {
+        held?.resume()
+        held = nil
+    }
+}
+
+@MainActor
+@Test func concurrentCatalogueConsumersShareTheReadButNotCancellation() async throws {
+    let transport = PublicationTransitionTransport(advances: false, holdFirstCatalogue: true)
+    let client = try FestivalAPI(transport: transport)
+    let session = FestivalSession(factory: { client })
+    let departing = Task { try await session.catalog() }
+    await transport.waitForCatalogue()
+    // This task can run only after the second main-actor caller has joined and suspended.
+    let release = Task { @MainActor in
+        departing.cancel()
+        await transport.releaseCatalogue()
+    }
+    let loaded = try await session.catalog()
+    await release.value
+    await #expect(throws: CancellationError.self) { try await departing.value }
+    #expect(loaded.catalog.songs.first?.songId == "fixture-7")
+    #expect(await transport.pinnedCatalogues() == [7])
+    _ = try await session.catalog()
+    #expect(await transport.pinnedCatalogues() == [7, 7], "A completed read is not a cache")
+}
+
+@MainActor
+@Test func laterPublicationGetsItsOwnPendingCatalogue() async throws {
+    let transport = PublicationTransitionTransport(holdFirstCatalogue: true)
+    let client = try FestivalAPI(transport: transport)
+    let session = FestivalSession(factory: { client })
+    _ = try await session.refreshPublication()
+    let previous = Task { try await session.catalog() }
+    await transport.waitForCatalogue()
+    _ = try await session.refreshPublication()
+    let current = try await session.catalog()
+    await transport.releaseCatalogue()
+    #expect(try await previous.value.observedPublicationId == 8)
+    #expect(current.catalog.songs.first?.songId == "fixture-8")
+    #expect(session.publicationId == 8)
 }
 
 /// Generate 105 unique catalog covers without downloading any image bytes.
