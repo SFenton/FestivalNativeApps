@@ -69,6 +69,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         view.backgroundColor = .clear
         scrollView.backgroundColor = .clear
         scrollView.alwaysBounceVertical = true
+        scrollView.accessibilityIdentifier = "fst.rivals.page.scroll"
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false

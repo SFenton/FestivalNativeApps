@@ -93,6 +93,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding {
         scrollView.alwaysBounceVertical = true
         scrollView.keyboardDismissMode = .interactive
         scrollView.backgroundColor = .clear
+        scrollView.accessibilityIdentifier = "fst.settings.page.scroll"
         view.addSubview(scrollView)
         column.axis = .vertical
         column.spacing = Self.cardSpacing

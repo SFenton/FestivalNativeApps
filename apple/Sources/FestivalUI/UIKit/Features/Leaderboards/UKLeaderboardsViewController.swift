@@ -134,6 +134,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.delegate = self
         scroll.backgroundColor = .clear
+        scroll.accessibilityIdentifier = "fst.leaderboards.list"
         content.axis = .vertical
         content.spacing = 24
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -398,7 +399,6 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             ? (width - 2 * LeaderboardsScreen.pagePadding - LeaderboardsScreen.cardSpacing) / 2
             : width - 2 * LeaderboardsScreen.pagePadding
         gridGeneration += 1
-        cards.removeAll()
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         return Grid(instruments: visibleInstruments, bands: BandType.allCases, columns: columns, cardWidth: cardWidth)
     }
@@ -479,11 +479,23 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         let stack = UIStackView(arrangedSubviews: [header, section])
         stack.axis = .vertical
         stack.spacing = 6
-        stack.isAccessibilityElement = false
-        stack.accessibilityContainerType = .semanticGroup
-        stack.accessibilityIdentifier = containerIdentifier
-        cards[id] = stack
-        return stack
+        stack.isUserInteractionEnabled = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let host = cards[id] ?? UIView()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        host.subviews.forEach { $0.removeFromSuperview() }
+        host.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: host.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        host.isAccessibilityElement = false
+        host.accessibilityContainerType = .semanticGroup
+        host.accessibilityIdentifier = containerIdentifier
+        cards[id] = host
+        return host
     }
 
     private func instrumentCard(_ instrument: Instrument, width: CGFloat) -> UIView {

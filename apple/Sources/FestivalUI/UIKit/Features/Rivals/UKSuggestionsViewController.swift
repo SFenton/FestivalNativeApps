@@ -200,6 +200,7 @@ final class UKSuggestionsViewController:
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        collection.accessibilityIdentifier = "fst.suggestions.collection"
         observations.observe { [weak self] in
             _ = FestivalSheetCoverage.shared.count
             self?.updateArtworkWindow()

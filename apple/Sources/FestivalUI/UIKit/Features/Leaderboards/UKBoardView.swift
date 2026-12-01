@@ -489,6 +489,20 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         }
     }
 
+    /// Rebinds fitted row models without replacing the mounted board's snapshot,
+    /// headers or tail. The logical row order must be unchanged.
+    ///
+    /// - Parameter rowItems: Rows in the same stable order as the current board.
+    /// - Returns: Whether the existing row items were retained and rebound.
+    @discardableResult
+    func rebindFittedRows(_ rowItems: [(id: String, row: UKLeaderboardRow)]) -> Bool {
+        let ids = rowItems.map(\.id)
+        guard ids == rowOrder else { return false }
+        rows = Dictionary(uniqueKeysWithValues: rowItems.map { ($0.id, $0.row) })
+        reconfigureRows()
+        return true
+    }
+
     // MARK: Layout
 
     /// The narrowest usable card width for a section-wide row plan, including book pose.

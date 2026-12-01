@@ -457,7 +457,20 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)|\(usesInstrumentTitle)"
         guard key != lastFitKey else { return }
         lastFitKey = key
-        if boardView.bounds.width > 0 { render() }
+        guard boardView.bounds.width > 0 else { return }
+        if case let .loaded(payload) = state {
+            let columns = fittedColumns()
+            if boardView.rebindFittedRows(makeRows(payload, columns: columns)) {
+                let footer = (shownEntries != nil && showsFooter(spotlightPlacement(entries: shownEntries ?? [])))
+                    ? makeFooter(columns: columns) : nil
+                let pinned = footer.map { pins($0) } ?? true
+                if pinned || footer == nil {
+                    applyChrome(footer: pinned ? footer : nil)
+                    return
+                }
+            }
+        }
+        render()
     }
 
     private func scrolled(_ scroll: UIScrollView) {
@@ -502,7 +515,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         ukSetPageTitle(pageTitle, mode: .inline)
         updatePinnedTitle()
         let columns = fittedColumns()
-        let metric = rankBy
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
         var tails: [(id: String, view: UIView)] = []
@@ -539,16 +551,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 let empty = UKEmptyStateView("No ranked players yet", placement: .inline, identifier: "fst.full-rankings.empty")
                 heads.append(("empty", ukPadded(empty, UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))))
             }
-            for entry in entries {
-                let model = UKRankingRowModels.account(
-                    entry: entry, metric: metric, isSelected: isSelectedAccount(entry.accountId), columns: columns
-                )
-                let route = AccountRankingRow.route(entry)
-                rows.append((entry.id, UKRankingRowModels.row(
-                    model, selectedBand: isSelectedAccount(entry.accountId),
-                    onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
-                )))
-            }
+            rows = makeRows(payload, columns: columns)
         }
         // Footer and pager.
         let placement = shownEntries.flatMap { spotlightPlacement(entries: $0) }
@@ -558,6 +561,22 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails)
         applyStatus(statusView)
         applyChrome(footer: pinned ? footer : nil)
+    }
+
+    private func makeRows(
+        _ payload: RankingsPayload, columns: LeaderboardRowColumns?
+    ) -> [(id: String, row: UKLeaderboardRow)] {
+        payload.rankings.entries.map { entry in
+            let selected = isSelectedAccount(entry.accountId)
+            let model = UKRankingRowModels.account(
+                entry: entry, metric: rankBy, isSelected: selected, columns: columns
+            )
+            let route = AccountRankingRow.route(entry)
+            return (entry.id, UKRankingRowModels.row(
+                model, selectedBand: selected,
+                onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
+            ))
+        }
     }
 
     private var titleKey2: String?

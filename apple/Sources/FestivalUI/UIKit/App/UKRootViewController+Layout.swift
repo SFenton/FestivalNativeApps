@@ -85,9 +85,13 @@ extension UKRootViewController {
         HingePresence.shared.record(hinge: signals.hinge, verticalBarEdge: signals.verticalBarEdge)
         let next = DeviceLayout.resolve(signals.applyingDebugOverrides())
         if next != layout {
+            scrollReflow.begin(
+                in: self, from: layout, to: next, revision: session.publicationRevision
+            )
             layout = next
             shellState.layout = next
             layoutDidChange()
+            scrollReflow.followRevision { [weak self] in self?.session.publicationRevision ?? -1 }
         } else if shellState.layout == nil {
             shellState.layout = next
         }
