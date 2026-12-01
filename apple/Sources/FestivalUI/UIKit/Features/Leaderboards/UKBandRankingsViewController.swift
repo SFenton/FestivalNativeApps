@@ -318,7 +318,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
         if bar.superview == nil {
-            chrome.addArrangedSubview(ukPadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
         }
     }
 }

@@ -278,14 +278,14 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
             hasFooter: pinned && footer != nil, hasPager: pagerState != nil
         )
         if let footer, pinned {
-            chrome.addArrangedSubview(ukPadded(footer, UIEdgeInsets(top: spacing.footerTop, left: 16, bottom: spacing.footerBottom, right: 16)))
+            chrome.addArrangedSubview(ukChromePadded(footer, UIEdgeInsets(top: spacing.footerTop, left: 16, bottom: spacing.footerBottom, right: 16)))
         }
         if let pagerState {
             let pager = self.pager ?? UKRankingsPagerView(idPrefix: idPrefix, shell: context.shell)
             self.pager = pager
             pager.onChange = onPage
             pager.show(pagerState)
-            chrome.addArrangedSubview(ukPadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }
