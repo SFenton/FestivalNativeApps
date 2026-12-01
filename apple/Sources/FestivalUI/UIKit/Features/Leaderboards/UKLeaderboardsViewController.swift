@@ -81,6 +81,7 @@ final class UKLeaderboardsViewController:
     private var lastGateKey: String?
     private var pageTopScrollEdge: UKScrollEdge?
     private var gridGeneration = 0
+    private var mountedGrid: Grid?
     private var showsCardLinks = false
 
     /// Narrowest card the two-column grid may draw at the default text size.
@@ -421,6 +422,7 @@ final class UKLeaderboardsViewController:
 
     /// Appends one visual row in instrument-then-band reading order.
     private func appendRow(startingAt start: Int, in grid: Grid) {
+        if start == 0 { mountedGrid = grid }
         let rowCards = (start..<min(start + grid.columns, grid.count)).map { index in
             index < grid.instruments.count
                 ? instrumentCard(grid.instruments[index], width: grid.cardWidth)
@@ -439,6 +441,7 @@ final class UKLeaderboardsViewController:
     }
 
     private func renderCards() {
+        mountedGrid = nil
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         cards.removeAll()
         cardWidthUpdates.removeAll()
@@ -453,8 +456,15 @@ final class UKLeaderboardsViewController:
         let identifiers = grid.instruments.map { LeaderboardsScreen.quickLink(for: $0).id }
             + grid.bands.map { LeaderboardsScreen.quickLink(for: $0).id }
         guard identifiers.allSatisfy({ cards[$0] != nil }) else { return false }
-        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         identifiers.forEach { cardWidthUpdates[$0]?(grid.cardWidth) }
+        let previous = mountedGrid
+        mountedGrid = grid
+        if let previous, previous.columns == grid.columns,
+           previous.instruments == grid.instruments, previous.bands == grid.bands {
+            // Removing even retained views momentarily collapses the stack's content height.
+            return true
+        }
+        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         for start in stride(from: 0, to: identifiers.count, by: grid.columns) {
             let rowCards = identifiers[start..<min(start + grid.columns, identifiers.count)]
                 .compactMap { cards[$0] }
