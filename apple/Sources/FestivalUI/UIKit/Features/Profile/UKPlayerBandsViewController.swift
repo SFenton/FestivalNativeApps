@@ -49,7 +49,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private let picker = UISegmentedControl()
     private let gate: UKReloadGate
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
-    private lazy var pagerHost = ukPadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
+    private lazy var pagerHost = ukChromePadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
     private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>?
     private var bottomFade: UKBottomChromeFade?
@@ -146,6 +146,7 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private func buildContent() {
         gate.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(gate)
+        pagerHost.scrollTarget = collection
         view.addSubview(pagerHost)
         NSLayoutConstraint.activate([
             gate.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 12),

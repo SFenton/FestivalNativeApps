@@ -97,7 +97,7 @@ final class UKSongsSectionBar: UIView {
             label.font = UKFont.font(.subheadline, weight: .bold)
             label.adjustsFontForContentSizeCategory = true
             label.textColor = BrandUIColors.textPrimary
-            label.numberOfLines = 1
+            label.numberOfLines = 0
             label.isHidden = true
             addSubview(label)
         }
@@ -125,9 +125,33 @@ final class UKSongsSectionBar: UIView {
         }
     }
 
-    /// The bar's height for the current text size.
-    static func height() -> CGFloat {
-        ceil(UKFont.font(.subheadline, weight: .bold).lineHeight) + UKSongsSectionHeaderView.topPadding + UKSongsSectionHeaderView.bottomPadding
+    /// The bar's height for one title at the current text size and bar width.
+    ///
+    /// Titles wrap like the in-list ``UKSongsSectionHeaderView`` rather than truncate, so the
+    /// bar is as tall as the in-list copy it lands on (section-headers R3/R4, #712).
+    ///
+    /// - Parameters:
+    ///   - title: The title the bar shows.
+    ///   - width: The bar's width.
+    /// - Returns: The wrapped title's height plus the header's paddings.
+    func height(for title: String, width: CGFloat) -> CGFloat {
+        measure.font = UKFont.font(.subheadline, weight: .bold)
+        measure.text = title
+        return textHeight(of: measure, width: width)
+            + UKSongsSectionHeaderView.topPadding + UKSongsSectionHeaderView.bottomPadding
+    }
+
+    private let measure: UILabel = {
+        let label = UILabel()
+        label.numberOfLines = 0
+        return label
+    }()
+
+    private func textWidth(in width: CGFloat) -> CGFloat { max(0, width - 40 - trailingReserve) }
+
+    private func textHeight(of label: UILabel, width: CGFloat) -> CGFloat {
+        let fit = label.sizeThatFits(CGSize(width: textWidth(in: width), height: .greatestFiniteMagnitude))
+        return ceil(max(fit.height, label.font.lineHeight))
     }
 
     /// Shows the titles.
@@ -141,8 +165,8 @@ final class UKSongsSectionBar: UIView {
         current: (label: String, spoken: String)?, currentY: CGFloat, outgoing: String?, outgoingY: CGFloat,
         incoming: String?, incomingY: CGFloat
     ) {
-        barHeight = Self.height()
         guard let current else { isHidden = true; return }
+        barHeight = height(for: current.label, width: bounds.width)
         isHidden = false
         self.current.text = current.label
         self.current.accessibilityLabel = current.spoken
@@ -165,8 +189,8 @@ final class UKSongsSectionBar: UIView {
         label.isHidden = false
         tops[ObjectIdentifier(label)] = y
         label.frame = CGRect(
-            x: 20, y: y + UKSongsSectionHeaderView.topPadding, width: max(0, bounds.width - 40 - trailingReserve),
-            height: ceil(label.font.lineHeight)
+            x: 20, y: y + UKSongsSectionHeaderView.topPadding, width: textWidth(in: bounds.width),
+            height: textHeight(of: label, width: bounds.width)
         )
     }
 }

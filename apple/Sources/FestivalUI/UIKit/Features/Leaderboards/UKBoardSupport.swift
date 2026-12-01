@@ -179,7 +179,68 @@ extension UIViewController {
     var ukIsSplitSubPage: Bool { ukSplitPane == .trailing }
 }
 
-/// Wraps a view with insets, for chrome rows.
+// MARK: - Chrome containers
+
+/// Hit testing for bottom-chrome layout containers (scroll-edge R11): like a SwiftUI
+/// stack, a container's own empty area is no touch target. Only its controls and
+/// surfaces are. A drag between or above the pager's controls (the AX5 switcher pill
+/// makes the bar taller than the capsule) reaches the list under the chrome.
+@MainActor
+enum UKChromeHitTesting {
+    /// The target for a touch a container's `super.hitTest` resolved.
+    ///
+    /// - Parameters:
+    ///   - hit: The view `super.hitTest` returned.
+    ///   - container: The container.
+    ///   - point: The touch in the container's coordinates.
+    ///   - scrollTarget: The list under an outermost container; nil passes the touch on.
+    /// - Returns: `hit` when a subview took the touch; otherwise the list itself (so a drag
+    ///   scrolls it but a tap never activates a row hidden under the chrome), or nil.
+    static func target(
+        _ hit: UIView?, in container: UIView, point: CGPoint, scrollTarget: UIScrollView?
+    ) -> UIView? {
+        guard hit === container else { return hit }
+        guard let scrollTarget, scrollTarget.window === container.window,
+              scrollTarget.bounds.contains(container.convert(point, to: scrollTarget)) else { return nil }
+        return scrollTarget
+    }
+}
+
+/// A bottom-chrome layout view whose empty area isn't a touch target (``UKChromeHitTesting``).
+class UKChromeContainerView: UIView {
+    /// The list under this chrome when it's the outermost container; nil passes touches on.
+    weak var scrollTarget: UIScrollView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        UKChromeHitTesting.target(super.hitTest(point, with: event), in: self, point: point, scrollTarget: scrollTarget)
+    }
+}
+
+/// A bottom-chrome stack whose empty area isn't a touch target (``UKChromeHitTesting``).
+final class UKChromeContainerStack: UIStackView {
+    /// The list under this chrome when it's the outermost container; nil passes touches on.
+    weak var scrollTarget: UIScrollView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        UKChromeHitTesting.target(super.hitTest(point, with: event), in: self, point: point, scrollTarget: scrollTarget)
+    }
+}
+
+/// Wraps a bottom-chrome row (footer, pager) with insets; the padding isn't a touch
+/// target (``UKChromeContainerView``).
+///
+/// - Parameters:
+///   - view: The content.
+///   - insets: Padding on each side.
+/// - Returns: The padded container.
+@MainActor
+func ukChromePadded(_ view: UIView, _ insets: UIEdgeInsets) -> UKChromeContainerView {
+    let holder = UKChromeContainerView()
+    pad(view, insets, in: holder)
+    return holder
+}
+
+/// Wraps a view with insets, for list heads and card rows.
 ///
 /// - Parameters:
 ///   - view: The content.
@@ -188,6 +249,12 @@ extension UIViewController {
 @MainActor
 func ukPadded(_ view: UIView, _ insets: UIEdgeInsets) -> UIView {
     let holder = UIView()
+    pad(view, insets, in: holder)
+    return holder
+}
+
+@MainActor
+private func pad(_ view: UIView, _ insets: UIEdgeInsets, in holder: UIView) {
     holder.translatesAutoresizingMaskIntoConstraints = false
     view.translatesAutoresizingMaskIntoConstraints = false
     holder.addSubview(view)
@@ -197,7 +264,6 @@ func ukPadded(_ view: UIView, _ insets: UIEdgeInsets) -> UIView {
         view.topAnchor.constraint(equalTo: holder.topAnchor, constant: insets.top),
         view.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -insets.bottom),
     ])
-    return holder
 }
 
 // MARK: - Message views

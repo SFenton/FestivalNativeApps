@@ -119,6 +119,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
             "symbol": "UKPinnedHeaderEdgeFade"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardSupport.swift",
+            "symbol": "UKChromeHitTesting"
           }
         ],
         "android": [
@@ -4706,6 +4710,10 @@
           {
             "path": "apple/Sources/FestivalAppSupport/SettingsTopic.swift",
             "symbol": "SettingsTopic"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
+            "symbol": "placeBand"
           }
         ],
         "android": [

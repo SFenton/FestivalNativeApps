@@ -136,17 +136,25 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     private func entryView(_ entry: ChangelogEntry) -> UIView {
         let stack = UIStackView()
         stack.axis = .vertical
+        // Leading, like SwiftUI's `VStack(alignment: .leading)`: each heading hugs its text
+        // (wrapping at the column), so its accessibility frame is the text, not the row.
+        stack.alignment = .leading
         stack.spacing = 16
         if let heading = entry.displayHeading {
             stack.addArrangedSubview(UKLabel(heading, style: .title3, weight: .semibold).asHeader())
         }
-        for section in entry.sections { stack.addArrangedSubview(sectionView(section)) }
+        for section in entry.sections {
+            let view = sectionView(section)
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
         return stack
     }
 
     private func sectionView(_ section: ChangelogSection) -> UIView {
         let stack = UIStackView()
         stack.axis = .vertical
+        stack.alignment = .leading
         stack.spacing = 10
         if !section.title.isEmpty {
             stack.addArrangedSubview(UKLabel(section.displayTitle, style: .headline).asHeader())
@@ -172,6 +180,8 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
             row.alignment = .firstBaseline
             row.spacing = 8
             stack.addArrangedSubview(row)
+            // A note wraps at the column's width rather than its own single-line width.
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         return stack
     }
