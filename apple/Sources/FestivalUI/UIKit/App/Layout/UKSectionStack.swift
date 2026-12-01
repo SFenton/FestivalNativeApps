@@ -58,6 +58,10 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Moves VoiceOver to the open item's title when the trailing pane opens.
     private let paneFocusAnchor = AccessibilityFocusAnchor.AnchorView()
     private var paneFocusToken = 0
+    /// The whole band between the panes (the fold in book pose, the 1 pt midpoint when flat),
+    /// clear and silent, carrying the band's automation identifier as the SwiftUI
+    /// `SplitDivider` did. The Fenton divider is only the centred hairline, never the fold.
+    private let band = UIView()
 
     /// Creates a stack.
     ///
@@ -69,7 +73,6 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         self.section = section
         self.host = host
         super.init(leading: leading)
-        dividerAccessibilityIdentifier = "fst.split.divider"
         configure(leading)
         leading.setViewControllers([root], animated: false)
     }
@@ -86,6 +89,12 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        band.accessibilityIdentifier = "fst.split.divider"
+        band.isUserInteractionEnabled = false
+        band.isAccessibilityElement = false
+        band.backgroundColor = .clear
+        band.isHidden = true
+        view.addSubview(band)
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.view.setNeedsLayout() }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
@@ -320,6 +329,22 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             dividerColor: drawsLine ? UIColor.white.withAlphaComponent(0.16) : nil,
             animate: animate
         )
+        placeBand(panes)
+    }
+
+    /// Frames ``band`` over the whole band between the panes, hidden without a side-by-side split.
+    ///
+    /// - Parameter panes: The laid-out geometry, nil for one full-width stack.
+    private func placeBand(_ panes: FentonSplitGeometry?) {
+        guard let panes, trailing != nil, cut?.cover != .overSplit else {
+            band.isHidden = true
+            return
+        }
+        let bounds = view.bounds
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let minX = rtl ? bounds.maxX - panes.leadingWidth - panes.bandWidth : bounds.minX + panes.leadingWidth
+        band.frame = CGRect(x: minX, y: bounds.minY, width: panes.bandWidth, height: bounds.height)
+        band.isHidden = false
     }
 
     private func animatePaneChange(_ apply: @escaping () -> Void) {

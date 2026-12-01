@@ -59,8 +59,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     let gate: UKReloadGate
     /// The list.
     let collectionView: UICollectionView
-    /// The bottom chrome: the player's footer, then the pager. Empty hides the fade.
-    let chrome = UIStackView()
+    /// The bottom chrome: the player's footer, then the pager. Empty hides the fade. Its
+    /// empty area scrolls the list (``UKChromeContainerStack``).
+    let chrome = UKChromeContainerStack()
     private let listHost = UIView()
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var bottomFade: UKBottomChromeFade!
@@ -147,6 +148,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         chrome.spacing = 0
         chrome.alignment = .fill
         chrome.translatesAutoresizingMaskIntoConstraints = false
+        chrome.scrollTarget = collectionView
         addSubview(chrome)
         let bottom = safeAreaLayoutGuide.bottomAnchor
         NSLayoutConstraint.activate([
