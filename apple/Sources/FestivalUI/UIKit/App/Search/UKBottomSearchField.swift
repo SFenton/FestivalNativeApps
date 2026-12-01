@@ -4,7 +4,7 @@ import UIKit
 
 // MARK: - Bottom search field
 
-/// The iPhone Duo bottom search field: a full-width (or trailing-page) Liquid Glass capsule
+/// The iPhone Duo bottom search field: a hinge-aware Liquid Glass capsule
 /// above the keyboard, shared by Songs' Filter and the Search tab (issues #333, #349). The
 /// UIKit counterpart of ``BottomSearchField``; placement comes from
 /// ``BottomSearchFieldPlacement``.
@@ -52,6 +52,15 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var layoutProvider: (() -> DeviceLayout)?
     private var reportedTop: CGFloat?
     private var keyboardActive = false
+    private static let horizontalReflowKey = "festival.bottom-search-horizontal-reflow"
+    private let movingContents = NSHashTable<UIView>.weakObjects()
+    private struct PaintedSpans {
+        let capsule: CGRect
+        let editor: CGRect?
+        let clear: CGRect?
+    }
+    private var lastLayout: DeviceLayout?
+    private var accessibilityObserver: UKAccessibilityObserver?
 
     /// Creates a field.
     ///
@@ -246,6 +255,14 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             container: container, hinge: hinge, actionWidth: trailingActionWidth,
             layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
         )
+        let before: PaintedSpans?
+        if bookActionMinimumWidth != nil, let previous = lastLayout, previous.size == layout.size,
+           previous.splitHinge != layout.splitHinge, DuoScrollReflowPolicy.tracks(from: previous, to: layout),
+           let capsule = layer.presentation()?.frame, !capsule.isEmpty {
+            before = PaintedSpans(capsule: capsule, editor: field.layer.presentation()?.frame,
+                                  clear: clearButton.isHidden ? nil : clearButton.layer.presentation()?.frame)
+        } else { before = nil }
+        lastLayout = layout
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
@@ -262,6 +279,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             bookActionWidth = split?.actionWidth
             onBookActionWidthChange?(bookActionWidth)
         }
+        if let before, let leading, let trailing {
+            let safe = view.safeAreaLayoutGuide.layoutFrame
+            let width = safe.width - leading.constant + trailing.constant
+            guard width > 0 else { return }
+            // Fit only our horizontal slice. Laying out the host without animation would
+            // also suppress the list reflow; inheriting its transaction can move this field twice.
+            UIView.performWithoutAnimation {
+                frame.origin.x = safe.minX + (rightToLeft ? -trailing.constant : leading.constant)
+                frame.size.width = width
+                setNeedsLayout()
+                layoutIfNeeded()
+            }
+            playHorizontalReflow(from: before)
+        }
     }
 
     override func layoutSubviews() {
@@ -273,6 +304,53 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             reportedTop = top
             onTopChange?(top)
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, accessibilityObserver == nil {
+            accessibilityObserver = UKAccessibilityObserver { [weak self] in
+                if UKAccessibility.reduceMotion { self?.cancelHorizontalReflow() }
+            }
+        } else if window == nil {
+            lastLayout = nil
+            cancelHorizontalReflow()
+            accessibilityObserver = nil
+        }
+    }
+
+    /// Glides the retained capsule and fitted native controls to their modelled endpoint.
+    private func playHorizontalReflow(from spans: PaintedSpans) {
+        guard !UKAccessibility.reduceMotion else {
+            cancelHorizontalReflow()
+            return
+        }
+        let to = frame
+        guard UKHorizontalReflow.animate(
+            self, from: spans.capsule, to: to, key: Self.horizontalReflowKey
+        ) else { return }
+        if abs(spans.capsule.width - to.width) > 0.5 {
+            glass.layoutIfNeeded()
+            glass.contentView.layoutIfNeeded()
+            field.superview?.layoutIfNeeded()
+            UKHorizontalReflow.animateFittedContents(
+                of: self, key: Self.horizontalReflowKey, tracking: movingContents
+            )
+            for (control, start) in [(field as UIView, spans.editor), (clearButton, spans.clear)] {
+                if let start, !control.isHidden, UKHorizontalReflow.animate(
+                    control, from: start, to: control.frame, key: Self.horizontalReflowKey
+                ) { movingContents.add(control) }
+            }
+        }
+    }
+
+    /// Lands immediately when motion becomes unavailable or the field leaves the window.
+    private func cancelHorizontalReflow() {
+        layer.removeAnimation(forKey: Self.horizontalReflowKey)
+        movingContents.allObjects.forEach {
+            $0.layer.removeAnimation(forKey: Self.horizontalReflowKey)
+        }
+        movingContents.removeAllObjects()
     }
 
     @objc private func focusField() {

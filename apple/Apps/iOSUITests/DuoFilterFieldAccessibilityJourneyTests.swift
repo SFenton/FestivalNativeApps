@@ -141,15 +141,12 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertGreaterThan(window.frame.width, window.frame.height)
         field.tap()
-        field.typeText("e")
+        field.typeText("Fi")
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
-        field.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 1, dy: field.frame.height / 2)).tap()
-        app.typeText("Fi")
-        XCTAssertEqual(field.value as? String, "Fie", "The setup must put the caret before the final e")
+        let keyboard = app.keyboards.firstMatch
         let flat = field.frame
 
-        for (angle, insertion, expected) in [(CGFloat.pi / 2, "xt", "Fixte"), (.pi, "ur", "Fixture")] {
+        for (angle, insertion, expected) in [(CGFloat.pi / 2, "xt", "Fixt"), (.pi, "ure", "Fixture")] {
             hinge.angle = angle
             let book = angle < .pi
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
@@ -157,7 +154,6 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
                     ? clear.frame.maxX < window.frame.midX && field.frame.width < flat.width - 30
                     : abs(field.frame.width - flat.width) <= 1)
             }, "The editor did not reach its \(book ? "book" : "flat") span: \(field.frame)")
-            let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.exists, "The fold dismissed the keyboard")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
             XCTAssertEqual(field.label, "Filter Songs")
@@ -173,8 +169,11 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             app.typeText(insertion)
             XCTAssertEqual(field.value as? String, expected)
         }
-        clear.tap()
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { !clear.exists })
+        let target = clear.frame
+        clear.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let cleared = FeedbackJourney.waitUntil(timeout: 5) { !clear.exists }
+        if !cleared { attach(app, name: "clear-after-typing-across-hinge") }
+        XCTAssertTrue(cleared, "Tapping Clear at \(target) left '\(field.value ?? "")' in \(field.frame)")
     }
     #endif
 

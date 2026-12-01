@@ -224,6 +224,76 @@ struct UIKitLayoutReuseTests {
         #expect(animated.accessibilityTraits.contains(.button))
     }
 
+    @Test("The Songs filter glass and editor follow both width changes without moving vertically")
+    func songsBottomFieldReflowsInBothDirections() async throws {
+        let preference = "fst.accessibility.reduceMotion"
+        let saved = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(false, forKey: preference)
+        defer { UserDefaults.standard.set(saved, forKey: preference) }
+        let window = try reflowWindow()
+        let owner = UIViewController()
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let flat = RailActions().chromeLayout
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        var layout = flat
+        let field = UKBottomSearchField(prompt: "Filter Songs", label: "Filter Songs",
+                                        identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear")
+        field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
+        field.trailingActionWidth = 160
+        field.install(in: owner, layout: { layout })
+        field.text = "Fixture"
+        owner.view.layoutIfNeeded()
+        let editor = field.field
+        let caret = try #require(editor.position(from: editor.beginningOfDocument, offset: 2))
+        editor.selectedTextRange = editor.textRange(from: caret, to: caret)
+        let surface = try #require(descendants(of: UIVisualEffectView.self, in: field).first)
+        let clear = try #require(descendants(of: UIButton.self, in: field).first { $0.accessibilityLabel == "Clear Search" })
+        let subjects: [UIView] = [surface, field.field, clear]
+        func paintedFrames() -> [CGRect] {
+            guard let viewport = window.layer.presentation() else { return [] }
+            return subjects.compactMap { view in
+                view.layer.presentation().map { $0.convert($0.bounds, to: viewport) }
+            }
+        }
+        _ = try #require(await FrameTicker.wait(timeout: 2) { paintedFrames().count == subjects.count })
+        for (next, reduced) in [(book, false), (flat, false), (book, true)] {
+            UserDefaults.standard.set(reduced, forKey: preference)
+            let starts = paintedFrames()
+            _ = try #require(starts.count == subjects.count)
+            layout = next
+            field.refreshPlacement()
+            owner.view.layoutIfNeeded()
+            let ends = subjects.map { $0.convert($0.bounds, to: window) }
+            let clock = ContinuousClock()
+            let deadline = clock.now + .milliseconds(430)
+            var interior = Array(repeating: Set<Int>(), count: subjects.count)
+            while clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(16))
+                let frames = paintedFrames()
+                _ = try #require(frames.count == subjects.count)
+                for i in subjects.indices {
+                    let edge = frames[i].maxX
+                    let lo = min(starts[i].maxX, ends[i].maxX), hi = max(starts[i].maxX, ends[i].maxX)
+                    #expect(edge >= lo - 1 && edge <= hi + 1)
+                    #expect(abs(frames[i].midY - starts[i].midY) <= 1)
+                    if edge > lo + 1, edge < hi - 1 { interior[i].insert(Int(edge.rounded())) }
+                }
+            }
+            for i in subjects.indices {
+                #expect(abs(ends[i].maxX - starts[i].maxX) > 10)
+                #expect(reduced ? interior[i].isEmpty : interior[i].count >= 2)
+            }
+            #expect(field.field === editor)
+            let range = try #require(editor.selectedTextRange)
+            #expect(editor.offset(from: editor.beginningOfDocument, to: range.start) == 2)
+        }
+    }
+
     @Test("A Compete-shaped stack keeps its visible retained card through child-grid reflow")
     func competeStackReflowsFromVisibleCardWhileHeaderIsOffscreen() async throws {
         let flat = RailActions().chromeLayout
