@@ -127,7 +127,7 @@ extension UKRootViewController {
 
     /// Installs one window-chrome plan for a section stack. During a side-by-side split,
     /// the trailing page is the native display-edge owner; the placeholder can own Settings.
-    private func refreshChrome(for stack: UKSectionStack) {
+    func refreshChrome(for stack: UKSectionStack) {
         guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
         if chromeOwners.object(forKey: stack) !== owner {
             for page in stack.chromeManagedPages where page !== owner {

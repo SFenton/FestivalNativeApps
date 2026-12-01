@@ -74,6 +74,8 @@ protocol UKSectionStackHost: AnyObject {
     func stackMakeScreen(_ route: AppRoute, section: FestivalSection) -> UIViewController
     /// A page is about to show in one of the stack's navigation controllers.
     func stackWillShow(_ controller: UIViewController, in stack: UKSectionStack, navigation: UINavigationController)
+    /// Installs the current stack's native item groups without publishing a navigation change.
+    func refreshChrome(for stack: UKSectionStack)
     /// The stack's path changed through a system gesture, Back button or split reshape.
     func stackDidChangePath(_ stack: UKSectionStack)
 }
@@ -550,7 +552,12 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         UIView.animate(
             withDuration: 0.3, delay: 0,
             options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
-            animations: apply
+            animations: {
+                if stagesOwnership, self.host.stackLayout.sectionChrome.isVerticalBar {
+                    self.host.refreshChrome(for: self)
+                }
+                apply()
+            }
         ) { [weak self] _ in
             guard let self, self.paneAnimationGeneration == generation else { return }
             #if DEBUG
@@ -777,6 +784,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     private weak var installedChromeOwner: UIViewController?
     private weak var observedDetailController: UIViewController?
     private(set) var stack: UKSectionStack!
+    private(set) var animatedPageGroups: [[String]] = []
 
     /// Creates a hosted section stack for one navigation lifecycle.
     ///
@@ -815,16 +823,31 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     ) {}
 
     func stackDidChangePath(_ stack: UKSectionStack) {
+        refreshChrome(for: stack)
+    }
+
+    func refreshChrome(for stack: UKSectionStack) {
         guard let owner = stack.chromeOwner else { return }
         if owner === stack.trailing?.topViewController { observedDetailController = owner }
         if installedChromeOwner !== owner {
             if let installedChromeOwner { UKRootChrome.clear(on: installedChromeOwner) }
             for page in stack.chromeManagedPages where page !== owner { UKRootChrome.clear(on: page) }
         }
+        var toolIDs = ["fst.quick-links.open"]
+        if stack.isDetailOpen { toolIDs.insert("fst.rival-detail.view-profile", at: 0) }
+        let items = toolIDs.map { id in
+            let item = UIBarButtonItem(title: id, style: .plain, target: nil, action: nil)
+            item.accessibilityIdentifier = id
+            return item
+        }
         UKRootChrome.install(
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
+            pageItems: items, forwardsPageItems: stack.showsSideBySidePages,
             showsNotifications: true
         )
+        if UIView.inheritedAnimationDuration > 0, let group = owner.navigationItem.trailingItemGroups.last {
+            animatedPageGroups.append(group.barButtonItems.compactMap(\.accessibilityIdentifier))
+        }
         installedChromeOwner = owner
     }
 

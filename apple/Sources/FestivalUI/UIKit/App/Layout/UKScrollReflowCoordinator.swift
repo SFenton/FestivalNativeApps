@@ -425,6 +425,7 @@ final class UKScrollReflowCoordinator {
 
     #if DEBUG
     private func finishTrace(_ snapshots: [Snapshot]) {
+        guard let trace else { return }
         let reports = snapshots.map { snapshot -> [String: Any] in
             let scrollView = snapshot.scrollView
             let frame = scrollView.flatMap {
@@ -470,7 +471,7 @@ final class UKScrollReflowCoordinator {
                 "anchorMissing": snapshot.anchorMissing,
             ]
         }
-        trace?.finish([
+        trace.finish([
             "format": "duo-scroll-reflow-v2",
             "generation": generation,
             "from": traceFrom,

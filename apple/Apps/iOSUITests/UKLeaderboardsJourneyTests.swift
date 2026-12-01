@@ -171,7 +171,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     /// Repeated real Back cycles keep one native rail identity while Lead, Bass, band and
     /// selected-Compete details open and close in the unfolded Duo.
     @MainActor
-    func testPhysicalDuoRailAnimatesRepeatedOpenAndBackAcrossBoards() throws {
+    func testPhysicalDuoPaneAnimatesAndRailActionsRemainReachableAcrossBoards() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
             environment["FST_DUO_SPLIT_TEST"] == "1"
@@ -237,13 +237,13 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             XCTAssertTrue(settled, "\(route) \(edge): no settled rail presentation trace: \(result)")
             return result
         }
-        func assertAnimated(_ raw: String, route: String, edge: String) {
+        func assertPaneAnimated(_ raw: String, route: String, edge: String) {
             let fields = traceFields(raw)
             XCTAssertEqual(fields["format"], "split-presentation-v2")
             XCTAssertEqual(
                 Float(fields["target-trailing-opacity"] ?? ""),
                 edge == "open" ? 1 : 0,
-                "\(route) \(edge): wrong rail owner opacity target"
+                "\(route) \(edge): wrong trailing pane opacity target"
             )
             let opacities = (fields["trailing-opacity-samples"] ?? "")
                 .split(separator: "|")
@@ -255,7 +255,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                 .filter { $0 > 0 && $0 < 1 }
             XCTAssertGreaterThanOrEqual(
                 opacities.count, 2,
-                "\(route) \(edge): no real in-between rail-owner opacity: \(raw)"
+                "\(route) \(edge): no intermediate trailing pane opacity: \(raw)"
             )
         }
         struct RailCycle {
@@ -298,7 +298,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                 "\(cycle.route): split did not open"
             )
             let opening = try waitForTrace(after: openingGeneration, route: cycle.route, edge: "open")
-            assertAnimated(opening, route: cycle.route, edge: "open")
+            assertPaneAnimated(opening, route: cycle.route, edge: "open")
             let back = app.buttons[SplitBandUITestSupport.rootBackID]
             let contextual = app.buttons[cycle.contextual]
             let profile = app.buttons["fst.shell.profile"]
@@ -325,7 +325,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                 "\(cycle.route): actual Back did not close"
             )
             let closing = try waitForTrace(after: closingGeneration, route: cycle.route, edge: "back")
-            assertAnimated(closing, route: cycle.route, edge: "back")
+            assertPaneAnimated(closing, route: cycle.route, edge: "back")
             XCTAssertFalse(action.isSelected, "\(cycle.route): Back did not clear the split selection")
             XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
         }

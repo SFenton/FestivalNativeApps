@@ -30,6 +30,64 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @Test("Two native boards recover independent recycled rows after their offsets clamp")
+    func twoBoardsRecoverRecycledReflowAnchors() throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 330))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let coordinator = UKScrollReflowCoordinator()
+        let rows = (0..<80).map { i in
+            ("score-\(i)", UKLeaderboardRow(kind: .song, make: {
+                let label = UKLabel(style: .body)
+                label.heightAnchor.constraint(equalToConstant: 48).isActive = true
+                return label
+            }, apply: { ($0 as? UKLabel)?.text = "Score \(i)" }, onTap: {}))
+        }
+        var panes: [(owner: UIViewController, board: UKBoardView, anchor: UKScrollReflowPosition)] = []
+        for (index, row) in [24, 58].enumerated() {
+            let owner = UIViewController()
+            host.addChild(owner)
+            host.view.addSubview(owner.view)
+            owner.didMove(toParent: host)
+            owner.view.frame = CGRect(x: CGFloat(index * 320), y: 0, width: 320, height: 300)
+            let board = UKBoardView(gateKey: 0, isLoading: false, spinnerLabel: "Scores",
+                                    spinnerIdentifier: nil, retainsFrame: true, shell: nil)
+            board.separateCards = true
+            owner.view.ukPin(board)
+            owner.view.layoutIfNeeded()
+            board.setContent(headViews: [], rowItems: rows)
+            board.collectionView.layoutIfNeeded()
+            board.scrollToRow("score-\(row)", animated: false)
+            board.collectionView.layoutIfNeeded()
+            let anchor = try #require(board.ukScrollReflowPosition(in: board.collectionView))
+            #expect(board.collectionView.contentOffset.y > 500)
+            coordinator.register(board.collectionView, owner: owner, source: board)
+            panes.append((owner, board, anchor))
+        }
+        #expect(panes[0].anchor.anchor.identifier != panes[1].anchor.anchor.identifier)
+        let flat = RailActions().chromeLayout
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        coordinator.begin(visiblePages: panes.map(\.owner), from: flat, to: book, revision: { 1 })
+        for (owner, board, expected) in panes.reversed() {
+            let list = board.collectionView
+            owner.view.frame.size.width += 24
+            // Reproduce a collection's temporary clamp into the first screen while it refits.
+            list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
+            owner.view.setNeedsLayout()
+            owner.view.layoutIfNeeded()
+            list.setNeedsLayout()
+            list.layoutIfNeeded()
+            let actual = try #require(board.ukScrollReflowPosition(in: list))
+            #expect(actual.anchor.identifier == expected.anchor.identifier)
+            #expect(abs(actual.viewportY - expected.viewportY) <= 1)
+        }
+    }
+
     @Test("A split-forwarded page action retains the installed rail item")
     func splitForwardingKeepsPageActionIdentity() throws {
         let controller = UIViewController()
@@ -129,6 +187,7 @@ struct UIKitLayoutReuseTests {
 
         harness.openListDetail()
         #expect(harness.hasTrailingNavigationResource)
+        #expect(harness.animatedPageGroups.last == ["fst.rival-detail.view-profile", "fst.quick-links.open"])
         #expect(harness.listBackIdentifier == "fst.split.list-back")
         try await Task.sleep(for: .milliseconds(450))
         #expect(harness.railOwnerIsDetail)
@@ -140,6 +199,7 @@ struct UIKitLayoutReuseTests {
 
         harness.closeDetail()
         #expect(harness.outgoingPaneHasValidSize)
+        #expect(harness.animatedPageGroups.last == ["fst.quick-links.open"])
         #expect(harness.splitBackItemCount == 1)
         try await Task.sleep(for: .milliseconds(450))
         #expect(!harness.hasTrailingPane)

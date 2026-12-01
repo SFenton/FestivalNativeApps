@@ -129,6 +129,12 @@ same path as every other contextual action. A page-scoped anchor and the same
 action forwarded by a split share one retained key; the forwarding refresh updates
 the original item instead of replacing it in the same frame that its navigation
 controller becomes the display-edge owner.
+On animated split Open and Back, install the contextual group on the current
+owner inside the pane's UIKit animation transaction, before laying out its
+destination. A later path notification still publishes selection and navigation;
+it must not be the first opportunity to update those rail items. With Reduce
+Motion, apply the settled state without starting an animation. Verify the
+changing action itself: pane opacity does not establish that a rail glyph moved.
 
 Song Detail is the plain-action exception to R15's default rail priority:
 `RootChromeRailItem.songDetailAction` keeps Paths and Item Shop ahead of Quick
