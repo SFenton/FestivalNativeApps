@@ -20,10 +20,11 @@ opening, launch and transition hitches are separate measurements.
   opening's maximum flagged hitch was 16.67 ms, versus 62.50 ms on the
   earlier build 23 observation; this does not repair the scroll miss or prove
   hitch-free opening.
-- **Later bounded first-page work:** local fixture and live build logs contain
-  executable hashes `7ef5df2d0` and `f1c8fab0b` respectively, but also report a
-  SwiftCompile error despite an exit-code-zero message. Hashes alone do not
-  establish a successful, signed or installed build, nor a physical p99 gate.
+- **Later bounded first-page work:** the retained fixture (`7ef5df2d0`) and
+  service comparison (build 35, `f1c8fab0b`) both passed local
+  `codesign --verify --deep --strict` on December 1, and their executable
+  hashes match the build logs. This was an offline artifact check, not an
+  install or run. Neither binary has a verified physical p99 result.
   Earlier first-page experiments have separate receipts: one full-page-fit
   fixture missed its first scroll (16.6694 / 8.3412 ms); a mounted-page
   experiment passed twice (8.3419 / 8.3419 ms). Neither qualifies the final
