@@ -101,6 +101,50 @@ enum UKScrollReflowStack {
     }
 }
 
+/// Compositor-only horizontal edges and endpoint layout for a retained cell or card.
+@MainActor
+enum UKHorizontalReflow {
+    /// Moves a view from its painted horizontal span. The model frame stays at its destination.
+    @discardableResult
+    static func animate(_ view: UIView, from: CGRect, to: CGRect, key: String) -> Bool {
+        guard let delta = DuoScrollReflowPolicy.horizontalTransition(
+            from: from, to: to, anchorX: view.layer.anchorPoint.x
+        ) else { return false }
+        func part(_ path: String, end: CGFloat, delta: CGFloat) -> CABasicAnimation {
+            let part = CABasicAnimation(keyPath: path)
+            // UIKit may already animate a full position or bounds on this layer. Replace only
+            // its horizontal component; adding another translation would double the travel.
+            part.fromValue = end + delta
+            part.toValue = end
+            return part
+        }
+        let animation = CAAnimationGroup()
+        animation.animations = [
+            part("position.x", end: to.minX + to.width * view.layer.anchorPoint.x, delta: delta.position),
+            part("bounds.size.width", end: to.width, delta: delta.width),
+        ]
+        animation.duration = FentonMotion().standard.duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        view.layer.add(animation, forKey: key)
+        return true
+    }
+
+    /// Only descendants whose local span changed need their own animation. Others already move
+    /// with their parent. Never interfere with the offset or zoom of a nested scroll view.
+    static func animateFittedContents(of view: UIView, key: String, tracking moving: NSHashTable<UIView>) {
+        guard !(view is UIScrollView) else { return }
+        for child in view.subviews where !child.isHidden && child.alpha == 1 && child.transform.isIdentity {
+            guard let presented = child.layer.presentation(), presented.opacity >= 0.99 else { continue }
+            let from = presented.frame
+            let to = child.frame
+            if animate(child, from: from, to: to, key: key) { moving.add(child) }
+            if abs(from.width - to.width) > 0.5 {
+                animateFittedContents(of: child, key: key, tracking: moving)
+            }
+        }
+    }
+}
+
 /// A collection view that reports native layout events and keeps retained visible cells
 /// on the shared horizontal-only reflow path.
 @MainActor
@@ -112,6 +156,7 @@ final class UKScrollReflowCollectionView: UICollectionView {
     }
 
     private static let horizontalReflowKey = "festival.collection-hinge-reflow"
+    private let movingContents = NSHashTable<UIView>.weakObjects()
     private var accessibilityObserver: UKAccessibilityObserver?
 
     override func layoutSubviews() {
@@ -166,49 +211,32 @@ final class UKScrollReflowCollectionView: UICollectionView {
             collectionViewLayout.invalidateLayout()
             layoutIfNeeded()
         }
+        guard !origins.isEmpty else { return }
+        let token = ukScrollReflowLayoutTransitionWillBegin()
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                if let token { self?.ukScrollReflowLayoutTransitionDidFinish(token) }
+            }
+        }
         for old in origins where indexPath(for: old.cell) == old.path && old.cell.transform.isIdentity {
             let cell = old.cell
             let frame = cell.frame
-            let widthDelta = old.frame.width - frame.width
-            let positionDelta = old.frame.minX - frame.minX + widthDelta * cell.layer.anchorPoint.x
-            guard !frame.isEmpty, abs(positionDelta) > 0.5 || abs(widthDelta) > 0.5 else { continue }
-            func horizontalAnimation(_ key: String, delta: CGFloat) -> CABasicAnimation {
-                let part = CABasicAnimation(keyPath: key)
-                part.isAdditive = true
-                part.fromValue = delta
-                part.toValue = 0
-                return part
-            }
-            let animation = CAAnimationGroup()
-            animation.animations = [horizontalAnimation("position.x", delta: positionDelta),
-                                    horizontalAnimation("bounds.size.width", delta: widthDelta)]
-            animation.duration = FentonMotion().standard.duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            cell.layer.add(animation, forKey: Self.horizontalReflowKey)
-            if abs(widthDelta) > 0.5 {
-                // Fit real row contents to the two horizontal endpoints. UIKit
-                // animates these ordinary subview frames without scaling glyphs
-                // or changing the collection's vertical layout/scroll offset.
-                let finalBounds = cell.bounds
-                UIView.performWithoutAnimation {
-                    cell.bounds.size.width = old.frame.width
-                    cell.setNeedsLayout()
-                    cell.layoutIfNeeded()
-                    cell.bounds = finalBounds
-                    cell.setNeedsLayout()
-                }
-                let token = ukScrollReflowLayoutTransitionWillBegin()
-                UIView.animate(withDuration: animation.duration, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
-                               animations: { cell.layoutIfNeeded() }) { [weak self] _ in
-                    if let token { self?.ukScrollReflowLayoutTransitionDidFinish(token) }
-                }
+            guard !frame.isEmpty, UKHorizontalReflow.animate(
+                cell, from: old.frame, to: frame, key: Self.horizontalReflowKey
+            ) else { continue }
+            if abs(old.frame.width - frame.width) > 0.5 {
+                cell.layoutIfNeeded()
+                UKHorizontalReflow.animateFittedContents(of: cell, key: Self.horizontalReflowKey, tracking: movingContents)
             }
         }
+        CATransaction.commit()
     }
 
     func ukCancelHorizontalScrollReflow() {
         visibleCells.forEach { $0.layer.removeAnimation(forKey: Self.horizontalReflowKey) }
+        movingContents.allObjects.forEach { $0.layer.removeAnimation(forKey: Self.horizontalReflowKey) }
+        movingContents.removeAllObjects()
     }
 }
 

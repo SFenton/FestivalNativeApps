@@ -57,17 +57,17 @@ import Testing
     #expect(!pass.sample(where: { _ in true }) { _ in Issue.record("Settled twice") })
 }
 
-@Test func horizontalReflowTranslationNeverCarriesVerticalFlight() throws {
-    let offset = try #require(DuoScrollReflowPolicy.horizontalTransitionOffset(
-        presentedMinX: 312, targetMinX: 284
-    ))
-    #expect(offset == CGPoint(x: 28, y: 0))
-    #expect(DuoScrollReflowPolicy.horizontalTransitionOffset(
-        presentedMinX: 10.25, targetMinX: 10
-    ) == nil)
-    #expect(DuoScrollReflowPolicy.horizontalTransitionOffset(
-        presentedMinX: .nan, targetMinX: 10
-    ) == nil)
+@Test func horizontalReflowFitsBothEdgesIndependentOfVerticalChanges() throws {
+    let start = CGRect(x: 312, y: 52, width: 130, height: 64)
+    var end = CGRect(x: 284, y: 192, width: 100, height: 88)
+    let move = try #require(DuoScrollReflowPolicy.horizontalTransition(from: start, to: end, anchorX: 0.5))
+    #expect(move.position == 43 && move.width == 30)
+    end.origin.x = start.minX
+    let resize = try #require(DuoScrollReflowPolicy.horizontalTransition(from: start, to: end, anchorX: 0))
+    #expect(resize.position == 0 && resize.width == 30)
+    end.size.width = start.width
+    #expect(DuoScrollReflowPolicy.horizontalTransition(from: start, to: end, anchorX: 0.5) == nil)
+    #expect(DuoScrollReflowPolicy.horizontalTransition(from: .null, to: end, anchorX: 0.5) == nil)
 }
 
 @Test func scrollCorrectionUsesASignedSemanticDeltaAndClampsToTheNewRange() throws {

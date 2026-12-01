@@ -149,6 +149,15 @@ struct UIKitLayoutReuseTests {
             card.heightAnchor.constraint(equalToConstant: 72).isActive = true
             return card
         }
+        let label = UILabel()
+        label.text = "Score"
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let leadingCard = try #require(cards.first)
+        leadingCard.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.trailingAnchor.constraint(equalTo: leadingCard.trailingAnchor, constant: -12),
+            label.centerYAnchor.constraint(equalTo: leadingCard.centerYAnchor),
+        ])
         grid.setCells(cards)
         grid.prepare(width: grid.bounds.width)
         grid.setNeedsLayout()
@@ -161,6 +170,7 @@ struct UIKitLayoutReuseTests {
         let before = try #require(cards.last.flatMap { card in
             card.window.map { card.convert(card.bounds, to: $0) }
         })
+        let oldLabel = label.convert(label.bounds, to: window)
         layout = DeviceLayout.resolve(LayoutSignals(
             size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
             hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
@@ -178,6 +188,9 @@ struct UIKitLayoutReuseTests {
         let animated = try #require(cards.last)
         let presentation = try #require(animated.layer.presentation())
         let paintedWindow = try #require(window.layer.presentation())
+        let newLabel = label.convert(label.bounds, to: window)
+        #expect(abs(newLabel.maxX - oldLabel.maxX) > 10)
+        var labelFrames = [CGRect]()
         var xSamples = [Double(presentation.convert(presentation.bounds, to: paintedWindow).minX)]
         var ySamples = [Double(presentation.convert(presentation.bounds, to: paintedWindow).minY)]
         for _ in 0..<8 {
@@ -187,11 +200,25 @@ struct UIKitLayoutReuseTests {
             let frame = presented.convert(presented.bounds, to: paintedWindow)
             xSamples.append(Double(frame.minX))
             ySamples.append(Double(frame.minY))
+            if let paintedLabel = label.layer.presentation() {
+                labelFrames.append(paintedLabel.convert(paintedLabel.bounds, to: paintedWindow))
+            }
         }
         let lowX = Double(min(before.minX, after.minX)) + 0.5
         let highX = Double(max(before.minX, after.minX)) - 0.5
         #expect(xSamples.contains { $0 > lowX && $0 < highX })
+        #expect(xSamples.allSatisfy { $0 >= lowX - 1 && $0 <= highX + 1 })
         #expect(ySamples.allSatisfy { abs($0 - Double(after.minY)) <= 0.5 })
+        let inside = labelFrames.map(\.maxX).filter {
+            $0 > min(oldLabel.maxX, newLabel.maxX) + 0.5 && $0 < max(oldLabel.maxX, newLabel.maxX) - 0.5
+        }
+        #expect(Set(inside.map { Int($0.rounded()) }).count >= 2,
+                "Trailing label edge: \(oldLabel.maxX) → \(labelFrames.map(\.maxX)) → \(newLabel.maxX)")
+        #expect(!labelFrames.isEmpty && labelFrames.allSatisfy {
+            $0.maxX >= min(oldLabel.maxX, newLabel.maxX) - 0.5 &&
+                $0.maxX <= max(oldLabel.maxX, newLabel.maxX) + 0.5 &&
+                abs($0.midY - oldLabel.midY) <= 0.5 && abs($0.width - oldLabel.width) <= 0.5
+        })
         #expect(animated.accessibilityIdentifier == "fst.test.reflow.card.1")
         #expect(animated.accessibilityLabel == "Card 1")
         #expect(animated.accessibilityTraits.contains(.button))
@@ -484,6 +511,9 @@ struct UIKitLayoutReuseTests {
         window.rootViewController = host
         let pair = UKHingeColumnsView()
         host.view.addSubview(pair)
+        let content = UILabel()
+        content.text = "Activation 1"
+        pair.trailingContent.ukPin(content)
         pair.frame = CGRect(x: 16, y: 94, width: 835, height: 400)
         var layout = RailActions().chromeLayout
         pair.layoutProvider = { layout }
@@ -491,6 +521,7 @@ struct UIKitLayoutReuseTests {
         defer { window.isHidden = true }
         pair.layoutIfNeeded()
         let flat = pair.trailingContent.frame
+        let fixedEdge = content.convert(content.bounds, to: window).maxX
         try await Task.sleep(for: .milliseconds(50))
         layout = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular, verticalBarEdge: .trailing,
@@ -506,6 +537,9 @@ struct UIKitLayoutReuseTests {
         while clock.now < deadline {
             if let frame = pair.trailingContent.layer.presentation()?.frame {
                 #expect(abs(frame.minY - flat.minY) <= 1)
+                let layer = try #require(content.layer.presentation())
+                let viewport = try #require(window.layer.presentation())
+                #expect(abs(layer.convert(layer.bounds, to: viewport).maxX - fixedEdge) <= 1)
                 if frame.minX > flat.minX + 1, frame.minX < book.minX - 1,
                    intermediate.allSatisfy({ abs($0 - frame.minX) > 0.75 }) {
                     intermediate.append(frame.minX)

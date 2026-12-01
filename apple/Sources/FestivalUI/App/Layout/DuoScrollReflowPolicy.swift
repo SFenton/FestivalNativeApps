@@ -101,20 +101,21 @@ enum DuoScrollReflowPolicy {
         return (target, target - offset)
     }
 
-    /// The additive layer offset for a retained real card moving to a new horizontal
-    /// slot. Vertical model geometry belongs to the new layout and is never animated.
+    /// Additive layer deltas that move both painted edges without scaling text or changing Y.
     ///
     /// - Parameters:
-    ///   - presentedMinX: The card's current painted leading edge.
-    ///   - targetMinX: The card's destination in the new layout.
-    /// - Returns: A finite horizontal-only translation, or `nil` below subpixel motion.
-    static func horizontalTransitionOffset(
-        presentedMinX: CGFloat, targetMinX: CGFloat
-    ) -> CGPoint? {
-        guard presentedMinX.isFinite, targetMinX.isFinite else { return nil }
-        let delta = presentedMinX - targetMinX
-        guard abs(delta) > 0.5 else { return nil }
-        return CGPoint(x: delta, y: 0)
+    ///   - from: Presented frame in the destination parent's coordinates.
+    ///   - to: Final frame in the same coordinates.
+    ///   - anchorX: The layer's horizontal unit anchor point.
+    /// - Returns: Position and bounds-width deltas, or `nil` for invalid or subpixel motion.
+    static func horizontalTransition(
+        from: CGRect, to: CGRect, anchorX: CGFloat
+    ) -> (position: CGFloat, width: CGFloat)? {
+        let width = from.width - to.width
+        let position = from.minX - to.minX + width * anchorX
+        guard from.width > 0, to.width > 0, position.isFinite, width.isFinite,
+              abs(position) > 0.5 || abs(width) > 0.5 else { return nil }
+        return (position, width)
     }
 
     private static func isInnerPose(_ pose: DeviceLayout.Pose) -> Bool {

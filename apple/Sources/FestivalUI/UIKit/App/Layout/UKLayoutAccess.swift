@@ -162,13 +162,18 @@ final class UKHingeColumnsView: UIView {
             fit()
             return
         }
-        if UKAccessibility.reduceMotion {
-            UIView.performWithoutAnimation(fit)
-        } else if UIView.inheritedAnimationDuration > 0 {
+        let fitContents = {
             fit()
+            self.leadingContent.layoutIfNeeded()
+            self.trailingContent.layoutIfNeeded()
+        }
+        if UKAccessibility.reduceMotion {
+            UIView.performWithoutAnimation(fitContents)
+        } else if UIView.inheritedAnimationDuration > 0 {
+            fitContents()
         } else {
             UIView.animate(withDuration: FentonMotion().standard.duration, delay: 0,
-                           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: fit)
+                           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: fitContents)
         }
     }
 }

@@ -215,7 +215,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     private var cells: [UIView] = []
     private var plan: Plan?
     private var plannedLayout: DeviceLayout?
-    private var reflowOrigins: [ObjectIdentifier: CGPoint] = [:]
+    private var reflowFrames: [ObjectIdentifier: CGRect] = [:]
+    private let movingContents = NSHashTable<UIView>.weakObjects()
     private var motionObserver: UKAccessibilityObserver?
     private var width: CGFloat = 0
     private var active: [NSLayoutConstraint] = []
@@ -353,7 +354,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         let next = makePlan(width: width, layout: layout)
         guard force || next != plan else { return }
         if !force, let previous = plannedLayout, previous.size == layout.size,
-           reflowOrigins.isEmpty, !UKAccessibility.reduceMotion,
+           reflowFrames.isEmpty, !UKAccessibility.reduceMotion,
            let window, let presentedWindow = window.layer.presentation() {
             let hingeChanged = previous.splitHinge != layout.splitHinge
             for cell in cells {
@@ -362,10 +363,10 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
                       cell.alpha == 1, presented.opacity >= 0.99 else { continue }
                 let frame = presented.convert(presented.bounds, to: presentedWindow)
                 if !frame.isEmpty, presentedWindow.bounds.intersects(frame) {
-                    reflowOrigins[ObjectIdentifier(cell)] = frame.origin
+                    reflowFrames[ObjectIdentifier(cell)] = frame
                 }
             }
-            if !reflowOrigins.isEmpty {
+            if !reflowFrames.isEmpty {
                 beginReflowTransition()
                 setNeedsLayout()
             }
@@ -375,11 +376,11 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         rebuild(next)
     }
 
-    /// Glides surviving cards from their painted origins while their contents use the final fit.
+    /// Glides surviving cards and their fitted contents from their painted horizontal spans.
     private func playReflow() {
-        guard !reflowOrigins.isEmpty else { return }
-        let origins = reflowOrigins
-        reflowOrigins.removeAll()
+        guard !reflowFrames.isEmpty else { return }
+        let frames = reflowFrames
+        reflowFrames.removeAll()
         guard !UKAccessibility.reduceMotion, let window, let plan else { return }
         rows.layoutIfNeeded()
         if motionObserver == nil {
@@ -396,24 +397,19 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             }
         }
         for (index, cell) in cells.enumerated() {
-            guard let row = cell.superview, let start = origins[ObjectIdentifier(cell)],
+            guard let row = cell.superview, let start = frames[ObjectIdentifier(cell)],
                   !cell.bounds.isEmpty, cell.transform.isIdentity else { continue }
-            let origin = row.convert(start, from: window)
             // The new leading constraint can precede the new frame during this layout pass.
-            let targetX = plan.offsets[index % plan.offsets.count]
-            let offset = DuoScrollReflowPolicy.horizontalTransitionOffset(
-                presentedMinX: origin.x, targetMinX: targetX
-            )
+            let column = index % plan.offsets.count
+            var target = cell.frame
+            target.origin.x = plan.offsets[column]
+            target.size.width = plan.widths[column]
+            let from = row.convert(start, from: window)
             cell.layer.removeAnimation(forKey: Self.reflowKey)
-            guard let offset else { continue }
-            // An additive position does not scale the chart's text or change its fitted bounds.
-            let animation = CABasicAnimation(keyPath: "position")
-            animation.isAdditive = true
-            animation.fromValue = NSValue(cgPoint: offset)
-            animation.toValue = NSValue(cgPoint: .zero)
-            animation.duration = FentonMotion().standard.duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            cell.layer.add(animation, forKey: Self.reflowKey)
+            guard UKHorizontalReflow.animate(cell, from: from, to: target, key: Self.reflowKey) else { continue }
+            if abs(from.width - target.width) > 0.5 {
+                UKHorizontalReflow.animateFittedContents(of: cell, key: Self.reflowKey, tracking: movingContents)
+            }
             animated = true
         }
         CATransaction.commit()
@@ -423,7 +419,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     /// Stops the glide at the final layout without changing unrelated animations.
     private func stopReflow() {
         reflowGeneration &+= 1
-        reflowOrigins.removeAll()
+        movingContents.allObjects.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
+        movingContents.removeAllObjects()
+        reflowFrames.removeAll()
         cells.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
         finishReflowTransition(reflowGeneration)
     }
@@ -470,6 +468,14 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
                 }
             } else {
                 refit()
+                if !reflowFrames.isEmpty {
+                    for row in rows.arrangedSubviews where row.subviews.contains(where: {
+                        reflowFrames[ObjectIdentifier($0)] != nil
+                    }) {
+                        row.setNeedsLayout()
+                        row.layoutIfNeeded()
+                    }
+                }
             }
             setNeedsLayout()
             return
