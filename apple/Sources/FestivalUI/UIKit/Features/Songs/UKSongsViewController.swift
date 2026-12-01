@@ -239,6 +239,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         edgeFade?.layout()
         bottomFade?.layout()
         layoutChrome()
+        if scrollChromeNeedsTextSizeUpdate {
+            scrollChromeNeedsTextSizeUpdate = false
+            updateScrollChrome()
+        }
         let width = collectionView.bounds.width
         let widthChanged = width != lastLayoutWidth
         let band = profilePanelFoldBand
@@ -257,12 +261,17 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private var lastLayoutWidth: CGFloat = 0
     private var lastProfilePanelFoldBand: HingeBand?
     private var lastNoticeFoldReserve: CGFloat = 0
+    /// A text-size change is waiting for the next layout to refresh the section bar.
+    private var scrollChromeNeedsTextSizeUpdate = false
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             collectionView.collectionViewLayout.invalidateLayout()
             reconfigureRows()
+            // The section bar's height and landed title follow the relaid list (#711).
+            scrollChromeNeedsTextSizeUpdate = true
+            view.setNeedsLayout()
         }
     }
 
