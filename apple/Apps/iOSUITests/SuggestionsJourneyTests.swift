@@ -544,17 +544,20 @@ final class SuggestionsJourneyTests: XCTestCase {
         defer { app.terminate() }
         let list = awaitSuggestionsSettled(in: app)
         XCTAssertEqual(list.identifier, "fst.suggestions.list")
-        let first = try FestivalApp.snapshotNodes(in: list) { $0.identifier.hasPrefix("fst.suggestions.row.") }
-        let initial = Set(first.map(\.identifier))
-        XCTAssertFalse(initial.isEmpty)
         var target: XCUIElementSnapshot?
         for _ in 0..<18 {
             list.swipeUp(velocity: .fast)
             let safe = list.frame.intersection(app.windows.firstMatch.frame).insetBy(dx: 4, dy: 110)
-            target = try FestivalApp.snapshotNodes(in: list) {
-                $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") && !initial.contains($0.identifier)
-                    && safe.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
-            }.first
+            let cells = try FestivalApp.snapshotNodes(in: list) { $0.elementType == .cell && safe.intersects($0.frame) }
+            for cell in cells {
+                // First-batch cells contain entire named category cards; a continuation song occupies its own cell.
+                guard FestivalApp.nodes(in: cell, where: { $0.identifier.hasPrefix("fst.suggestions.category.") }).isEmpty else { continue }
+                let rows = FestivalApp.nodes(in: cell) { $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") }
+                if rows.count == 1, let row = rows.first, safe.contains(CGPoint(x: row.frame.midX, y: row.frame.midY)) {
+                    target = row
+                    break
+                }
+            }
             if target != nil { break }
         }
         let row = try XCTUnwrap(target, "Expected to reach an individual continuation song outside the first batch")
