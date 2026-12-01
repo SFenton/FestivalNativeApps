@@ -412,6 +412,43 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
 // MARK: - Local pagination
 
 @MainActor
+@Test func playerDeselectionDuringSuggestionsPreparationDiscardsTheOldMix() async throws {
+    let transport = HeldSuggestionsRivalsTransport()
+    let client = try FestivalAPI(transport: transport)
+    let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
+    {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player"}
+    """.utf8))
+    let session = FestivalSession(factory: { client }, debugSelectedPlayer: player)
+    let model = SuggestionsViewModel(filter: .defaults())
+    let load = Task { await model.ensureLoaded(session: session) }
+    await transport.waitForHeldRivals()
+    session.deselectPlayer()
+    await transport.releaseRivals()
+    await load.value
+    #expect(model.loadState == .idle)
+    #expect(model.categories.isEmpty && !model.isLoadingMore)
+}
+
+@Test func delayedSuggestionPageDoesNotConsumeTheNewSeededMix() async throws {
+    let songs = try (1...40).map { i in
+        try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"fixture-\(i)","title":"Fixture \(i)","artist":"Artist \(i % 4)","year":2001,"difficulty":{"guitar":3,"bass":2}}
+        """.utf8))
+    }
+    let source = SuggestionPageSource(season: 9, generation: 1)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+    let first = try #require(await source.next(2, generation: 1))
+    #expect(!first.isEmpty && first == reference.getNext(2))
+    reference.resetForEndless()
+    #expect(await source.next(2, generation: 2) == reference.getNext(2))
+    #expect(await source.next(2, generation: 1) == nil)
+    let following = try #require(await source.next(2, generation: 2))
+    #expect(!following.isEmpty && following == reference.getNext(2))
+}
+
+@MainActor
 @Suite(.serialized)
 struct SuggestionsPaginationPolicyTests {
     /// Slow and fast touch scrolls share one bounded viewport lead on phones, iPad and Duo.
