@@ -1,6 +1,7 @@
 #if DEBUG && os(iOS)
 import CoreGraphics
 @testable import FestivalCore
+import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -9,9 +10,61 @@ import UIKit
 @Suite("UIKit layout reuse", .serialized)
 struct UIKitLayoutReuseTests {
     @MainActor
+    private final class RailActions: UKChromeActions {
+        let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        var chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        let chromeInAccountPill = false
+
+        func chromeOpenDrawer() {}
+        func chromeOpenNotifications() {}
+        func chromePressProfile() {}
+    }
+
+    @MainActor
     private final class PageState {
         var page = 1
         var applications = 0
+    }
+
+    @Test("A split-forwarded page action retains the installed rail item")
+    func splitForwardingKeepsPageActionIdentity() throws {
+        let controller = UIViewController()
+        let actions = RailActions()
+        let direct = UIBarButtonItem(title: "Lead", style: .plain, target: nil, action: nil)
+        direct.accessibilityIdentifier = "fst.full-rankings.instrument-menu"
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false, pageItems: [direct]
+        )
+        let initial = try #require(controller.navigationItem.trailingItemGroups.last)
+        let refreshed = UIBarButtonItem(title: "Bass", style: .plain, target: nil, action: nil)
+        refreshed.accessibilityIdentifier = direct.accessibilityIdentifier
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false,
+            pageItems: [refreshed], forwardsPageItems: true
+        )
+
+        let forwarded = try #require(controller.navigationItem.trailingItemGroups.last)
+        #expect(forwarded === initial)
+        #expect(forwarded.barButtonItems.first === direct)
+        #expect(direct.title == "Bass")
+    }
+
+    @Test("The rail owner survives animated close but not an instant shape change")
+    func splitRailOwnershipTiming() {
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: false
+        ) == UKSplitRailTransition(retainsOutgoingOwner: true, trailingAlpha: 0))
+        #expect(UKSplitRailTransition.resolve(
+            animated: false, hadTrailingPane: true, hasTrailingPane: false
+        ) == UKSplitRailTransition(retainsOutgoingOwner: false, trailingAlpha: 0))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: false, hasTrailingPane: true
+        ) == UKSplitRailTransition(retainsOutgoingOwner: false, trailingAlpha: 1))
     }
 
     private actor DensePreviewTransport: HTTPTransport {

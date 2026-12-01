@@ -125,7 +125,10 @@ Retain each bar-item anchor through value or menu updates. When the list of
 contextual actions changes, publish a replacement native group with the retained
 items: mutating the installed group's items can leave the vertical bar painting
 its old list. Rivals' Quick Links, which appears after the page loads, uses this
-same path as every other contextual action.
+same path as every other contextual action. A page-scoped anchor and the same
+action forwarded by a split share one retained key; the forwarding refresh updates
+the original item instead of replacing it in the same frame that its navigation
+controller becomes the display-edge owner.
 
 Song Detail is the plain-action exception to R15's default rail priority:
 `RootChromeRailItem.songDetailAction` keeps Paths and Item Shop ahead of Quick

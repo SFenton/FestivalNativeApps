@@ -29,12 +29,14 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     private struct PresentedPaneSample {
         let elapsedMilliseconds: Int
         let frames: PresentedPaneFrames
+        let trailingOpacity: Float?
     }
 
     private struct SplitAnimationTrace {
         let generation: Int
         let state: String
         let target: PresentedPaneFrames?
+        let targetTrailingOpacity: Float?
         let samples: [PresentedPaneSample]
         let raw: String
     }
@@ -538,7 +540,16 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 return SplitBandUITestSupport.reopen(app, row: openID)
             }
         } else {
+            #if FST_UIKIT_PORT
+            let closeTraceGeneration = try splitTraceGeneration(in: app)
+            #endif
             rootBack.firstMatch.tap()
+            #if FST_UIKIT_PORT
+            let closeTrace = try waitForSplitTrace(
+                in: app, after: closeTraceGeneration, phase: "close"
+            )
+            assertSplitCloseAnimation(closeTrace, phase: "close")
+            #endif
         }
 
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
@@ -681,6 +692,27 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         )
     }
 
+    /// Back fades and moves the retained navigation owner to its full-width target
+    /// before UIKit hands the rail back to the leading pane.
+    @MainActor
+    private func assertSplitCloseAnimation(_ trace: SplitAnimationTrace, phase: String) {
+        XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
+        guard let target = trace.target, target.trailing == .zero,
+              trace.targetTrailingOpacity == 0,
+              let first = trace.samples.first,
+              let last = trace.samples.last else {
+            XCTFail("\(phase): close did not settle with the outgoing rail at zero opacity: \(trace.raw)")
+            return
+        }
+        XCTAssertEqual(last.frames, target)
+        XCTAssertNotEqual(first.frames, target, "\(phase): close had no pane movement: \(trace.raw)")
+        let fading = trace.samples.compactMap(\.trailingOpacity).filter { $0 > 0 && $0 < 1 }
+        XCTAssertGreaterThanOrEqual(
+            fading.count, 2,
+            "\(phase): the outgoing navigation/rail opacity had no intermediate compositor frames: \(trace.raw)"
+        )
+    }
+
     /// Assert each coordinate exactly within the probe's six-decimal encoding precision.
     @MainActor
     private func assertFrame(
@@ -703,18 +735,28 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             guard pair.count == 2 else { return nil }
             return (String(pair[0]), String(pair[1]))
         })
-        guard fields["format"] == "split-presentation-v1",
+        guard ["split-presentation-v1", "split-presentation-v2"].contains(fields["format"] ?? ""),
               let generation = Int(fields["generation"] ?? ""),
               let state = fields["state"] else { return nil }
         let target = parsePresentedFrames(fields["target"])
+        let targetTrailingOpacity = fields["target-trailing-opacity"].flatMap(Float.init)
+        var opacities: [Int: Float] = [:]
+        for value in (fields["trailing-opacity-samples"] ?? "").split(separator: "|") {
+            let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard sample.count == 2, let elapsed = Int(sample[0]), let opacity = Float(sample[1]) else { continue }
+            opacities[elapsed] = opacity
+        }
         let samples = (fields["samples"] ?? "").split(separator: "|").compactMap { value -> PresentedPaneSample? in
             let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
             guard sample.count == 2, let elapsed = Int(sample[0]),
                   let frames = parsePresentedFrames(String(sample[1])) else { return nil }
-            return PresentedPaneSample(elapsedMilliseconds: elapsed, frames: frames)
+            return PresentedPaneSample(
+                elapsedMilliseconds: elapsed, frames: frames, trailingOpacity: opacities[elapsed]
+            )
         }
         return SplitAnimationTrace(
-            generation: generation, state: state, target: target, samples: samples, raw: raw
+            generation: generation, state: state, target: target,
+            targetTrailingOpacity: targetTrailingOpacity, samples: samples, raw: raw
         )
     }
 
