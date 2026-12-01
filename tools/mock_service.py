@@ -183,6 +183,7 @@ INSTRUMENTS = frozenset({
     "Solo_PeripheralCymbals", "Solo_PeripheralDrums",
 })
 BAND_TYPES = frozenset({"Band_Duets", "Band_Trios", "Band_Quad"})
+DENSE_SUGGESTIONS_ACCOUNT = "fixture-suggestions-dense"
 # `--large-rankings`: enough synthetic rows for multi-page pagers (48 pages of 25).
 LARGE_RANKINGS_ACCOUNTS = 1_200
 LARGE_RANKINGS_TEAMS = 600
@@ -223,6 +224,61 @@ def _large_catalogue_songs() -> list[dict]:
 
 
 LARGE_CATALOGUE_SONGS = _large_catalogue_songs()
+
+
+def _dense_suggestions_songs() -> list[dict]:
+    """Give the large catalogue varied generated covers and staggered loopback arrivals.
+
+    Returns:
+        The large synthetic catalogue with four original cover motifs and bounded
+        query delays so cached and uncached rows reach the renderer in a mixed order.
+    """
+    motifs = ("pulse", "orbit", "white", "ice")
+    return [
+        {
+            **song,
+            "albumArt": (
+                f"/__fixture__/art/{motifs[index % len(motifs)]}.png"
+                f"?delayMs={(index % 5) * 40}"
+            ),
+        }
+        for index, song in enumerate(LARGE_CATALOGUE_SONGS)
+    ]
+
+
+def dense_suggestions_profile() -> dict:
+    """Build one selected player with a production-shaped score index for Suggestions.
+
+    Returns:
+        A compact player wire body with 432 scores across 108 synthetic songs and
+        all nine solo charts.
+    """
+    instrument_masks = (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x100)
+    scores = []
+    for song_index, song in enumerate(LARGE_CATALOGUE_SONGS):
+        for chart in range(4):
+            rank = 1 + ((song_index * 31) + chart * 47) % 480
+            full_combo = (song_index + chart) % 13 == 0
+            scores.append({
+                "si": song["songId"],
+                "ins": f"{instrument_masks[(song_index + chart * 2) % len(instrument_masks)]:02x}",
+                "sc": 100_000 if full_combo else 72_000 + ((song_index * 487) + chart * 213) % 27_900,
+                "acc": 1000 if full_combo else 880 + ((song_index * 7) + chart * 11) % 115,
+                "fc": full_combo,
+                "st": 6 if full_combo else 3 + ((song_index + chart) % 3),
+                "dif": 2 + ((song_index + chart) % 5),
+                "sn": 9 - ((song_index + chart) % 3),
+                "pct": rank / 500,
+                "rk": rank,
+                "te": 500,
+            })
+    return {
+        "accountId": DENSE_SUGGESTIONS_ACCOUNT,
+        "displayName": "Dense Suggestions Player",
+        "totalScores": len(scores),
+        "scores": scores,
+    }
+
 
 # `--long-titles`: `fixture-pulse` (scrollable Song Detail, Lead and Duos boards) with a
 # title wider than any navigation bar, so pinned-title width journeys can measure it.
@@ -857,6 +913,7 @@ class FixtureServer(ThreadingHTTPServer):
         long_row_text: bool = False,
         service_info_discovery: bool = False,
         shop_dense: bool = False,
+        dense_suggestions: bool = False,
         song_leaderboard_paging: bool = False,
         song_leaderboard_jump: bool = False,
         dense_song_detail: bool = False,
@@ -884,6 +941,8 @@ class FixtureServer(ThreadingHTTPServer):
             service_info_discovery: Serve ``SERVICE_INFO_DISCOVERY`` (an update in the
                 registered-band discovery phase) instead of the idle Service Info body.
             shop_dense: Add a third synthetic Shop offer for grid-density measurement.
+            dense_suggestions: Stagger four generated cover variants across the large
+                catalogue for selected-player Suggestions scroll and decode probes.
             song_leaderboard_paging: Give `fixture-pulse` Lead four full pages, delay every
                 page after the first by ``SLOW_SONG_LEADERBOARD_PAGE_SECONDS`` and fail the
                 last one with 500 (issue #316 paging journeys).
@@ -914,6 +973,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.long_row_text = long_row_text
         self.service_info_discovery = service_info_discovery
         self.shop_dense = shop_dense
+        self.dense_suggestions = dense_suggestions
         self.song_leaderboard_paging = song_leaderboard_paging
         self.song_leaderboard_jump = song_leaderboard_jump
         self.dense_song_detail = dense_song_detail
@@ -937,6 +997,7 @@ class FixtureServer(ThreadingHTTPServer):
             "longRowText": long_row_text,
             "serviceInfoDiscovery": service_info_discovery,
             "shopDense": shop_dense,
+            "denseSuggestions": dense_suggestions,
             "songLeaderboardPaging": song_leaderboard_paging,
             "songLeaderboardJump": song_leaderboard_jump,
             "denseSongDetail": dense_song_detail,
@@ -1425,16 +1486,19 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if data:
             self.wfile.write(data)
 
-    def _art(self, name: str) -> None:
+    def _art(self, name: str, delay_ms: int = 0) -> None:
         """Serve artwork generated in memory without saving a cold-launch cache.
 
         Args:
             name: Valid fixture artwork identifier.
+            delay_ms: Bounded local-only arrival delay.
 
         Returns:
             None; the PNG response is written to the local socket.
         """
         data = fixture_artwork(name)
+        if delay_ms:
+            time.sleep(delay_ms / 1_000)
         self.send_response(200)
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(data)))
@@ -2339,6 +2403,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         for i in range(2592)
                     ],
                 })
+            elif account_id == DENSE_SUGGESTIONS_ACCOUNT:
+                self._json(200, dense_suggestions_profile())
             elif self.fixture.song_leaderboard_jump and account_id == SONG_LEADERBOARD_JUMP_ACCOUNT:
                 self._json(200, {
                     "accountId": account_id, "displayName": SONG_LEADERBOARD_JUMP_NAME,
@@ -2442,7 +2508,20 @@ class FixtureHandler(BaseHTTPRequestHandler):
             "/__fixture__/art/pulse.png", "/__fixture__/art/orbit.png",
             "/__fixture__/art/white.png", "/__fixture__/art/ice.png",
         ):
-            self._art(path.split("/")[-1].removesuffix(".png"))
+            delay_values = query.get("delayMs", [])
+            if (set(query) - {"delayMs"}
+                    or len(delay_values) > 1
+                    or (delay_values and (
+                        not delay_values[0].isdigit()
+                        or not self.fixture.dense_suggestions
+                        or not 0 <= int(delay_values[0]) <= 200
+                    ))):
+                self._json(400, {"status": "invalid_fixture_art_delay"})
+                return
+            self._art(
+                path.split("/")[-1].removesuffix(".png"),
+                int(delay_values[0]) if delay_values else 0,
+            )
         elif path == "/api/songs":
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
@@ -2521,9 +2600,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 }
                 etag = '"fst-fixture-art-white-v1"'
             elif self.fixture.large_catalogue:
-                rows = DEMO_SONGS["songs"] + LARGE_CATALOGUE_SONGS
+                catalogue = (
+                    _dense_suggestions_songs()
+                    if self.fixture.dense_suggestions else LARGE_CATALOGUE_SONGS
+                )
+                rows = DEMO_SONGS["songs"] + catalogue
                 songs = {**DEMO_SONGS, "count": len(rows), "songs": rows}
-                etag = '"fst-fixture-large-catalogue-v1"'
+                etag = (
+                    '"fst-fixture-dense-suggestions-v1"'
+                    if self.fixture.dense_suggestions
+                    else '"fst-fixture-large-catalogue-v1"'
+                )
             elif self.fixture.long_titles or self.fixture.long_row_text:
                 rows = [
                     {**song, "title": LONG_TITLE} if song["songId"] == "fixture-pulse" else song
@@ -3036,6 +3123,10 @@ def main() -> None:
         help="append 108 synthetic songs (#, A-Z) for scrolling/section-index captures",
     )
     parser.add_argument(
+        "--dense-suggestions", action="store_true",
+        help="with --large-catalogue, select 108 scored songs, four cover motifs, and 0-160 ms loopback art arrivals",
+    )
+    parser.add_argument(
         "--long-titles", action="store_true",
         help="retitle fixture-pulse wider than any bar for pinned-title width journeys",
     )
@@ -3069,6 +3160,8 @@ def main() -> None:
         parser.error("port must be between 0 (OS-assigned) and 65535")
     if args.rollover_on_read is not None and args.rollover_on_read < 2:
         parser.error("rollover-on-read must be at least 2")
+    if args.dense_suggestions and not args.large_catalogue:
+        parser.error("dense Suggestions requires --large-catalogue")
     one_shot_count = sum((
         args.stop_after_first_songs, args.stop_after_first_score,
         args.stop_after_first_shop,
@@ -3102,6 +3195,7 @@ def main() -> None:
         long_row_text=args.long_row_text,
         service_info_discovery=args.service_info_discovery,
         shop_dense=args.shop_dense,
+        dense_suggestions=args.dense_suggestions,
         song_leaderboard_paging=args.song_leaderboard_paging,
         song_leaderboard_jump=args.song_leaderboard_jump,
         dense_song_detail=args.dense_song_detail,

@@ -13,8 +13,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from tools.mock_service import (
-    DEMO_SONGS, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S, FixtureHandler, FixtureServer, ROOT,
-    RIVALS_FREEZE_RETRY_AFTER,
+    DEMO_SONGS, DENSE_SUGGESTIONS_ACCOUNT, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S,
+    FixtureHandler, FixtureServer, ROOT, RIVALS_FREEZE_RETRY_AFTER,
+    dense_suggestions_profile,
     fixture_artwork, fixture_path_image,
     _band_detail, _band_ranking_entry, _ranking_entry, _song_band_leaderboard_entry,
 )
@@ -56,6 +57,7 @@ class MockServiceTests(unittest.TestCase):
             "longRowText": False,
             "serviceInfoDiscovery": False,
             "shopDense": False,
+            "denseSuggestions": False,
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
             "denseSongDetail": False,
@@ -93,6 +95,40 @@ class MockServiceTests(unittest.TestCase):
         self.assertEqual(error.exception.headers["X-FST-Publication-Id"], "7")
         with urlopen(self.base + "/api/songs?scenario=empty") as response:
             self.assertEqual(json.load(response)["count"], 0)
+
+    def test_dense_suggestions_fixture_has_realistic_scored_rows_and_staggered_art(self):
+        """The opt-in loopback case has bounded score and artwork arrival variety."""
+        profile = dense_suggestions_profile()
+        self.assertEqual(profile["accountId"], DENSE_SUGGESTIONS_ACCOUNT)
+        self.assertEqual(profile["totalScores"], 432)
+        self.assertEqual(len({score["ins"] for score in profile["scores"]}), 9)
+        self.assertEqual(len({score["si"] for score in profile["scores"]}), 108)
+        server = FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            large_catalogue=True, dense_suggestions=True,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base + "/api/songs") as response:
+                songs = json.load(response)
+            with urlopen(base + f"/api/player/{DENSE_SUGGESTIONS_ACCOUNT}") as response:
+                selected = json.load(response)
+            self.assertEqual(songs["count"], 110)
+            paths = {song["albumArt"] for song in songs["songs"][2:]}
+            self.assertGreaterEqual(len(paths), 20)
+            self.assertEqual(len(selected["scores"]), 432)
+            with urlopen(base + "/__fixture__/art/pulse.png?delayMs=0") as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["Content-Type"], "image/png")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.base + "/__fixture__/art/pulse.png?delayMs=40")
+        self.assertEqual(error.exception.code, 400)
 
     def test_service_info_and_version_are_idle_operational_reads(self):
         """Settings Service Info reads an idle, unfrozen contract-2 body and a version."""

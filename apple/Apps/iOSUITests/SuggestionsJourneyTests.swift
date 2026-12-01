@@ -190,7 +190,7 @@ final class SuggestionsJourneyTests: XCTestCase {
     func testSuggestionsInstrumentFilterRefreshesExistingMixedCard() {
         continueAfterFailure = false
         let app = fixtureApp()
-        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
         app.launchEnvironment["FST_DEBUG_ROUTE"] = "suggestions"
         app.launchArguments += ["-fst.suggestions.filter", ""]
         app.launch()
@@ -506,7 +506,9 @@ final class SuggestionsJourneyTests: XCTestCase {
         let app = fixtureApp()
         let largeCatalogue = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
         if let largeCatalogue { app.launchEnvironment["FST_API_BASE_URL"] = largeCatalogue }
-        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = largeCatalogue == nil
+            ? "fixture-player-1:Fixture Player 1"
+            : "fixture-suggestions-dense:Dense Suggestions"
         app.launch()
         defer { app.terminate() }
         try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)

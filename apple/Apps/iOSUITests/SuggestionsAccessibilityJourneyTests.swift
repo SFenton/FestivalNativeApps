@@ -29,7 +29,7 @@ import XCTest
 ///
 /// Runs against the CI fixture (`tools/mock_service.py --large-catalogue`, port 8765; set
 /// `TEST_RUNNER_FST_SUGGESTIONS_A11Y_FIXTURE_URL` to use another mock): `fixture-player-1`
-/// gets a populated mix of synthetic songs with generated `pulse`/`orbit` covers.
+/// uses a short deterministic mix with generated `pulse`/`orbit` covers.
 final class SuggestionsAccessibilityJourneyTests: XCTestCase {
     private static let origin = ProcessInfo.processInfo.environment["FST_SUGGESTIONS_A11Y_FIXTURE_URL"]
         ?? "http://127.0.0.1:8765"
@@ -116,7 +116,19 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         for _ in 0..<16 where !(row.exists && row.isHittable && row.frame.minY > 0) {
             list.swipeDown(velocity: .fast)
         }
-        list.swipeDown(velocity: .fast)
+        for _ in 0..<8 {
+            let frame = row.frame
+            let viewport = app.windows.firstMatch.frame
+            let upper = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            let lower = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            if frame.minY < viewport.minY {
+                upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else if frame.maxY > viewport.maxY {
+                lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else {
+                break
+            }
+        }
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(5)), "\(name): the row did not come back")
         XCTAssertTrue(coverDrawn(of: row, in: app), "\(name): the rebuilt row did not draw its cached cover")
         SongsUITestSupport.record(app, name: "suggestions-cached-art-row-\(name)")

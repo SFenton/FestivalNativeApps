@@ -12,6 +12,7 @@ import Foundation
 /// | `FST_PERF_NAME` | Surface name written on each line |
 /// | `FST_PERF_SECONDS` | Length of the idle run and of each scroll run (default 8) |
 /// | `FST_PERF_SPEED` | Scroll speed in points per second (default 900) |
+/// | `FST_PERF_COLD_SCROLL=1` | Start the first scroll as soon as first content appears, without an idle window |
 /// | `FST_PERF_AXIS=horizontal` | Drive the widest sideways scroller instead of the page |
 /// | `FST_PERF_SCROLL_ID` | Require this visible `UIScrollView` accessibility identifier; never fall back |
 /// | `FST_PERF_NAV=<routes>` | `;`-separated `FST_DEBUG_ROUTE` tokens: measure push and pop of each instead of scrolling |
@@ -30,6 +31,8 @@ struct PerfConfig: Equatable {
     var seconds: Double
     /// Scroll speed in points per second.
     var speed: Double
+    /// Start the first measured scroll at first visible content instead of after an idle window.
+    var coldScroll: Bool
     /// Scroll sideways instead of up and down.
     var horizontal: Bool
     /// Stable accessibility identifier required for the measured scroll view; nil keeps the heuristic.
@@ -54,6 +57,7 @@ struct PerfConfig: Equatable {
         name = environment["FST_PERF_NAME"].flatMap { $0.isEmpty ? nil : $0 } ?? "surface"
         seconds = environment["FST_PERF_SECONDS"].flatMap(Double.init).map { max($0, 0.5) } ?? 8
         speed = environment["FST_PERF_SPEED"].flatMap(Double.init) ?? 900
+        coldScroll = environment["FST_PERF_COLD_SCROLL"] == "1"
         horizontal = environment["FST_PERF_AXIS"] == "horizontal"
         scrollID = environment["FST_PERF_SCROLL_ID"].flatMap { $0.isEmpty ? nil : $0 }
         navRoutes = (environment["FST_PERF_NAV"] ?? "").split(separator: ";").map { String($0) }

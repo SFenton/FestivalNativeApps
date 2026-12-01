@@ -89,9 +89,12 @@ class RunPlanTests(unittest.TestCase):
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_NAME"], "Settings")
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_SECONDS"], "8")
         census = uikit_perf.launch_env(
-            surface, Path("/o/r.tsv"), 12, "http://127.0.0.1:9", layer_census=True
+            surface, Path("/o/r.tsv"), 12, "http://127.0.0.1:9", layer_census=True,
+            extra={"FST_PERF_COLD_SCROLL": "1", "FST_PERF_PROBE_CONTINUATION": "1"},
         )
         self.assertEqual(census["SIMCTL_CHILD_FST_PERF_LAYER_CENSUS"], "1")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_COLD_SCROLL"], "1")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_PROBE_CONTINUATION"], "1")
 
     def test_live_launch_sets_no_base_url_and_a_surface_can_override_defaults(self):
         surface = uikit_perf.Surface("S", {"FST_UI_TEST_CLEAR_PROFILE": "0"})
@@ -124,6 +127,13 @@ class RunPlanTests(unittest.TestCase):
     def test_fixture_service_args_and_ready_line(self):
         self.assertEqual(uikit_perf.fixture_args()[:2], ["--port", "0"])
         self.assertIn("--large-catalogue", uikit_perf.fixture_args())
+        self.assertNotIn("--dense-suggestions", uikit_perf.fixture_args())
+        self.assertIn(
+            "--dense-suggestions",
+            uikit_perf.fixture_args(dense_suggestions=True),
+        )
+        with self.assertRaises(ValueError):
+            uikit_perf.fixture_args(large=False, dense_suggestions=True)
         self.assertEqual(uikit_perf.parse_fixture_port("Local test fixture service on 127.0.0.1:54321\n"), 54321)
         self.assertIsNone(uikit_perf.parse_fixture_port("starting"))
 

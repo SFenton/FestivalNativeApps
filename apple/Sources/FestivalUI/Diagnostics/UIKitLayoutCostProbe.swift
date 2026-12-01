@@ -30,6 +30,10 @@ enum UIKitLayoutCostProbe {
         case songsChromeUpdate
         case songsVisibleRowCheck
         case songsSupplementaryCheck
+        case suggestionGeneration
+        case suggestionListUpdate
+        case suggestionCardBuild
+        case suggestionVisibleScan
     }
 
     /// A monotonic start marker for one enabled operation.
@@ -74,6 +78,14 @@ enum UIKitLayoutCostProbe {
         var songsChromeNanoseconds: UInt64 = 0
         var songsVisibleRowChecks = 0
         var songsSupplementaryChecks = 0
+        var suggestionGenerations = 0
+        var suggestionGenerationNanoseconds: UInt64 = 0
+        var suggestionListUpdates = 0
+        var suggestionListUpdateNanoseconds: UInt64 = 0
+        var suggestionCardBuilds = 0
+        var suggestionCardBuildNanoseconds: UInt64 = 0
+        var suggestionVisibleScans = 0
+        var suggestionVisibleScanNanoseconds: UInt64 = 0
     }
 
     private static let environmentEnabled =
@@ -160,6 +172,14 @@ enum UIKitLayoutCostProbe {
             "songs_chrome_ms=\(milliseconds(values.songsChromeNanoseconds))",
             "songs_visible_checks=\(values.songsVisibleRowChecks)",
             "songs_supplementary_checks=\(values.songsSupplementaryChecks)",
+            "suggestions_generations=\(values.suggestionGenerations)",
+            "suggestions_generation_ms=\(milliseconds(values.suggestionGenerationNanoseconds))",
+            "suggestions_list_updates=\(values.suggestionListUpdates)",
+            "suggestions_list_update_ms=\(milliseconds(values.suggestionListUpdateNanoseconds))",
+            "suggestions_card_builds=\(values.suggestionCardBuilds)",
+            "suggestions_card_build_ms=\(milliseconds(values.suggestionCardBuildNanoseconds))",
+            "suggestions_visible_scans=\(values.suggestionVisibleScans)",
+            "suggestions_visible_scan_ms=\(milliseconds(values.suggestionVisibleScanNanoseconds))",
         ].joined(separator: " ")
     }
 
@@ -234,6 +254,18 @@ enum UIKitLayoutCostProbe {
             values.songsVisibleRowChecks += 1
         case .songsSupplementaryCheck:
             values.songsSupplementaryChecks += 1
+        case .suggestionGeneration:
+            values.suggestionGenerations += 1
+            values.suggestionGenerationNanoseconds += nanoseconds
+        case .suggestionListUpdate:
+            values.suggestionListUpdates += 1
+            values.suggestionListUpdateNanoseconds += nanoseconds
+        case .suggestionCardBuild:
+            values.suggestionCardBuilds += 1
+            values.suggestionCardBuildNanoseconds += nanoseconds
+        case .suggestionVisibleScan:
+            values.suggestionVisibleScans += 1
+            values.suggestionVisibleScanNanoseconds += nanoseconds
         }
     }
 }

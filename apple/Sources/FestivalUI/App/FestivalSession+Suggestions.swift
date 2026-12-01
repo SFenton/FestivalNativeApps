@@ -254,6 +254,10 @@ final class SuggestionsViewModel {
         guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
+        #if DEBUG && os(iOS)
+        let measurement = UIKitLayoutCostProbe.begin(.suggestionGeneration)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let next = generator.getNext(Self.pageSize)
         if next.isEmpty {
             hasMore = false

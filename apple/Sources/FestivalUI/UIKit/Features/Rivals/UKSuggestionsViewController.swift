@@ -172,9 +172,14 @@ final class UKSuggestionsViewController:
     private var toolSignature: [Bool] = []
     private let artworkOwner = UUID()
     private var artworkHandles: [String: ArtworkPrefetchHandle] = [:]
+    private var cardWarmTask: Task<Void, Never>?
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
+    #if DEBUG
+    private let drivesPerfContinuation =
+        ProcessInfo.processInfo.environment["FST_PERF_PROBE_CONTINUATION"] == "1"
+    #endif
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
 
@@ -248,6 +253,8 @@ final class UKSuggestionsViewController:
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cardWarmTask?.cancel()
+        cardWarmTask = nil
         artworkVisible = false
         cancelArtworkWindow()
     }
@@ -290,15 +297,28 @@ final class UKSuggestionsViewController:
             itemCount: visibleList.count, active: [], policy: policy
         )
         let paths = plan.desired.flatMap { visibleList[$0].songs.compactMap(\.song.albumArt) }
-        let wanted = Set(paths)
+        var uniquePaths: Set<String> = []
+        let desiredPaths = paths.filter { uniquePaths.insert($0).inserted }
+        let wanted = Set(desiredPaths)
         for path in Array(artworkHandles.keys) where !wanted.contains(path) {
             if let handle = artworkHandles.removeValue(forKey: path) { session.cancelArtworkPrefetch(handle) }
         }
-        for path in paths where artworkHandles[path] == nil {
-            artworkHandles[path] = session.prefetchArtwork(
-                raw: path, maxPixels: ArtworkTile.decodedEdge(for: UKSuggestionSongRowView.artworkSide),
+        let thumbnailEdge = ArtworkTile.decodedEdge(for: UKSuggestionSongRowView.artworkSide)
+        for path in desiredPaths where artworkHandles[path] == nil
+                && session.cachedArtwork(raw: path, maxPixels: thumbnailEdge) == nil {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.artworkPrefetchAsked)
+            #endif
+            let handle = session.prefetchArtwork(
+                raw: path, maxPixels: thumbnailEdge,
                 policy: policy, owner: artworkOwner
             )
+            if handle != nil {
+                #if DEBUG
+                UIKitLayoutCostProbe.record(.artworkPrefetchStarted)
+                #endif
+                artworkHandles[path] = handle
+            }
         }
     }
 
@@ -460,6 +480,10 @@ final class UKSuggestionsViewController:
     }
 
     private func updateList() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         gate?.update(key: session.selectedPlayer?.accountId ?? "", isLoading: isFirstPageLoading)
         inner?.removeFromSuperview()
         inner = nil
@@ -525,6 +549,7 @@ final class UKSuggestionsViewController:
         snapshot.appendItems([.footer], toSection: .footer)
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
         dataSource.apply(snapshot, animatingDifferences: false)
+        warmAppendedCards(after: existing)
         updateArtworkWindow()
     }
 
@@ -571,11 +596,43 @@ final class UKSuggestionsViewController:
 
     private func card(for category: SuggestionCategory, defersArtwork: Bool = false) -> UKSuggestionCardView {
         if let cached = cards[category.id], cached.category == category { return cached.view }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.suggestionCardBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let card = UKSuggestionCardView(
             category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
         )
         cards[category.id] = (category, card)
         return card
+    }
+
+    /// Builds a newly appended page before native recycling asks for it during a fast fling.
+    ///
+    /// One card is prepared per display-sized yield, while the data-source provider keeps
+    /// its synchronous fallback for a card that reaches the viewport before the warmup.
+    ///
+    /// - Parameter existing: Snapshot items present before the current batch applied.
+    private func warmAppendedCards(after existing: Set<Item>) {
+        cardWarmTask?.cancel()
+        guard !existing.isEmpty else { return }
+        let pending = visibleList.filter { category in
+            cards[category.id]?.category != category
+        }
+        guard !pending.isEmpty else { cardWarmTask = nil; return }
+        cardWarmTask = Task { @MainActor [weak self] in
+            for category in pending {
+                do {
+                    try await Task.sleep(for: .milliseconds(16))
+                } catch {
+                    return
+                }
+                guard let self, self.cards[category.id]?.category != category,
+                      self.renderedCategories[category.id] == category else { continue }
+                _ = self.card(for: category, defersArtwork: true)
+            }
+            self?.cardWarmTask = nil
+        }
     }
 
     private func makeLayout() -> UICollectionViewLayout {
@@ -602,6 +659,11 @@ final class UKSuggestionsViewController:
     // MARK: Delegate
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        #if DEBUG
+        if indexPath.section == 0 {
+            FirstContentProbe.markFirstContent()
+        }
+        #endif
         enterSuggestion(cell, at: indexPath)
         if groupSize == 1, indexPath.section == 0 { updateArtworkWindow(entering: indexPath.item) }
         else if groupSize > 1 { refreshVisibleBatch() }
@@ -638,7 +700,12 @@ final class UKSuggestionsViewController:
         }
         lastArtworkOffset = offset
         if groupSize > 1 { refreshVisibleBatch() }
-        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        #if DEBUG
+        let drivesContinuation = drivesPerfContinuation
+        #else
+        let drivesContinuation = false
+        #endif
+        guard scrollView.isDragging || scrollView.isDecelerating || drivesContinuation else { return }
         let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
         let remaining = scrollView.contentSize.height - visibleBottom
         guard SuggestionsPaginationPolicy.shouldContinue(
@@ -651,6 +718,10 @@ final class UKSuggestionsViewController:
 
     /// Starts covers and entrances only for cards that intersect the real scrolling viewport.
     private func refreshVisibleBatch() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.suggestionVisibleScan)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         guard artworkVisible, !collection.isHidden, collection.window?.windowScene?.activationState == .foregroundActive,
               !FestivalSheetCoverage.shared.isCovered, let dataSource else { return }
         var visible: Set<Int> = []
@@ -729,6 +800,8 @@ final class UKSuggestionsViewController:
 
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
+        cardWarmTask?.cancel()
+        cardWarmTask = nil
         cancelArtworkWindow()
         lastArtworkOffset = nil
         artworkDirection = .forward

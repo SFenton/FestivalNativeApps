@@ -38,12 +38,22 @@ public enum ScrollCostAutorun {
     private static func run(_ config: PerfConfig, probe: FirstContentProbe) async {
         let output = PerfOutput(path: config.file)
         output.reset()
-        try? await Task.sleep(for: .seconds(config.settle))
+        if config.coldScroll {
+            let deadline = ContinuousClock.now + .seconds(max(config.settle, 12))
+            while probe.contentMs == nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        } else {
+            try? await Task.sleep(for: .seconds(config.settle))
+        }
         probe.stop()
         output.write(name: config.name, kind: "launch", summary: appendingUIKitCosts(to: launchSummary(probe)))
         if config.navRoutes.isEmpty {
             let driver = ScrollCostDriver(config: config)
-            for (kind, scrolling) in [("idle", false), ("scroll", true), ("scroll", true)] {
+            let windows = config.coldScroll
+                ? [("scroll", true), ("scroll", true)]
+                : [("idle", false), ("scroll", true), ("scroll", true)]
+            for (kind, scrolling) in windows {
                 UIKitLayoutCostProbe.reset()
                 let summary = await driver.run(scrolling: scrolling)
                 output.write(
