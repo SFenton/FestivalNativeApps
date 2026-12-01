@@ -308,7 +308,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     }
 
     private func prepareCardGrids() {
-        let width = column.bounds.width
+        let width = pageColumnWidth
         guard width > 0 else { return }
         column.arrangedSubviews.forEach { $0.ukPrepare(width: width) }
     }

@@ -83,6 +83,11 @@ The split lazily creates one trailing `UINavigationController` on the first real
 
 When an inner Duo fold changes only the boundary of an already split-capable window, refit the mounted panes without publishing a navigation or selection change. An actual split Open, Back, change in eligibility, or interrupted ownership handoff still reconciles the path normally.
 
+The Rivals and Compete dashboards fit their card columns to the safe width of
+the current page. The nested scrolling column can still report its previous
+width while a pane opens or resizes; using that measurement leaves a second
+column clipped behind detail, or fits the cards one fold late.
+
 In UIKit, the selected player's Statistics opened from a Full Rankings (instrument or combo) or solo song-board footer covers the split just like a Profile opened from a board row; native Back restores the same board and pager. **Supersedes:** treating that nested Statistics as a detail-pane page (owner request, IMG_0121). Its route, non-board entry behavior and macOS behavior are unchanged.
 
 ## Canonical implementation

@@ -143,6 +143,10 @@ class UKRivalsPageViewController:
     /// Padding above and below the column.
     var columnInsets: (top: CGFloat, bottom: CGFloat) { (8, 24) }
 
+    /// The safe width the page assigns its scroll view, including the first
+    /// layout of a resized pane before its nested content column has refitted.
+    var pageColumnWidth: CGFloat { view.safeAreaLayoutGuide.layoutFrame.width }
+
     /// Rebuilds the page's content for the current state. Called on load and after an
     /// account change; the base has already cancelled ``tasks`` and emptied the column.
     func build() {}

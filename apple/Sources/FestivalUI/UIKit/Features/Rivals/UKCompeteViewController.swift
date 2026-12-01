@@ -242,7 +242,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     }
 
     private func prepareCardGrids() {
-        let width = column.bounds.width
+        let width = pageColumnWidth
         guard width > 0 else { return }
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let columns = accessibilitySize ? 1 : WideColumns.count(layout: ukLayout, width: width)
