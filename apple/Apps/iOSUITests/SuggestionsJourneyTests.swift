@@ -187,7 +187,7 @@ final class SuggestionsJourneyTests: XCTestCase {
 
     /// Hiding an instrument updates the rows of an existing mixed-instrument card in place.
     @MainActor
-    func testSuggestionsInstrumentFilterRefreshesExistingMixedCard() {
+    func testSuggestionsInstrumentFilterRefreshesExistingMixedCard() throws {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
@@ -195,31 +195,47 @@ final class SuggestionsJourneyTests: XCTestCase {
         app.launchArguments += ["-fst.suggestions.filter", ""]
         app.launch()
 
-        let hidden = app.buttons.matching(identifier: "fst.suggestions.row.fixture-pulse|Solo_Drums").firstMatch
-        let retained = app.buttons.matching(identifier: "fst.suggestions.row.fixture-orbit|Solo_PeripheralDrums").firstMatch
-        XCTAssertTrue(hidden.waitForExistence(timeout: 15))
-        XCTAssertTrue(retained.exists)
-        XCTAssertTrue(hidden.label.hasSuffix("Drums"))
+        let list = awaitSuggestionsSettled(in: app)
+        func mixedPair() throws -> (String, XCUIElementSnapshot, XCUIElementSnapshot)? {
+            let categories = try FestivalApp.snapshotNodes(in: list) { $0.identifier.hasPrefix("fst.suggestions.category.") }
+            for category in categories {
+                let rows = FestivalApp.nodes(in: category) {
+                    $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") && $0.identifier.contains("|")
+                }
+                if let first = rows.first, let other = rows.dropFirst().first(where: {
+                    $0.identifier.split(separator: "|").last != first.identifier.split(separator: "|").last
+                }) { return (category.identifier, first, other) }
+            }
+            return nil
+        }
+        let (categoryID, first, other) = try XCTUnwrap(mixedPair(), "Fixture did not emit a mixed-instrument category")
+        let instrumentID = try XCTUnwrap(first.identifier.split(separator: "|").last.map(String.init))
+        let category = list.descendants(matching: .any).matching(identifier: categoryID).firstMatch
+        let hidden = category.buttons.matching(identifier: first.identifier).firstMatch
+        let retained = category.buttons.matching(identifier: other.identifier).firstMatch
+        XCTAssertTrue(hidden.exists && retained.exists)
 
         let filter = app.buttons["fst.suggestions.filter-button"]
         XCTAssertTrue(filter.isHittable)
         filter.tap()
-        let drums = app.switches["fst.suggestions.filter.instrument.Solo_Drums"]
-        XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        let selected = app.switches["fst.suggestions.filter.instrument.\(instrumentID)"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
         let bass = app.switches["fst.suggestions.filter.instrument.Solo_Bass"]
+        let drums = app.switches["fst.suggestions.filter.instrument.Solo_Drums"]
         XCTAssertTrue(bass.isHittable && drums.isHittable)
         XCTAssertTrue(drums.label.hasPrefix("Drums"))
         XCTAssertGreaterThanOrEqual(drums.frame.height, 56)
         XCTAssertEqual(drums.frame.minY - bass.frame.minY, 58, accuracy: 1)
-        XCTAssertEqual(drums.value as? String, "1")
-        drums.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(drums.value as? String, "0")
+        XCTAssertEqual(selected.value as? String, "1")
+        selected.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(selected.value as? String, "0")
         app.buttons["fst.suggestions.filter.done"].tap()
 
         let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: hidden)
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, "The existing card still speaks the excluded row")
-        XCTAssertTrue(retained.isHittable, "The remaining mixed-card row should stay accessible")
-        XCTAssertTrue(retained.label.hasSuffix("Pro Drums"))
+        for _ in 0..<4 where !retained.isHittable { list.swipeUp(velocity: .slow) }
+        XCTAssertTrue(retained.isHittable, "The remaining row of the same mixed card should stay accessible")
+        XCTAssertEqual(retained.label, other.label)
     }
 
     /// The Instrument-Specific section is the shared InstrumentSelector (deferred mode,
@@ -513,6 +529,45 @@ final class SuggestionsJourneyTests: XCTestCase {
         defer { app.terminate() }
         try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)
     }
+
+    #if FST_UIKIT_PORT
+    /// A recycled song beyond the first compact batch remains a named, full-height button opening the song it displays.
+    @MainActor
+    func testCompactContinuationSongOpensItsCurrentDetail() throws {
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"])
+        let components = try XCTUnwrap(URLComponents(string: origin))
+        try XCTSkipUnless(components.scheme == "http" && components.host == "127.0.0.1", "Requires the dense loopback catalogue")
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
+        app.launch()
+        defer { app.terminate() }
+        let list = awaitSuggestionsSettled(in: app)
+        XCTAssertEqual(list.identifier, "fst.suggestions.list")
+        let first = try FestivalApp.snapshotNodes(in: list) { $0.identifier.hasPrefix("fst.suggestions.row.") }
+        let initial = Set(first.map(\.identifier))
+        XCTAssertFalse(initial.isEmpty)
+        var target: XCUIElementSnapshot?
+        for _ in 0..<18 {
+            list.swipeUp(velocity: .fast)
+            let safe = list.frame.intersection(app.windows.firstMatch.frame).insetBy(dx: 4, dy: 110)
+            target = try FestivalApp.snapshotNodes(in: list) {
+                $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") && !initial.contains($0.identifier)
+                    && safe.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+            }.first
+            if target != nil { break }
+        }
+        let row = try XCTUnwrap(target, "Expected to reach an individual continuation song outside the first batch")
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        XCTAssertFalse(row.label.isEmpty)
+        try XCTUnwrap(reachableSuggestionRow(row, in: list)).tap()
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 12))
+        XCTAssertFalse(hero.label.isEmpty)
+        let title = try XCTUnwrap(row.label.components(separatedBy: ", ").first)
+        XCTAssertTrue(hero.label.hasPrefix("\(title), "), "Tapped \(row.label) but opened \(hero.label)")
+    }
+    #endif
 
     /// Exercise mixed-speed scrolling and Start New Mix in one already launched app.
     @MainActor

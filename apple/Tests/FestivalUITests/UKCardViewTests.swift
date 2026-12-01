@@ -36,6 +36,111 @@ private actor UKArtworkFailingFixtureTransport: HTTPTransport {
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
+    @Test("An open compact Suggestions list switches to wrapping category cards at AX5 and restores compact rows")
+    func compactSuggestionsAdaptsToLiveTextSize() async throws {
+        struct Catalogue: HTTPTransport {
+            func send(_ request: URLRequest) async throws -> HTTPResult {
+                switch request.url?.path {
+                case "/api/publication":
+                    return HTTPResult(status: 200, data: Data(#"{"contractVersion":1,"publicationId":7,"publishedScrapeId":7,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8))
+                case "/api/player/fixture-player-1":
+                    return HTTPResult(status: 200, data: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1","totalScores":0,"scores":[]}"#.utf8), headers:["X-FST-Publication-Id":"7"])
+                case "/api/songs":
+                    let songs = (1...40).map { #"{"songId":"fixture-\#($0)","title":"Fixture \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
+                    return HTTPResult(status: 200, data: Data("{\"count\":40,\"songs\":[\(songs.joined(separator: ","))]}".utf8),
+                                      headers: ["X-FST-Publication-Id":"7"])
+                case "/api/player/fixture-player-1/rivals/all": return HTTPResult(status: 404, data: Data())
+                default: throw FestivalAPIError.invalidResource
+                }
+            }
+        }
+        let origin = try #require(URL(string: "http://127.0.0.1:9"))
+        let api = try FestivalAPI(baseURL: origin, transport: Catalogue())
+        let identity = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8))
+        let session = FestivalSession(factory: { api }, debugSelectedPlayer: identity)
+        let page = UKSuggestionsViewController(context: UKContext(session: session))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for (size, compact) in [(UIContentSizeCategory.large, true), (.accessibilityExtraExtraExtraLarge, false), (.large, true)] {
+            page.traitOverrides.preferredContentSizeCategory = size
+            page.view.setNeedsLayout()
+            page.view.layoutIfNeeded()
+            let settled = await FrameTicker.wait(timeout: 5) {
+                guard let list = self.descendants(of: page.view).compactMap({ $0 as? UICollectionView }).first else { return false }
+                return (list.collectionViewLayout is UICollectionViewFlowLayout) == compact
+                    && list.numberOfSections == (compact ? 3 : 2) && list.numberOfItems(inSection: 0) > 0
+            }
+            #expect(settled != nil, "Missing populated layout for \(size)")
+        }
+    }
+
+    @Test("A continuation slot updates its song, spoken chart and metadata while retaining the row and artwork view")
+    func continuationSlotRebindsItsVisibleAndSpokenSong() throws {
+        let context = UKContext(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
+        func item(_ id: String, _ instrument: Instrument, _ pct: String) throws -> SuggestionSongItem {
+            let song = try JSONDecoder().decode(Song.self, from: Data("""
+            {"songId":"\(id)","title":"Title \(id)","artist":"Artist \(id)"}
+            """.utf8))
+            return SuggestionSongItem(song: song, instrument: instrument, percentileDisplay: pct)
+        }
+        let old = try item("first", .lead, "Top 1%"), new = try item("next", .bass, "Top 20%")
+        let cell = UKSuggestionContinuationCell(frame: CGRect(x: 0, y: 0, width: 370, height: 118))
+        func bind(_ item: SuggestionSongItem, index: Int) {
+            cell.bind(item, key: "pct_push", segment: .position(index: index, count: 2, columns: 1),
+                      context: context, season: 9, instruments: [.bass, .lead])
+            cell.layoutIfNeeded()
+        }
+        bind(old, index: 0)
+        let control = try #require(cell.row)
+        let artwork = try #require(descendants(of: control).first { $0 is UKArtworkTileView })
+        bind(new, index: 1)
+        #expect(cell.row === control && artwork.isDescendant(of: control))
+        #expect(control.isAccessibilityElement && control.accessibilityTraits.contains(.button))
+        #expect(control.accessibilityIdentifier == "fst.suggestions.row.\(new.id)")
+        #expect(control.accessibilityLabel?.contains("Title next") == true)
+        #expect(control.accessibilityLabel?.contains("20%") == true)
+        #expect(control.accessibilityLabel?.contains("Title first") == false)
+        let paintedText = descendants(of: control).compactMap { ($0 as? UILabel)?.text }
+        #expect(paintedText.contains("Top 20%"))
+        #expect(control.frame.minY == FestivalLeadingHairline.height)
+        #expect(control.frame.maxY == cell.contentView.bounds.height - UKSuggestionInitialBatchCell.spacing)
+    }
+
+    @Test("Individually fitted continuation rows preserve the complete card's height and reading order")
+    func compactContinuationPreservesCategoryGeometry() throws {
+        let context = UKContext(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
+        let songs = try (1...3).map { i in
+            let song = try JSONDecoder().decode(Song.self, from: Data("""
+            {"songId":"fixture-\(i)","title":"Fixture \(i)","artist":"Artist \(i)","year":2024,"difficulty":{"guitar":4,"bass":3}}
+            """.utf8))
+            return SuggestionSongItem(song: song, instrument: .lead, stars: i + 2, percent: 91, percentileDisplay: "Top \(i)%")
+        }
+        for key in ["unplayed_Solo_Guitar", "unfc_Solo_Guitar", "pct_push_Solo_Guitar", "star_gains", "song_rival_spotlight", "other"] {
+            let category = SuggestionCategory(key: key, title: "Suggestions", description: "A measured heading that wraps on a compact page.",
+                                              type: .unplayed, instrument: nil, songs: songs)
+            let card = UKSuggestionCardView(category: category, context: context, currentSeason: 9, visibleInstruments: [.lead, .bass], defersArtwork: true)
+            for width: CGFloat in [370, 310] {
+                let expected = UKSelfSizing.fittingHeight(of: card, width: width)
+                card.frame = CGRect(x: 0, y: 0, width: width, height: expected)
+                card.layoutIfNeeded()
+                let heading = UKSelfSizing.fittingHeight(of: UKSuggestionCardView.makeHeading(for: category), width: width - 8)
+                var height = heading + 8
+                let referenceRows = descendants(of: card).compactMap { $0 as? UKSuggestionSongRowView }
+                #expect(referenceRows.map(\.accessibilityIdentifier) == songs.map { "fst.suggestions.row.\($0.id)" })
+                for (i,song) in songs.enumerated() {
+                    if i != 0 { height += FestivalLeadingHairline.height }
+                    let row = UKSuggestionContinuationCell.makeRow(song, key: key, context: context, season: 9, instruments: [.lead, .bass])
+                    let measured = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
+                    #expect(abs(measured - referenceRows[i].bounds.height) <= 1, "\(key): \(measured) vs \(referenceRows[i].bounds.height)")
+                    height += measured
+                }
+                #expect(abs(height - expected) <= 1, "\(key) at \(width): \(height) vs \(expected)")
+            }
+        }
+    }
+
     @Test("Mounting the first compact Suggestions batch preserves individual heights without demanding offscreen covers")
     func initialSuggestionsBatchDemandsOnlyTheShownCard() async throws {
         let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
