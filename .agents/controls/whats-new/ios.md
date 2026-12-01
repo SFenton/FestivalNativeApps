@@ -8,6 +8,10 @@ constraint so the remaining notes occupy the body without compressing a 44 pt co
 UIKit release notes wrap with the shared Dynamic Type-scaled `UKFont.swiftUILeading`,
 and the compact Dismiss capsule preserves the SwiftUI cover's padded height.
 The scroll view uses the modal's horizontal safe area so notes wrap before the Duo rail.
+Entry and section stacks align leading like the SwiftUI `VStack(alignment: .leading)`:
+a heading hugs its text, and only section views and note rows are pinned to the column
+width so notes wrap there. A heading stretched across a 794 pt iPad column read back as
+rotated text in the AX5 journey's OCR (#712).
 Apple HIG [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
 preserves legibility as text scales; [Buttons](https://developer.apple.com/design/human-interface-guidelines/buttons)
 calls for a hit region of at least 44×44 pt.
