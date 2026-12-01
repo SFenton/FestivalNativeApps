@@ -114,6 +114,66 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Keep typing into the same focused filter as its native row contracts and expands.
+    @MainActor
+    func testRealInnerFoldKeepsEditingFilterSongs() throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["FST_DUO_SONGS_HINGE_TEST"] == "1"
+            && (env["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"), "Requires the dedicated Duo hinge")
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires XCUIHinge") }
+        let url = try XCTUnwrap(URL(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(url.scheme == "http" && url.host == "127.0.0.1" && url.port != nil, "Requires loopback fixtures")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let orientation = device.orientation, originalAngle = hinge.angle
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": url.absoluteString, "FST_DEBUG_TAB": "songs", "FST_UI_TEST_CLEAR_PROFILE": "1",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        defer { app.terminate(); device.orientation = orientation; hinge.angle = originalAngle }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let field = app.searchFields[Self.field], clear = app.buttons[Self.clear]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        field.tap()
+        field.typeText("Fi")
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        let flat = field.frame
+
+        for (angle, suffix, expected) in [(CGFloat.pi / 2, "xt", "Fixt"), (.pi, "ure", "Fixture")] {
+            hinge.angle = angle
+            let book = angle < .pi
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+                abs(hinge.angle - angle) < 0.02 && (book
+                    ? clear.frame.maxX < window.frame.midX && field.frame.width < flat.width - 30
+                    : abs(field.frame.width - flat.width) <= 1)
+            }, "The editor did not reach its \(book ? "book" : "flat") span: \(field.frame)")
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.exists, "The fold dismissed the keyboard")
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
+            XCTAssertEqual(field.label, "Filter Songs")
+            XCTAssertEqual(clear.label, "Clear Search")
+            let reachable = FeedbackJourney.waitUntil(timeout: 5) { clear.isHittable }
+            if !reachable { attach(app, name: "editing-clear-\(book ? "book" : "flat")") }
+            XCTAssertTrue(reachable, "Clear \(clear.frame) is not reachable above the keyboard \(keyboard.frame)")
+            XCTAssertGreaterThanOrEqual(clear.frame.height, Self.minimumTarget)
+            XCTAssertGreaterThanOrEqual(clear.frame.width, Self.minimumTarget)
+            let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
+            XCTAssertEqual(order.map(\.identifier), [Self.field, Self.clear])
+            // Address the app, not the field: this cannot refocus an editor lost during the fold.
+            app.typeText(suffix)
+            XCTAssertEqual(field.value as? String, expected)
+        }
+        clear.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { !clear.exists })
+    }
+    #endif
+
     // MARK: - Launch
 
     /// Launch Songs in the simulated flat inner landscape against the fixture, with no
