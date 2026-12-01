@@ -33,6 +33,31 @@ Use real cover and inner display bounds, not a debug width signal. Cover folded 
 | D21 | Open Leaderboards → Instrument Ranking, then switch to Songs: the whole app appears to reflow. | Switching tabs replaces page content without moving the shell, rail, or other stable chrome. Preserve Songs' own state and avoid changing existing tab reset behavior. | Split/tab ownership and shell layout | Verified | `b9d015e63`; the flat Duo simulator retained the Rankings split on return and matched settled tab frames within 1 pt. Across 42 recorded switch frames, the Profile and Search glyphs moved less than 0.04 pt. The Settings glyph moved up to 5.64 pt with UIKit's selection animation, then returned to the same center; the shell did not reflow. |
 | D22 | Songs: Sort and Filter look joined to the Filter Songs field instead of being separate glass buttons. | Use two standalone 44 pt glass buttons with a visible gap from the field and each other. Independently show clear glass with white content when inactive and blue glass with white content when active. Check cover, inner, filled iPad, and opaque accessibility settings. | Songs tools and shared glass chrome | Verified | `7fd33d3a6`, `db8e009b2`, `97d70887f`, `88270e83e`; the Duo simulator passed cover inactive/active paint and reset, flat inner labels and opaque Book AX5. The filled 1210 × 834 pt iPad simulator passed Large and opaque AX5 with separate targets, painted query and native Clear, and a scoped accessibility audit. The keyboard journey passed both Quick Links shortcuts; it did not verify Full Keyboard Access traversal. The Duo Book AX5 and heading-paint smoke passed after the iPad change. |
 
+## Unfolded Rivals rail: pre-fix simulator evidence
+
+On the 951 × 669 pt unfolded simulator, opening Rival Detail adds **View Profile**
+and moves **Quick Links** down one 52 pt slot. Song Detail → Lead is a useful
+control, not an insertion test: Shop, Paths and Quick Links keep their IDs and
+positions. The bell is a shared account action on both routes.
+
+In the recorded Rivals baseline, the outgoing Quick Links dimmed at its old
+location. On the very next captured frame it was at the new location and View
+Profile already had its settled glyph contrast. This repeated on **all four
+opens**, measured independently of the bell. The time between those two
+frames was **5.0, 6.7, 10.0 and 11.7 ms** respectively. On Back, the recording
+left **138.3, 131.7, 220.0 and 216.7 ms** between the two states; it cannot tell
+us how the controls returned.
+
+The [per-frame measurements](apple/build/perf/duo-reflow-20261201/rail-glyph-analysis/rivals-context-frames.csv)
+use the settled accessibility bounds and a glyph template, not whole-rail
+pixel differences. The [matcher](apple/build/perf/duo-reflow-20261201/rail-glyph-analysis/context-actions.swift)
+also found a half-contrast glyph placed midway as a positive control. No
+recorded open showed a recognizable Quick Links glyph between the two slots.
+This establishes an abrupt visible handoff in this route's baseline, not the
+absence of every animation or a result for the pending fix. For candidate
+acceptance, measure the contextual actions themselves in both directions;
+neither bell blur nor pane opacity is a substitute.
+
 ## Physical Duo performance
 
 Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
