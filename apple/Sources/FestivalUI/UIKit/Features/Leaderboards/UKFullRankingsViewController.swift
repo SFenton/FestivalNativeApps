@@ -144,6 +144,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         if ukWindowLayout.pose == .folded {
             let list = boardView.collectionView
             coveredPosition = (requestKey, list.bounds.size, list.contentOffset)
+            list.ukScrollReflowIntentDidChange()
         }
         navigator.push(route)
     }
@@ -158,6 +159,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         ukInstallAccountItems()
         ukSetPageTitle(pageTitle, mode: .inline)
         setContentScrollView(boardView.collectionView, for: .top)
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
         #if DEBUG

@@ -16,7 +16,9 @@ import UIKit
 /// and returns to the previous tab when it is dismissed), or ``UKBottomSearchField`` on the
 /// iPhone Duo inner display (``GlobalSearchFieldPlacement``).
 @MainActor
-final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdating, UISearchBarDelegate, UICollectionViewDelegate {
+final class UKGlobalSearchViewController:
+    UIViewController, UISearchResultsUpdating, UISearchBarDelegate, UICollectionViewDelegate,
+    UKScrollReflowSource {
     // MARK: Types
 
     private enum CardID: Hashable {
@@ -50,7 +52,9 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
 
     private let scopeControl = UISegmentedControl()
     private let resultsHost = UIView()
-    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
+    private lazy var collection = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: Self.makeLayout()
+    )
     private lazy var resultsBottomConstraint = resultsHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>?
     private let statusRegion = UILayoutGuide()
@@ -294,6 +298,7 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
         collection.delegate = self
         view.addSubview(resultsHost)
         resultsHost.ukPin(collection)
+        ukRegisterScrollReflow(collection, source: self)
         NSLayoutConstraint.activate([
             resultsHost.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 4),
             resultsHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -352,6 +357,36 @@ final class UKGlobalSearchViewController: UIViewController, UISearchResultsUpdat
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         entranceScope.noteContentOffset(scrollView.contentOffset.y)
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, let dataSource else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+            - scrollView.adjustedContentInset.top
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return ("search:\(item)", frame)
+        }.sorted { $0.1.minY < $1.1.minY }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  "search:\($0)" == anchor.identifier
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     private func enter(_ content: UIView, as id: EntranceID, in cell: UKSearchContentCell) {

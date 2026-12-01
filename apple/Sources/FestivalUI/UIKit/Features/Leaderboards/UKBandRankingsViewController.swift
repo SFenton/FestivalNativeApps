@@ -77,6 +77,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         view.backgroundColor = .clear
         ukInstallAccountItems()
         ukSetPageTitle("\(bandType.label) Rankings")
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)

@@ -23,7 +23,7 @@ enum UKSongsItem: Hashable {
 /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
 /// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
 /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
-final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding {
+final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKScrollReflowSource {
     // MARK: State
 
     let context: UKContext
@@ -94,7 +94,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var quickLinksKey: [String] = []
     var teleporting = false
     var debugPushed = false
-    lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    lazy var collectionView = UKScrollReflowCollectionView(frame: .zero, collectionViewLayout: makeLayout())
     var dataSource: UICollectionViewDiffableDataSource<UKSongsSectionID, UKSongsItem>!
     let indexView = UKSongSectionIndexView()
     let indexScrollChrome = SongsScrollChrome()
@@ -284,6 +284,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         collectionView.keyboardDismissMode = .onDrag
         collectionView.refreshControl = nil
         setContentScrollView(collectionView)
+        ukRegisterScrollReflow(collectionView, source: self)
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in

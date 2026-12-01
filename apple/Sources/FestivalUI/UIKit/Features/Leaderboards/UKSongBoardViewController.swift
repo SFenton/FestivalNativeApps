@@ -92,6 +92,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         super.viewDidLoad()
         view.backgroundColor = .clear
         boardView.collectionView.accessibilityIdentifier = "\(idPrefix).rows"
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         boardView.chrome.accessibilityIdentifier = "\(idPrefix).bottom-chrome"
         pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         ukInstallAccountItems()

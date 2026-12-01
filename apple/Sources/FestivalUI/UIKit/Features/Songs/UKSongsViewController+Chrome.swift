@@ -683,6 +683,7 @@ extension UKSongsViewController {
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
     func jumpToSection(id: AnyHashable) {
         guard let groups, let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        collectionView.ukScrollReflowIntentDidChange()
         sectionLandingAnchor = nil
         jumpGeneration &+= 1
         let generation = jumpGeneration

@@ -129,6 +129,7 @@ final class UKQuickLinks {
         guard serial != lastJump else { return }
         lastJump = serial
         guard let target = controller.jumpTarget else { return }
+        scrollView?.ukScrollReflowIntentDidChange()
         feedback.selectionChanged()
         Task { @MainActor in await self.land(on: target, serial: serial) }
     }

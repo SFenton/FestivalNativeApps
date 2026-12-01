@@ -55,7 +55,8 @@ final class UKCardRowControl: UIControl {
 /// shared Rank By page tool and Quick Links. The page shows a spinner until every card's
 /// read settles, then the cards fade in.
 @MainActor
-final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding, UKPageMenuProviding {
+final class UKLeaderboardsViewController:
+    UIViewController, UKPageToolsProviding, UKPageMenuProviding, UKScrollReflowSource {
     private let context: UKContext
     private var session: FestivalSession { context.session }
     private let scroll = UIScrollView()
@@ -72,6 +73,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     private var settledKey: String?
     private var loadTask: Task<Void, Never>?
     private var cards: [String: UIView] = [:]
+    private var cardWidthUpdates: [String: (CGFloat) -> Void] = [:]
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var lastSelectedID: String??
@@ -168,6 +170,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             return card.convert(card.bounds, to: scroll)
         }, element: { [weak self] id in self?.cards[id] })
         setContentScrollView(scroll, for: .top)
+        ukRegisterScrollReflow(scroll, source: self)
         pageTopScrollEdge = UKScrollEdge(scrollView: scroll)
         quickLinks.onToolChange = { [weak self] in
             guard let self, showsCardLinks, viewIfLoaded?.window != nil else { return }
@@ -217,10 +220,24 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             let key = "\(Int(overviewWidth))|\(columnsCount)|\(traitCollection.preferredContentSizeCategory.rawValue)"
             if key != lastLayoutKey {
                 lastLayoutKey = key
-                renderCards()
+                if !reflowCards() { renderCards() }
             }
         }
         quickLinks.scrollViewDidScroll()
+        scroll.ukScrollReflowLayoutDidFinish()
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        let sections = quickLinkSections.compactMap { section -> (String, UIView)? in
+            cards[section.id].map { (section.id, $0) }
+        }
+        return UKScrollReflowStack.position(in: scrollView, sections: sections)
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
     // MARK: Tools
@@ -399,7 +416,6 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             ? (width - 2 * LeaderboardsScreen.pagePadding - LeaderboardsScreen.cardSpacing) / 2
             : width - 2 * LeaderboardsScreen.pagePadding
         gridGeneration += 1
-        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         return Grid(instruments: visibleInstruments, bands: BandType.allCases, columns: columns, cardWidth: cardWidth)
     }
 
@@ -423,9 +439,38 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
     }
 
     private func renderCards() {
+        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
+        cards.removeAll()
+        cardWidthUpdates.removeAll()
         guard let grid = startGrid() else { return }
         for start in stride(from: 0, to: grid.count, by: grid.columns) { appendRow(startingAt: start, in: grid) }
         quickLinks.scrollViewDidScroll()
+    }
+
+    /// Re-groups retained live cards and re-fits their existing labels/rows in place.
+    private func reflowCards() -> Bool {
+        guard let grid = startGrid(), cards.count == grid.count else { return false }
+        let identifiers = grid.instruments.map { LeaderboardsScreen.quickLink(for: $0).id }
+            + grid.bands.map { LeaderboardsScreen.quickLink(for: $0).id }
+        guard identifiers.allSatisfy({ cards[$0] != nil }) else { return false }
+        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
+        identifiers.forEach { cardWidthUpdates[$0]?(grid.cardWidth) }
+        for start in stride(from: 0, to: identifiers.count, by: grid.columns) {
+            let rowCards = identifiers[start..<min(start + grid.columns, identifiers.count)]
+                .compactMap { cards[$0] }
+            if grid.columns == 2 {
+                let row = UIStackView(arrangedSubviews: rowCards + (rowCards.count == 1 ? [UIView()] : []))
+                row.axis = .horizontal
+                row.spacing = LeaderboardsScreen.cardSpacing
+                row.alignment = .top
+                row.distribution = .fillEqually
+                content.addArrangedSubview(row)
+            } else if let card = rowCards.first {
+                content.addArrangedSubview(card)
+            }
+        }
+        quickLinks.scrollViewDidScroll()
+        return true
     }
 
     private func cardHeader(_ title: String, instrument: Instrument?) -> UIView {
@@ -479,23 +524,11 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         let stack = UIStackView(arrangedSubviews: [header, section])
         stack.axis = .vertical
         stack.spacing = 6
-        stack.isUserInteractionEnabled = true
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let host = cards[id] ?? UIView()
-        host.translatesAutoresizingMaskIntoConstraints = false
-        host.subviews.forEach { $0.removeFromSuperview() }
-        host.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: host.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-        ])
-        host.isAccessibilityElement = false
-        host.accessibilityContainerType = .semanticGroup
-        host.accessibilityIdentifier = containerIdentifier
-        cards[id] = host
-        return host
+        stack.isAccessibilityElement = false
+        stack.accessibilityContainerType = .semanticGroup
+        stack.accessibilityIdentifier = containerIdentifier
+        cards[id] = stack
+        return stack
     }
 
     private func instrumentCard(_ instrument: Instrument, width: CGFloat) -> UIView {
@@ -503,6 +536,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         let section = UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
         var rows: [UIView] = []
         var action: UIView?
+        var fittedContents: [UKRankingRowView] = []
+        var fitUpdater: ((CGFloat) -> Void)?
         let metric = rankBy
         switch state {
         case .loading:
@@ -530,12 +565,30 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
                     let selected = isSelectedAccount(entry.accountId)
                     let row = UKRankingRowView()
                     row.apply(UKRankingRowModels.account(entry: entry, metric: metric, isSelected: selected, columns: columns))
+                    fittedContents.append(row)
                     let route = AccountRankingRow.route(entry)
                     rows.append(UKCardRowControl(content: row, selectedBand: selected, onTap: entry.hasAccount ? { [weak self] in
                         self?.context.navigator?.selectDetail(route)
                     } : nil))
                 }
-                rows += spotlightRows(instrument: instrument, placement: placement, columns: columns)
+                rows += spotlightRows(
+                    instrument: instrument, placement: placement, columns: columns,
+                    fittedContents: &fittedContents
+                )
+                fitUpdater = { [weak self, fitRows, fittedContents] width in
+                    guard let self else { return }
+                    let fitted = UKRankingRowModels.fittingSongs(
+                        LeaderboardRowColumns.rankings(fitRows, metric: metric),
+                        names: fitRows.map {
+                            RankingRowName(
+                                name: AccountRankingRow.displayName($0),
+                                emphasized: self.isSelectedAccount($0.accountId)
+                            )
+                        },
+                        sectionWidth: width, rowInset: 0, pageColumns: 1, traits: self.traitCollection
+                    )
+                    fittedContents.forEach { $0.applyColumns(fitted) }
+                }
                 action = UKPurpleActionButton(
                     title: RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts), card: instrument.label,
                     identifier: "fst.leaderboards.card.\(instrument.rawValue).view-all",
@@ -546,6 +599,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         section.setRows(rows)
         section.setAction(action)
         let quick = LeaderboardsScreen.quickLink(for: instrument)
+        cardWidthUpdates[quick.id] = fitUpdater ?? { _ in }
         return finishCard(
             id: quick.id, containerIdentifier: "fst.leaderboards.card.\(instrument.rawValue)",
             header: cardHeader(instrument.label, instrument: instrument), section: section
@@ -564,7 +618,10 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         return RankingSpotlight.placement(selectedAccountId: accountId, visibleEntries: entries, source: source)
     }
 
-    private func spotlightRows(instrument: Instrument, placement: RankingSpotlightPlacement?, columns: LeaderboardRowColumns?) -> [UIView] {
+    private func spotlightRows(
+        instrument: Instrument, placement: RankingSpotlightPlacement?,
+        columns: LeaderboardRowColumns?, fittedContents: inout [UKRankingRowView]
+    ) -> [UIView] {
         guard let placement else { return [] }
         switch placement {
         case .none, .inline:
@@ -587,6 +644,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
             model.identifier = "fst.leaderboards.card.\(instrument.rawValue).spotlight"
             let row = UKRankingRowView()
             row.apply(model)
+            fittedContents.append(row)
             let route = AccountRankingRow.route(entry)
             return [UKCardRowControl(content: row, selectedBand: true, onTap: entry.hasAccount ? { [weak self] in
                 self?.context.navigator?.selectDetail(route)
@@ -600,6 +658,8 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
         let section = UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
         var rows: [UIView] = []
         var action: UIView?
+        var fittedContents: [UKRankingRowView] = []
+        var fitUpdater: ((CGFloat) -> Void)?
         switch state {
         case .loading:
             rows = skeleton()
@@ -621,6 +681,7 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
                 for entry in entries {
                     let row = UKRankingRowView()
                     row.apply(UKRankingRowModels.band(entry: entry, metric: metric, columns: columns))
+                    fittedContents.append(row)
                     let route = BandRankingRow.route(entry, bandType: bandType)
                     rows.append(UKCardRowControl(content: row, selectedBand: false) { [weak self] in
                         self?.context.navigator?.selectDetail(route)
@@ -631,12 +692,24 @@ final class UKLeaderboardsViewController: UIViewController, UKPageToolsProviding
                     identifier: "fst.leaderboards.band-card.\(bandType.rawValue).view-all",
                     detail: .bandRankings(bandType: bandType.rawValue), context: context
                 )
+                fitUpdater = { [weak self, entries, fittedContents] width in
+                    guard let self else { return }
+                    let fitted = UKRankingRowModels.fittingSongs(
+                        LeaderboardRowColumns.bandRankings(entries, metric: metric),
+                        names: entries.map { RankingRowName(name: $0.membersLabel) },
+                        sectionWidth: width, rowInset: 0, pageColumns: 1,
+                        traits: self.traitCollection
+                    )
+                    fittedContents.forEach { $0.applyColumns(fitted) }
+                }
             }
         }
         section.setRows(rows)
         section.setAction(action)
+        let id = LeaderboardsScreen.quickLink(for: bandType).id
+        cardWidthUpdates[id] = fitUpdater ?? { _ in }
         return finishCard(
-            id: LeaderboardsScreen.quickLink(for: bandType).id, containerIdentifier: "fst.leaderboards.band-card.\(bandType.rawValue)",
+            id: id, containerIdentifier: "fst.leaderboards.band-card.\(bandType.rawValue)",
             header: cardHeader(bandType.label, instrument: nil), section: section
         )
     }

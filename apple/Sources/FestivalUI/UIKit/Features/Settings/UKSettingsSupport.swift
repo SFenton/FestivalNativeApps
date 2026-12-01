@@ -60,7 +60,7 @@ enum UKSettingsStore {
 /// column of cards, 16 pt from the horizontal safe area, 8 pt below the bar and 32 pt above the bottom, capped to
 /// the readable 680 pt column centred on wide windows (`ReadableWidthContainer`).
 @MainActor
-class UKSettingsScrollPage: UIViewController, UKModalScrollProviding {
+class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollReflowSource {
     /// Settings' readable column width (`ReadableWidthContainer.columnWidth`).
     static let columnWidth: CGFloat = 680
     /// Space between cards.
@@ -106,6 +106,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding {
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         Self.install(column, in: scrollView, side: 16, top: 8, bottom: 32)
+        ukRegisterScrollReflow(scrollView, source: self)
     }
 
     /// Places `content` in `scrollView` as one centred column: `side` from each edge, at most
@@ -153,6 +154,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding {
             column.setNeedsLayout()
             scrollView.setNeedsLayout()
         }
+        scrollView.ukScrollReflowLayoutDidFinish()
     }
 
     /// Gives every wrapping label the width it was laid out at as its wrap width, so its height
@@ -179,6 +181,21 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding {
     func setCards(_ views: [UIView]) {
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         views.forEach(column.addArrangedSubview)
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        UKScrollReflowStack.position(
+            in: scrollView,
+            sections: column.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "settings-section:\($0.offset)", $0.element)
+            }
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 }
 

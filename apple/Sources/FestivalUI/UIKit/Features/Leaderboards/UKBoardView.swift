@@ -191,7 +191,7 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
 /// (row-major pairs in wide landscape, pattern `wide-columns`), each column one group
 /// card (leaderboard-row R10). Headers scroll with the rows.
 @MainActor
-final class UKBoardView: UIView, UICollectionViewDelegate {
+final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource {
     private enum Section: Hashable { case head, rows, tail }
     private struct Item: Hashable {
         let id: String
@@ -204,7 +204,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     /// The reload gate around the list.
     let gate: UKReloadGate
     /// The list.
-    let collectionView: UICollectionView
+    let collectionView: UKScrollReflowCollectionView
     /// The bottom chrome: the player's footer, then the pager. Empty hides the fade.
     let chrome = UIStackView()
     private let listHost = UIView()
@@ -212,6 +212,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     private var bottomEdge: UKScrollEdge?
     private var heads: [String: UIView] = [:]
     private var headOrder: [String] = []
+    private var tailOrder: [String] = []
     private var rows: [String: UKLeaderboardRow] = [:]
     private var rowOrder: [String] = []
     private var rowIndex: [String: Int] = [:]
@@ -296,7 +297,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
             UKBoardMaterialDecorationView.self,
             forDecorationViewOfKind: UKBoardMaterialDecorationView.reuseIdentifier
         )
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView = UKScrollReflowCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
         layoutBox.board = self
         backgroundColor = .clear
@@ -418,11 +419,18 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         tailViews: [(id: String, view: UIView)] = [], keepingHeadUnderBar: String? = nil
     ) {
         pendingBlockLanding = nil
+        let nextHeadOrder = headViews.map(\.id)
+        let nextRowOrder = rowItems.map(\.id)
+        let nextTailOrder = tailViews.map(\.id)
+        if headOrder != nextHeadOrder || rowOrder != nextRowOrder || tailOrder != nextTailOrder {
+            collectionView.ukScrollReflowIntentDidChange()
+        }
         heads = Dictionary(uniqueKeysWithValues: (headViews + tailViews).map { ($0.id, $0.view) })
-        headOrder = headViews.map(\.id)
-        let tailIDs = tailViews.map(\.id)
+        headOrder = nextHeadOrder
+        tailOrder = nextTailOrder
+        let tailIDs = nextTailOrder
         rows = Dictionary(uniqueKeysWithValues: rowItems.map { ($0.id, $0.row) })
-        rowOrder = rowItems.map(\.id)
+        rowOrder = nextRowOrder
         rowIndex = Dictionary(uniqueKeysWithValues: rowOrder.enumerated().map { ($1, $0) })
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.head, .rows, .tail])
@@ -483,7 +491,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
                 snapshot.appendItems(next, toSection: .rows)
             }
         }
-        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
+        if snapshot.sectionIdentifiers.contains(.rows) {
+            let rows = snapshot.itemIdentifiers(inSection: .rows)
+            snapshot.reconfigureItems(rows.filter(existing.contains))
+        }
         dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
             self?.refreshMaterialDecorations()
         }
@@ -661,6 +672,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     ///   - animated: Animate the scroll (not under Reduce Motion).
     ///   - position: The row's alignment in the viewport.
     func scrollToRow(_ id: String, animated: Bool, position: UICollectionView.ScrollPosition = .centeredVertically) {
+        collectionView.ukScrollReflowIntentDidChange()
         if blockSize > 1 {
             guard let frame = rowFrame(id) else { return }
             pendingBlockLanding = (id, position)
@@ -717,6 +729,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
     ///
     /// - Parameter animated: Animate the scroll.
     func scrollToTop(animated: Bool) {
+        collectionView.ukScrollReflowIntentDidChange()
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: animated)
     }
 
@@ -755,6 +768,33 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
         guard let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.id == id && $0.isRow }),
               let path = dataSource.indexPath(for: item) else { return nil }
         return collectionView.layoutAttributesForItem(at: path)?.frame
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = rowOrder.compactMap { id -> (String, CGRect)? in
+            guard let frame = rowFrame(id), frame.maxY > top, frame.minY < bottom else { return nil }
+            return (id, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: "row:\(leading.0)"),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard anchor.identifier.hasPrefix("row:") else { return nil }
+        return rowFrame(String(anchor.identifier.dropFirst(4)))
     }
 
     /// Fades the rows in once per revealed page, not on every re-render.

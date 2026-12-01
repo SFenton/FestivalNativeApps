@@ -21,7 +21,8 @@ protocol UKSongPreviewCard: UIView {
 ///
 /// Page tools are Item Shop, Paths and Quick Links (all after the first load); the song's
 /// cover is the shared backdrop while the page is on screen (``UKBackgroundRegistration``).
-final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKPageMenuProviding {
+final class UKSongDetailViewController:
+    UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKPageMenuProviding, UKScrollReflowSource {
     private let song: Song
     private let context: UKContext
     private var session: FestivalSession { context.session }
@@ -200,6 +201,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         }
         measureHeroTitle()
         quickLinks.scrollViewDidScroll()
+        scrollView.ukScrollReflowLayoutDidFinish()
     }
 
     private func configureScroll() {
@@ -226,6 +228,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
         setContentScrollView(scrollView)
+        ukRegisterScrollReflow(scrollView, source: self)
         scrollView.isHidden = true
     }
 
@@ -244,6 +247,21 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     }
 
     private var loadingFill: UKLoadingView?
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        UKScrollReflowStack.position(
+            in: scrollView,
+            sections: contentStack.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "song-detail-section:\($0.offset)", $0.element)
+            }
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
+    }
 
     #if DEBUG
     /// Installs an opt-in, non-interactive accessibility measurement surface on the

@@ -13,7 +13,9 @@ enum DuoScrollReflowPolicy {
     ///   - to: Next published layout.
     /// - Returns: `true` for unfolded or partially folded inner-display reflows.
     static func tracks(from: DeviceLayout, to: DeviceLayout) -> Bool {
-        from != to && isInnerPose(from.pose) && isInnerPose(to.pose)
+        guard from != to else { return false }
+        if isInnerPose(from.pose), isInnerPose(to.pose) { return true }
+        return from.pose == .standard && to.pose == .standard && from.size != to.size
     }
 
     /// The next scroll offset that places the same logical anchor at its previous
@@ -35,22 +37,6 @@ enum DuoScrollReflowPolicy {
         let wanted = offset + currentViewportY - capturedViewportY
         let target = min(max(minimumOffset, wanted), maximumOffset)
         return (target, target - offset)
-    }
-
-    /// Whether an anchor remains valid for a correction after the transition began.
-    ///
-    /// - Parameters:
-    ///   - preserve: Diagnostic opt-out is disabled.
-    ///   - wasDeep: The scroller was beyond its top before reflow.
-    ///   - gestureInterrupted: The reader has dragged or continued decelerating.
-    ///   - dataUnchanged: The observed publication still matches.
-    ///   - hasAnchor: The same stable logical item remains mounted.
-    /// - Returns: `true` only when correcting cannot replace a newer scroll or data intent.
-    static func permitsCorrection(
-        preserve: Bool, wasDeep: Bool, gestureInterrupted: Bool,
-        dataUnchanged: Bool, hasAnchor: Bool
-    ) -> Bool {
-        preserve && wasDeep && !gestureInterrupted && dataUnchanged && hasAnchor
     }
 
     private static func isInnerPose(_ pose: DeviceLayout.Pose) -> Bool {

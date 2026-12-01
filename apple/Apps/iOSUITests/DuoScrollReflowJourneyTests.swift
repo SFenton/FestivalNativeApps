@@ -9,6 +9,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let identifier: String
         let scrollIdentityRetained: Bool
         let dataSourceIdentityRetained: Bool?
+        let ownerIdentityRetained: Bool
         let offsetBefore: Double
         let offsetAfter: Double
         let rangeBefore: Double
@@ -23,6 +24,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let layoutSamples: Int
         let restoreCount: Int
         let wasDeep: Bool
+        let clamped: Bool
         let gestureInterrupted: Bool
         let dataChanged: Bool
         let anchorMissing: Bool
@@ -33,11 +35,9 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let generation: Int
         let from: String
         let to: String
-        let preserve: Bool
         let scrolls: [Scroll]
-        let controllersBefore: Int
-        let controllersAfter: Int
-        let controllersRetained: Int
+        let scrollsBefore: Int
+        let scrollsRetained: Int
     }
 
     private struct Destination {
@@ -173,6 +173,134 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         }
     }
 
+    /// An ordinary iPad resize exercises the same registered event path without a Duo
+    /// launch: the board virtualizes, changes width/columns, and then clamps at the end.
+    @MainActor
+    func testIPadDeepBoardKeepsLogicalRowAcrossWidthAndEndClamp() throws {
+        let fixtureURL = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_FIRST_RUN": "off",
+            "FST_DEBUG_WHATS_NEW": "off",
+            "FST_DEBUG_TAB": "leaderboards",
+            "FST_DEBUG_ROUTE": "fullRankings:Solo_Guitar",
+            "FST_DEBUG_DUO_SCROLL_REFLOW": "1",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+
+        try XCTSkipUnless(
+            app.windows.firstMatch.frame.width > 800,
+            "Requires the filled iPad simulator window"
+        )
+        let list = app.descendants(matching: .any)["fst.full-rankings.rows"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(25)))
+        scrollDeep(list, times: 6)
+        let first = try leadingRow(in: list, app: app)
+        let firstWindowWidth = app.windows.firstMatch.frame.width
+
+        let probe = app.descendants(matching: .any)["fst.debug.duo-scroll-reflow"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10))
+        let generation = decodedReport(probe.value as? String)?.generation ?? 0
+        WindowResize.resize(app, toScreenFraction: 0.55)
+        let narrowed = try XCTUnwrap(
+            waitForWidthChange(probe: probe, generation: generation, app: app, from: firstWindowWidth)
+        )
+        assertIPadReport(narrowed, anchor: first.identifier)
+        let narrowedElement = app.descendants(matching: .any)[first.accessibilityIdentifier].firstMatch
+        XCTAssertTrue(narrowedElement.waitForExistence(timeout: 10))
+        XCTAssertTrue(narrowedElement.isHittable, "The live row \(first.identifier) was recycled away")
+
+        scrollDeep(list, times: 10)
+        let atEnd = try leadingRow(in: list, app: app)
+        let narrowWidth = app.windows.firstMatch.frame.width
+        let narrowGeneration = narrowed.generation
+        WindowResize.resize(app, toScreenFraction: 1)
+        let widened = try XCTUnwrap(
+            waitForWidthChange(probe: probe, generation: narrowGeneration, app: app, from: narrowWidth)
+        )
+        let scroll = try XCTUnwrap(widened.scrolls.first(where: {
+            $0.identifier == "fst.full-rankings.rows"
+        }))
+        XCTAssertEqual(scroll.anchor, atEnd.anchorToken)
+        XCTAssertTrue(scroll.clamped, "Returning from one to two columns must clamp the deep end")
+        XCTAssertTrue(scroll.scrollIdentityRetained)
+        XCTAssertEqual(scroll.dataSourceIdentityRetained, true)
+        XCTAssertTrue(
+            scroll.offsetDelta.isFinite && scroll.rangeDelta.isFinite,
+            "The trace must report signed finite deltas"
+        )
+        var issues: [String] = []
+        try app.performAccessibilityAudit(for: .all) { issue in
+            issues.append(issue.compactDescription)
+            return true
+        }
+        XCTAssertTrue(issues.isEmpty, issues.joined(separator: " | "))
+    }
+
+    /// Width-only overview regrouping retains the live card container and its row/action
+    /// subviews instead of replacing the whole card with a stable-looking empty shell.
+    @MainActor
+    func testIPadOverviewRetainsLiveCardRowsAcrossWidthReflow() throws {
+        let fixtureURL = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_FIRST_RUN": "off",
+            "FST_DEBUG_WHATS_NEW": "off",
+            "FST_DEBUG_TAB": "leaderboards",
+            "FST_DEBUG_DUO_SCROLL_REFLOW": "1",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+
+        let list = app.descendants(matching: .any)["fst.leaderboards.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(25)))
+        scrollDeep(list, times: 3)
+        let cards = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'fst.leaderboards.card.'")
+        ).allElementsBoundByIndex.filter {
+            $0.exists && $0.frame.maxY > list.frame.minY && $0.frame.minY < list.frame.maxY
+        }.sorted { $0.frame.minY < $1.frame.minY }
+        let card = try XCTUnwrap(cards.first, "No deep Leaderboards card is visible")
+        let cardID = card.identifier
+        let row = card.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'")
+        ).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let rowID = row.identifier
+        XCTAssertTrue(row.label.contains("Fixture Rank"))
+
+        let probe = app.descendants(matching: .any)["fst.debug.duo-scroll-reflow"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10))
+        let generation = decodedReport(probe.value as? String)?.generation ?? 0
+        let width = app.windows.firstMatch.frame.width
+        WindowResize.resize(app, toScreenFraction: 0.55)
+        let report = try XCTUnwrap(
+            waitForWidthChange(probe: probe, generation: generation, app: app, from: width)
+        )
+        let scroll = try XCTUnwrap(report.scrolls.first {
+            $0.identifier == "fst.leaderboards.list"
+        })
+        XCTAssertTrue(scroll.scrollIdentityRetained)
+        XCTAssertTrue(scroll.ownerIdentityRetained)
+        XCTAssertEqual(scroll.anchorViewIdentityRetained, true)
+        XCTAssertFalse(scroll.anchorMissing)
+        let retainedCard = app.descendants(matching: .any)[cardID].firstMatch
+        XCTAssertTrue(retainedCard.waitForExistence(timeout: 10))
+        let retainedRow = retainedCard.descendants(matching: .any)[rowID].firstMatch
+        XCTAssertTrue(retainedRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(retainedRow.isHittable)
+        XCTAssertTrue(retainedRow.label.contains("Fixture Rank"))
+    }
+
     // MARK: Journey
 
     @MainActor
@@ -192,8 +320,6 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             "FST_DEBUG_WHATS_NEW": "off",
             "FST_DEBUG_TAB": destination.tab,
             "FST_DEBUG_DUO_SCROLL_REFLOW": "1",
-            "FST_DEBUG_DUO_SCROLL_REFLOW_PRESERVE":
-                ProcessInfo.processInfo.environment["FST_REFLOW_BASELINE"] == "1" ? "0" : "1",
         ]
         if destination.selectedProfile {
             environment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
@@ -263,18 +389,8 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         write(returned, destination: destination, phase: "partial-to-unfolded")
 
         let reports = [opened, returned]
-        if ProcessInfo.processInfo.environment["FST_REFLOW_BASELINE"] != "1" {
-            for report in reports {
-                assertReport(report, destination: destination)
-            }
-        } else {
-            let deltas = reports.flatMap { report in
-                report.scrolls.compactMap { scroll -> String? in
-                    guard scroll.wasDeep, let after = scroll.anchorYAfter else { return nil }
-                    return "\(scroll.identifier):\(after - scroll.anchorYBefore)"
-                }
-            }
-            NSLog("Duo reflow baseline \(destination.name): \(deltas.joined(separator: ","))")
+        for report in reports {
+            assertReport(report, destination: destination)
         }
 
         if audit {
@@ -318,6 +434,75 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
     }
 
     @MainActor
+    private func scrollDeep(_ list: XCUIElement, times: Int) {
+        for _ in 0..<times {
+            list.swipeUp()
+            Thread.sleep(forTimeInterval: 0.12)
+        }
+    }
+
+    private struct RowAnchor {
+        let identifier: String
+        let accessibilityIdentifier: String
+        let anchorToken: String
+    }
+
+    @MainActor
+    private func leadingRow(in list: XCUIElement, app: XCUIApplication) throws -> RowAnchor {
+        let rows = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'")
+        ).allElementsBoundByIndex.filter {
+            $0.exists && $0.frame.maxY > list.frame.minY && $0.frame.minY < list.frame.maxY
+        }.sorted { $0.frame.minY < $1.frame.minY }
+        let row = try XCTUnwrap(rows.first, "The virtualized board must retain a named visible row")
+        let identifier = row.identifier
+        let token = String(identifier.dropFirst("fst.rankings.row.".count))
+        return RowAnchor(
+            identifier: token,
+            accessibilityIdentifier: identifier,
+            anchorToken: "row:\(token)"
+        )
+    }
+
+    @MainActor
+    private func waitForWidthChange(
+        probe: XCUIElement, generation: Int, app: XCUIApplication, from width: CGFloat
+    ) -> Report? {
+        var report: Report?
+        FeedbackJourney.waitUntil(timeout: 20) {
+            guard abs(app.windows.firstMatch.frame.width - width) > 20,
+                  let candidate = self.decodedReport(probe.value as? String),
+                  candidate.state == "complete", candidate.generation > generation else { return false }
+            report = candidate
+            return true
+        }
+        XCTAssertNotNil(report, "No completed width reflow report followed \(width)")
+        return report
+    }
+
+    @MainActor
+    private func assertIPadReport(_ report: Report, anchor: String) {
+        let scroll = try? XCTUnwrap(report.scrolls.first {
+            $0.identifier == "fst.full-rankings.rows"
+        })
+        guard let scroll else {
+            XCTFail("No registered Full Rankings scroller in report")
+            return
+        }
+        XCTAssertEqual(scroll.anchor, "row:\(anchor)")
+        XCTAssertEqual(scroll.scrollIdentityRetained, true)
+        XCTAssertEqual(scroll.dataSourceIdentityRetained, true)
+        XCTAssertFalse(scroll.gestureInterrupted)
+        XCTAssertFalse(scroll.dataChanged)
+        XCTAssertFalse(scroll.anchorMissing)
+        if let after = scroll.anchorYAfter {
+            XCTAssertLessThanOrEqual(abs(after - scroll.anchorYBefore), 12)
+        }
+        XCTAssertFalse(scroll.clamped)
+        XCTAssertGreaterThan(scroll.layoutSamples, 0)
+    }
+
+    @MainActor
     private func assertReport(_ report: Report, destination: Destination) {
         let expected = Set(destination.scrollIdentifiers)
         let reported = report.scrolls.filter { expected.contains($0.identifier) && $0.wasDeep }
@@ -333,6 +518,10 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
                 "fst.song-band-leaderboard.rows",
             ].contains(scroll.identifier)
             XCTAssertTrue(scroll.scrollIdentityRetained, "\(destination.name): \(scroll.identifier) was remounted")
+            XCTAssertTrue(
+                scroll.ownerIdentityRetained,
+                "\(destination.name): \(scroll.identifier) owner was no longer visible"
+            )
             if virtualized {
                 XCTAssertEqual(
                     scroll.dataSourceIdentityRetained, true,
@@ -352,16 +541,12 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
                     "\(destination.name): \(anchor) moved from \(scroll.anchorYBefore) to \(after)"
                 )
             }
-            XCTAssertGreaterThan(scroll.layoutSamples, 0, "\(destination.name): no layout reflow sampled")
+            XCTAssertGreaterThan(scroll.layoutSamples, 0, "\(destination.name): no completed layout event sampled")
             if !virtualized, let retained = scroll.anchorViewIdentityRetained {
                 XCTAssertTrue(retained, "\(destination.name): \(anchor) view identity changed")
             }
         }
-        XCTAssertEqual(
-            report.controllersRetained, report.controllersBefore,
-            "\(destination.name): a mounted controller was rebuilt"
-        )
-        XCTAssertTrue(report.preserve, "\(destination.name): anchor preservation was disabled")
+        XCTAssertEqual(report.scrollsRetained, report.scrollsBefore, "\(destination.name): a registered scroller was lost")
     }
 
     @MainActor

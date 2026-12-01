@@ -13,7 +13,8 @@ import UIKit
 /// their state by account).
 ///
 /// Subclasses build their content in ``build()`` and call ``reloadPage()`` to start over.
-class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScrollViewDelegate {
+class UKRivalsPageViewController:
+    UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKScrollReflowSource {
     /// The context the page was created in.
     let context: UKContext
     /// The page's scroll view; hidden while a full-page state shows.
@@ -132,6 +133,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         }
         quickLinks?.scrollViewDidScroll()
         updateTitleHidden()
+        registeredContentScrollView?.ukScrollReflowLayoutDidFinish()
     }
 
     // MARK: Subclass hooks
@@ -377,6 +379,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         needsInitialOffset = true
         pageTopScrollEdge = nil
         setContentScrollView(active)
+        ukRegisterScrollReflow(active, source: self)
         if let active {
             pageTopScrollEdge = UKScrollEdge(scrollView: active)
         }
@@ -397,6 +400,25 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     private func precedes(_ lhs: [Int], _ rhs: [Int]) -> Bool {
         for (a, b) in zip(lhs, rhs) where a != b { return a < b }
         return lhs.count < rhs.count
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        let sections: [(String, UIView)] = if quickLinkEntries.isEmpty {
+            column.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "rivals-section:\($0.offset)", $0.element)
+            }
+        } else {
+            quickLinkEntries.map { ($0.section.id, $0.view) }
+        }
+        return UKScrollReflowStack.position(in: scrollView, sections: sections)
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
     // MARK: Pinned title

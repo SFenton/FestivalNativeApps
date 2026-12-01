@@ -18,10 +18,15 @@ import Testing
 
     #expect(DuoScrollReflowPolicy.tracks(from: flat, to: book))
     #expect(DuoScrollReflowPolicy.tracks(from: book, to: movedBook))
+    #expect(DuoScrollReflowPolicy.tracks(
+        from: DeviceLayout.standardPhone,
+        to: DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 834, height: 1194), widthClass: .regular
+        ))
+    ))
     #expect(!DuoScrollReflowPolicy.tracks(from: flat, to: flat))
     #expect(!DuoScrollReflowPolicy.tracks(from: DeviceLayout.standardPhone, to: flat))
 }
-
 @Test func scrollCorrectionUsesASignedSemanticDeltaAndClampsToTheNewRange() throws {
     let moved = try #require(DuoScrollReflowPolicy.correction(
         capturedViewportY: 72, currentViewportY: 106, offset: 800,
@@ -54,27 +59,4 @@ import Testing
         capturedViewportY: 10, currentViewportY: 20, offset: 100,
         minimumOffset: 500, maximumOffset: 100
     ) == nil)
-}
-
-@Test func scrollCorrectionDoesNotOverrideNewDataOrUserScrolling() {
-    #expect(DuoScrollReflowPolicy.permitsCorrection(
-        preserve: true, wasDeep: true, gestureInterrupted: false,
-        dataUnchanged: true, hasAnchor: true
-    ))
-    #expect(!DuoScrollReflowPolicy.permitsCorrection(
-        preserve: true, wasDeep: true, gestureInterrupted: true,
-        dataUnchanged: true, hasAnchor: true
-    ))
-    #expect(!DuoScrollReflowPolicy.permitsCorrection(
-        preserve: true, wasDeep: true, gestureInterrupted: false,
-        dataUnchanged: false, hasAnchor: true
-    ))
-    #expect(!DuoScrollReflowPolicy.permitsCorrection(
-        preserve: true, wasDeep: true, gestureInterrupted: false,
-        dataUnchanged: true, hasAnchor: false
-    ))
-    #expect(!DuoScrollReflowPolicy.permitsCorrection(
-        preserve: true, wasDeep: false, gestureInterrupted: false,
-        dataUnchanged: true, hasAnchor: true
-    ))
 }

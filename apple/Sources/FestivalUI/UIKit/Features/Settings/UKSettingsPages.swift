@@ -128,7 +128,8 @@ private final class UKPolicyTextView: UITextView {
 /// The Privacy Policy sheet's page (``PrivacyPolicySheet``): the policy in a scroll view, a
 /// 680 pt column with 20 pt side padding.
 @MainActor
-final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProviding {
+final class UKPrivacyPolicyViewController:
+    UIViewController, UKModalScrollProviding, UKScrollReflowSource {
     private let containment = FentonContentContainmentView()
     private let scrollView = UIScrollView()
     private let policy: PrivacyPolicy
@@ -168,6 +169,7 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
             content, in: scrollView, side: 20, top: 8, bottom: 32,
             readableWidth: scrollView.safeAreaLayoutGuide.widthAnchor
         )
+        ukRegisterScrollReflow(scrollView, source: self)
         if UKAccessibility.reduceMotion || UIAccessibility.isVoiceOverRunning { appendRemainder(); return }
         if nextSection < policy.sections.count { appendNext() }
         opening = Task { [weak self] in
@@ -183,6 +185,7 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if UKSettingsScrollPage.remeasureLabels(in: scrollView) { scrollView.setNeedsLayout() }
+        scrollView.ukScrollReflowLayoutDidFinish()
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -216,6 +219,21 @@ final class UKPrivacyPolicyViewController: UIViewController, UKModalScrollProvid
 
     private func appendRemainder() {
         while nextSection < policy.sections.count { appendNext() }
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        UKScrollReflowStack.position(
+            in: scrollView,
+            sections: content.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "privacy-section:\($0.offset)", $0.element)
+            }
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
     /// Presents the policy as a large sheet.
