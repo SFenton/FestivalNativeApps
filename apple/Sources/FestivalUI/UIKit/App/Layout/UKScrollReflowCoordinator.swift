@@ -207,7 +207,6 @@ final class UKScrollReflowCoordinator {
         let revision: Int
         let offset: CGFloat
         let range: CGFloat
-        var handled = false
         #if DEBUG
         var identifier = "unidentified-scroll"
         var wasDeep = false
@@ -222,7 +221,7 @@ final class UKScrollReflowCoordinator {
     }
 
     private var registrations: [Registration] = []
-    private var snapshots: [Snapshot] = []
+    private var activePass: DuoScrollReflowPolicy.Pass<Snapshot>?
     private var revisionProvider: (() -> Int)?
     #if DEBUG
     private var traceFrom = ""
@@ -289,12 +288,21 @@ final class UKScrollReflowCoordinator {
         visiblePages pages: [UIViewController], from: DeviceLayout, to: DeviceLayout,
         revision: @escaping () -> Int
     ) {
-        guard DuoScrollReflowPolicy.tracks(from: from, to: to) else { return }
+        var tracks = DuoScrollReflowPolicy.tracks(from: from, to: to)
+        #if DEBUG
+        // An explicitly instrumented iPad resize can exercise the same layout callbacks.
+        if trace != nil, UIDevice.current.userInterfaceIdiom == .pad,
+           from.pose == .standard, to.pose == .standard, from.size != to.size {
+            tracks = true
+        }
+        #endif
+        activePass = nil
+        guard tracks else { revisionProvider = nil; return }
         revisionProvider = revision
         registrations.removeAll {
             $0.owner.value == nil || $0.source.value == nil || $0.scrollView == nil
         }
-        snapshots = registrations.compactMap { registration in
+        let snapshots: [Snapshot] = registrations.compactMap { registration in
             guard let owner = registration.owner.value,
                   pages.contains(where: { $0 === owner }),
                   owner.view.window != nil,
@@ -337,7 +345,11 @@ final class UKScrollReflowCoordinator {
             ])
         }
         #endif
-        if snapshots.isEmpty { revisionProvider = nil }
+        if snapshots.isEmpty {
+            revisionProvider = nil
+        } else {
+            activePass = DuoScrollReflowPolicy.Pass(snapshots)
+        }
     }
 
     /// Restores one page scroller after that scroller's completed native layout event.
@@ -346,18 +358,11 @@ final class UKScrollReflowCoordinator {
     ///   - owner: Page whose scroller completed layout.
     ///   - scrollView: Registered scroller.
     func layoutDidFinish(for owner: UIViewController, scrollView: UIScrollView) {
-        guard !snapshots.isEmpty else { return }
-        for index in snapshots.indices where !snapshots[index].handled {
-            var snapshot = snapshots[index]
-            guard snapshot.ownerView === owner, snapshot.scrollView === scrollView else { continue }
-            snapshot.handled = true
+        guard let pass = activePass else { return }
+        let complete = pass.restore(where: { $0.ownerView === owner && $0.scrollView === scrollView }) { snapshot in
             #if DEBUG
             snapshot.layoutSamples += 1
             #endif
-            defer {
-                snapshots[index] = snapshot
-                finishTraceIfComplete()
-            }
             guard scrollView.window != nil,
                   owner.navigationController?.topViewController == nil
                     || owner.navigationController?.topViewController === owner else { return }
@@ -399,10 +404,10 @@ final class UKScrollReflowCoordinator {
                 offset: scrollView.contentOffset.y,
                 minimumOffset: minimumOffset(scrollView),
                 maximumOffset: maximumOffset(scrollView)
-            ), abs(correction.delta) > 0.5 else { return }
+            ), abs(correction.delta) > 0.5, activePass === pass else { return }
+            #if DEBUG
             let wanted = scrollView.contentOffset.y
                 + currentY - snapshot.position.viewportY
-            #if DEBUG
             snapshot.clamped = abs(correction.offset - wanted) > 0.5
             snapshot.restoreCount += 1
             #endif
@@ -410,11 +415,16 @@ final class UKScrollReflowCoordinator {
                 CGPoint(x: scrollView.contentOffset.x, y: correction.offset), animated: false
             )
         }
+        guard complete, activePass === pass else { return }
+        activePass = nil
+        revisionProvider = nil
+        #if DEBUG
+        finishTrace(pass.snapshots)
+        #endif
     }
 
-    private func finishTraceIfComplete() {
-        guard snapshots.allSatisfy(\.handled) else { return }
-        #if DEBUG
+    #if DEBUG
+    private func finishTrace(_ snapshots: [Snapshot]) {
         let reports = snapshots.map { snapshot -> [String: Any] in
             let scrollView = snapshot.scrollView
             let frame = scrollView.flatMap {
@@ -471,10 +481,8 @@ final class UKScrollReflowCoordinator {
                 $0 += $1.scrollView?.window == nil ? 0 : 1
             },
         ])
-        #endif
-        snapshots.removeAll()
-        revisionProvider = nil
     }
+    #endif
 
     private func minimumOffset(_ scrollView: UIScrollView) -> CGFloat {
         -scrollView.adjustedContentInset.top

@@ -213,8 +213,10 @@ struct UIKitLayoutReuseTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         host.view.layoutIfNeeded()
+        var createdRows = 0
         let rows = (0..<25).map { index in
             ("row\(index)", UKLeaderboardRow(kind: .song, make: {
+                createdRows += 1
                 let label = UKLabel(style: .body)
                 label.heightAnchor.constraint(equalToConstant: 48).isActive = true
                 return label
@@ -234,6 +236,10 @@ struct UIKitLayoutReuseTests {
         let inset = list.adjustedContentInset
         let center = list.bounds.midY + (inset.top - inset.bottom) / 2
         #expect(abs(after.midY - center) <= 1)
+        let beforeCapture = createdRows
+        let anchor = try #require(board.ukScrollReflowPosition(in: list))
+        #expect(anchor.anchor.identifier != "row:row0")
+        #expect(createdRows == beforeCapture, "Capturing a mounted row must not fit offscreen score blocks")
 
         board.scrollToRow("row24", animated: false, position: .bottom)
         let last = try #require(list.cellForItem(at: IndexPath(item: 6, section: 1)))

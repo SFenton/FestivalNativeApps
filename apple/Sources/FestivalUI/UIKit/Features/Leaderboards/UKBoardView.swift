@@ -765,8 +765,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             return sample.frame(of: i % blockSize, in: sample.contentView)?
                 .offsetBy(dx: attributes.frame.minX, dy: attributes.frame.minY)
         }
-        guard let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.id == id && $0.isRow }),
-              let path = dataSource.indexPath(for: item) else { return nil }
+        guard let path = dataSource.indexPath(for: Item(id: id, isRow: true)) else { return nil }
         return collectionView.layoutAttributesForItem(at: path)?.frame
     }
 
@@ -776,14 +775,32 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         let bottom = top + scrollView.bounds.height
             - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
-        let visible = rowOrder.compactMap { id -> (String, CGRect)? in
-            guard let frame = rowFrame(id), frame.maxY > top, frame.minY < bottom else { return nil }
-            return (id, frame)
-        }.sorted {
-            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
-            return $0.1.minY < $1.1.minY
+        var leading: (String, CGRect)?
+        func consider(_ id: String, _ frame: CGRect) {
+            guard frame.maxY > top, frame.minY < bottom else { return }
+            if let current = leading {
+                if abs(frame.minY - current.1.minY) < 0.5 {
+                    guard frame.minX < current.1.minX else { return }
+                } else if frame.minY >= current.1.minY { return }
+            }
+            leading = (id, frame)
         }
-        guard let leading = visible.first else { return nil }
+        for path in collectionView.indexPathsForVisibleItems {
+            guard let item = dataSource.itemIdentifier(for: path), item.isRow else { continue }
+            if item.isBlock {
+                guard let block = collectionView.cellForItem(at: path) as? UKScoreBlockCell,
+                      let start = rowIndex[item.id] else { continue }
+                block.layoutIfNeeded()
+                for index in start..<min(start + UKScoreBlockCell.capacity, rowOrder.count) {
+                    if let frame = block.frame(of: index - start, in: scrollView) {
+                        consider(rowOrder[index], frame)
+                    }
+                }
+            } else if let frame = collectionView.layoutAttributesForItem(at: path)?.frame {
+                consider(item.id, frame)
+            }
+        }
+        guard let leading else { return nil }
         return UKScrollReflowPosition(
             anchor: UKScrollReflowAnchor(identifier: "row:\(leading.0)"),
             viewportY: leading.1.minY - top

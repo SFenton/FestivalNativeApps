@@ -18,7 +18,7 @@ import Testing
 
     #expect(DuoScrollReflowPolicy.tracks(from: flat, to: book))
     #expect(DuoScrollReflowPolicy.tracks(from: book, to: movedBook))
-    #expect(DuoScrollReflowPolicy.tracks(
+    #expect(!DuoScrollReflowPolicy.tracks(
         from: DeviceLayout.standardPhone,
         to: DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 834, height: 1194), widthClass: .regular
@@ -26,6 +26,26 @@ import Testing
     ))
     #expect(!DuoScrollReflowPolicy.tracks(from: flat, to: flat))
     #expect(!DuoScrollReflowPolicy.tracks(from: DeviceLayout.standardPhone, to: flat))
+}
+
+@Test @MainActor func scrollReflowCompletesOnceWhenTrailingPaneLaysOutFirst() {
+    var order: [String] = []
+    let pass = DuoScrollReflowPolicy.Pass(["leading", "trailing"])
+    #expect(!pass.restore(where: { $0 == "trailing" }) { order.append($0) })
+    #expect(pass.restore(where: { $0 == "leading" }) { order.append($0) })
+    #expect(!pass.restore(where: { $0 == "trailing" }) { _ in Issue.record("Duplicate callback") })
+    #expect(order == ["trailing", "leading"])
+}
+
+@Test @MainActor func scrollReflowFinishesAfterNestedLayoutReturns() {
+    let pass = DuoScrollReflowPolicy.Pass(["leading", "trailing"])
+    let complete = pass.restore(where: { $0 == "leading" }) { leading in
+        #expect(!pass.restore(where: { $0 == "leading" }) { _ in Issue.record("Re-entered active pane") })
+        #expect(!pass.restore(where: { $0 == "trailing" }) { $0 += "-restored" })
+        leading += "-restored"
+    }
+    #expect(complete)
+    #expect(pass.snapshots == ["leading-restored", "trailing-restored"])
 }
 @Test func scrollCorrectionUsesASignedSemanticDeltaAndClampsToTheNewRange() throws {
     let moved = try #require(DuoScrollReflowPolicy.correction(

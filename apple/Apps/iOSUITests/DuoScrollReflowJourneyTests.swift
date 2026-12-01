@@ -177,6 +177,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
     /// launch: the board virtualizes, changes width/columns, and then clamps at the end.
     @MainActor
     func testIPadDeepBoardKeepsLogicalRowAcrossWidthAndEndClamp() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires a resizable iPad window")
         let fixtureURL = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": fixtureURL,
@@ -206,6 +207,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let probe = app.descendants(matching: .any)["fst.debug.duo-scroll-reflow"].firstMatch
         XCTAssertTrue(probe.waitForExistence(timeout: 10))
         let generation = decodedReport(probe.value as? String)?.generation ?? 0
+        defer { XCTAssertTrue(WindowResize.fill(app), "Did not restore the iPad window") }
         WindowResize.resize(app, toScreenFraction: 0.55)
         let narrowed = try XCTUnwrap(
             waitForWidthChange(probe: probe, generation: generation, app: app, from: firstWindowWidth)
@@ -246,6 +248,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
     /// subviews instead of replacing the whole card with a stable-looking empty shell.
     @MainActor
     func testIPadOverviewRetainsLiveCardRowsAcrossWidthReflow() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires a resizable iPad window")
         let fixtureURL = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": fixtureURL,
@@ -282,6 +285,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 10))
         let generation = decodedReport(probe.value as? String)?.generation ?? 0
         let width = app.windows.firstMatch.frame.width
+        defer { XCTAssertTrue(WindowResize.fill(app), "Did not restore the iPad window") }
         WindowResize.resize(app, toScreenFraction: 0.55)
         let report = try XCTUnwrap(
             waitForWidthChange(probe: probe, generation: generation, app: app, from: width)
@@ -375,18 +379,28 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 10), "\(destination.name): trace missing")
         let priorGeneration = decodedReport(probe.value as? String)?.generation ?? 0
         capture(app: app, destination: destination, phase: "unfolded")
+        let songList = exerciseTapAndBack ? lists.first : nil
+        let flatRows = songList.map(visibleSongPositions)
         hinge.angle = .pi / 2
         let opened = waitForReport(
             in: probe, after: priorGeneration, from: "unfolded", to: "partiallyFolded"
         )
         capture(app: app, destination: destination, phase: "partial")
         write(opened, destination: destination, phase: "unfolded-to-partial")
+        let partialRows = songList.map(visibleSongPositions)
+        if let flatRows, let partialRows {
+            try assertVisibleSong(opened, before: flatRows, after: partialRows)
+        }
 
         let partialGeneration = opened.generation
         hinge.angle = .pi
         let returned = waitForReport(in: probe, after: partialGeneration, from: "partiallyFolded", to: "unfolded")
         capture(app: app, destination: destination, phase: "unfolded-return")
         write(returned, destination: destination, phase: "partial-to-unfolded")
+        let returnedRows = songList.map(visibleSongPositions)
+        if let partialRows, let returnedRows {
+            try assertVisibleSong(returned, before: partialRows, after: returnedRows)
+        }
 
         let reports = [opened, returned]
         for report in reports {
@@ -401,17 +415,47 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             }
             XCTAssertTrue(issues.isEmpty, "\(destination.name): \(issues.joined(separator: " | "))")
         }
-        if exerciseTapAndBack {
-            let row = app.descendants(matching: .button).matching(
-                NSPredicate(format: "identifier BEGINSWITH 'fst.songs.row.fixture-song-'")
-            ).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "No retained deep Songs row is reachable")
+        if let flatRows, let partialRows, let returnedRows {
+            // The very top row can be partly behind the native bar. Tap a retained, visible neighbor.
+            let id = try XCTUnwrap(returnedRows.sorted { $0.value < $1.value }.first {
+                flatRows[$0.key] != nil && partialRows[$0.key] != nil && app.buttons[$0.key].isHittable
+            }?.key, "No deep Songs row remained operable through the round trip")
+            let row = app.buttons[id]
             row.tap()
             XCTAssertTrue(app.descendants(matching: .any)["fst.song-detail.scroll"].waitForExistence(timeout: 15))
             app.buttons["BackButton"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["fst.songs.list"].waitForExistence(timeout: 10))
         }
         return returnReports ? reports : []
+    }
+
+    /// Reads the actual accessible row positions independently of the in-app layout trace.
+    @MainActor
+    private func visibleSongPositions(_ list: XCUIElement) -> [String: CGFloat] {
+        let viewport = list.frame
+        let rows = list.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'fst.songs.row.'")
+        )
+        var result: [String: CGFloat] = [:]
+        for row in rows.allElementsBoundByIndex where row.frame.intersects(viewport) {
+            result[row.identifier] = row.frame.minY - viewport.minY
+        }
+        return result
+    }
+
+    private func songIdentifier(in report: Report) throws -> String {
+        let anchor = try XCTUnwrap(report.scrolls.first { $0.identifier == "fst.songs.list" }?.anchor)
+        XCTAssertTrue(anchor.hasPrefix("song:"), "Expected a deep catalogue song, got \(anchor)")
+        return "fst.songs.row." + anchor.dropFirst("song:".count)
+    }
+
+    private func assertVisibleSong(
+        _ report: Report, before: [String: CGFloat], after: [String: CGFloat]
+    ) throws {
+        let id = try songIdentifier(in: report)
+        let oldY = try XCTUnwrap(before[id], "\(id) was not visible before the hinge moved")
+        let newY = try XCTUnwrap(after[id], "\(id) is not visible after the hinge settled")
+        XCTAssertEqual(oldY, newY, accuracy: 12, "The settled row moved within its actual page viewport")
     }
 
     @MainActor

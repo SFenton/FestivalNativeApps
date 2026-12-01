@@ -14,8 +14,36 @@ enum DuoScrollReflowPolicy {
     /// - Returns: `true` for unfolded or partially folded inner-display reflows.
     static func tracks(from: DeviceLayout, to: DeviceLayout) -> Bool {
         guard from != to else { return false }
-        if isInnerPose(from.pose), isInnerPose(to.pose) { return true }
-        return from.pose == .standard && to.pose == .standard && from.size != to.size
+        return isInnerPose(from.pose) && isInnerPose(to.pose)
+    }
+
+    /// One reflow's page snapshots. Native layout callbacks can arrive in either order,
+    /// or synchronously re-enter while a sibling is setting its content offset.
+    @MainActor
+    final class Pass<Snapshot> {
+        private(set) var snapshots: [Snapshot]
+        private var pending: IndexSet
+        private var remaining: Int
+
+        init(_ snapshots: [Snapshot]) {
+            self.snapshots = snapshots
+            pending = IndexSet(integersIn: snapshots.indices)
+            remaining = snapshots.count
+        }
+
+        /// Claims the matching pane before running its correction. Returns true only
+        /// to the callback that finishes the whole pass.
+        func restore(
+            where matches: (Snapshot) -> Bool, using apply: (inout Snapshot) -> Void
+        ) -> Bool {
+            guard let index = pending.first(where: { matches(snapshots[$0]) }) else { return false }
+            pending.remove(index)
+            var snapshot = snapshots[index]
+            apply(&snapshot)
+            snapshots[index] = snapshot
+            remaining -= 1
+            return remaining == 0
+        }
     }
 
     /// The next scroll offset that places the same logical anchor at its previous
