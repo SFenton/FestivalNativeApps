@@ -77,7 +77,7 @@ Chose **B**: R9's behavior is kept; only the scale follows R3 inside a picker th
 | Debt | Breaks | Plan |
 |---|---|---|
 
-UIKit: `UKSectionHeaderView` (headline, heading trait) and `UKViewAllButton` (44 pt, "View All <list>") in `UIKit/Design/UKSections.swift`; the card section is `UKGroupSectionView`; the pinned Songs bar is `UKSongsSectionBar` (`UIKit/Features/Songs/UKSongsSupportViews.swift`), owned by `UKSongsViewController`. For R10, a full-span header in a fold-aware host uses `UKSectionHeaderView`'s `hingeProvider` and `HingeColumns.titleWidth`. Prepare it when the fold changes, even without a resize. Leave the header's outer frame full width and only constrain its text; pane-local and modal headers do not supply a fold.
+UIKit: `UKSectionHeaderView` (headline, heading trait) and `UKViewAllButton` (44 pt, "View All <list>") in `UIKit/Design/UKSections.swift`; the card section is `UKGroupSectionView`; the pinned Songs bar is `UKSongsSectionBar` (`UIKit/Features/Songs/UKSongsSupportViews.swift`), owned by `UKSongsViewController`. A text-size change re-places the bar's labels at their stored tops and Songs reruns its scroll chrome after the next layout, so a label never keeps a frame measured at the old size; otherwise the Dynamic Type audit reports the shown letter as clipped (#711). For R10, a full-span header in a fold-aware host uses `UKSectionHeaderView`'s `hingeProvider` and `HingeColumns.titleWidth`. Prepare it when the fold changes, even without a resize. Leave the header's outer frame full width and only constrain its text; pane-local and modal headers do not supply a fold.
 
 ## Guards (`tools/pattern_guard.py`)
 

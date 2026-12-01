@@ -38,6 +38,10 @@ struct AccessibilityFocusRequest: Equatable, Sendable {
     static let firstAttemptDelay: Duration = .milliseconds(500)
     /// Wait before each retry while the target is not in the tree yet.
     static let retryDelay: Duration = .milliseconds(400)
+    /// Retries after the first attempt, about 5 s in all: a UIKit board pane's title arrives
+    /// with its first page, which took longer than the old two retries (1.3 s) on a loaded
+    /// CI runner (#711). The move still lands once, on the person's own open.
+    static let retryLimit = 12
 }
 
 /// Pure choice of the element a request lands on, so the rule is unit-tested without
@@ -164,7 +168,8 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
     final class AnchorView: UIView {
         var handled: AccessibilityFocusRequest?
 
-        /// Try now (after the presentation), then twice more while the target is missing.
+        /// Try after the presentation, then up to ``AccessibilityFocusRequest/retryLimit`` more
+        /// times while the target is missing.
         func schedule(_ request: AccessibilityFocusRequest, attempt: Int) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: attempt == 0
@@ -173,7 +178,7 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
                 guard UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
                     || AccessibilityFocusTrace.isEnabled else { return }
                 if !self.move(request) {
-                    if attempt < 2 {
+                    if attempt < AccessibilityFocusRequest.retryLimit {
                         self.schedule(request, attempt: attempt + 1)
                     } else if let window = self.window {
                         // Debug trace: what the walker saw, to locate a missing target.
