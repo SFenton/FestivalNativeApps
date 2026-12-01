@@ -201,16 +201,32 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         if let route = destination.route { environment["FST_DEBUG_ROUTE"] = route }
         environment.merge(destination.extras) { _, next in next }
         let app = FestivalApp.makeApp(environment)
-        app.launch()
-        defer { app.terminate() }
-
         guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge else {
             throw XCTSkip("Requires the real iPhone Duo simulator hinge.")
         }
         let originalAngle = hinge.angle
-        defer { hinge.angle = originalAngle }
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer {
+            XCUIDevice.shared.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        XCUIDevice.shared.orientation = .portrait
         hinge.angle = .pi
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+
         waitForDuoWindow(widthAtLeast: 900, in: app)
+        let metadata = """
+        window=\(app.windows.firstMatch.frame)
+        hingeAngle=\(hinge.angle)
+        systemReduceMotion=\(UIAccessibility.isReduceMotionEnabled)
+        appReduceMotionLaunchOverride=false
+        foreground=\(app.state == .runningForeground)
+        """
+        evidence(Data(metadata.utf8), destination: destination.name, name: "real-duo-meta.txt")
+        XCTAssertFalse(UIAccessibility.isReduceMotionEnabled, "Requires system Reduce Motion off")
+        XCTAssertEqual(app.state, .runningForeground, "The real Duo app must be foreground")
 
         var lists: [XCUIElement] = []
         for identifier in destination.scrollIdentifiers {
