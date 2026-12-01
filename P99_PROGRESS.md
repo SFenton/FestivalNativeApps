@@ -1,6 +1,7 @@
 # Physical iPhone 18 Pro p99 snapshot
 
-Snapshot of available evidence through 2026-11-30; this is not a production
+Physical observations through 2026-11-30; the December 1 artifact checks and
+simulator comparison below did not use a physical device. This is not a production
 qualification or a claim that all hitches are gone. Binary identifiers below
 are executable SHA-256 prefixes, not source commits. The scroll gate is
 nearest-rank p99 at 120 Hz-class cadence on **each** of two moving windows;
@@ -76,6 +77,13 @@ to **16, 18 and 16**; the worst turn went from **18.39–19.29 ms** to
 **14.72–15.22 ms**. This spreads work rather than removing all of it: cold
 run-loop p95 rose from **0.77–0.83 ms** to **2.71–2.79 ms**.
 
+The before sample put 30 of 43 collection stacks in cell preparation; 15
+reached Suggestions card or row construction. Main-thread CPU over ten seconds
+was **968–1,029 ms before** and **1,011–1,057 ms after**. Lookahead artwork
+requests fell from **1,643–1,682 to 11**; these count app requests, not network
+transfers. The fixture reused four cover images across the 108 songs, so it
+does not establish performance on a cold library of distinct covers.
+
 The render-service CPU and GPU data are simulator-host measurements. Aggregate
 GPU time was **116 vs 115 ms/s** in the instrumented comparison and **132 ms/s**
 in the lower-overhead candidate runs; there is no demonstrated GPU win.
@@ -94,7 +102,10 @@ Suggestions stutter is fixed.
 2. With the approved device and [service safety policy](.agents/platforms/service-safety.md),
    reproduce the reported selected-profile Suggestions stutter using an
    approved non-personal workload. Record actual interaction, populated state,
-   opening and motion windows separately; avoid collecting identities or payloads.
+   opening and motion windows separately; distinguish the first continuation
+   with arriving covers from a warmed reverse on the same list. Report actual
+   presentation intervals, not simulator CPU turns. Avoid collecting identities
+   or payloads; a fixture substitute leaves the live result open.
 3. Qualify any bounded-board candidate first on the complete fixture inventory
    and then on the populated public Duos journey, with two sealed scroll
    windows and opening measurements. Compare the same range and content with
