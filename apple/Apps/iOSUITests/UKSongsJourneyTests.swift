@@ -1065,16 +1065,23 @@ final class UKSongsJourneyTests: XCTestCase {
         let intermediate = trace.samples.dropFirst().dropLast().filter {
             $0.elapsedMilliseconds > first.elapsedMilliseconds && $0.elapsedMilliseconds < last.elapsedMilliseconds
         }.map(\.frames)
-        let leading = distinctSongsReflowFrames(intermediate.map(\.leading), excluding: [first.frames.leading, target.leading])
-        let trailing = distinctSongsReflowFrames(intermediate.map(\.trailing), excluding: [first.frames.trailing, target.trailing])
-        XCTAssertGreaterThanOrEqual(
-            leading.count, 2,
-            "\(phase): leading cell has no distinct intermediate presentation: \(trace.raw)"
-        )
-        XCTAssertGreaterThanOrEqual(
-            trailing.count, 2,
-            "\(phase): trailing cell has no distinct intermediate presentation: \(trace.raw)"
-        )
+        for (start, end, samples) in [
+            (previous.leading, target.leading, intermediate.map(\.leading)),
+            (previous.trailing, target.trailing, intermediate.map(\.trailing)),
+        ] {
+            let edge: KeyPath<CGRect, CGFloat> = abs(start.minX - end.minX) > abs(start.maxX - end.maxX)
+                ? \.minX : \.maxX
+            let a = start[keyPath: edge], b = end[keyPath: edge]
+            var intermediateX: [CGFloat] = []
+            for frame in samples {
+                let x = frame[keyPath: edge]
+                if x > min(a, b) + 0.5, x < max(a, b) - 0.5,
+                   intermediateX.allSatisfy({ abs($0 - x) > 0.5 }) { intermediateX.append(x) }
+                XCTAssertGreaterThanOrEqual(frame.minY, min(start.minY, end.minY) - 1, "\(phase): row flew up")
+                XCTAssertLessThanOrEqual(frame.minY, max(start.minY, end.minY) + 1, "\(phase): row flew down")
+            }
+            XCTAssertGreaterThanOrEqual(intermediateX.count, 2, "\(phase): no horizontal glide: \(trace.raw)")
+        }
     }
 
     @MainActor
@@ -1086,21 +1093,6 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(actual.minY, expected.minY, accuracy: accuracy, message, file: file, line: line)
         XCTAssertEqual(actual.width, expected.width, accuracy: accuracy, message, file: file, line: line)
         XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, message, file: file, line: line)
-    }
-
-    private func distinctSongsReflowFrames(_ frames: [CGRect], excluding: [CGRect]) -> [CGRect] {
-        frames.reduce(into: [CGRect]()) { unique, frame in
-            guard !excluding.contains(where: { songsReflowFramesMatch($0, frame) }),
-                  !unique.contains(where: { songsReflowFramesMatch($0, frame) }) else { return }
-            unique.append(frame)
-        }
-    }
-
-    private func songsReflowFramesMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) < 0.5
-            && abs(lhs.minY - rhs.minY) < 0.5
-            && abs(lhs.width - rhs.width) < 0.5
-            && abs(lhs.height - rhs.height) < 0.5
     }
 
     private static func parseSongsReflowTrace(_ raw: String?) -> SongsReflowTrace? {

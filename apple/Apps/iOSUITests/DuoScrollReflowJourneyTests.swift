@@ -380,26 +380,26 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let priorGeneration = decodedReport(probe.value as? String)?.generation ?? 0
         capture(app: app, destination: destination, phase: "unfolded")
         let songList = exerciseTapAndBack ? lists.first : nil
-        let flatRows = songList.map(visibleSongPositions)
+        let flatRows = try songList.map(visibleSongPositions)
         hinge.angle = .pi / 2
-        let opened = waitForReport(
+        let opened = try waitForReport(
             in: probe, after: priorGeneration, from: "unfolded", to: "partiallyFolded"
         )
         capture(app: app, destination: destination, phase: "partial")
         write(opened, destination: destination, phase: "unfolded-to-partial")
-        let partialRows = songList.map(visibleSongPositions)
+        let partialRows = try songList.map(visibleSongPositions)
         if let flatRows, let partialRows {
-            try assertVisibleSong(opened, before: flatRows, after: partialRows)
+            try assertVisibleSong(before: flatRows, after: partialRows)
         }
 
         let partialGeneration = opened.generation
         hinge.angle = .pi
-        let returned = waitForReport(in: probe, after: partialGeneration, from: "partiallyFolded", to: "unfolded")
+        let returned = try waitForReport(in: probe, after: partialGeneration, from: "partiallyFolded", to: "unfolded")
         capture(app: app, destination: destination, phase: "unfolded-return")
         write(returned, destination: destination, phase: "partial-to-unfolded")
-        let returnedRows = songList.map(visibleSongPositions)
+        let returnedRows = try songList.map(visibleSongPositions)
         if let partialRows, let returnedRows {
-            try assertVisibleSong(returned, before: partialRows, after: returnedRows)
+            try assertVisibleSong(before: partialRows, after: returnedRows)
         }
 
         let reports = [opened, returned]
@@ -415,10 +415,14 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             }
             XCTAssertTrue(issues.isEmpty, "\(destination.name): \(issues.joined(separator: " | "))")
         }
-        if let flatRows, let partialRows, let returnedRows {
-            // The very top row can be partly behind the native bar. Tap a retained, visible neighbor.
-            let id = try XCTUnwrap(returnedRows.sorted { $0.value < $1.value }.first {
-                flatRows[$0.key] != nil && partialRows[$0.key] != nil && app.buttons[$0.key].isHittable
+        if let flatRows, let partialRows, let returnedRows, let songList {
+            // The audit can resize or recycle rows. Hit a retained row near the
+            // current viewport centre, not one clipped behind the title bar.
+            let current = try visibleSongPositions(songList)
+            let middle = songList.frame.height / 2
+            let id = try XCTUnwrap(current.sorted { abs($0.value - middle) < abs($1.value - middle) }.first {
+                flatRows[$0.key] != nil && partialRows[$0.key] != nil && returnedRows[$0.key] != nil
+                    && app.buttons[$0.key].isHittable
             }?.key, "No deep Songs row remained operable through the round trip")
             let row = app.buttons[id]
             row.tap()
@@ -431,45 +435,42 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
 
     /// Reads the actual accessible row positions independently of the in-app layout trace.
     @MainActor
-    private func visibleSongPositions(_ list: XCUIElement) -> [String: CGFloat] {
-        let viewport = list.frame
-        let rows = list.descendants(matching: .button).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'fst.songs.row.'")
-        )
+    private func visibleSongPositions(_ list: XCUIElement) throws -> [String: CGFloat] {
+        let tree = try list.snapshot()
+        let viewport = tree.frame
+        let rows = FestivalApp.nodes(in: tree) {
+            $0.elementType == .button && $0.identifier.hasPrefix("fst.songs.row.")
+                && viewport.intersects($0.frame)
+        }
         var result: [String: CGFloat] = [:]
-        for row in rows.allElementsBoundByIndex where row.frame.intersects(viewport) {
+        for row in rows {
             result[row.identifier] = row.frame.minY - viewport.minY
         }
         return result
     }
 
-    private func songIdentifier(in report: Report) throws -> String {
-        let anchor = try XCTUnwrap(report.scrolls.first { $0.identifier == "fst.songs.list" }?.anchor)
-        XCTAssertTrue(anchor.hasPrefix("song:"), "Expected a deep catalogue song, got \(anchor)")
-        return "fst.songs.row." + anchor.dropFirst("song:".count)
-    }
-
-    private func assertVisibleSong(
-        _ report: Report, before: [String: CGFloat], after: [String: CGFloat]
-    ) throws {
-        let id = try songIdentifier(in: report)
-        let oldY = try XCTUnwrap(before[id], "\(id) was not visible before the hinge moved")
+    private func assertVisibleSong(before: [String: CGFloat], after: [String: CGFloat]) throws {
+        // Choose from the old viewport alone. The layout's first intersecting item
+        // may be hidden from accessibility underneath the sticky alphabet heading.
+        let ordered = before.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value }
+        XCTAssertFalse(ordered.isEmpty, "No accessible song was visible before the hinge moved")
+        let (id, oldY) = try XCTUnwrap(ordered.dropFirst(ordered.count / 2).first)
         let newY = try XCTUnwrap(after[id], "\(id) is not visible after the hinge settled")
         XCTAssertEqual(oldY, newY, accuracy: 12, "The settled row moved within its actual page viewport")
     }
 
     @MainActor
-    private func waitForReport(in probe: XCUIElement, after generation: Int, from: String, to: String) -> Report {
+    private func waitForReport(in probe: XCUIElement, after generation: Int, from: String, to: String) throws -> Report {
         var report: Report?
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+        _ = FeedbackJourney.waitUntil(timeout: 15) {
             guard let value = self.decodedReport(probe.value as? String),
                   value.state == "complete",
                   value.generation > generation,
                   value.from == from, value.to == to else { return false }
             report = value
             return true
-        }, "No complete Duo scroll reflow report for \(from) -> \(to): \(probe.value as? String ?? "none")")
-        return report!
+        }
+        return try XCTUnwrap(report, "No complete Duo scroll reflow report for \(from) -> \(to): \(probe.value as? String ?? "none")")
     }
 
     private func decodedReport(_ raw: String?) -> Report? {
