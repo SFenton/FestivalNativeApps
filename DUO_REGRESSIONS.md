@@ -58,6 +58,17 @@ absence of every animation or a result for the pending fix. For candidate
 acceptance, measure the contextual actions themselves in both directions;
 neither bell blur nor pane opacity is a substitute.
 
+The combined candidate is `integration/duo-simulator-candidate` at `9ff19193e`.
+It installs the native contextual items during the pane animation, keeps one
+Back owner through interruptions and releases the outgoing controller at
+settlement. An ordinary iPhone 18 Pro simulator verified the native item group
+held View Profile and Quick Links during Open, and only Quick Links during Back.
+It also restored two independently scrolled boards after an offset clamp.
+[Hosted verdicts](apple/build/perf/duo-reflow-20261201/combined-hosted/tests.tsv)
+do not measure the system-rendered vertical bar on a Duo. Keep the candidate off
+the integration branch until the real Duo journeys and synchronized glyph
+captures can run.
+
 ## Physical Duo performance
 
 Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
