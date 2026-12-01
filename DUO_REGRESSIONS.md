@@ -69,6 +69,26 @@ do not measure the system-rendered vertical bar on a Duo. Keep the candidate off
 the integration branch until the real Duo journeys and synchronized glyph
 captures can run.
 
+## Inner-display fold: vertical motion and reading position
+
+The [real hinge recording](apple/build/perf/duo-reflow-20261201/reflow-gif/duo-reflow.gif)
+at `9ff19193e` reproduced two different problems. Songs kept the same two
+columns, but replacing the entire collection layout moved a 64 pt card about
+121 pt upward before returning it to its original Y. In a separate stack
+reproduction, Compete's content briefly measured 113 pt rather than 5,227 pt;
+UIKit clamped the offset from 162 pt to the top (-82 pt). A settled snapshot
+alone misses the Songs motion; a test that starts at the top misses the stack
+regression. Both require a real scrolled, same-scene flat → book → flat journey.
+
+The [baseline recordings and per-frame measurements](apple/build/perf/duo-global-axis-20261201/before/)
+cover populated native pages, split panes, a sheet, largest text and Reduce Motion
+on the 951 × 669 pt Duo simulator. Three independent accessibility-frame
+checks failed on the original candidate: Compete, Player Profile and Song
+Detail each returned **244.33 pt** away from the original reading position.
+Smooth horizontal motion, actual content wrapping, and final reading position
+must be checked separately. No production service or physical device is part
+of these comparisons.
+
 ## Physical Duo performance
 
 Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
