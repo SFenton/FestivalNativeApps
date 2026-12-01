@@ -290,6 +290,10 @@ enum UKRootChrome {
         }) {
             item.trailingItemGroups = []
         }
+        if item.leadingItemGroups.contains(where: { $0 === installation.leadingGroup }) {
+            item.leadingItemGroups.removeAll { $0 === installation.leadingGroup }
+            if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
+        }
         if (item.rightBarButtonItems ?? []).contains(where: installation.owns) {
             item.rightBarButtonItems = []
         }
@@ -406,8 +410,9 @@ private final class UKRootChromeInstallation {
         return group
     }
 
-    /// Retains bar items by stable identifier. Split anchors never borrow a page's own
-    /// item: another pane can supply a different action under the same identifier.
+    /// Retains bar items by stable identifier across a page install and the same
+    /// action's split forwarding. A new split-only anchor is copied so its source
+    /// pane can keep its own installed item.
     func reconcile(_ incoming: [UIBarButtonItem], scope: String) -> [UIBarButtonItem] {
         var retained = scope == "leading" ? leadingItems : pageItems
         let result = incoming.enumerated().map { index, source in
@@ -436,10 +441,11 @@ private final class UKRootChromeInstallation {
     }
 
     private func stableKey(for item: UIBarButtonItem, scope: String, index: Int) -> String {
-        if let identifier = item.accessibilityIdentifier, !identifier.isEmpty { return "\(scope):\(identifier)" }
-        if #available(iOS 26.0, *), let identifier = item.identifier { return "\(scope):\(identifier)" }
-        if let title = item.title, !title.isEmpty { return "\(scope):\(title)" }
-        return "\(scope):\(index)"
+        let prefix = scope == "leading" ? "leading" : "page"
+        if let identifier = item.accessibilityIdentifier, !identifier.isEmpty { return "\(prefix):\(identifier)" }
+        if #available(iOS 26.0, *), let identifier = item.identifier { return "\(prefix):\(identifier)" }
+        if let title = item.title, !title.isEmpty { return "\(prefix):\(title)" }
+        return "\(prefix):\(index)"
     }
 
     /// Copies the mutable presentation of a page-generated item onto its retained anchor.

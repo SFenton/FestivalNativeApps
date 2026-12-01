@@ -1,6 +1,7 @@
 #if DEBUG && os(iOS)
 import CoreGraphics
 @testable import FestivalCore
+import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -9,9 +10,172 @@ import UIKit
 @Suite("UIKit layout reuse", .serialized)
 struct UIKitLayoutReuseTests {
     @MainActor
+    private final class RailActions: UKChromeActions {
+        let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        var chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        let chromeInAccountPill = false
+
+        func chromeOpenDrawer() {}
+        func chromeOpenNotifications() {}
+        func chromePressProfile() {}
+    }
+
+    @MainActor
     private final class PageState {
         var page = 1
         var applications = 0
+    }
+
+    @Test("A split-forwarded page action retains the installed rail item")
+    func splitForwardingKeepsPageActionIdentity() throws {
+        let controller = UIViewController()
+        let actions = RailActions()
+        let direct = UIBarButtonItem(title: "Lead", style: .plain, target: nil, action: nil)
+        direct.accessibilityIdentifier = "fst.full-rankings.instrument-menu"
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false, pageItems: [direct]
+        )
+        let initial = try #require(controller.navigationItem.trailingItemGroups.last)
+        let refreshed = UIBarButtonItem(title: "Bass", style: .plain, target: nil, action: nil)
+        refreshed.accessibilityIdentifier = direct.accessibilityIdentifier
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false,
+            pageItems: [refreshed], forwardsPageItems: true
+        )
+
+        let forwarded = try #require(controller.navigationItem.trailingItemGroups.last)
+        #expect(forwarded === initial)
+        #expect(forwarded.barButtonItems.first === direct)
+        #expect(direct.title == "Bass")
+    }
+
+    @Test("The rail owner survives animated close but not an instant shape change")
+    func splitRailOwnershipTiming() {
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: false
+        ) == UKSplitRailTransition(
+            owner: .trailing, retainsOutgoingOwner: true, trailingAlpha: 0
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: false, hadTrailingPane: true, hasTrailingPane: false
+        ) == UKSplitRailTransition(
+            owner: .automatic, retainsOutgoingOwner: false, trailingAlpha: 0
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: false, hasTrailingPane: true
+        ) == UKSplitRailTransition(
+            owner: .leading, retainsOutgoingOwner: false, trailingAlpha: 1
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: false,
+            currentOwner: .leading
+        ) == UKSplitRailTransition(
+            owner: .leading, retainsOutgoingOwner: true, trailingAlpha: 0
+        ))
+        #expect(UKSplitRailTransition.resolve(
+            animated: true, hadTrailingPane: true, hasTrailingPane: true,
+            currentOwner: .trailing
+        ) == UKSplitRailTransition(
+            owner: .trailing, retainsOutgoingOwner: false, trailingAlpha: 1
+        ))
+    }
+
+    @Test("A root split restores its flyout after an interrupted opening close")
+    func rootSplitRestoresFlyoutAndReleasesDetail() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.ownsRootWithoutAllocation)
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.openRootDetail()
+        #expect(harness.hasTrailingNavigationResource)
+        #expect(harness.railOwnerIsRoot)
+        #expect(harness.rootBackIdentifier == "fst.split.close")
+        #expect(harness.splitBackItemCount == 1)
+
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(harness.closeDetail())
+        for _ in 0..<30 where harness.hasTrailingPane {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        #expect(harness.railOwnerIsRoot)
+        #expect(!harness.hasTrailingPane)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(!harness.rootHidesBack)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("A settled pushed-list split keeps both Back roles and releases on close")
+    func pushedListSplitRestoresNativeBackAndReleasesDetail() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(harness.ownsRootWithoutAllocation)
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.openListDetail()
+        #expect(harness.hasTrailingNavigationResource)
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.railOwnerIsDetail)
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.detailDiffersFromList)
+        #expect(harness.splitBackItemCount == 1)
+        #expect(harness.listBackItemCount == 1)
+
+        harness.closeDetail()
+        #expect(harness.outgoingPaneHasValidSize)
+        #expect(harness.splitBackItemCount == 1)
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(!harness.hasTrailingPane)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("Ordinary phone navigation never allocates the split stack or changes Back")
+    func ordinaryPhoneKeepsNativeNavigationOnly() async throws {
+        let harness = UKSectionStackLifecycleHarness(.ordinaryPhone)
+        let window = harness.mount(size: CGSize(width: 402, height: 874))
+        defer { harness.unmount(window) }
+        #expect(!harness.hasTrailingNavigationResource)
+
+        harness.pushList()
+        #expect(harness.leadingPageDiffersFromRoot)
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+        #expect(!harness.hasTrailingNavigationResource)
+        #expect(harness.splitBackItemCount == 0)
+        #expect(harness.listBackItemCount == 0)
+        for _ in 0..<30 where harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!harness.leadingTransitionIsActive)
+
+        harness.pop()
+        for _ in 0..<20 where !harness.railOwnerIsRoot {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(harness.railOwnerIsRoot)
+        #expect(!harness.hasTrailingNavigationResource)
     }
 
     private actor DensePreviewTransport: HTTPTransport {

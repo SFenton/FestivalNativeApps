@@ -84,7 +84,6 @@ extension UKRootViewController {
         let floating = floatsPageTools && !(provider?.ukToolsStayInBar ?? false)
         let pinned = provider?.ukPinnedBarItems ?? []
         let vertical = layout.sectionChrome.isVerticalBar
-        placeLeadingRailItems(vertical ? pinned : [], on: page)
         return (vertical ? [] : pinned) + (floating ? [] : tools(of: page).map(\.item))
     }
 
@@ -112,13 +111,30 @@ extension UKRootViewController {
         return Array(unique.reversed())
     }
 
+    /// The one leading group for the display-edge item. Split close transitions keep the
+    /// outgoing detail owner long enough to adopt this same final plan.
+    private func leadingRailItems(for stack: UKSectionStack) -> [UIBarButtonItem] {
+        guard layout.sectionChrome.isVerticalBar else { return [] }
+        var identifiers: Set<String> = []
+        let visible = stack.chromePages.flatMap { page in
+            (page as? UKPageToolsProviding)?.ukPinnedBarItems ?? []
+        }
+        return Array(visible.reversed().filter { item in
+            let key = item.accessibilityIdentifier ?? item.title ?? "\(ObjectIdentifier(item))"
+            return identifiers.insert(key).inserted
+        }.reversed())
+    }
+
     /// Installs one window-chrome plan for a section stack. During a side-by-side split,
     /// the trailing page is the native display-edge owner; the placeholder can own Settings.
     private func refreshChrome(for stack: UKSectionStack) {
         guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
-        for page in stack.chromePages where page !== owner {
-            UKRootChrome.clear(on: page)
+        if chromeOwners.object(forKey: stack) !== owner {
+            for page in stack.chromeManagedPages where page !== owner {
+                UKRootChrome.clear(on: page)
+            }
         }
+        placeLeadingRailItems(leadingRailItems(for: stack), on: owner)
         let provider = windowPage as? UKPageToolsProviding
         UKRootChrome.install(
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
@@ -126,6 +142,7 @@ extension UKRootViewController {
             forwardsPageItems: stack.showsSideBySidePages,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
+        chromeOwners.setObject(owner, forKey: stack)
         chromeControllers.add(owner)
     }
 
@@ -133,10 +150,7 @@ extension UKRootViewController {
     /// UIKit parent hierarchy.
     private func stack(containing controller: UIViewController) -> UKSectionStack? {
         if let stack = controller.ukSectionStack { return stack }
-        return stacks.values.first { stack in
-            stack.leading.viewControllers.contains(where: { $0 === controller })
-                || stack.trailing?.viewControllers.contains(where: { $0 === controller }) == true
-        }
+        return stacks.values.first { $0.owns(controller) }
     }
 
     /// Floats the front page's tools above the tab bar, or clears the row.
@@ -206,6 +220,10 @@ extension UKRootViewController {
             return
         }
         let provider = controller as? UKPageToolsProviding
+        placeLeadingRailItems(
+            layout.sectionChrome.isVerticalBar ? provider?.ukPinnedBarItems ?? [] : [],
+            on: controller
+        )
         UKRootChrome.install(
             on: controller, actions: self, drawer: true,
             pageItems: barTools(of: controller),
@@ -223,6 +241,10 @@ extension UKRootViewController {
             return
         }
         let provider = controller as? UKPageToolsProviding
+        placeLeadingRailItems(
+            layout.sectionChrome.isVerticalBar ? provider?.ukPinnedBarItems ?? [] : [],
+            on: controller
+        )
         UKRootChrome.install(
             on: controller, actions: self, drawer: false,
             pageItems: barTools(of: controller),
