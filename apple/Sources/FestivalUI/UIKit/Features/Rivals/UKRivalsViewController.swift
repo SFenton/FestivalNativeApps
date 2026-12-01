@@ -171,6 +171,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
                 }
                 pair.0.ukPin(pair.1)
                 if !index.isMultiple(of: 2) { column.layoutIfNeeded() }
+                self.registerScrollReflowCard(pair.1)
             }
             column.layoutIfNeeded()
             preparing = false
@@ -209,6 +210,7 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
     }
 
     private func render(_ key: UKRivalsHubLoadKey, songs: [UIView], boards: [UIView]) {
+        clearScrollReflowAnchors()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         songCardCount = 0
         clearQuickLinks()
@@ -228,7 +230,13 @@ final class UKRivalsViewController: UKRivalsPageViewController, UKPageMenuProvid
         let leaderboard = leaderboardSection(boards)
         add(leaderboard)
         if preparing { initialSections = (song, leaderboard) } else { publishSections(song, leaderboard) }
+        (songs + boards).forEach(registerScrollReflowCard)
         prepareCardGrids()
+    }
+
+    private func registerScrollReflowCard(_ card: UIView) {
+        guard let identifier = card.accessibilityIdentifier else { return }
+        registerScrollReflowAnchor(identifier, view: card)
     }
 
     private func publishSections(_ song: UIView, _ leaderboard: UIView) {

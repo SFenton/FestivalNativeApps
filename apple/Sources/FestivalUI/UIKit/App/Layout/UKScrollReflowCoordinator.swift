@@ -231,6 +231,14 @@ extension UIScrollView {
         (self as? UKScrollReflowCollectionView)?.ukCancelHorizontalScrollReflow()
     }
 
+    /// Whether this scroller has a captured reader place that a child reflow must not
+    /// reset with an unrelated first-page offset.
+    var ukScrollReflowIsActive: Bool {
+        guard let activity = ukScrollReflowActivity, let coordinator = activity.coordinator,
+              let owner = activity.owner else { return false }
+        return coordinator.tracks(owner: owner, scrollView: self)
+    }
+
     /// Tells the registered coordinator that native layout has reached this scroller.
     func ukScrollReflowLayoutDidFinish() {
         guard let activity = ukScrollReflowActivity,
@@ -247,6 +255,30 @@ extension UIScrollView {
         guard let activity = ukScrollReflowActivity,
               let coordinator = activity.coordinator, let owner = activity.owner else { return }
         coordinator.layoutTransitionDidFinish(token, for: owner, scrollView: self)
+    }
+
+    func ukScrollReflowChildTransitionWillBegin() -> UInt64? {
+        ukScrollReflowLayoutTransitionWillBegin()
+    }
+
+    func ukScrollReflowChildTransitionDidFinish(_ token: UInt64) {
+        ukScrollReflowLayoutTransitionDidFinish(token)
+    }
+}
+
+extension UIView {
+    /// Finds the nearest already-registered reflow owner, never an arbitrary
+    /// descendant. Retained stack grids use this to extend the owner's transition.
+    var ukScrollReflowAncestor: UIScrollView? {
+        var ancestor = superview
+        while let view = ancestor {
+            if let scrollView = view as? UIScrollView,
+               scrollView.ukScrollReflowActivity?.coordinator != nil {
+                return scrollView
+            }
+            ancestor = view.superview
+        }
+        return nil
     }
 }
 
@@ -327,7 +359,8 @@ final class UKScrollReflowCoordinator {
     private var nextPassGeneration: UInt64 = 0
     private var activePassGeneration: UInt64 = 0
     private var nextTransitionToken: UInt64 = 0
-    private var collectionTransitions: [ObjectIdentifier: (token: UInt64, pass: UInt64)] = [:]
+    private var collectionTransitions:
+        [UInt64: (scroll: ObjectIdentifier, pass: UInt64)] = [:]
     private var pendingSettlements: [ObjectIdentifier: UInt64] = [:]
     private let transitionTicker = FrameTicker()
     #if DEBUG
@@ -362,6 +395,12 @@ final class UKScrollReflowCoordinator {
         registrations.append(Registration(
             scrollView: scrollView, owner: owner, source: source
         ))
+    }
+
+    func tracks(owner: UIViewController, scrollView: UIScrollView) -> Bool {
+        activePass?.snapshots.contains {
+            $0.ownerView === owner && $0.scrollView === scrollView
+        } == true
     }
 
     /// Installs the one-element Debug trace without affecting Release.
@@ -480,7 +519,7 @@ final class UKScrollReflowCoordinator {
         let startsTicker = collectionTransitions.isEmpty
         let key = ObjectIdentifier(scrollView)
         pendingSettlements[key] = nil
-        collectionTransitions[key] = (token, activePassGeneration)
+        collectionTransitions[token] = (key, activePassGeneration)
         if startsTicker {
             transitionTicker.start { [weak self] _ in
                 self?.sampleActiveCollectionTransitions()
@@ -497,7 +536,10 @@ final class UKScrollReflowCoordinator {
         let samples = pass.snapshots.compactMap {
             snapshot -> (UIViewController, UIScrollView)? in
             guard let owner = snapshot.ownerView, let scrollView = snapshot.scrollView,
-                  collectionTransitions[ObjectIdentifier(scrollView)]?.pass == activePassGeneration
+                  collectionTransitions.values.contains(where: {
+                      $0.scroll == ObjectIdentifier(scrollView)
+                          && $0.pass == activePassGeneration
+                  })
             else { return nil }
             return (owner, scrollView)
         }
@@ -511,8 +553,8 @@ final class UKScrollReflowCoordinator {
         _ token: UInt64, for owner: UIViewController, scrollView: UIScrollView
     ) {
         let key = ObjectIdentifier(scrollView)
-        guard let transition = collectionTransitions[key], transition.token == token else { return }
-        collectionTransitions[key] = nil
+        guard let transition = collectionTransitions.removeValue(forKey: token),
+              transition.scroll == key else { return }
         if collectionTransitions.isEmpty { transitionTicker.stop() }
         guard transition.pass == activePassGeneration else { return }
         sampleLayoutCompletion(
@@ -602,8 +644,11 @@ final class UKScrollReflowCoordinator {
             )
         }
         guard sampled else { return }
-        let transition = collectionTransitions[ObjectIdentifier(scrollView)]
-        if abandon || transition == nil || transition?.pass != activePassGeneration {
+        let hasTransition = collectionTransitions.values.contains {
+            $0.scroll == ObjectIdentifier(scrollView)
+                && $0.pass == activePassGeneration
+        }
+        if abandon || !hasTransition {
             if abandon || settleImmediately {
                 settle(pass, for: owner, scrollView: scrollView)
             } else {
@@ -625,7 +670,9 @@ final class UKScrollReflowCoordinator {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.activePass === pass,
                   self.activePassGeneration == generation else { return }
-            if self.collectionTransitions[ObjectIdentifier(scrollView)]?.pass == generation {
+            if self.collectionTransitions.values.contains(where: {
+                $0.scroll == ObjectIdentifier(scrollView) && $0.pass == generation
+            }) {
                 self.pendingSettlements[key] = nil
                 return
             }

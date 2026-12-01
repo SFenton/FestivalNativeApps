@@ -213,6 +213,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     private var motionObserver: UKAccessibilityObserver?
     private var width: CGFloat = 0
     private var active: [NSLayoutConstraint] = []
+    private weak var reflowScrollView: UIScrollView?
+    private var reflowTransitionToken: UInt64?
+    private var reflowGeneration: UInt64 = 0
     private static let reflowKey = "festival.hinge-reflow"
 
     /// Creates a grid.
@@ -350,7 +353,10 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
                     reflowOrigins[ObjectIdentifier(cell)] = frame.origin
                 }
             }
-            if !reflowOrigins.isEmpty { setNeedsLayout() }
+            if !reflowOrigins.isEmpty {
+                beginReflowTransition()
+                setNeedsLayout()
+            }
         }
         plannedLayout = layout
         plan = next
@@ -367,6 +373,14 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         if motionObserver == nil {
             motionObserver = UKAccessibilityObserver { [weak self] in
                 if UKAccessibility.reduceMotion { self?.stopReflow() }
+            }
+        }
+        var animated = false
+        CATransaction.begin()
+        let generation = reflowGeneration
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                self?.finishReflowTransition(generation)
             }
         }
         for (index, cell) in cells.enumerated() {
@@ -388,13 +402,35 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             animation.duration = FentonMotion().standard.duration
             animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
             cell.layer.add(animation, forKey: Self.reflowKey)
+            animated = true
         }
+        CATransaction.commit()
+        if !animated { finishReflowTransition(generation) }
     }
 
     /// Stops the glide at the final layout without changing unrelated animations.
     private func stopReflow() {
+        reflowGeneration &+= 1
         reflowOrigins.removeAll()
         cells.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
+        finishReflowTransition(reflowGeneration)
+    }
+
+    private func beginReflowTransition() {
+        guard reflowTransitionToken == nil else { return }
+        guard let scrollView = ukScrollReflowAncestor,
+              let token = scrollView.ukScrollReflowChildTransitionWillBegin() else { return }
+        reflowScrollView = scrollView
+        reflowTransitionToken = token
+        reflowGeneration &+= 1
+    }
+
+    private func finishReflowTransition(_ generation: UInt64) {
+        guard generation == reflowGeneration,
+              let token = reflowTransitionToken else { return }
+        reflowTransitionToken = nil
+        reflowScrollView?.ukScrollReflowChildTransitionDidFinish(token)
+        reflowScrollView = nil
     }
 
     private func rebuild(_ plan: Plan) {

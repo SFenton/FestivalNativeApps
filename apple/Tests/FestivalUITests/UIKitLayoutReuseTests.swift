@@ -30,6 +30,22 @@ struct UIKitLayoutReuseTests {
         var applications = 0
     }
 
+    @MainActor
+    private final class StackReflowSource: UKScrollReflowSource {
+        let candidates: [(String, UIView)]
+        init(_ candidates: [(String, UIView)]) { self.candidates = candidates }
+
+        func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+            UKScrollReflowStack.position(in: scrollView, sections: candidates)
+        }
+
+        func ukScrollReflowFrame(
+            for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+        ) -> CGRect? {
+            UKScrollReflowStack.frame(for: anchor, in: scrollView)
+        }
+    }
+
     @Test("Two native boards recover independent recycled rows after their offsets clamp")
     func twoBoardsRecoverRecycledReflowAnchors() throws {
         let host = UIViewController()
@@ -173,6 +189,89 @@ struct UIKitLayoutReuseTests {
         #expect(animated.accessibilityIdentifier == "fst.test.reflow.card.1")
         #expect(animated.accessibilityLabel == "Card 1")
         #expect(animated.accessibilityTraits.contains(.button))
+    }
+
+    @Test("A Compete-shaped stack keeps its visible retained card through child-grid reflow")
+    func competeStackReflowsFromVisibleCardWhileHeaderIsOffscreen() async throws {
+        let flat = RailActions().chromeLayout
+        var layout = flat
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let scroll = UIScrollView(frame: owner.view.bounds)
+        scroll.contentSize = CGSize(width: 951, height: 1800)
+        scroll.accessibilityIdentifier = "fst.compete.test.scroll"
+        owner.view.addSubview(scroll)
+        owner.view.layoutIfNeeded()
+
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: 835, height: 120))
+        header.isAccessibilityElement = true
+        header.accessibilityIdentifier = "fst.compete.test.header"
+        scroll.addSubview(header)
+        let grid = UKProfileColumnGrid(
+            columns: .fixed(2), spacing: WideColumns.spacing, rowSpacing: 12
+        )
+        grid.layoutProvider = { layout }
+        grid.frame = CGRect(x: 16, y: 300, width: 835, height: 356)
+        grid.translatesAutoresizingMaskIntoConstraints = true
+        scroll.addSubview(grid)
+        let cards = (0..<2).map { index in
+            let card = UIControl()
+            card.isAccessibilityElement = true
+            card.accessibilityIdentifier =
+                index == 0 ? "fst.compete.leaderboard-card.Solo_Bass"
+                : "fst.compete.leaderboard-card.Solo_Drums"
+            card.accessibilityLabel = "Compete card \(index)"
+            card.accessibilityTraits = .button
+            card.heightAnchor.constraint(equalToConstant: 356).isActive = true
+            return card
+        }
+        grid.setCells(cards)
+        grid.prepare(width: grid.bounds.width)
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
+        scroll.setContentOffset(CGPoint(x: 0, y: 250), animated: false)
+
+        let source = StackReflowSource([
+            ("leaderboards", header),
+            ("Solo_Bass", try #require(cards.first)),
+            ("Solo_Drums", try #require(cards.last)),
+        ])
+        let coordinator = UKScrollReflowCoordinator()
+        coordinator.register(scroll, owner: owner, source: source)
+        let before = try #require(source.ukScrollReflowPosition(in: scroll))
+        #expect(before.anchor.identifier == "Solo_Bass")
+        #expect(abs(before.viewportY - 50) <= 1)
+
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        coordinator.begin(visiblePages: [owner], from: flat, to: book, revision: { 1 })
+        layout = book
+        grid.prepare(width: grid.bounds.width)
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
+        #expect(scroll.ukScrollReflowIsActive)
+
+        for _ in 0..<2 {
+            scroll.setContentOffset(.zero, animated: false)
+            coordinator.layoutDidFinish(for: owner, scrollView: scroll)
+            let current = try #require(source.ukScrollReflowPosition(in: scroll))
+            #expect(current.anchor.identifier == "Solo_Bass")
+            #expect(abs(current.viewportY - before.viewportY) <= 1)
+            #expect(abs(scroll.contentOffset.y - 250) <= 1)
+        }
+
+        let retained = try #require(cards.first)
+        #expect(retained.accessibilityIdentifier == "fst.compete.leaderboard-card.Solo_Bass")
+        #expect(retained.accessibilityLabel == "Compete card 0")
+        #expect(retained.accessibilityTraits.contains(.button))
+        _ = await FrameTicker.wait(timeout: 1) { !scroll.ukScrollReflowIsActive }
+        #expect(!scroll.ukScrollReflowIsActive)
     }
 
     @Test("A split-forwarded page action retains the installed rail item")

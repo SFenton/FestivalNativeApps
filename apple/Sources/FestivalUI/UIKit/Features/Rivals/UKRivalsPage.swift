@@ -37,6 +37,7 @@ class UKRivalsPageViewController:
     private var inListTitle: UIView?
     private var titleHidden = false
     private var hasInListTitle = false
+    private var scrollReflowAnchors: [(String, UIView)] = []
     /// Set when the column was rebuilt: the next layout scrolls to the top under the bars.
     var needsInitialOffset = true
     private var shownSignature: AnyHashable?
@@ -128,6 +129,7 @@ class UKRivalsPageViewController:
         super.viewDidLayoutSubviews()
         refreshContentScrollView()
         if needsInitialOffset, let registeredContentScrollView,
+           !registeredContentScrollView.ukScrollReflowIsActive,
            UKPageScrollViewport.placeAtInitialTop(registeredContentScrollView) {
             needsInitialOffset = false
         }
@@ -179,6 +181,8 @@ class UKRivalsPageViewController:
         tasks = []
         shownSignature = settingsSignature
         needsInitialOffset = true
+        registeredContentScrollView?.ukScrollReflowIntentDidChange()
+        clearScrollReflowAnchors()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         quickLinkEntries = []
         quickLinks?.discover([])
@@ -308,6 +312,21 @@ class UKRivalsPageViewController:
         if let fadeIndex { UKFadeIn.fadeIn(view, staggerIndex: fadeIndex) }
     }
 
+    /// Registers a retained semantic card/section as a possible reader anchor.
+    ///
+    /// - Parameters:
+    ///   - identifier: Stable accessibility identity, not an index path.
+    ///   - view: The retained content object in this page's stack.
+    func registerScrollReflowAnchor(_ identifier: String, view: UIView) {
+        scrollReflowAnchors.removeAll { $0.0 == identifier || $0.1 === view }
+        scrollReflowAnchors.append((identifier, view))
+    }
+
+    /// Clears owned semantic candidates before a real content rebuild.
+    func clearScrollReflowAnchors() {
+        scrollReflowAnchors.removeAll()
+    }
+
     // MARK: Quick Links
 
     /// Creates the Quick Links binding over the scroll view and the registered sections.
@@ -409,7 +428,9 @@ class UKRivalsPageViewController:
     // MARK: Scroll reflow
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
-        let sections: [(String, UIView)] = if quickLinkEntries.isEmpty {
+        let sections: [(String, UIView)] = if !scrollReflowAnchors.isEmpty {
+            scrollReflowAnchors
+        } else if quickLinkEntries.isEmpty {
             column.arrangedSubviews.enumerated().map {
                 ($0.element.accessibilityIdentifier ?? "rivals-section:\($0.offset)", $0.element)
             }

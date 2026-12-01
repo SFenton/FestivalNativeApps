@@ -145,6 +145,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
 
     private func render() {
         guard let key else { return }
+        clearScrollReflowAnchors()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         cardGrids = []
         clearQuickLinks()
@@ -219,7 +220,9 @@ final class UKCompeteViewController: UKRivalsPageViewController {
                         emptyMessage: "No rivals found for \(scope.label) yet.", context: self.context,
                         viewAllSelectsDetail: true, retry: { [weak self] in self?.retry() }
                     ) else { return nil }
-                    card.ukContain(identifier: "fst.compete.rival-card.\(scope.id)")
+                    let identifier = "fst.compete.rival-card.\(scope.id)"
+                    card.ukContain(identifier: identifier)
+                    self.registerScrollReflowAnchor(identifier, view: card)
                     self.enter(card, index: header + 1 + offset)
                     return card
                 }
@@ -285,7 +288,9 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         stack.axis = .vertical
         stack.spacing = 8
         let padded = stack.ukPadded()
-        padded.ukContain(identifier: "fst.compete.leaderboard-card.\(scope.id)")
+        let identifier = "fst.compete.leaderboard-card.\(scope.id)"
+        padded.ukContain(identifier: identifier)
+        registerScrollReflowAnchor(identifier, view: padded)
         enter(padded, index: index)
         return padded
     }
