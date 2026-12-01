@@ -105,18 +105,17 @@ enum UKScrollReflowStack {
 /// on the shared horizontal-only reflow path.
 @MainActor
 final class UKScrollReflowCollectionView: UICollectionView {
-    private final class WeakCell {
-        weak var value: UICollectionViewCell?
-        init(_ value: UICollectionViewCell) { self.value = value }
+    private struct VisibleFrame {
+        let cell: UICollectionViewCell
+        let path: IndexPath
+        let frame: CGRect
     }
 
     private static let horizontalReflowKey = "festival.collection-hinge-reflow"
-    private var horizontalOrigins: [(WeakCell, CGFloat)] = []
     private var accessibilityObserver: UKAccessibilityObserver?
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        ukPlayHorizontalScrollReflow()
         ukScrollReflowLayoutDidFinish()
     }
 
@@ -152,50 +151,64 @@ final class UKScrollReflowCollectionView: UICollectionView {
         }
     }
 
-    /// Captures only currently painted collection cells so invalidating an installed
-    /// layout can still glide real cards horizontally without a snapshot or hierarchy search.
-    func ukBeginHorizontalScrollReflow() {
+    /// Refit the installed layout once, preserving its scroll metrics. Animate only
+    /// the moving horizontal edges of cells that still represent the same item.
+    func refitHorizontalColumns(animated: Bool) {
+        let paintedCollection = layer.presentation()
+        let origins: [VisibleFrame] = visibleCells.compactMap { cell in
+            guard animated, !UKAccessibility.reduceMotion, !isTracking, !isDecelerating,
+                  let path = indexPath(for: cell), !cell.isHidden, cell.alpha > 0.01,
+                  let p = cell.layer.presentation(), let paintedCollection else { return nil }
+            return VisibleFrame(cell: cell, path: path, frame: p.convert(p.bounds, to: paintedCollection))
+        }
         ukCancelHorizontalScrollReflow()
-        guard !UKAccessibility.reduceMotion, !UIAccessibility.isReduceMotionEnabled,
-              !isTracking, !isDecelerating, let window,
-              let paintedWindow = window.layer.presentation() else { return }
-        horizontalOrigins = visibleCells.compactMap { cell in
-            guard !cell.isHidden, cell.alpha > 0.01,
-                  let presented = cell.layer.presentation() else { return nil }
-            return (WeakCell(cell), presented.convert(presented.bounds, to: paintedWindow).minX)
+        UIView.performWithoutAnimation {
+            collectionViewLayout.invalidateLayout()
+            layoutIfNeeded()
+        }
+        for old in origins where indexPath(for: old.cell) == old.path && old.cell.transform.isIdentity {
+            let cell = old.cell
+            let frame = cell.frame
+            let widthDelta = old.frame.width - frame.width
+            let positionDelta = old.frame.minX - frame.minX + widthDelta * cell.layer.anchorPoint.x
+            guard !frame.isEmpty, abs(positionDelta) > 0.5 || abs(widthDelta) > 0.5 else { continue }
+            func horizontalAnimation(_ key: String, delta: CGFloat) -> CABasicAnimation {
+                let part = CABasicAnimation(keyPath: key)
+                part.isAdditive = true
+                part.fromValue = delta
+                part.toValue = 0
+                return part
+            }
+            let animation = CAAnimationGroup()
+            animation.animations = [horizontalAnimation("position.x", delta: positionDelta),
+                                    horizontalAnimation("bounds.size.width", delta: widthDelta)]
+            animation.duration = FentonMotion().standard.duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            cell.layer.add(animation, forKey: Self.horizontalReflowKey)
+            if abs(widthDelta) > 0.5 {
+                // Fit real row contents to the two horizontal endpoints. UIKit
+                // animates these ordinary subview frames without scaling glyphs
+                // or changing the collection's vertical layout/scroll offset.
+                let finalBounds = cell.bounds
+                UIView.performWithoutAnimation {
+                    cell.bounds.size.width = old.frame.width
+                    cell.setNeedsLayout()
+                    cell.layoutIfNeeded()
+                    cell.bounds = finalBounds
+                    cell.setNeedsLayout()
+                }
+                let token = ukScrollReflowLayoutTransitionWillBegin()
+                UIView.animate(withDuration: animation.duration, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                               animations: { cell.layoutIfNeeded() }) { [weak self] _ in
+                    if let token { self?.ukScrollReflowLayoutTransitionDidFinish(token) }
+                }
+            }
         }
     }
 
     func ukCancelHorizontalScrollReflow() {
-        horizontalOrigins.removeAll()
         visibleCells.forEach { $0.layer.removeAnimation(forKey: Self.horizontalReflowKey) }
-    }
-
-    private func ukPlayHorizontalScrollReflow() {
-        guard !horizontalOrigins.isEmpty else { return }
-        let origins = horizontalOrigins
-        horizontalOrigins.removeAll()
-        guard !UKAccessibility.reduceMotion, !UIAccessibility.isReduceMotionEnabled,
-              !isTracking, !isDecelerating, let window else { return }
-        for (retained, presentedMinX) in origins {
-            guard let cell = retained.value, cell.window === window, cell.transform.isIdentity,
-                  !cell.bounds.isEmpty else { continue }
-            let targetMinX = cell.convert(cell.bounds, to: window).minX
-            guard let offset = DuoScrollReflowPolicy.horizontalTransitionOffset(
-                presentedMinX: presentedMinX, targetMinX: targetMinX
-            ) else {
-                horizontalOrigins.append((retained, presentedMinX))
-                continue
-            }
-            cell.layer.removeAnimation(forKey: Self.horizontalReflowKey)
-            let animation = CABasicAnimation(keyPath: "position")
-            animation.isAdditive = true
-            animation.fromValue = NSValue(cgPoint: offset)
-            animation.toValue = NSValue(cgPoint: .zero)
-            animation.duration = FentonMotion().standard.duration
-            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            cell.layer.add(animation, forKey: Self.horizontalReflowKey)
-        }
     }
 }
 
@@ -362,7 +375,6 @@ final class UKScrollReflowCoordinator {
     private var collectionTransitions:
         [UInt64: (scroll: ObjectIdentifier, pass: UInt64)] = [:]
     private var pendingSettlements: [ObjectIdentifier: UInt64] = [:]
-    private let transitionTicker = FrameTicker()
     #if DEBUG
     private var traceFrom = ""
     private var traceTo = ""
@@ -442,10 +454,9 @@ final class UKScrollReflowCoordinator {
             tracks = true
         }
         #endif
-        if activePass != nil, tracks {
+        if activePass != nil, tracks, from.pose == to.pose {
             return
         }
-        transitionTicker.stop()
         collectionTransitions.removeAll()
         pendingSettlements.removeAll()
         for registration in registrations {
@@ -476,7 +487,6 @@ final class UKScrollReflowCoordinator {
                 revision: revision(), offset: scrollView.contentOffset.y,
                 range: maximumOffset(scrollView) - minimumOffset(scrollView)
             )
-            (scrollView as? UKScrollReflowCollectionView)?.ukBeginHorizontalScrollReflow()
             #if DEBUG
             snapshot.identifier = scrollView.accessibilityIdentifier ?? "unidentified-scroll"
             snapshot.wasDeep = scrollRange(scrollView) > 1
@@ -519,36 +529,10 @@ final class UKScrollReflowCoordinator {
         }) else { return nil }
         nextTransitionToken &+= 1
         let token = nextTransitionToken
-        let startsTicker = collectionTransitions.isEmpty
         let key = ObjectIdentifier(scrollView)
         pendingSettlements[key] = nil
         collectionTransitions[token] = (key, activePassGeneration)
-        if startsTicker {
-            transitionTicker.start { [weak self] _ in
-                self?.sampleActiveCollectionTransitions()
-            }
-        }
         return token
-    }
-
-    private func sampleActiveCollectionTransitions() {
-        guard let pass = activePass else {
-            transitionTicker.stop()
-            return
-        }
-        let samples = pass.snapshots.compactMap {
-            snapshot -> (UIViewController, UIScrollView)? in
-            guard let owner = snapshot.ownerView, let scrollView = snapshot.scrollView,
-                  collectionTransitions.values.contains(where: {
-                      $0.scroll == ObjectIdentifier(scrollView)
-                          && $0.pass == activePassGeneration
-                  })
-            else { return nil }
-            return (owner, scrollView)
-        }
-        for (owner, scrollView) in samples {
-            layoutDidFinish(for: owner, scrollView: scrollView)
-        }
     }
 
     /// Settles the newest animated transition after restoring its final model frame.
@@ -558,7 +542,6 @@ final class UKScrollReflowCoordinator {
         let key = ObjectIdentifier(scrollView)
         guard let transition = collectionTransitions.removeValue(forKey: token),
               transition.scroll == key else { return }
-        if collectionTransitions.isEmpty { transitionTicker.stop() }
         guard transition.pass == activePassGeneration else { return }
         sampleLayoutCompletion(
             for: owner, scrollView: scrollView, settleImmediately: true
@@ -695,7 +678,6 @@ final class UKScrollReflowCoordinator {
         guard complete else { return }
         activePass = nil
         revisionProvider = nil
-        transitionTicker.stop()
         collectionTransitions = collectionTransitions.filter {
             $0.value.pass != activePassGeneration
         }

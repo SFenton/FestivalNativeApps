@@ -255,7 +255,7 @@ final class UKSuggestionsViewController:
         let band = suggestionsGridBand
         if band != lastGridBand {
             lastGridBand = band
-            collection.collectionViewLayout.invalidateLayout()
+            collection.refitHorizontalColumns(animated: true)
         }
         if mode == .list, dataSource != nil, desiredGroupSize != groupSize, !reflowPending {
             reflowPending = true

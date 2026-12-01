@@ -85,7 +85,16 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
-    var lastLayoutKey: [String] = []
+    struct GridFit: Equatable {
+        let columns: Int
+        let band: HingeBand?
+        let width: CGFloat
+        let index: Bool
+        let grouped: Bool
+        let coverNotices: Bool
+        let noticeInsets: NSDirectionalEdgeInsets
+    }
+    var lastGridFit: GridFit?
 
     // MARK: Views
 

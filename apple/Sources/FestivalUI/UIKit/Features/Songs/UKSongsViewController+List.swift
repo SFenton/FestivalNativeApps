@@ -441,21 +441,34 @@ extension UKSongsViewController {
         if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
     }
 
-    /// Replaces only the compositional layout when its measured geometry changes.
-    /// UIKit reuses every existing cell and the diffable snapshot/offset; the first wide
-    /// reflow glides under the normal 300 ms system transition.
+    /// A hinge-only width change keeps the installed collection layout and its
+    /// measured vertical metrics. Other layout changes retain native transitions.
     @discardableResult
     func refreshSongLayout(animated: Bool) -> Bool {
-        let band = songGridFoldBand.map { "\($0.leadingWidth):\($0.gap):\($0.trailingWidth)" } ?? "flat"
-        let key = [
-            "\(songColumns)", band, "\(songRowFrame.width)", "\(showsIndex)",
-            "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)",
-        ]
-        guard key != lastLayoutKey else { return false }
-        let hadLayout = !lastLayoutKey.isEmpty
-        lastLayoutKey = key
+        let fit = GridFit(columns: songColumns, band: songGridFoldBand, width: songRowFrame.width,
+                          index: showsIndex, grouped: groups != nil, coverNotices: usesCoverNoticeRows,
+                          noticeInsets: noticeRowInsets)
+        let previous = lastGridFit
+        guard fit != previous else { return false }
+        let hadLayout = previous != nil
+        lastGridFit = fit
         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
             && !UIAccessibility.isReduceMotionEnabled
+        if let previous, usesDuoLandscapeGrid, fit.columns == 2, previous.columns == fit.columns,
+           previous.index == fit.index, previous.grouped == fit.grouped, previous.band != fit.band {
+            #if DEBUG
+            let trace = songsReflowTrace
+            let generation: Int? = if animates, let leading = songCell(songId: "fixture-orbit"),
+                                      let trailing = songCell(songId: "fixture-pulse") {
+                trace?.begin(leading: leading, trailing: trailing)
+            } else { nil }
+            #endif
+            collectionView.refitHorizontalColumns(animated: animates)
+            #if DEBUG
+            if let generation { trace?.finish(generation: generation, completed: true) }
+            #endif
+            return true
+        }
         #if DEBUG
         if animates,
            let trace = songsReflowTrace,

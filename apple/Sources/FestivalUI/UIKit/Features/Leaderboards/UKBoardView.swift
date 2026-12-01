@@ -354,7 +354,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             let hingeChanged = windowLayout.splitHinge != latest.splitHinge
             windowLayout = latest
             if columns > 1 && hingeChanged {
-                collectionView.collectionViewLayout.invalidateLayout()
+                collectionView.refitHorizontalColumns(animated: true)
                 setNeedsLayout()
             }
         }

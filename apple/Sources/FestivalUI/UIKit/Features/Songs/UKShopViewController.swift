@@ -844,10 +844,16 @@ final class UKShopViewController:
                     return false
                 })
             }
+            let refitsHinge = !reordered && !modeChanged && lastOfferLayout?.columns == layout.columns
+                && lastOfferLayout?.fold != layout.fold
             lastOfferLayout = layout
             lastItems = items
-            collectionView.collectionViewLayout.invalidateLayout()
-            dataSource.apply(snapshot, animatingDifferences: false)
+            if refitsHinge {
+                collectionView.refitHorizontalColumns(animated: true)
+            } else {
+                collectionView.collectionViewLayout.invalidateLayout()
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
             if modeChanged || reordered,
                collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
                 UIView.performWithoutAnimation {
