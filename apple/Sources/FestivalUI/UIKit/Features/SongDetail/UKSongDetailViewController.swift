@@ -196,7 +196,8 @@ final class UKSongDetailViewController:
         if let cardGrid, cardGrid.bounds.width > 0 { cardGrid.prepare(width: cardGrid.bounds.width) }
         if let bandGrid, bandGrid.bounds.width > 0 { bandGrid.prepare(width: bandGrid.bounds.width) }
         locatePreviewBodies()
-        if needsInitialOffset, UKPageScrollViewport.placeAtInitialTop(scrollView) {
+        if needsInitialOffset, !scrollView.ukScrollReflowIsActive,
+           UKPageScrollViewport.placeAtInitialTop(scrollView) {
             needsInitialOffset = false
         }
         measureHeroTitle()

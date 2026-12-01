@@ -196,6 +196,12 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         var widths: [CGFloat]
     }
 
+    private struct Placement {
+        let cell: UIView
+        let leading: NSLayoutConstraint
+        let width: NSLayoutConstraint
+    }
+
     /// Column rule; changing it re-plans at the current width.
     var columns: Columns { didSet { if columns != oldValue { replan(force: true) } } }
     /// The window layout provider (for the Duo fold).
@@ -213,6 +219,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     private var motionObserver: UKAccessibilityObserver?
     private var width: CGFloat = 0
     private var active: [NSLayoutConstraint] = []
+    private var placements: [Placement] = []
+    private var appliedColumnCount = 0
     private weak var reflowScrollView: UIScrollView?
     private var reflowTransitionToken: UInt64?
     private var reflowGeneration: UInt64 = 0
@@ -434,17 +442,29 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     }
 
     private func rebuild(_ plan: Plan) {
-        NSLayoutConstraint.deactivate(active)
-        active.removeAll()
-        for row in rows.arrangedSubviews {
-            rows.removeArrangedSubview(row)
-            row.removeFromSuperview()
-        }
         let count = max(1, plan.widths.count)
         if case let .regularWidthPair(compactRowSpacing) = columns, count == 1 {
             rows.spacing = compactRowSpacing
         } else {
             rows.spacing = rowSpacing
+        }
+        if appliedColumnCount == count, placements.count == cells.count,
+           zip(placements, cells).allSatisfy({ $0.cell === $1 }) {
+            for (index, placement) in placements.enumerated() {
+                let offset = index % count
+                placement.leading.constant = plan.offsets[offset]
+                placement.width.constant = plan.widths[offset]
+                placement.cell.ukPrepare(width: plan.widths[offset])
+            }
+            setNeedsLayout()
+            return
+        }
+        NSLayoutConstraint.deactivate(active)
+        active.removeAll()
+        placements.removeAll()
+        for row in rows.arrangedSubviews {
+            rows.removeArrangedSubview(row)
+            row.removeFromSuperview()
         }
         for start in stride(from: 0, to: cells.count, by: count) {
             let row = UIView()
@@ -452,9 +472,13 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             for (offset, cell) in cells[start ..< min(start + count, cells.count)].enumerated() {
                 cell.translatesAutoresizingMaskIntoConstraints = false
                 row.addSubview(cell)
+                let leading = cell.leadingAnchor.constraint(
+                    equalTo: row.leadingAnchor, constant: plan.offsets[offset]
+                )
+                let width = cell.widthAnchor.constraint(equalToConstant: plan.widths[offset])
+                placements.append(Placement(cell: cell, leading: leading, width: width))
                 active += [
-                    cell.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: plan.offsets[offset]),
-                    cell.widthAnchor.constraint(equalToConstant: plan.widths[offset]),
+                    leading, width,
                     cell.topAnchor.constraint(equalTo: row.topAnchor),
                     stretches
                         ? cell.bottomAnchor.constraint(equalTo: row.bottomAnchor)
@@ -465,6 +489,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             rows.addArrangedSubview(row)
         }
         NSLayoutConstraint.activate(active)
+        appliedColumnCount = count
     }
 }
 

@@ -442,6 +442,9 @@ final class UKScrollReflowCoordinator {
             tracks = true
         }
         #endif
+        if activePass != nil, tracks {
+            return
+        }
         transitionTicker.stop()
         collectionTransitions.removeAll()
         pendingSettlements.removeAll()

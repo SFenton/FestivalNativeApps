@@ -153,6 +153,7 @@ struct UIKitLayoutReuseTests {
         grid.prepare(width: grid.bounds.width)
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
+        let initialRows = cards.map(\.superview)
         let before = try #require(cards.last.flatMap { card in
             card.window.map { card.convert(card.bounds, to: $0) }
         })
@@ -163,6 +164,7 @@ struct UIKitLayoutReuseTests {
         grid.prepare(width: grid.bounds.width)
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
+        #expect(zip(initialRows, cards.map(\.superview)).allSatisfy { $0 === $1 })
         let after = try #require(cards.last.flatMap { card in
             card.window.map { card.convert(card.bounds, to: $0) }
         })
@@ -256,6 +258,17 @@ struct UIKitLayoutReuseTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         #expect(scroll.ukScrollReflowIsActive)
+        let movedBook = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 457, y: 0, width: 38, height: 669)]
+        ))
+        coordinator.begin(
+            visiblePages: [owner], from: book, to: movedBook, revision: { 1 }
+        )
+        layout = movedBook
+        grid.prepare(width: grid.bounds.width)
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
 
         for _ in 0..<2 {
             scroll.setContentOffset(.zero, animated: false)
