@@ -238,6 +238,25 @@ struct UIKitLayoutReuseTests {
         #expect(!harness.hasTrailingNavigationResource)
     }
 
+    @Test("A fold refits the existing split without publishing a navigation or Back change")
+    func foldRefitsButDoesNotNavigate() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.openRootDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        let flat = try #require(harness.trailingPaneWidth)
+        let changes = harness.pathNotifications
+        harness.moveInnerFold(toBook: true)
+        let book = try #require(harness.trailingPaneWidth)
+        #expect(abs(book - flat) > 10)
+        harness.moveInnerFold(toBook: false)
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.trailingPaneWidth == flat)
+        #expect(harness.railOwnerIsDetail && harness.splitBackItemCount == 1)
+        #expect(harness.pathNotifications == changes)
+    }
+
     private actor DensePreviewTransport: HTTPTransport {
         private(set) var chartReads = 0
 

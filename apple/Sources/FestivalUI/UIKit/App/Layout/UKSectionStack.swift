@@ -644,6 +644,15 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         let previous = appliedWindowGeometry
         guard previous != shape else { return false }
         appliedWindowGeometry = shape
+        let pose = host.stackLayout.pose
+        if previous != nil, let shape, transitionRailOwner == .automatic,
+           pose == .unfolded || pose == .partiallyFolded {
+            // Both widths admit the same route cut. A moving crease resizes the
+            // mounted panes; it does not select a route or change the Back owner.
+            if geometry != nil { geometry = shape }
+            applyFrames(animated: trailing != nil && cut?.cover != .overSplit)
+            return true
+        }
         reshape(animated: previous != nil && shape != nil && cut?.cover != .overSplit)
         return true
     }
@@ -779,12 +788,13 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
     let chromeInAccountPill = false
     private let scenario: Scenario
-    let chromeLayout: DeviceLayout
+    private(set) var chromeLayout: DeviceLayout
     let root = UIViewController()
     private weak var installedChromeOwner: UIViewController?
     private weak var observedDetailController: UIViewController?
     private(set) var stack: UKSectionStack!
     private(set) var animatedPageGroups: [[String]] = []
+    private(set) var pathNotifications = 0
 
     /// Creates a hosted section stack for one navigation lifecycle.
     ///
@@ -823,6 +833,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     ) {}
 
     func stackDidChangePath(_ stack: UKSectionStack) {
+        pathNotifications += 1
         refreshChrome(for: stack)
     }
 
@@ -879,6 +890,21 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     func openRootDetail() {
         stack.push(.fullRankings(instrument: .lead, rankBy: "totalscore"))
     }
+
+    /// Publishes an inner-display fold while keeping the same hosted window and path.
+    func moveInnerFold(toBook: Bool) {
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: stack.view.bounds.size, widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+            verticalBarIsLeading: false, hinge: toBook ? .partiallyOpen : .fullyOpen,
+            occlusions: [], divisions: toBook ? [CGRect(x: 455, y: 0, width: 41, height: 669)] : [],
+            hinges: [], usesSidebarShell: false
+        ))
+        stack.layoutDidChange()
+        stack.view.layoutIfNeeded()
+    }
+
+    var trailingPaneWidth: CGFloat? { stack.geometry?.trailingWidth }
 
     /// Pushes the ordinary Rivals list page without opening a split item.
     func pushList() {
