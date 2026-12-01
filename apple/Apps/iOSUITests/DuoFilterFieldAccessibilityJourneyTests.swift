@@ -141,11 +141,15 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertGreaterThan(window.frame.width, window.frame.height)
         field.tap()
-        field.typeText("Fi")
+        field.typeText("e")
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 1, dy: field.frame.height / 2)).tap()
+        app.typeText("Fi")
+        XCTAssertEqual(field.value as? String, "Fie", "The setup must put the caret before the final e")
         let flat = field.frame
 
-        for (angle, suffix, expected) in [(CGFloat.pi / 2, "xt", "Fixt"), (.pi, "ure", "Fixture")] {
+        for (angle, insertion, expected) in [(CGFloat.pi / 2, "xt", "Fixte"), (.pi, "ur", "Fixture")] {
             hinge.angle = angle
             let book = angle < .pi
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
@@ -166,7 +170,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
             XCTAssertEqual(order.map(\.identifier), [Self.field, Self.clear])
             // Address the app, not the field: this cannot refocus an editor lost during the fold.
-            app.typeText(suffix)
+            app.typeText(insertion)
             XCTAssertEqual(field.value as? String, expected)
         }
         clear.tap()
