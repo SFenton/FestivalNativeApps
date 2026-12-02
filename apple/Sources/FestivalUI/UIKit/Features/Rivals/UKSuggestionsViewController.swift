@@ -631,7 +631,8 @@ final class UKSuggestionsViewController:
             heights.removeAll()
             rowHeights.removeAll()
         }
-        let existing = Set(dataSource.snapshot().itemIdentifiers)
+        let previousItems = dataSource.snapshot().itemIdentifiers
+        let existing = Set(previousItems)
         groupSize = desiredGroupSize
         let first = Array(visibleList.prefix(groupSize))
         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
@@ -673,7 +674,29 @@ final class UKSuggestionsViewController:
         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
         }
-        dataSource.apply(snapshot, animatingDifferences: false)
+        if #available(iOS 17.4, *), usesCompactRows, appendedBatch, !inputsChanged, changed.isEmpty,
+           let previous = renderedBoundary, continuationClaims.latest == previous,
+           previous.mixGeneration == token.mixGeneration, previous.filter == token.filter,
+           previous.visibleInstruments == token.visibleInstruments,
+           !collection.isTracking, !collection.isDragging, !collection.isDecelerating, !collection.isScrollAnimating,
+           !collection.ukScrollReflowIsActive, !collection.isHidden, collection.window != nil,
+           previousItems.last == .footer, snapshot.numberOfItems > previousItems.count,
+           snapshot.itemIdentifiers.starts(with: previousItems.dropLast()) {
+            // UIKit may keep the visible footer in place by scrolling by the full height of the appended rows.
+            // Restore the reader before the update is painted, never while a gesture or scroll animation is active.
+            let offset = collection.contentOffset
+            let height = collection.contentSize.height
+            UIView.performWithoutAnimation {
+                dataSource.apply(snapshot, animatingDifferences: false)
+                let growth = collection.contentSize.height - height
+                let displacement = collection.contentOffset.y - offset.y
+                if growth > 1, abs(displacement - growth) <= 1 {
+                    collection.setContentOffset(offset, animated: false)
+                }
+            }
+        } else {
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
         renderedBoundary = token
         renderedFooter = footer
@@ -1159,7 +1182,7 @@ final class UKSuggestionsViewController:
     // MARK: Local pagination
 
     /// Generates the next category batch once for the current list boundary.
-    private func requestContinuation() {
+    func requestContinuation() {
         let token = SuggestionsPaginationPolicy.Token(
             mixGeneration: viewModel.mixGeneration,
             batchGeneration: viewModel.batchGeneration,

@@ -76,6 +76,30 @@ passed all three drags; the 80 Hz-floor candidate missed the reversal at
 16.6695 ms. Eight 16.67 ms intervals occurred 2.1–5.1 s into that drag, not just
 at touch-down. The higher minimum was rejected and never shipped.
 
+### Physical Pro after finger-up (sealed fixture, December 2)
+
+The moving interval here begins at UIKit's release callback when deceleration is
+confirmed and ends at `scrollViewDidEndDecelerating`. No display link drives
+the list. With the installed renderer and nominal thermal/power conditions,
+eight ordinary Suggestions coasts missed 120 Hz p99. Seven remained within a
+stable batch; one requested more content. Songs also missed on the same
+fixture and phone. No verified Suggestions interval exceeded the requested
+presentation spacing by more than 1 ms in the settled reference. This is not a
+measurement of the server-backed app.
+
+A faster native flick also exposed a separate positioning bug. After the list
+settled at y=3,917 pt, the first continuation increased the scrollable range
+by 4,201 pt. UIKit moved the offset to y=8,118 during the nonanimated snapshot
+apply; the next forward flick bounced at the new end instead of reading the
+appended rows. Restoring the position from a completion corrected the next
+turn but still returned from apply at the wrong offset. A synchronous
+correction kept y=3,917 both immediately and on the next turn in A/B and B/A
+order. The fourth forward flick gained 1,392 and 1,390 pt respectively versus
+zero net travel in either control. The hosted regression also caught the old
+behavior (2,429 pt under its fixture). This fixes a jump, not the presentation
+cadence. Private same-binary evidence is under
+`apple/build/perf/pro18-postrelease-20261202/captures/retained-{a1,b1,b2,a2}`.
+
 ### Remaining scrolling destinations (December 2)
 
 The Pro exercised all 29 inventory entries against hashed, device-local fixtures.

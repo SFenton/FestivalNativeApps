@@ -40,6 +40,9 @@ struct UKCardViewTests {
         private var publication = 7
         private var available = true
         private(set) var catalogueReads: [Int] = []
+        private let paged: Bool
+
+        init(paged: Bool = false) { self.paged = paged }
 
         func serve(_ publication: Int, available: Bool) {
             self.publication = publication
@@ -56,6 +59,12 @@ struct UKCardViewTests {
             case "/api/songs":
                 catalogueReads.append(publication)
                 guard available else { throw URLError(.notConnectedToInternet) }
+                if paged {
+                    let songs = (1...240).map { i in
+                        #"{"songId":"page-\#(i)","title":"Song \#(i)","artist":"Artist \#(i % 8)","year":\#(1980 + i % 40),"difficulty":{"guitar":3,"bass":2,"drums":3,"vocals":2,"proGuitar":4,"proBass":4}}"#
+                    }
+                    return HTTPResult(status: 200, data: Data("{\"count\":240,\"songs\":[\(songs.joined(separator: ","))]}".utf8), headers: headers)
+                }
                 let songs = (1...40).map { #"{"songId":"fixture-\#(publication)-\#($0)","title":"Fixture \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
                 return HTTPResult(status: 200, data: Data("{\"count\":40,\"songs\":[\(songs.joined(separator: ","))]}".utf8), headers: headers)
             case "/api/player/fixture-player-1/rivals/all": return HTTPResult(status: 404, data: Data())
@@ -216,8 +225,50 @@ struct UKCardViewTests {
                 return (list.collectionViewLayout is UICollectionViewFlowLayout) == compact
                     && list.numberOfSections == (compact ? 3 : 2) && list.numberOfItems(inSection: 0) > 0
             }
+
             #expect(settled != nil, "Missing populated layout for \(size)")
         }
+    }
+
+    @Test("Appending at the old end keeps the same accessible Suggestions row under the reader")
+    func appendKeepsReadingPosition() async throws {
+        guard #available(iOS 17.4, *) else { return }
+        let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
+        defer { window.isHidden = true }
+        let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
+        try #require(await FrameTicker.wait(timeout: 8) {
+            list.numberOfSections == 3 && list.numberOfItems(inSection: 1) == 0
+                && list.contentSize.height > list.bounds.height * 2 && !list.visibleCells.isEmpty && painted(list)
+        } != nil)
+        let height = list.contentSize.height
+        list.contentOffset.y = height - list.bounds.height + list.adjustedContentInset.bottom
+        list.layoutIfNeeded()
+        let anchor = try #require(descendants(of: list).compactMap { $0 as? UKSuggestionSongRowView }.first {
+            let frame = $0.convert($0.bounds, to: list)
+            return list.bounds.insetBy(dx: 4, dy: 80).contains(CGPoint(x: frame.midX, y: frame.midY))
+        })
+        func painted(_ view: UIView) -> Bool {
+            var ancestor: UIView? = view
+            while let current = ancestor {
+                if current.isHidden || current.alpha < 0.99 || current.accessibilityElementsHidden
+                    || (current.layer.presentation()?.opacity ?? current.layer.opacity) < 0.99
+                    || !(current.layer.animationKeys() ?? []).isEmpty { return false }
+                ancestor = current.superview
+            }
+            return view.window === window
+        }
+        try #require(await FrameTicker.wait(timeout: 8) { painted(anchor) } != nil)
+        let y = list.contentOffset.y
+        let name = try #require(anchor.accessibilityLabel)
+        let position = anchor.convert(anchor.bounds, to: window).minY
+        page.requestContinuation()
+        try #require(await FrameTicker.wait(timeout: 8) {
+            list.numberOfItems(inSection: 1) > 0 && list.contentSize.height > height + list.bounds.height
+        } != nil)
+        #expect(abs(list.contentOffset.y - y) <= 1)
+        let after = anchor.convert(anchor.bounds, to: window).minY
+        #expect(anchor.window === window && abs(after - position) <= 1, "Song y: \(position) -> \(after); list y: \(y) -> \(list.contentOffset.y)")
+        #expect(anchor.isAccessibilityElement && anchor.accessibilityTraits.contains(.button) && anchor.accessibilityLabel == name)
     }
 
     @Test("A failed replacement catalogue offers Retry instead of presenting the old mix as current")

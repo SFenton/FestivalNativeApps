@@ -60,6 +60,8 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **[Suggestions after finger-up](P99_PROGRESS.md#physical-pro-after-finger-up-sealed-fixture-december-2):** Keep the compact reader in place when a local page appends. Treat this positioning fix and the full native coast p99 as separate outcomes; the latter still requires a server-backed release-to-rest recording.
+
 - **[Production-backed native dragging on iPhone 18 Pro](P99_PROGRESS.md#live-suggestions-physical-iphone-18-pro):** `5d0bc030e` passed three matched Suggestions windows, but the latest normal build `e96f67e26` missed on the first drag and reversal (16.67 ms); the reported slow pairs followed Core Animation's requested cadence. The passive preference runs only during eligible direct contact. [All 25 moving fixtures](P99_PROGRESS.md#remaining-scrolling-destinations-december-2) passed the driven gate, not live native qualification. Other pages can be observed passively during normal use; no automated production route grid.
 - **Suggestions header and physical Duo production scroll (December 1):** mount the rail-safe collection directly and declare it as the navigation scroll owner before reveal; a disabled outer scroll view prevented the system from softening the passing rows. On the preceding installed Release `d1ceedfcc`, a [manual production trace](DUO_REGRESSIONS.md#suggestions-manual-production-scroll-on-the-cover) missed the 120 Hz p99 target on all ten measured input bursts. This is separate from the Pro's fixture-driven p99 qualification.
 
