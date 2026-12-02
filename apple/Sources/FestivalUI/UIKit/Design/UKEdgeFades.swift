@@ -61,8 +61,8 @@ private final class UKPassiveNativeDragRatePreference {
         observeHierarchy()
         panObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
             MainActor.assumeIsolated {
-                guard let self, !(armed && pan.state == .changed) else { return }
-                refresh()
+                guard let self, !(self.armed && pan.state == .changed) else { return }
+                self.refresh()
             }
         }
         let names: [Notification.Name] = [
