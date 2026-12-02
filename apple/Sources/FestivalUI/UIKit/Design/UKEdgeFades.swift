@@ -2,6 +2,175 @@
 import FestivalCore
 import UIKit
 
+// MARK: - Passive native-drag rate
+
+@MainActor
+enum UKPassiveNativeDragRatePolicy {
+    struct Context {
+        let physicalDevice: Bool
+        let maximumFramesPerSecond: Int
+        let gestureState: UIGestureRecognizer.State
+        let tracking: Bool
+        let attached: Bool
+        let visible: Bool
+        let sceneActive: Bool
+        let lowPower: Bool
+        let thermalState: ProcessInfo.ThermalState
+        let reduceMotion: Bool
+    }
+
+    /// Prefer the display maximum only for visible, unconstrained, direct manipulation.
+    static func preferredRange(_ context: Context) -> CAFrameRateRange? {
+        guard context.attached, context.visible, context.sceneActive,
+              context.physicalDevice, context.maximumFramesPerSecond >= 120,
+              !context.lowPower, context.thermalState == .nominal, !context.reduceMotion,
+              context.tracking,
+              context.gestureState == .began || context.gestureState == .changed else {
+            return nil
+        }
+        let maximum = Float(context.maximumFramesPerSecond)
+        return CAFrameRateRange(minimum: 60, maximum: maximum, preferred: maximum)
+    }
+}
+
+/// A passive, view-bound hint for UIKit's own scrolling. No update actions or additional frames are generated.
+@MainActor
+@available(iOS 26.0, *)
+private final class UKPassiveNativeDragRatePreference {
+    private static let owners = NSMapTable<UIScrollView, UKPassiveNativeDragRatePreference>
+        .weakToWeakObjects()
+
+    private weak var scrollView: UIScrollView?
+    private var updateLink: UIUpdateLink?
+    private var panObservation: NSKeyValueObservation?
+    private var hierarchyObservations: [NSKeyValueObservation] = []
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var accessibilityObserver: UKAccessibilityObserver?
+    private var armed = false
+
+    /// Share the preference when the same viewport owns both a top and a bottom edge.
+    static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
+        if let existing = owners.object(forKey: scrollView) { return existing }
+        let owner = UKPassiveNativeDragRatePreference(scrollView: scrollView)
+        owners.setObject(owner, forKey: scrollView)
+        return owner
+    }
+
+    private init(scrollView: UIScrollView) {
+        self.scrollView = scrollView
+        observeHierarchy()
+        panObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
+            MainActor.assumeIsolated {
+                guard let self, !(armed && pan.state == .changed) else { return }
+                refresh()
+            }
+        }
+        let names: [Notification.Name] = [
+            UIScene.didActivateNotification,
+            UIScene.willDeactivateNotification,
+            UIScene.didEnterBackgroundNotification,
+            UIWindow.didBecomeVisibleNotification,
+            UIWindow.didBecomeHiddenNotification,
+            .NSProcessInfoPowerStateDidChange,
+            Notification.Name("NSProcessInfoThermalStateDidChangeNotification"),
+        ]
+        lifecycleObservers = names.map { name in
+            NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+        }
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    isolated deinit {
+        lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        disarm()
+    }
+
+    private func observeHierarchy() {
+        hierarchyObservations.removeAll()
+        var next: [NSKeyValueObservation] = []
+        var candidate: UIView? = scrollView
+        while let view = candidate {
+            next.append(view.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+            next.append(view.observe(\.superview, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.observeHierarchy()
+                    self?.refresh()
+                }
+            })
+            candidate = view.superview
+        }
+        hierarchyObservations = next
+    }
+
+    private func refresh() {
+        guard let scrollView else {
+            disarm()
+            return
+        }
+        let pan = scrollView.panGestureRecognizer
+        guard pan.state == .began || pan.state == .changed else {
+            disarm()
+            return
+        }
+        let context = UKPassiveNativeDragRatePolicy.Context(
+            physicalDevice: {
+                #if targetEnvironment(simulator)
+                false
+                #else
+                true
+                #endif
+            }(),
+            maximumFramesPerSecond: scrollView.window?.screen.maximumFramesPerSecond ?? 0,
+            gestureState: scrollView.panGestureRecognizer.state,
+            tracking: scrollView.isTracking,
+            attached: scrollView.window != nil,
+            visible: hierarchyVisible(scrollView),
+            sceneActive: scrollView.window?.windowScene?.activationState == .foregroundActive,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            thermalState: ProcessInfo.processInfo.thermalState,
+            reduceMotion: UKAccessibility.reduceMotion
+        )
+        if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+            arm(scrollView: scrollView, range: range)
+        } else {
+            disarm()
+        }
+    }
+
+    private func hierarchyVisible(_ scrollView: UIScrollView) -> Bool {
+        var candidate: UIView? = scrollView
+        while let view = candidate {
+            if view.isHidden || view.alpha <= 0 || view.bounds.isEmpty { return false }
+            candidate = view.superview
+        }
+        return scrollView.window?.isHidden == false
+    }
+
+    private func arm(scrollView: UIScrollView, range: CAFrameRateRange) {
+        guard !armed else { return }
+        let link = updateLink ?? UIUpdateLink(view: scrollView)
+        updateLink = link
+        // Keep requiresContinuousUpdates at its passive default. iOS 27 traps on the setter without a phase action.
+        link.preferredFrameRateRange = range
+        armed = true
+        link.isEnabled = true
+    }
+
+    private func disarm() {
+        guard armed, let updateLink else { return }
+        armed = false
+        updateLink.isEnabled = false
+        updateLink.preferredFrameRateRange = .default
+    }
+}
+
 // MARK: - Native viewport edges
 
 /// Styles a native bar edge without observing scroll position or masking the list.
@@ -11,6 +180,7 @@ final class UKScrollEdge {
     private var interactions: [UIInteraction] = []
     private var contrastRegistration: UITraitChangeRegistration?
     private var settingsObserver: UKAccessibilityObserver?
+    private let passiveDragRate: AnyObject?
 
     /// Binds the navigation edge, or a custom bar overlapping the bottom of the scroll view.
     /// - Parameters:
@@ -19,6 +189,7 @@ final class UKScrollEdge {
     init?(scrollView: UIScrollView, bottomOverlays: UIView...) {
         guard #available(iOS 26.0, *) else { return nil }
         self.scrollView = scrollView
+        passiveDragRate = UKPassiveNativeDragRatePreference.acquire(scrollView: scrollView)
         for overlay in bottomOverlays {
             let interaction = UIScrollEdgeElementContainerInteraction()
             interaction.scrollView = scrollView
@@ -37,6 +208,12 @@ final class UKScrollEdge {
         if let contrastRegistration { scrollView?.unregisterForTraitChanges(contrastRegistration) }
         for interaction in interactions { interaction.view?.removeInteraction(interaction) }
     }
+
+    #if DEBUG
+    var debugPassiveDragRateOwner: ObjectIdentifier? {
+        passiveDragRate.map(ObjectIdentifier.init)
+    }
+    #endif
 
     private func update() {
         guard #available(iOS 26.0, *), let scrollView else { return }

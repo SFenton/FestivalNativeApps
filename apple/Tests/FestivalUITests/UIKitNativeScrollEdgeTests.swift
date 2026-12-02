@@ -6,6 +6,66 @@ import UIKit
 @MainActor
 @Suite("Native UIKit scroll edges")
 struct UIKitNativeScrollEdgeTests {
+    @Test("Top and bottom owners share one passive native-drag preference")
+    func passivePreferenceIsDeduplicated() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let list = UIScrollView()
+        let top = try #require(UKScrollEdge(scrollView: list))
+        let bottom = try #require(UKScrollEdge(scrollView: list, bottomOverlays: UIView()))
+        withExtendedLifetime((top, bottom)) {
+            #expect(top.debugPassiveDragRateOwner != nil)
+            #expect(top.debugPassiveDragRateOwner == bottom.debugPassiveDragRateOwner)
+        }
+    }
+
+    @Test("ProMotion drag preference is adaptive and targets the display maximum")
+    func passivePreferenceRangeIsAdaptive() throws {
+        let context = passiveContext()
+        guard let range = UKPassiveNativeDragRatePolicy.preferredRange(context) else {
+            Issue.record("Expected the eligible physical gesture to request a range.")
+            return
+        }
+        let preferred = try #require(range.preferred)
+        #expect(range.minimum == 60)
+        #expect(range.minimum < preferred)
+        #expect(preferred == 120)
+        #expect(range.maximum == 120)
+    }
+
+    @Test("Power, thermal, motion and lifecycle constraints block the passive preference")
+    func passivePreferenceGuards() {
+        #expect(passivePreferenceBlocked {
+            passiveContext(physicalDevice: false)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(maximumFramesPerSecond: 60)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(tracking: false)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(gestureState: .ended)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(attached: false)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(visible: false)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(sceneActive: false)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(lowPower: true)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(thermalState: .serious)
+        })
+        #expect(passivePreferenceBlocked {
+            passiveContext(reduceMotion: true)
+        })
+    }
+
     @Test("The Rankings pager owns the system edge, not a mask on the list")
     func pagerOwnsNativeBottomEdge() throws {
         guard #available(iOS 26.0, *) else { return }
@@ -63,6 +123,38 @@ struct UIKitNativeScrollEdgeTests {
         #expect(registered(field) && registered(actions))
         edge = nil
         #expect(!registered(field) && !registered(actions))
+    }
+
+    private func passiveContext(
+        physicalDevice: Bool = true,
+        maximumFramesPerSecond: Int = 120,
+        gestureState: UIGestureRecognizer.State = .began,
+        tracking: Bool = true,
+        attached: Bool = true,
+        visible: Bool = true,
+        sceneActive: Bool = true,
+        lowPower: Bool = false,
+        thermalState: ProcessInfo.ThermalState = .nominal,
+        reduceMotion: Bool = false
+    ) -> UKPassiveNativeDragRatePolicy.Context {
+        UKPassiveNativeDragRatePolicy.Context(
+            physicalDevice: physicalDevice,
+            maximumFramesPerSecond: maximumFramesPerSecond,
+            gestureState: gestureState,
+            tracking: tracking,
+            attached: attached,
+            visible: visible,
+            sceneActive: sceneActive,
+            lowPower: lowPower,
+            thermalState: thermalState,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private func passivePreferenceBlocked(
+        _ makeContext: () -> UKPassiveNativeDragRatePolicy.Context
+    ) -> Bool {
+        UKPassiveNativeDragRatePolicy.preferredRange(makeContext()) == nil
     }
 }
 #endif
