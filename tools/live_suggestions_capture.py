@@ -283,7 +283,7 @@ def require_usb_pro(udid):
             "The live run requires the requested USB connection.")
 
 
-def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False):
+def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, observe_pages=False):
     """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
     require_usb_pro(udid)
     if marked_uuid is None:
@@ -301,7 +301,12 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False):
                      str(previous_pid), "--quiet", "--timeout", "15"], "Stop only the verified prior FST process", 25)
     trace, result = tmp / "frames.trace", tmp / "gesture.xcresult"
     options = tmp / "options.json"
-    options.write_text(json.dumps({"os_signpost": {"dynamicTracingEnabledSubsystems": [SUBSYSTEM],
+    subsystems = [SUBSYSTEM]
+    if observe_pages:
+        require(marked_uuid is not None, "Passive page attribution requires a verified marked binary.")
+        from live_scroll_observation import SUBSYSTEM as page_subsystem
+        subsystems.append(page_subsystem)
+    options.write_text(json.dumps({"os_signpost": {"dynamicTracingEnabledSubsystems": subsystems,
                                                    "recordAllProcessesInSingleProcessMode": False}}))
     log = tmp / "attach.log"
     with log.open("xb") as output:
@@ -352,14 +357,23 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False):
         checked(export + ["--xpath", job_table(run, schema, pid), "--output", tmp / (schema + ".xml")],
                 f"Export {schema}", 120)
     instrumented = [t for t in run.findall("data/table") if t.get("schema") == "os-signpost"
-                    and t.get("target-pid") == "SINGLE"
-                    and t.get("dynamic-tracing-enabled-subsystems") == f'"{SUBSYSTEM}"']
+                    and t.get("target-pid") == "SINGLE" and t.get("dynamic-tracing-enabled-subsystems")]
     image_uuids = set()
+    page_evidence = None
     if len(instrumented) == 1:
         selector = ('/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and '
-                    f'@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems=\'"{SUBSYSTEM}"\']')
-        events = named_events(checked(export + ["--xpath", selector], "Export target markers", 120), pid, image_uuids)
+                    '@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems]')
+        raw = checked(export + ["--xpath", selector], "Export target markers", 150)
+        events = named_events(raw, pid, image_uuids)
         (tmp / "live-markers.json").write_text(json.dumps(events))
+        if observe_pages:
+            from live_scroll_observation import decode_drags, grade, coverage, ROUTES
+            from apple_perf import frame_presentations, read_trace_table
+            pages = grade(decode_drags(raw, pid, marked_uuid),
+                          frame_presentations(read_trace_table((tmp / "coreanimation-lifetime-interval.xml").read_text())),
+                          read_trace_table((tmp / "display-surface-swap.xml").read_text()))
+            page_evidence = {"inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
+                             "input": "Suggestions has three scripted drags; no other page receives generated input"}
     if marked_uuid is not None:
         require(image_uuids == {marked_uuid}, "Marker image does not match the authorized Release.")
     from live_suggestions_score import score
@@ -368,6 +382,7 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False):
             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
             "marker_image_uuids": sorted(image_uuids),
             "gesture_workload": "sustained" if sustained else "standard",
+            "passive_page_evidence": page_evidence,
             "surface": "Suggestions", "mode": "installed Release, existing profile, ordinary networking",
             "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
 
@@ -425,6 +440,8 @@ def main(argv=None):
             mode.add_argument("--launch-marked-suggestions", metavar="MACH_O_UUID",
                               help="Launch the identified Release once, open the existing tab and verify marker identity")
             cmd.add_argument("--sustained", action="store_true", help="Select sustained native drags on the test runner")
+            cmd.add_argument("--include-passive-pages", action="store_true",
+                             help="Also attribute any natural page drags; does not automate additional pages")
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
@@ -446,7 +463,8 @@ def main(argv=None):
         require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
             report = record(args.device, manifest, TEST_ID, Path(private),
-                            marked_uuid=args.launch_marked_suggestions, sustained=args.sustained)
+                            marked_uuid=args.launch_marked_suggestions, sustained=args.sustained,
+                            observe_pages=args.include_passive_pages)
             save_report(args.output, report)
         status = report["cadence"]["status"]
         print(f"Live Suggestions: {status}. Aggregate report: {args.output}")
