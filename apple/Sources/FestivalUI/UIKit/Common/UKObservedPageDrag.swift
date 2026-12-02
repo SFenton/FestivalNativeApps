@@ -84,6 +84,8 @@ enum UKObservedScrollPage: Int32, CaseIterable {
             guard scroll.superview === controller.viewIfLoaded else { return false }
         } else if !(scroll is UICollectionView) { return false }
         if let overview = controller as? UKLeaderboardsViewController { return overview.ukHasRankedOverviewContent }
+        if let rankings = controller as? UKFullRankingsViewController { return rankings.ukDisplaysRankedRows(in: scroll) }
+        if let suggestions = controller as? UKSuggestionsViewController { return suggestions.ukDisplaysSuggestedRows(in: scroll) }
         var queue: [(UIView, Int)]
         if let collection = scroll as? UICollectionView {
             queue = collection.visibleCells.prefix(16).map { ($0, 0) }
@@ -154,13 +156,24 @@ final class UKObservedPageDrag {
         if completed, scrollView === originalView, scrollView.window === originalWindow,
            let (controller, endPage, endRange) = Self.eligibility(scrollView), controller === originalController,
            endPage == page, scrollView.bounds.size == viewport,
-           abs(range.lowerBound - endRange.lowerBound) <= 0.5, abs(range.upperBound - endRange.upperBound) <= 0.5,
-           delta.isFinite, abs(delta) >= 8, abs(delta) <= CGFloat(Int32.max) {
+           Self.provesTravel(from: initialOffset, to: scrollView.contentOffset.y, was: range, now: endRange) {
             valid = 1
         }
         os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
                     "route=%{public}d completed=%{public}d travel=%{public}d",
                     page.rawValue, valid, valid == 1 ? Int32(delta.rounded()) : 0)
+    }
+
+    /// Self-sizing can refine an offscreen bottom by a few points. Neither measured offset may have been clamped.
+    static func provesTravel(from start: CGFloat, to end: CGFloat, was: ClosedRange<CGFloat>,
+                             now: ClosedRange<CGFloat>) -> Bool {
+        let travel = abs(end - start)
+        let overlapLow = max(was.lowerBound, now.lowerBound) - 0.5
+        let overlapHigh = min(was.upperBound, now.upperBound) + 0.5
+        return travel.isFinite && travel >= 8 && travel < CGFloat(Int32.max)
+            && abs(was.lowerBound - now.lowerBound) <= 0.5
+            && abs(was.upperBound - now.upperBound) <= max(0.5, travel * 0.05)
+            && overlapLow <= min(start, end) && max(start, end) <= overlapHigh
     }
 
     private static func eligibility(_ scroll: UIScrollView) -> (UIViewController, UKObservedScrollPage, ClosedRange<CGFloat>)? {

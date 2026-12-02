@@ -1003,6 +1003,12 @@ final class UKSuggestionsViewController:
         requestContinuation()
     }
 
+    /// Verify the actual populated collection rather than searching its offscreen card subviews.
+    func ukDisplaysSuggestedRows(in scroll: UIScrollView) -> Bool {
+        scroll === collection && mode == .list && inner == nil && !collection.isHidden
+            && visibleList.contains { !$0.songs.isEmpty } && !collection.visibleCells.isEmpty
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }

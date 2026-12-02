@@ -31,5 +31,13 @@ struct UKObservedPageDragTests {
         list.accessibilityIdentifier = "other"
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
     }
+
+    @Test func smallOffscreenEstimateChangesAreNotConfusedWithMovementOrClamping() {
+        let original: ClosedRange<CGFloat> = -116...6400
+        #expect(UKObservedPageDrag.provesTravel(from: -116, to: 526, was: original, now: -116...6392))
+        #expect(!UKObservedPageDrag.provesTravel(from: 6399, to: 6300, was: original, now: -116...6392))
+        #expect(!UKObservedPageDrag.provesTravel(from: 50, to: 62, was: original, now: -116...6392))
+        #expect(!UKObservedPageDrag.provesTravel(from: 20, to: 660, was: original, now: -10...6400))
+    }
 }
 #endif

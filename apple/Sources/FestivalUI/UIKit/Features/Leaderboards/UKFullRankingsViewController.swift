@@ -512,6 +512,13 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         slot.setShown(showsPinnedTitle, animated: true)
     }
 
+    /// Prove the visible board has bound real entries even when its count header has scrolled offscreen.
+    func ukDisplaysRankedRows(in scroll: UIScrollView) -> Bool {
+        guard scroll === boardView.collectionView, case .loaded = state,
+              shownEntries?.isEmpty == false, !boardView.rowIDs.isEmpty else { return false }
+        return !boardView.collectionView.visibleCells.isEmpty
+    }
+
     private func render() {
         guard isViewLoaded else { return }
         ukSetPageTitle(pageTitle, mode: .inline)
