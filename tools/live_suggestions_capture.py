@@ -160,18 +160,43 @@ def installed_identity(udid, *, launch_if_stopped=False, wait_seconds=0):
     return app, int(pids[0])
 
 
-def run_test(manifest, test_id, udid, result):
+def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained=False):
     """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
     require(test_id in {TEST_ID, OPEN_TAB_TEST_ID}, "Unknown observation test.")
     env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_" + ("OPEN_TAB" if test_id == OPEN_TAB_TEST_ID else "GESTURES")] = "1"
+    if sustained:
+        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_SUSTAINED"] = "1"
+    if recorder_launch is not None:
+        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_WAIT_FOR_TRACED_LAUNCH"] = "1"
     args = ["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination", f"id={udid}",
              "-destination-timeout", "18", "-only-testing:" + test_id, "-parallel-testing-enabled", "NO",
              "-maximum-test-execution-time-allowance", "120", "-test-timeouts-enabled", "YES",
              "-collect-test-diagnostics", "never", "-enablePerformanceTestsDiagnostics", "NO",
              "-resultBundlePath", result]
-    outcome = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150, env=env)
-    if outcome.returncode:
+    if recorder_launch is None:
+        outcome = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150, env=env)
+        code, output = outcome.returncode, outcome.stdout
+    else:
+        logfile = result.parent / "runner.log"
+        with logfile.open("xb") as stream:
+            proc = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, env=env)
+            try:
+                deadline = time.monotonic() + 55
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if re.search(rb"Test Case .*testLiveSuggestionsThreeNativeDrags.*started", logfile.read_bytes()):
+                        break
+                    time.sleep(.2)
+                else:
+                    raise CaptureError("Standalone runner did not reach its foreground wait; no launch.")
+                recorder_launch()
+                code = proc.wait(timeout=130)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+        output = logfile.read_bytes()
+    if code:
         for token, message in (
             (b"FST_SETUP_NO_SELECTED_PROFILE", "FST has no selected profile; Suggestions cannot populate."),
             (b"FST_SETUP_FIRST_RUN", "The first-run screen is blocking the Suggestions tab."),
@@ -183,11 +208,12 @@ def run_test(manifest, test_id, udid, result):
             (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
             (b"A visible native Suggestions list is required", "The populated Suggestions list was not visible."),
             (b"The app must already be running", "The installed app stopped before the test could observe it."),
+            (b"FST_TRACE_LAUNCH_NOT_FOREGROUND", "Instruments launch did not reach the foreground."),
         ):
-            if token in outcome.stdout:
+            if token in output:
                 raise CaptureError(message)
-        drags = sum(b"Press " in line and b"drag to" in line for line in outcome.stdout.splitlines())
-        raise CaptureError(f"Native Suggestions test failed (exit {outcome.returncode}; "
+        drags = sum(b"Press " in line and b"drag to" in line for line in output.splitlines())
+        raise CaptureError(f"Native Suggestions test failed (exit {code}; "
                            f"{drags} logged drag commands); no complete receipt.")
     summary = json.loads(checked(["xcrun", "xcresulttool", "get", "test-results", "summary",
                                   "--path", result], "Test summary"))
@@ -246,39 +272,70 @@ def require_usb_pro(udid):
             "The live run requires the requested USB connection.")
 
 
-def record(udid, manifest, test_id, tmp):
-    """Attach before running the native gestures; do not score if either app identity check changes."""
+def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False):
+    """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
     require_usb_pro(udid)
-    app, pid = installed_identity(udid)
+    if marked_uuid is None:
+        app, pid = installed_identity(udid)
+    else:
+        require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", marked_uuid),
+                "Provide the exact marker Mach-O UUID of the signed Release.")
+        app, pid = installed_app(udid), None
+        path = canonical_path(app["url"]) + "/FestivalMobile"
+        if any(canonical_path(p.get("executable", "")) == path
+               for p in device_info(udid, "processes")["runningProcesses"]):
+            current, previous_pid = installed_identity(udid)
+            require(current["url"] == app["url"], "FST installation changed before the capture.")
+            checked(["xcrun", "devicectl", "device", "process", "terminate", "--device", udid, "--pid",
+                     str(previous_pid), "--quiet", "--timeout", "15"], "Stop only the verified prior FST process", 25)
     trace, result = tmp / "frames.trace", tmp / "gesture.xcresult"
     options = tmp / "options.json"
     options.write_text(json.dumps({"os_signpost": {"dynamicTracingEnabledSubsystems": [SUBSYSTEM],
                                                    "recordAllProcessesInSingleProcessMode": False}}))
     log = tmp / "attach.log"
     with log.open("xb") as output:
-        proc = subprocess.Popen(["xcrun", "xctrace", "record", "--device", udid, "--attach", str(pid),
-                                 "--no-prompt", "--time-limit", "160s", "--output", trace,
-                                 "--instrument", "Core Animation FPS", "--instrument", "Frame Lifetimes",
-                                 "--instrument", "os_signpost", "--recording-options", options],
-                                stdout=output, stderr=subprocess.STDOUT)
-        try:
+        proc = None
+
+        def start_recording():
+            nonlocal proc
+            target = ["--attach", str(pid)] if marked_uuid is None else ["--launch", "--", RETAIL]
+            proc = subprocess.Popen(["xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
+                                     "--time-limit", "140s" if sustained else "95s", "--output", trace, "--instrument", "Core Animation FPS",
+                                     "--instrument", "Frame Lifetimes", "--instrument", "os_signpost",
+                                     "--recording-options", options, *target], stdout=output, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 35
             while proc.poll() is None and time.monotonic() < deadline:
                 if "ctrl-c to stop" in log.read_text(errors="replace").lower():
                     break
                 time.sleep(0.2)
             else:
-                raise CaptureError("Instruments did not confirm attachment to the current PID. No swipes issued.")
-            run_test(manifest, test_id, udid, result)
-            require(proc.poll() is None, "Recording ended before the journey completed.")
+                raise CaptureError("Instruments did not confirm the requested recording.")
+
+        try:
+            if marked_uuid is None:
+                start_recording()
+            run_test(manifest, test_id, udid, result, sustained=sustained,
+                     recorder_launch=start_recording if marked_uuid is not None else None)
+            if marked_uuid is None:
+                require(proc.poll() is None, "Recording ended before the journey completed.")
+            else:
+                require(proc.wait(timeout=155) == 0, "Instruments did not finalize the launched trace.")
         finally:
-            finish_recording(proc)
-    after, after_pid = installed_identity(udid)
-    require((after["url"], after["version"], after["bundleVersion"], after_pid) ==
-            (app["url"], app["version"], app["bundleVersion"], pid), "Retail process or installation changed.")
+            if proc is not None:
+                finish_recording(proc)
+    after = installed_app(udid)
+    require((after["url"], after["version"], after["bundleVersion"]) ==
+            (app["url"], app["version"], app["bundleVersion"]), "Retail installation changed.")
+    if marked_uuid is None:
+        require(installed_identity(udid)[1] == pid, "Retail PID changed.")
     conditions = export_receipt(result, tmp)
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
+    if marked_uuid is not None:
+        process = toc.find("./run/info/target/process")
+        require(process is not None and (process.get("pid") or "").isdecimal() and process.get("type") == "launched",
+                "Missing recorder-launched target.")
+        pid = int(process.get("pid"))
     run = check_target(toc, udid, pid, app["url"])
     for schema in ("coreanimation-lifetime-interval", "time-info", "display-surface-swap"):
         checked(export + ["--xpath", job_table(run, schema, pid), "--output", tmp / (schema + ".xml")],
@@ -292,11 +349,14 @@ def record(udid, manifest, test_id, tmp):
                     f'@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems=\'"{SUBSYSTEM}"\']')
         events = named_events(checked(export + ["--xpath", selector], "Export target markers", 120), pid, image_uuids)
         (tmp / "live-markers.json").write_text(json.dumps(events))
+    if marked_uuid is not None:
+        require(image_uuids == {marked_uuid}, "Marker image does not match the authorized Release.")
     from live_suggestions_score import score
     scored = score(tmp)
     return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
             "marker_image_uuids": sorted(image_uuids),
+            "gesture_workload": "sustained" if sustained else "standard",
             "surface": "Suggestions", "mode": "installed Release, existing profile, ordinary networking",
             "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
 
@@ -325,6 +385,19 @@ def preflight(manifest, udid):
                 "The installed local runner profile does not cover this iPhone.")
 
 
+def save_report(path, report):
+    """Write only a complete aggregate, privately and without replacing existing evidence."""
+    data = json.dumps(report, indent=2, allow_nan=False) + "\n"
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as staged:
+        try:
+            staged.write(data)
+            staged.flush()
+            os.fsync(staged.fileno())
+            os.link(staged.name, path)
+        finally:
+            os.unlink(staged.name)
+
+
 def main(argv=None):
     """Offline preflight by default; recording requires a held phone and explicit opt-in."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -336,7 +409,11 @@ def main(argv=None):
         if name == "open-tab":
             cmd.add_argument("--open-existing-profile", action="store_true", required=True)
         if name == "record":
-            cmd.add_argument("--observe-loaded-suggestions", action="store_true", required=True)
+            mode = cmd.add_mutually_exclusive_group(required=True)
+            mode.add_argument("--observe-loaded-suggestions", action="store_true")
+            mode.add_argument("--launch-marked-suggestions", metavar="MACH_O_UUID",
+                              help="Launch the identified Release once, open the existing tab and verify marker identity")
+            cmd.add_argument("--sustained", action="store_true", help="Select sustained native drags on the test runner")
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
@@ -357,9 +434,9 @@ def main(argv=None):
             return 0
         require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
-            report = record(args.device, manifest, TEST_ID, Path(private))
-        with args.output.open("x", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
-            out.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+            report = record(args.device, manifest, TEST_ID, Path(private),
+                            marked_uuid=args.launch_marked_suggestions, sustained=args.sustained)
+            save_report(args.output, report)
         status = report["cadence"]["status"]
         print(f"Live Suggestions: {status}. Aggregate report: {args.output}")
         return {"pass": 0, "miss": 1, "inconclusive": 2}[status]

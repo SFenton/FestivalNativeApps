@@ -3,8 +3,26 @@
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import json
+from pathlib import Path
+import tempfile
 
 from tools import live_suggestions_capture as capture
+
+
+class ReportTests(unittest.TestCase):
+    def test_only_complete_private_output_is_published_and_never_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            with self.assertRaises(ValueError):
+                capture.save_report(path, {"p99": float("nan")})
+            self.assertFalse(path.exists())
+            capture.save_report(path, {"status": "miss"})
+            with self.assertRaises(FileExistsError):
+                capture.save_report(path, {"status": "pass"})
+            self.assertEqual(json.loads(path.read_text()), {"status": "miss"})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
 
 class TargetTests(unittest.TestCase):
@@ -61,6 +79,24 @@ class TargetTests(unittest.TestCase):
 
 
 class MarkerTests(unittest.TestCase):
+    def test_scoped_marker_image_is_resolved_across_instruments_references(self):
+        image = "aabbccdd-1122-3344-5566-001122334455"
+        cols = ("time", "process", "event-type", "name", "subsystem", "category", "emit-location")
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        node.append(ET.fromstring(f"""<row><event-time>10</event-time><process><pid>3</pid></process>
+            <event-type>Event</event-type><string>Other</string><string>{capture.SUBSYSTEM}</string>
+            <string>DynamicTracing</string><return-location id="a"><uuid>{image}</uuid></return-location></row>"""))
+        node.append(ET.fromstring(f"""<row><event-time>20</event-time><process><pid>12</pid></process>
+            <event-type>Event</event-type><string>SuggestionsDragBegan</string><string>{capture.SUBSYSTEM}</string>
+            <string>DynamicTracing</string><return-location ref="a"/></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        images = set()
+        self.assertEqual(capture.named_events(ET.tostring(root), 12, images), [{"time_ns": 20, "kind": "began"}])
+        self.assertEqual(images, {image.upper()})
+
     def test_only_fixed_names_on_the_target_leave_the_trace(self):
         cols = ("time", "process", "event-type", "name", "subsystem", "category", "message")
         node = ET.fromstring("<node><schema/></node>")

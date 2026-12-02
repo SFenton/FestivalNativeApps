@@ -8,7 +8,10 @@ final class LiveSuggestionsGestureTests: XCTestCase {
     private static let applicationBundleIdentifier = "com.sfenton.festivalscoretracker.native"
     private static let listIdentifier = "fst.suggestions.list"
     private static let rowIdentifierPrefix = "fst.suggestions.row."
+    private static let categoryIdentifierPrefix = "fst.suggestions.category."
     private static let minimumMovement: CGFloat = 8
+    private static let sustainedVelocity: CGFloat = 125
+    private static let minimumSustainedSeconds: CGFloat = 4.75
 
     /// Open the existing player's native tab once, outside the measured gesture run.
     @MainActor
@@ -82,16 +85,23 @@ final class LiveSuggestionsGestureTests: XCTestCase {
             try requireOrReactivateRunning(app)
         }
 
+        let sustained = ProcessInfo.processInfo.environment["FST_LIVE_SUGGESTIONS_SUSTAINED"] == "1"
+        let low: CGFloat = sustained ? 0.07 : 0.34
+        let high: CGFloat = sustained ? 0.82 : 0.76
         let directions: [(startY: CGFloat, endY: CGFloat, expectedDelta: CGFloat)] = [
-            (0.76, 0.34, -1),
-            (0.76, 0.34, -1),
-            (0.34, 0.76, 1),
+            (high, low, -1), (high, low, -1), (low, high, 1),
         ]
         var gestures: [GestureEvidence] = []
         for direction in directions {
             let (list, beforeRows) = try requirePopulatedVisibleSuggestions(in: app)
-            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: direction.startY))
-            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: direction.endY))
+            let beforeAnchors = sustained ? try stableAnchors(in: list) : []
+            if sustained && list.frame.height * (high - low) / Self.sustainedVelocity < Self.minimumSustainedSeconds {
+                XCTFail("Sustained gesture has insufficient nominal moving duration.")
+                throw LiveRunnerStop.movement
+            }
+            let x: CGFloat = sustained ? 0.02 : 0.72
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: x, dy: direction.startY))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: x, dy: direction.endY))
 
             let conditions = ProcessInfo.processInfo
             let thermal = conditions.thermalState.rawValue
@@ -100,13 +110,16 @@ final class LiveSuggestionsGestureTests: XCTestCase {
             start.press(
                 forDuration: 0.05,
                 thenDragTo: end,
-                withVelocity: .slow,
-                thenHoldForDuration: 0.15
+                withVelocity: sustained ? XCUIGestureVelocity(rawValue: Self.sustainedVelocity) : .slow,
+                thenHoldForDuration: sustained ? 0 : 0.15
             )
             let endMach = mach_absolute_time()
 
             let (_, afterRows) = try requirePopulatedVisibleSuggestions(in: app)
-            let moved = contentMoved(before: beforeRows, after: afterRows, direction: direction.expectedDelta)
+            let afterAnchors = sustained ? try stableAnchors(in: list) : []
+            let moved = sustained
+                ? anchorMoved(before: beforeAnchors, after: afterAnchors, direction: direction.expectedDelta)
+                : contentMoved(before: beforeRows, after: afterRows, direction: direction.expectedDelta)
             guard moved else {
                 XCTFail("Suggestions content movement could not be verified.")
                 throw LiveRunnerStop.movement
@@ -171,22 +184,20 @@ final class LiveSuggestionsGestureTests: XCTestCase {
             throw LiveRunnerStop.page
         }
 
-        let rows = list.descendants(matching: .button).matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", Self.rowIdentifierPrefix)
-        )
         let listFrame = list.frame
         var evidence: [RowEvidence] = []
-        for index in 0..<min(rows.count, 128) {
-            let row = rows.element(boundBy: index)
-            guard row.exists, row.isHittable else { continue }
-            let frame = row.frame
-            guard !frame.isNull, !frame.isEmpty, frame.intersects(listFrame) else { continue }
-            let identity = row.identifier
-            guard !identity.isEmpty else { continue }
-            evidence.append(RowEvidence(identity: identity, frame: frame))
+        func visit(_ node: XCUIElementSnapshot) {
+            if node.elementType == .button, node.identifier.hasPrefix(Self.rowIdentifierPrefix),
+               !node.frame.isEmpty, listFrame.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
+                evidence.append(RowEvidence(identity: node.identifier, frame: node.frame))
+            }
+            node.children.forEach(visit)
         }
-
-        guard !evidence.isEmpty else {
+        visit(try list.snapshot())
+        // Check an actual hit, but don't ask the phone to rebuild its accessibility tree for every offscreen row.
+        let rows = list.descendants(matching: .button)
+        let nearestFirst = evidence.sorted { abs($0.frame.midY - listFrame.midY) < abs($1.frame.midY - listFrame.midY) }
+        guard nearestFirst.contains(where: { rows.matching(identifier: $0.identity).firstMatch.isHittable }) else {
             XCTFail("A visible Suggestions row hit is required.")
             throw LiveRunnerStop.page
         }
@@ -211,6 +222,49 @@ final class LiveSuggestionsGestureTests: XCTestCase {
                 guard current.identity == prior.identity else { return false }
                 let delta = (current.frame.midY - prior.frame.midY) * direction
                 return delta >= Self.minimumMovement
+            }
+        }
+    }
+
+    /// Captures unique rows or categories, including retained offscreen nodes.
+    ///
+    /// - Parameter list: The native Suggestions list.
+    /// - Returns: Anonymous-in-process identity and frame evidence.
+    @MainActor
+    private func stableAnchors(in list: XCUIElement) throws -> [RowEvidence] {
+        var candidates: [RowEvidence] = []
+        func visit(_ node: XCUIElementSnapshot) {
+            let frame = node.frame
+            if (node.identifier.hasPrefix(Self.rowIdentifierPrefix) || node.identifier.hasPrefix(Self.categoryIdentifierPrefix)),
+               !frame.isNull, !frame.isEmpty {
+                candidates.append(RowEvidence(identity: node.identifier, frame: frame))
+            }
+            node.children.forEach(visit)
+        }
+        visit(try list.snapshot())
+        let counts = Dictionary(candidates.map { ($0.identity, 1) }, uniquingKeysWith: +)
+        return candidates.filter { counts[$0.identity] == 1 }
+    }
+
+    /// Requires two distinct stable-size nodes to move together by the nominal distance.
+    ///
+    /// - Parameters:
+    ///   - before: Unique native nodes before contact.
+    ///   - after: Unique native nodes after contact.
+    ///   - direction: Expected sign of content movement.
+    /// - Returns: Whether consistent substantial movement was observed.
+    @MainActor
+    private func anchorMoved(before: [RowEvidence], after: [RowEvidence], direction: CGFloat) -> Bool {
+        let deltas = before.compactMap { prior -> CGFloat? in
+            guard let current = after.first(where: { $0.identity == prior.identity }),
+                  abs(current.frame.width - prior.frame.width) < 1,
+                  abs(current.frame.height - prior.frame.height) < 1 else { return nil }
+            let delta = (current.frame.midY - prior.frame.midY) * direction
+            return delta >= Self.sustainedVelocity * Self.minimumSustainedSeconds ? delta : nil
+        }
+        return deltas.enumerated().contains { index, delta in
+            deltas.dropFirst(index + 1).contains { other in
+                abs(other - delta) < 2
             }
         }
     }

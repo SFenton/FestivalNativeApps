@@ -26,6 +26,13 @@ MIN_INTERVALS_PER_SWIPE = 300
 MIN_INPUT_LINKS_PER_SWIPE = 2
 MAX_FRESH_INPUT_GAP_NS = 100_000_000
 PRESENTATION_BUDGET_NS = 1_000_000_000 // 120 + 50_000
+TIMESTAMP_MATCH_TOLERANCE_NS = 1_000_000
+REQUESTED_INTERVAL_TOLERANCE_NS = 1_000_000
+REQUESTED_PERIOD_BUCKETS_NS = (
+    ("120", PRESENTATION_BUDGET_NS),
+    ("80", 1_000_000_000 // 80 + 50_000),
+    ("60", 1_000_000_000 // 60 + 50_000),
+)
 
 ASSUMPTIONS = [
     "gestures are ordered external XCTest motion brackets; moved=true is verified outside this score",
@@ -33,6 +40,8 @@ ASSUMPTIONS = [
     "hid-time and network event time_ns use the lifetime trace's relative nanosecond coordinate",
     "native delegate begin/release markers take precedence; otherwise only the input-correlated span is observed",
     "general receive events cannot be attributed to artwork or polling without stronger evidence",
+    "requested cadence uses desired-presentation-time differences after independent swap verification; HID and callback cadence are not substitutes",
+    "requested cadence is a temporal diagnostic only and does not identify a cause",
 ]
 
 
@@ -53,6 +62,13 @@ def _limits() -> dict:
         "minimum_fresh_input_links_per_swipe": MIN_INPUT_LINKS_PER_SWIPE,
         "maximum_fresh_input_gap_ns": MAX_FRESH_INPUT_GAP_NS,
         "presentation_budget_ns": PRESENTATION_BUDGET_NS,
+        "swap_timestamp_match_tolerance_ns": TIMESTAMP_MATCH_TOLERANCE_NS,
+        "requested_interval_match_tolerance_ns": REQUESTED_INTERVAL_TOLERANCE_NS,
+        "requested_period_bucket_upper_bounds_ns": {
+            **dict(REQUESTED_PERIOD_BUCKETS_NS),
+            "slower": None,
+            "unknown": None,
+        },
         "percentile_method": "nearest-rank",
     }
 
@@ -184,7 +200,104 @@ def _markers(directory: Path) -> list[dict] | None:
     return data
 
 
-def _native_swipe(index: int, start: int, end: int, frames: list[dict], markers: list[dict]) -> dict:
+def _positive_decimal_ns(value: str | None) -> int | None:
+    """Parse one positive Instruments nanosecond coordinate, otherwise unknown."""
+    if not isinstance(value, str) or not value.isdecimal():
+        return None
+    parsed = int(value)
+    return parsed if parsed > 0 else None
+
+
+def _requested_period_bucket(period_ns: int) -> str:
+    """Classify one positive desired-presentation interval into an anonymized rate band."""
+    for bucket, upper_bound_ns in REQUESTED_PERIOD_BUCKETS_NS:
+        if period_ns <= upper_bound_ns:
+            return bucket
+    return "slower"
+
+
+def _requested_cadence(frames: list[dict], swap_rows: list[dict[str, str | None]]) -> dict:
+    """Describe verified desired-presentation intervals without filtering lifetime intervals."""
+    candidates: dict[str, list[dict[str, str | None]]] = {}
+    for row in swap_rows:
+        swap_id = row.get("swap-id")
+        if swap_id is not None:
+            candidates.setdefault(str(swap_id), []).append(row)
+
+    period_counts = {bucket: 0 for bucket in ("120", "80", "60", "slower", "unknown")}
+    result = {
+        "interval_count": max(0, len(frames) - 1),
+        "period_bucket_counts": period_counts,
+        "within_budget_request_count": 0,
+        "requested_match_count": 0,
+        "late_requested_match_count": 0,
+        "actual_over_request_count": 0,
+        "late_actual_over_request_count": 0,
+        "earlier_than_request_count": 0,
+        "unknown_count": 0,
+        "attribution": "temporal diagnostic only; no causal attribution",
+    }
+
+    def verified(frame: dict) -> tuple[tuple[str, str], int] | None:
+        matches = candidates.get(str(frame["swap_id"]), [])
+        if len(matches) != 1:
+            return None
+        row = matches[0]
+        display = row.get("display-name")
+        framebuffer = row.get("framebuffer-index")
+        actual = _positive_decimal_ns(row.get("timestamp"))
+        desired = _positive_decimal_ns(row.get("desired-presentation-time"))
+        if (
+            display != "Built-In Display"
+            or framebuffer is None
+            or actual is None
+            or desired is None
+            or abs(actual - frame["presented_ns"]) > TIMESTAMP_MATCH_TOLERANCE_NS
+        ):
+            return None
+        return (display, framebuffer), desired
+
+    for earlier, later in zip(frames, frames[1:]):
+        left = verified(earlier)
+        right = verified(later)
+        if left is None or right is None:
+            period_counts["unknown"] += 1
+            result["unknown_count"] += 1
+            continue
+        left_coordinate, left_desired = left
+        right_coordinate, right_desired = right
+        if left_coordinate != right_coordinate or left_desired >= right_desired:
+            period_counts["unknown"] += 1
+            result["unknown_count"] += 1
+            continue
+
+        requested_ns = right_desired - left_desired
+        actual_ns = later["presented_ns"] - earlier["presented_ns"]
+        period_counts[_requested_period_bucket(requested_ns)] += 1
+        if requested_ns <= PRESENTATION_BUDGET_NS:
+            result["within_budget_request_count"] += 1
+        delta_ns = actual_ns - requested_ns
+        if abs(delta_ns) <= REQUESTED_INTERVAL_TOLERANCE_NS:
+            result["requested_match_count"] += 1
+            if actual_ns > PRESENTATION_BUDGET_NS:
+                result["late_requested_match_count"] += 1
+        elif delta_ns > 0:
+            result["actual_over_request_count"] += 1
+            if actual_ns > PRESENTATION_BUDGET_NS:
+                result["late_actual_over_request_count"] += 1
+        else:
+            result["earlier_than_request_count"] += 1
+    return result
+
+
+def _native_swipe(
+    index: int,
+    start: int,
+    end: int,
+    frames: list[dict],
+    markers: list[dict],
+    swap_rows: list[dict[str, str | None]],
+) -> dict:
     """Measure the whole native drag, including stalls unaccompanied by input-linked swaps."""
     local = [e for e in markers if start <= e["time_ns"] < end]
     bounds = [e for e in local if e["kind"] in ("began", "ended")]
@@ -207,6 +320,7 @@ def _native_swipe(index: int, start: int, end: int, frames: list[dict], markers:
         issues.append("unobserved-native-window-edge")
     return {**summary, **metrics, "natural_arrivals": arrivals, "duration_ns": hi - lo,
             "leading_frame_free_ns": leading, "trailing_frame_free_ns": trailing,
+            "requested_cadence": _requested_cadence(window, swap_rows),
             "render_over_budget": sum(f["render_ms"] is not None
                                       and f["render_ms"] > PRESENTATION_BUDGET_NS / 1e6 for f in window),
             "eligible": not issues, "issues": issues}
@@ -390,6 +504,33 @@ def _aggregate(swipes: list[dict], network_capture: str, network_receive_count: 
         if swipe["network"]["receive_overlap_count"] is not None
     ]
     named = [s["natural_arrivals"] for s in swipes if s["natural_arrivals"] is not None]
+    requested = [s["requested_cadence"] for s in swipes if s.get("requested_cadence") is not None]
+    requested_summary = None
+    if requested:
+        requested_summary = {
+            "interval_count": sum(item["interval_count"] for item in requested),
+            "period_bucket_counts": {
+                bucket: sum(item["period_bucket_counts"][bucket] for item in requested)
+                for bucket in ("120", "80", "60", "slower", "unknown")
+            },
+            **{
+                key: sum(item[key] for item in requested)
+                for key in (
+                    "within_budget_request_count",
+                    "requested_match_count",
+                    "late_requested_match_count",
+                    "actual_over_request_count",
+                    "late_actual_over_request_count",
+                    "earlier_than_request_count",
+                    "unknown_count",
+                )
+            },
+            "attribution": "temporal diagnostic only; no causal attribution",
+        }
+    render_over_budget = [
+        swipe["render_over_budget"] for swipe in swipes
+        if swipe.get("render_over_budget") is not None
+    ]
     return {
         "expected_swipe_count": len(EXPECTED_GESTURE_INDEXES),
         "eligible_swipe_count": len(eligible),
@@ -409,6 +550,8 @@ def _aggregate(swipes: list[dict], network_capture: str, network_receive_count: 
         "hitch_count": sum(swipe["hitch_count"] for swipe in swipes),
         "hitch_ns": sum(swipe["hitch_ns"] for swipe in swipes),
         "worst_hitch_ns": max((swipe["worst_hitch_ns"] for swipe in swipes), default=0),
+        "render_over_budget": sum(render_over_budget) if render_over_budget else None,
+        "requested_cadence": requested_summary,
         "natural_arrivals": ({kind: sum(s[kind] for s in named) for kind in ("artwork", "publication", "notice")}
                              if len(named) == len(EXPECTED_GESTURE_INDEXES) else None),
         "network_capture": network_capture,
@@ -470,7 +613,7 @@ def _score(directory: Path) -> dict:
             swipe_issues[gesture["index"]].append("gesture-overlap")
 
     swipes = [
-        _native_swipe(gesture["index"], start_ns, end_ns, frames, markers) if has_native else _score_swipe(
+        _native_swipe(gesture["index"], start_ns, end_ns, frames, markers, swap_rows) if has_native else _score_swipe(
             gesture, start_ns, end_ns, frames, frame_by_id, swaps,
             network_events, network_capture,
         )

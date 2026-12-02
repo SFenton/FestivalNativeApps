@@ -80,6 +80,21 @@ python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
     --observe-loaded-suggestions --output "$REPORT"
 ```
 
+For the developer-signed Release with dynamic event markers, use
+`--launch-marked-suggestions "$MACH_O_UUID"` **instead of** `--observe-loaded-suggestions`.
+This mode stops only an existing verified normal FST process, starts the runner first,
+then launches FST under Instruments. Supply the executable's UUID from
+`xcrun dwarfdump --uuid` on the signed binary. The host rejects a different installed
+container, target process, device or marker image. It makes no production requests
+of its own and keeps the optional setup outside the measured drags.
+
+Add `--sustained` for the separately qualified workload. The standalone runner uses
+the list's margin for a long direct pan without a stationary tail and proves that
+multiple stable row or category frames moved together. Geometry validation runs
+outside the device-clock gesture bounds. Keep this arm separate from the original
+short drags and use the exact same workload on control and candidate. A missing
+marker pair, trace gap, or fewer than 300 intervals is not a pass.
+
 `preflight` is offline, including the provisioning check. Do not add the opt-in
 to CI or the retail app's launch environment. The prepared runner manifest disables
 video and discards system attachments even on failure. Only the aggregate JSON

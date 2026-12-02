@@ -34,6 +34,8 @@ def write_capture(
     event_times: list[int] | None = None,
     overlapping_gestures: bool = False,
     input_links: bool = True,
+    desired_gap_lists: list[list[int]] | None = None,
+    missing_swap_positions: set[tuple[int, int]] | None = None,
 ):
     """Write a synthetic, target-scoped three-gesture capture."""
     if gap_lists is None:
@@ -56,17 +58,28 @@ def write_capture(
     swap_id = 1
     lifetime_rows.append((1_000_000_000, 1_000_000, swap_id, 1_000_000, 0, None))
     swap_id += 1
-    for gesture_start, gaps in zip(starts, gap_lists):
+    if desired_gap_lists is None:
+        desired_gap_lists = gap_lists
+    if missing_swap_positions is None:
+        missing_swap_positions = set()
+    for gesture_index, (gesture_start, gaps, desired_gaps) in enumerate(
+        zip(starts, gap_lists, desired_gap_lists)
+    ):
         presented = gesture_start + 1_000_000
+        desired_presented = presented
         for position in range(len(gaps) + 1):
             lifetime_rows.append((
                 presented - 1_000_000, 1_000_000, swap_id,
                 1_000_000, 0, None,
             ))
-            if input_links:
-                swap_rows.append((swap_id, presented, presented - 500_000))
+            if input_links and (gesture_index, position) not in missing_swap_positions:
+                swap_rows.append((
+                    swap_id, presented, presented - 500_000,
+                    "Built-In Display", "26", desired_presented,
+                ))
             if position < len(gaps):
                 presented += gaps[position]
+                desired_presented += desired_gaps[position]
             swap_id += 1
     lifetime_rows.append((40_000_000_000, 1_000_000, swap_id, 1_000_000, 0, None))
     directory.joinpath("time-info.xml").write_text(table(
@@ -78,7 +91,10 @@ def write_capture(
         lifetime_rows,
     ))
     directory.joinpath("display-surface-swap.xml").write_text(table(
-        ("swap-id", "timestamp", "hid-time"),
+        (
+            "swap-id", "timestamp", "hid-time", "display-name",
+            "framebuffer-index", "desired-presentation-time",
+        ),
         swap_rows,
     ))
     directory.joinpath("gestures.json").write_text(json.dumps(gestures))
@@ -88,6 +104,19 @@ def write_capture(
             "events": [{"time_ns": time_ns, "kind": "receive"} for time_ns in event_times],
         }))
     return starts, ends
+
+
+def write_native_markers(directory: Path, starts: list[int], ends: list[int]) -> None:
+    """Add complete native begin/release evidence for the synthetic gestures."""
+    markers = []
+    for start, end in zip(starts, ends):
+        markers.extend([
+            {"kind": "began", "time_ns": start + 1_000_000},
+            {"kind": "ended", "time_ns": end - 5_000_000},
+        ])
+    directory.joinpath("live-markers.json").write_text(
+        json.dumps(sorted(markers, key=lambda event: event["time_ns"]))
+    )
 
 
 class LiveSuggestionsScoreTests(unittest.TestCase):
@@ -125,6 +154,72 @@ class LiveSuggestionsScoreTests(unittest.TestCase):
         self.assertEqual(report["status"], "inconclusive")
         self.assertIsNone(report["aggregate"]["natural_arrivals"])
         self.assertIn("unpaired-native-drag", report["swipes"][0]["issues"])
+
+    def test_requested_cadence_distinguishes_scheduled_slow_from_missed_presentation(self):
+        regular = PRESENTATION_BUDGET_NS
+        slow = 1_000_000_000 // 60 + 1_333
+        actual = [regular] * MIN_INTERVALS_PER_SWIPE
+        requested = [regular] * MIN_INTERVALS_PER_SWIPE
+        actual[100] = slow
+        requested[100] = slow
+        actual[101] = slow
+        requested[101] = slow
+        actual[200] = slow
+        actual[201] = slow
+        starts, ends = write_capture(
+            self.directory,
+            gap_lists=[
+                actual,
+                [regular] * MIN_INTERVALS_PER_SWIPE,
+                [regular] * MIN_INTERVALS_PER_SWIPE,
+            ],
+            desired_gap_lists=[
+                requested,
+                [regular] * MIN_INTERVALS_PER_SWIPE,
+                [regular] * MIN_INTERVALS_PER_SWIPE,
+            ],
+        )
+        write_native_markers(self.directory, starts, ends)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "miss")
+        diagnostic = report["swipes"][0]["requested_cadence"]
+        self.assertEqual(diagnostic["interval_count"], MIN_INTERVALS_PER_SWIPE)
+        self.assertEqual(diagnostic["period_bucket_counts"], {
+            "120": MIN_INTERVALS_PER_SWIPE - 2,
+            "80": 0,
+            "60": 2,
+            "slower": 0,
+            "unknown": 0,
+        })
+        self.assertEqual(diagnostic["within_budget_request_count"], MIN_INTERVALS_PER_SWIPE - 2)
+        self.assertEqual(diagnostic["late_requested_match_count"], 2)
+        self.assertEqual(diagnostic["actual_over_request_count"], 2)
+        self.assertEqual(diagnostic["late_actual_over_request_count"], 2)
+        self.assertEqual(diagnostic["earlier_than_request_count"], 0)
+        self.assertEqual(diagnostic["unknown_count"], 0)
+        self.assertEqual(report["swipes"][0]["late_count"], 4)
+
+    def test_missing_swap_records_are_unknown_without_discarding_lifetime_intervals(self):
+        starts, ends = write_capture(
+            self.directory,
+            missing_swap_positions={(0, 150)},
+        )
+        write_native_markers(self.directory, starts, ends)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        diagnostic = report["swipes"][0]["requested_cadence"]
+        self.assertEqual(diagnostic["interval_count"], MIN_INTERVALS_PER_SWIPE)
+        self.assertEqual(diagnostic["period_bucket_counts"]["120"],
+                         MIN_INTERVALS_PER_SWIPE - 2)
+        self.assertEqual(diagnostic["period_bucket_counts"]["unknown"], 2)
+        self.assertEqual(diagnostic["unknown_count"], 2)
+        self.assertEqual(report["swipes"][0]["interval_count"], MIN_INTERVALS_PER_SWIPE)
+        self.assertEqual(report["swipes"][0]["hitch_count"], 0)
+        self.assertEqual(report["swipes"][0]["render_over_budget"], 0)
 
     def test_three_complete_windows_at_raw_boundary_pass(self):
         write_capture(self.directory)

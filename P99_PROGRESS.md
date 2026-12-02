@@ -9,6 +9,46 @@ opening, launch and transition hitches are separate measurements.
 
 ## Live Suggestions: physical iPhone 18 Pro
 
+**Sustained native drags now pass on the production-backed Release.** On build
+`5d0bc030e`, the worst of three separately qualified p99s was **8.3410 ms**,
+against an 8.3833 ms limit. The matched control on `b1ed2b52e` was **16.6695 ms**
+on each drag. These were three native 5.1-second drags of the same populated
+Suggestions page, up/up/down, with an existing profile and normal networking.
+All six windows exceeded the 300-interval minimum, were thermally nominal with
+Low Power Mode off, and had one artwork response per window. No publication
+response or change notice overlapped these windows; a live rollover is untested.
+
+| Drag | Control: intervals / p99 | Candidate: intervals / p99 | Over budget, control → candidate |
+|---|---:|---:|---:|
+| First up | 315 / 16.6695 ms | 612 / 8.3403 ms | 293 → 2 |
+| Second up | 305 / 16.6695 ms | 611 / 8.3410 ms | 305 → 1 |
+| Reverse | 308 / 16.6695 ms | 612 / 8.3407 ms | 308 → 2 |
+
+Core Animation requested a slower interval on most of the control's drags:
+916/928 intervals could be matched to desired presentation pairs, and all 916
+followed those pairs within tolerance. The candidate matched 1,820/1,835 and
+1,815 of those requests fit the 120 Hz budget. Missing swap records remained
+unknown; presented intervals always came from frame lifetimes. Total reported
+hitch time fell from 33.34 to 16.67 ms, but three first-drag hitches remained
+and the worst individual candidate interval was 29.17 ms. This is **not**
+a guarantee about every frame, deceleration, power consumption or system state.
+
+The shared native scroll owner uses one passive, view-bound `UIUpdateLink` per
+scroller, only for eligible direct contact. It does not drive content offsets
+or request continuous updates. Two controlled physical A/Bs on the same
+loopback executable reproduced the gain in opposite orders, with comparable
+travel, before installing the normal candidate. A fixture-only prototype
+crashed on iOS 27 when setting `requiresContinuousUpdates = false` on a link
+without phase actions; it was rejected. The deployed implementation leaves
+that property at its passive default.
+
+The normal candidate's observed marker UUID was
+`C52C6DA2-BD99-35AD-8ADA-A565097BE141`. Keep the short-drag baseline below
+separate: the sustained workload was calibrated on the fixture and applied
+identically to both arms, not used to reclassify the earlier short swipes.
+Local receipts (relative to the primary repository):
+`apple/build/perf/pro18-live-suggestions-prep/live-sustained-{control,candidate}.json`.
+
 **First server-backed native-drag baseline (December 2).** With operator approval the
 normal all-up Release `b1ed2b52e` replaced build 245 **in place**; the existing
 profile produced hittable Suggestions rows. Starting the standalone XCTest runner
@@ -56,7 +96,7 @@ Duo recording is not a Pro baseline either.
 The [capture command](tools/live_suggestions_capture.py) uses a separate test runner.
 It never installs FST. Raw Instruments and XCTest data stays temporary on the host;
 the retained result is a per-gesture timing and event-count report.
-The locally signed, **deployed** all-up Release with arrival markers is
+The locally signed, previously deployed all-up **control** with arrival markers was
 `b1ed2b52e` (arm64 UUID `D08A22DB-0565-3D37-A22F-29033DB28AB9`, executable
 SHA-256 `837265e2493a7dbc70a71356a0546669b8fd2d4e57c04118a23c8180d12ec581`).
 Use the marker image UUID, not just `0.1.0 (1)`, to match a recording to it.
