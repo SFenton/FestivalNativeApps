@@ -7,6 +7,149 @@ are executable SHA-256 prefixes, not source commits. The scroll gate is
 nearest-rank p99 at 120 Hz-class cadence on **each** of two moving windows;
 opening, launch and transition hitches are separate measurements.
 
+## December 1 follow-up: fast Suggestions scrolling
+
+**Final result:** The signed Release comparison app `1f9bd8470a27` (product
+source `5221c6cd0`) passed the
+8.3833 ms threshold in **20/20 full driven windows** on the physical iPhone
+18 Pro. The largest of the 20 p99s was **8.3422 ms**. There were still
+individual late frames (78 of 14,443 intervals); this is a per-window percentile, not zero hitches.
+No experiment switch, scroll-speed reduction or spinner exclusion was used.
+
+| Final product workload | Complete windows | Worst p99 |
+|---|---:|---:|
+| 2,500 pt/s, unchanged-publication notices | 6/6 | 8.3422 ms |
+| 2,500 pt/s, publication 7 → 8 in window one of each run | 6/6 | 8.3421 ms |
+| 2,500 pt/s, reverse every 1.2 s | 4/4 | 8.3422 ms |
+| 900 pt/s, unchanged-publication notices | 4/4 | 8.3420 ms |
+
+During each of the three generation changes, the first window contained a real
+socket notice, publication check, catalogue, selected scores, rivals response
+and 59–61 artwork responses. The replacement list was populated and the phone
+was thermally nominal. This is optimized production **code** using real HTTP
+and WebSocket connections to a synthetic on-device server, not a production
+player, retail build or whole-app qualification.
+
+The page now discards the displayed mix **before** UIKit can
+rebuild old cards against a new publication. A failed replacement now offers
+Retry instead of leaving the old mix as a successful result. Songs only
+observes and sorts the catalogue for presentation while its page is visible;
+it re-reads the latest revision and re-establishes observation on return.
+The existing Suggestions reload arc requests the display's preferred rate
+only while replacing visible content, not during the initial load or after
+the list returns, and not in Low Power Mode or with Reduce Motion. There is no
+extra display link. Stale-mix reset alone missed at 16.67 ms twice; adding
+visibility-scoped Songs observation without the arc still missed twice.
+The same-binary diagnostic control that retained the old mix missed while
+three independent runs with the reset passed. The table above measures the
+flag-free implementation, not that prototype.
+
+**Why some repeats had a 400 ms bad stretch:** the timer could enter
+content-in before UIKit delivered the previous spinner-out completion. That
+completion set the collection's ancestor back to hidden until the *new*
+animation finished, even though the result was already interactive and
+exposed to accessibility. A hosted test using a slower layer clock reproduced
+the old hide and failed before the fix. In a separate instrumented physical
+A/B, one control recorded the stale hide during rollover and missed p99
+(23/696 late). With the obsolete callback rejected, the same event occurred
+but did not hide content, and the window passed (5/712 late). An independent
+control where the race did not occur also passed. Only the current render may
+finalize visibility; spinner hold, fade durations and reduced-motion behavior
+remain unchanged.
+
+The compact phone also updates a changed loading footer without reapplying a
+stable list snapshot. With the phone renderer scoped away from iPad, the
+footer change alone reached 19/20 windows; the remaining rollover reached
+25 ms p99. It was not accepted as a substitute for fixing the visibility race.
+
+**Actual finger input is separate.** On the final product source, eight of eight
+native pans on a stable generation reached the list, with one continuation
+claim. Contact p99 was 16.67 ms; coast p99 was 16.67–33.34 ms. In a separate
+[native rollover](apple/build/perf/pro18-p99-iteration-20261201/settled-native-rollover/first-gesture-timeline.json),
+the first 700 ms contact received the notice at 103 ms and publication check at
+187 ms. Its two 16.67 ms gaps began at 16 and 32 ms, **before** that traffic;
+both matched the display's requested interval. The scores, catalogue and rivals
+responses arrived after that coast settled. Seven of the eight issued drags
+produced a list pan in this run. Neither recording is a native-touch 120 Hz pass.
+
+### Intermediate renderer results
+
+`dc39481cc` recycles individual song rows after the first ten compact categories.
+The first batch still uses its original cards and entrances. Regular-width and
+accessibility-size lists still use wrapping cards. The change is on the local
+performance branch, not in the retail app.
+
+On the physical 18 Pro, the pre-change renderer missed both full 2,500 pt/s
+windows at **16.67 ms**. Switching the layout off and back on in one comparison
+executable (`541b27fc7`) reproduced **16.67/16.67 → 8.34/8.34 ms**.
+The row-only renderer (`0eeac1f67`) then passed **all six fast windows across
+three launches**. Each window received a WebSocket notice, checked publication
+and completed 30–46 artwork responses during motion. The signed Release
+comparison used the same `5eb3f59f6` loopback archive, 1,512 songs, 6,048 scores,
+108 covers and response delays. This is not a production-account result.
+
+| Row-only executable, no Time Profiler | First p99 | Second p99 |
+|---|---:|---:|
+| 2,500 pt/s, three independent runs | 8.34 ms each | 8.34 ms each |
+| 900 pt/s, two independent runs | 8.34 ms each | 8.34 ms each |
+| Fast with reversals every 1.2 s, first run | 8.34 ms | 8.34 ms |
+| Same reversals, repeat | 8.34 ms | 16.67 ms (8/715 late) |
+| Same reversals, third candidate run | 8.34 ms | 8.34 ms |
+| Publication 7 → 8 during first window | 16.67 ms | 8.34 ms |
+| Same rollover, repeat | 33.34 ms | 16.67 ms |
+
+The third reversal run was bracketed by the exact pre-change binary on the
+same phone. Both controls missed their second window (11/731 and 9/739 late).
+The one candidate miss is not a new reproducible reversal regression, but the
+candidate did **not** pass every reversal.
+
+**The row-only misses were not equivalent.** In a separate native-input
+recording, all eight contacts had a 16.67 ms p99. All 12 over-budget intervals
+in 635 contact intervals began in the first 33 ms and matched the interval
+between the display's requested presentation times. Coast p99 was 16.67–33.34 ms.
+No contact samples were trimmed. The gestures claimed one continuation from
+the tenth category; they are not substitutes for the driven 2,500 pt/s test.
+
+During a diagnostic rollover, **14 of 18** over-budget intervals in the first
+window began with the collection hidden or at zero opacity under the required
+reload transition. The scroll driver still changed the offset. Other gaps
+were real visible delays: the main thread also sorted and rebuilt the offscreen
+Songs catalogue. The full window still fails; neither excluding the spinner
+nor disabling its transition is an acceptance test.
+
+**Rollover experiments that did not suffice.** Deferring hidden Songs presentation
+removed all its sampled `recompute` time in the first profiled window (124 ms
+before, including 51 ms in `SongCatalogSort.sorted`; zero samples after), but
+the low-overhead rollover p99 still measured 16.67 and 33.33 ms on repeat.
+The next late-frame stacks included fitting and attaching the replacement
+Suggestions cards. Splitting the replacement batch into individual card cells
+missed at 16.67 ms twice. A preferred frame rate on the visible reload arc
+didn't pass either. Combining it with hidden-page deferral gave 9 late
+intervals in each first window (733 and 728 intervals; at most 7 may be late).
+Waiting for the gate to expose the list before allowing pagination also missed;
+it introduced a change of travel direction on a nominally straight scroll.
+None of these is a 120 Hz rollover fix.
+
+**UI qualification.** The navigation journey taps a named song in an individual
+continuation cell and compares the Song Detail title. The mixed-chart filter,
+incremental loading, artwork accessibility and live Large → AX5 → Large card
+layout checks passed. The iPad's regular-width audit and Filter action passed.
+At 375 × 1,210 pt the iPad audit reported possible Dynamic Type clipping of
+the system “Suggestions” navigation title, not a row. The [pre-change](apple/build/perf/pro18-p99-iteration-20261201/baseline-ipad-window/compact-profile.json)
+and [scoped candidate](apple/build/perf/pro18-p99-iteration-20261201/ipad-pair-scoped-repeat/compact-profile.json)
+runs flagged the same label at the identical 111 × 24 pt frame. This remains
+an open finding, not a waiver or a compact-iPad audit pass.
+Compact iPad initially adopted the phone's flow layout and the audit reported
+unattributed potentially inaccessible text. In a same-simulator comparison,
+the original first card landed at y=102 pt but the phone renderer's card was
+at y=−1,617 pt. Keeping the original iPad renderer restored y=102 pt and
+removed that additional finding twice, without adding an accessibility waiver.
+
+[Final source and fixture hashes](apple/build/perf/pro18-p99-iteration-20261201/qualification.json)
+· [per-window measurements](apple/build/perf/pro18-p99-iteration-20261201/measurements.tsv)
+· [late intervals vs. requested cadence](apple/build/perf/pro18-p99-iteration-20261201/late-intervals.tsv)
+· [final native contact and coast](apple/build/perf/pro18-p99-iteration-20261201/release-settled-native/report.json).
+
 ## December 1: Suggestions on the physical 18 Pro
 
 **Fixed a native pagination burst, not the whole frame budget.** In eight
