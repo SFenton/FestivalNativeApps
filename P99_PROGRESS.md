@@ -100,6 +100,36 @@ behavior (2,429 pt under its fixture). This fixes a jump, not the presentation
 cadence. Private same-binary evidence is under
 `apple/build/perf/pro18-postrelease-20261202/captures/retained-{a1,b1,b2,a2}`.
 
+**Rate experiments, not retained.** A first passive extension never
+established a coast arm. Keeping the preference from UIKit's confirmed release
+through settlement did increase 120 Hz intervals, but none of eight full-coast
+sample p99s met budget (29.17–37.51 ms). A bounded maximum-rate display clock
+that did not touch offsets also missed all eight (25.00–33.34 ms). No verified
+candidate interval exceeded its requested presentation period by more than
+1 ms. The clocks increased measured device-wide GPU utilization during the
+coasts; these sparse gauges do not measure app energy or battery drain. Neither
+rate change is in the normal app. The separate offset diagnostic saw only
+7–8 pt of native travel in the final quarter of an ordinary control coast.
+This is genuine slow movement, not an idle interval to discard. A further
+`UIUpdateLink` phase-action experiment compiled but was not measured: the
+phone refused to launch the signed XCTest runner because the Developer App
+certificate was no longer trusted. Do not treat either failed capture as a
+cadence result. Apple documents refresh requests as
+[preferences, not guarantees](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays).
+
+### Production-backed coast confirmation (December 2)
+
+The normal developer-signed Release contains the append fix from `b3cd932e8`
+and passive release/settlement signposts (image `EDDACEAF-6317-3AF3-A15A-A15E82556814`).
+One bounded recording on the USB Pro used the existing profile and normal
+networking: three actual flicks, no forced refresh or production route grid.
+The coasts lasted 2.59–2.60 s and travelled +875, +875 and -863 pt. All three
+sample p99s were **20.84 ms**. They contained **219, 201 and 203** distinct
+presentation intervals; none reached the predeclared 300 per coast. These are
+descriptive results, not a 120 Hz qualification. Do not pool the coasts or
+repeat the same production workloads until a passing result appears. The
+private aggregate is `apple/build/perf/pro18-postrelease-20261202/ordinary-live-confirmation/observed.json`.
+
 ### Remaining scrolling destinations (December 2)
 
 The Pro exercised all 29 inventory entries against hashed, device-local fixtures.
@@ -118,7 +148,7 @@ not verify its results viewport. None of those was counted as production
 coverage. Ordinary observation on the real server-backed build generated no
 navigation or gestures and witnessed no other named pages.
 
-The installed normal app is source `e96f67e26`, Mach-O UUID
+The normal app used for that contact inventory was source `e96f67e26`, Mach-O UUID
 `9E1FFE7A-A3E3-39FA-AF35-10855C29EFB6`. The [passive recording and offline
 merge instructions](.agents/testing/apple/uikit-perf.md#scripted-hardware-stress)
 allow separate normal-use sessions to accumulate evidence without a production
