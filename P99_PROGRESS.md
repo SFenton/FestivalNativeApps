@@ -33,6 +33,13 @@ hitch time fell from 33.34 to 16.67 ms, but three first-drag hitches remained
 and the worst individual candidate interval was 29.17 ms. This is **not**
 a guarantee about every frame, deceleration, power consumption or system state.
 
+The higher cadence has a cost. On the longer **fixture** A/B (same phone, executable
+and data), device-wide GPU utilization during complete in-drag sampling seconds
+averaged 15.5–17% per control drag versus 30.6–40.3% with the preference (4–5
+samples per drag). These are neither app-specific GPU times nor battery measurements.
+This is why the preference is passive and contact-only, with motion, power, thermal,
+visibility and lifecycle guards rather than a permanent 120 Hz request.
+
 The shared native scroll owner uses one passive, view-bound `UIUpdateLink` per
 scroller, only for eligible direct contact. It does not drive content offsets
 or request continuous updates. Two controlled physical A/Bs on the same
