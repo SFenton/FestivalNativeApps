@@ -9,7 +9,7 @@ opening, launch and transition hitches are separate measurements.
 
 ## Live Suggestions: physical iPhone 18 Pro
 
-**Sustained native drags now pass on the production-backed Release.** On build
+**The shared preference can meet the target; a live pass is not yet repeatable on every drag.** On build
 `5d0bc030e`, the worst of three separately qualified p99s was **8.3410 ms**,
 against an 8.3833 ms limit. The matched control on `b1ed2b52e` was **16.6695 ms**
 on each drag. These were three native 5.1-second drags of the same populated
@@ -55,6 +55,53 @@ separate: the sustained workload was calibrated on the fixture and applied
 identically to both arms, not used to reclassify the earlier short swipes.
 Local receipts (relative to the primary repository):
 `apple/build/perf/pro18-live-suggestions-prep/live-sustained-{control,candidate}.json`.
+
+The expanded viewport build `cc218202a` also passed its three live drags
+(604/611/611 intervals, worst p99 8.3422 ms). A subsequent build with more
+reliable observation of loaded virtualized rows and self-sizing (`e96f67e26`,
+same frame preference) **missed**: p99 **16.6695 / 8.3420 / 16.6695 ms** in
+599/612/592 intervals. The general page observer and the independent Suggestions
+delegate markers agreed. Of the 31 intervals over budget, 30 followed the
+requested cadence within tolerance; one had no verified desired pair. No
+measured interval exceeded its verified requested period by more than 1 ms,
+and no frame reported render-server work above budget. All starts were nominal,
+Low Power Mode was off, and each drag received one artwork response with no
+publication response or notice. These captures do not identify who chose the
+slower requests or establish that the observer caused them. Do not rerun
+unchanged production workloads until one passes or discard this run.
+
+A separate same-binary **fixture** experiment raised the adaptive minimum from
+60 to 80 Hz, still preferring 120 during contact only. The 60 Hz-floor control
+passed all three drags; the 80 Hz-floor candidate missed the reversal at
+16.6695 ms. Eight 16.67 ms intervals occurred 2.1–5.1 s into that drag, not just
+at touch-down. The higher minimum was rejected and never shipped.
+
+### Remaining scrolling destinations (December 2)
+
+The Pro exercised all 29 inventory entries against hashed, device-local fixtures.
+All **25 moving screens** passed both full **programmatically driven** windows in
+both arms: 50 candidate windows, 34,487 intervals, worst p99 8.3422 ms; 50 control
+windows, 34,684 intervals, worst p99 8.3422 ms. Bands, Licenses and the selected
+Settings topic fit this viewport; Home redirected to Songs. These four are not
+scroll passes. The display-link driver does not activate the finger-drag policy,
+so equal fixture results establish regression coverage, not 25 live native passes.
+
+With actual native input on the final **isolated fixture renderer**, Songs and
+Item Shop each qualified on three independent windows (worst p99 8.3420 ms for
+both). Full Rankings and Privacy Policy yielded some qualifying windows but not
+three valid drags including a reversal. The isolated Global Search journey did
+not verify its results viewport. None of those was counted as production
+coverage. Ordinary observation on the real server-backed build generated no
+navigation or gestures and witnessed no other named pages.
+
+The installed normal app is source `e96f67e26`, Mach-O UUID
+`9E1FFE7A-A3E3-39FA-AF35-10855C29EFB6`. The [passive recording and offline
+merge instructions](.agents/testing/apple/uikit-perf.md#scripted-hardware-stress)
+allow separate normal-use sessions to accumulate evidence without a production
+route/load sweep. The private local per-route ledger in the primary repository
+is `apple/build/perf/pro18-live-suggestions-prep/qualified-page-witness/route-coverage.json`.
+On this build, 1/3 measured live Suggestions drags qualified at the target and
+the other 24 moving pages lack live native observation: **no all-live pass**.
 
 **First server-backed native-drag baseline (December 2).** With operator approval the
 normal all-up Release `b1ed2b52e` replaced build 245 **in place**; the existing
