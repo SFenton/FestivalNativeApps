@@ -374,8 +374,8 @@ final class SuggestionsJourneyTests: XCTestCase {
     }
 
     /// Returning to the top rematerializes Suggestions' system title without covering
-    /// the leading visible row. The page's base scroller is hidden, so this is the nested
-    /// collection's native title/scroll-edge seam (UIKit, scroll-edge R6).
+    /// the leading visible row. The page's base scroller is hidden, so this is the collection's
+    /// native title/scroll-edge seam (UIKit, scroll-edge R6).
     @MainActor
     func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5() throws {
         continueAfterFailure = false
@@ -394,7 +394,7 @@ final class SuggestionsJourneyTests: XCTestCase {
     /// a reverse swipe all the way to the catalogue start.
     @MainActor
     private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
-        let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
+        let list = app.descendants(matching: .any).matching(identifier: "fst.suggestions.list").firstMatch
         try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
         XCTAssertTrue(list.isHittable, "The Suggestions list is not reachable for reverse scrolling")
         // Keep the audit out of the live reverse-scroll state used for hit testing.
@@ -693,6 +693,59 @@ final class SuggestionsJourneyTests: XCTestCase {
         try assertRailClearance(at: .large)
     }
 
+    /// The same native song row loses fine detail behind the heading, not in the clear viewport.
+    @MainActor
+    func testDuoSuggestionsPaintTheNativeHeaderEdge() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try withPhysicalUnfoldedDuo { app in
+            let list = app.descendants(matching: .any)["fst.suggestions.list"].firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 20))
+            let window = app.windows.firstMatch.frame
+            let title = app.navigationBars.staticTexts["Suggestions"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            let titleFrame = title.frame
+            let candidates = try FestivalApp.snapshotNodes(in: list) {
+                $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") &&
+                    $0.frame.midX > window.midX && $0.frame.minY > titleFrame.maxY + 10 &&
+                    $0.frame.midY < window.midY
+            }
+            let item = try XCTUnwrap(candidates.first)
+            let row = try XCTUnwrap(reachableSuggestionRow(item, in: list))
+            let name = row.label
+            XCTAssertFalse(name.isEmpty)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            @MainActor func detail() throws -> Double {
+                let band = CGRect(x: row.frame.minX + 16, y: row.frame.midY - 15, width: row.frame.width - 32, height: 30)
+                let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window)
+                let scale = CGFloat(image.width) / window.width
+                let crop = try XCTUnwrap(image.cropping(to: band.offsetBy(dx: -window.minX, dy: -window.minY)
+                    .applying(CGAffineTransform(scaleX: scale, y: scale)).integral))
+                let pixels = try SongsUITestSupport.bitmapPixels(crop)
+                let step = max(1, Int(scale.rounded()))
+                var total = 0
+                for y in 0..<crop.height {
+                    for x in step..<crop.width {
+                        let i = (y * crop.width + x) * 4
+                        total += abs(Int(pixels[i + 1]) - Int(pixels[i + 1 - step * 4]))
+                    }
+                }
+                return Double(total) / Double((crop.width - step) * crop.height)
+            }
+            let clear = try detail()
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.65))
+            let dy = titleFrame.midY - row.frame.midY
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            XCTAssertTrue(title.exists)
+            XCTAssertEqual(row.frame.midY, title.frame.midY, accuracy: 16)
+            XCTAssertEqual(row.label, name)
+            let under = try detail()
+            record(app, name: "suggestions-row-under-native-header")
+            XCTAssertGreaterThan(clear, 2, "The fixture row must have visible detail before scrolling")
+            XCTAssertLessThan(under, clear * 0.85, "The header did not soften the passing row (\(under) vs \(clear))")
+        }
+    }
+
     /// At AX5 the enlarged song buttons remain beside either rail and Filter stays reachable.
     @MainActor
     func testDuoSuggestionsRespectEitherRailAtAX5() throws {
@@ -706,7 +759,7 @@ final class SuggestionsJourneyTests: XCTestCase {
         try withPhysicalUnfoldedDuo(arguments: ["-UIPreferredContentSizeCategoryName", textSize.rawValue]) { app in
             let device = XCUIDevice.shared
             let hinge = try XCTUnwrap(device.hinge)
-            let list = app.scrollViews["fst.suggestions.list"]
+            let list = app.collectionViews["fst.suggestions.list"]
             let window = app.windows.firstMatch
             let poses: [(String, UIDeviceOrientation, CGFloat, CGSize)] = [
                 ("flat", .portrait, .pi, CGSize(width: 951, height: 669)),

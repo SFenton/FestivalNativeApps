@@ -95,7 +95,7 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
+        let list = app.descendants(matching: .any).matching(identifier: "fst.suggestions.list").firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(30)), "No Suggestions list")
         // A song can be suggested in more than one category, so a row ID is unique only
         // inside its `fst.suggestions.category.<key>` container.

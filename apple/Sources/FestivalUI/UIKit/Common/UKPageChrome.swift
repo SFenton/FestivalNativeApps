@@ -67,8 +67,7 @@ enum UKPageScrollViewport {
     }
 
     /// Finds the first visible, independently scrolling view below a page-state host.
-    /// Non-scrolling `UIScrollView` holders are skipped, but their scrolling descendants
-    /// remain authoritative (Suggestions' collection is the common example).
+    /// Skip non-scrolling holders but still consider their scrolling descendants.
     ///
     /// - Parameter host: The visible host that owns the page result.
     /// - Returns: The first enabled nested scroller, if one exists.

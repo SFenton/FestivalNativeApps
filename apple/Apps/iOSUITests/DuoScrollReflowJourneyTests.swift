@@ -131,7 +131,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             ),
             Destination(
                 "suggestions", tab: "suggestions", route: "suggestions",
-                scrolls: ["fst.suggestions.collection"], swipes: 6, profile: true
+                scrolls: ["fst.suggestions.list"], swipes: 6, profile: true
             ),
             Destination(
                 "rivals", tab: "rivals", route: "rivals",
@@ -558,7 +558,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         }
         for scroll in reported {
             let virtualized = [
-                "fst.songs.list", "fst.full-rankings.rows", "fst.suggestions.collection",
+                "fst.songs.list", "fst.full-rankings.rows", "fst.suggestions.list",
                 "fst.band-rankings.rows", "fst.song-leaderboard.rows",
                 "fst.song-band-leaderboard.rows",
             ].contains(scroll.identifier)

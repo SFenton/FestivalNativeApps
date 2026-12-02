@@ -30,6 +30,7 @@ class UKRivalsPageViewController:
 
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private var stateView: UIView?
+    private weak var stateScrollView: UIScrollView?
     private var shownAccountId: String??
     private var accountChromeInstalled = false
     private var quickLinkEntries: [(section: QuickLinkSection, view: UIView)] = []
@@ -215,7 +216,7 @@ class UKRivalsPageViewController:
     /// Keeps interactive content beside the system rail without cutting off vertical scroll edges.
     ///
     /// - Parameters:
-    ///   - viewport: The scroller, its accessibility holder, or its replacement state.
+    ///   - viewport: The scrolling result or its replacement state.
     ///   - container: The page or reload gate whose safe area follows the system bars.
     final func pinPageViewport(_ viewport: UIView, in container: UIView) {
         viewport.translatesAutoresizingMaskIntoConstraints = false
@@ -232,6 +233,7 @@ class UKRivalsPageViewController:
     ///
     /// - Parameter state: The spinner, status or empty state.
     func showFill(_ state: UIView, edgeToEdge: Bool = false) {
+        stateScrollView = nil
         stateView?.removeFromSuperview()
         scrollView.isHidden = true
         if scrollView.superview !== view {
@@ -259,6 +261,7 @@ class UKRivalsPageViewController:
 
     /// Shows the column again.
     func showScroll() {
+        stateScrollView = nil
         if scrollView.superview !== view {
             placeScrollView(in: view)
         }
@@ -395,12 +398,20 @@ class UKRivalsPageViewController:
         quickLinks.discover(ordered.map(\.section))
     }
 
-    /// Registers the scroller that is actually on screen. Suggestions intentionally
-    /// exposes its nested collection through a non-scrolling semantic holder, so UIKit
-    /// and the page edge must follow the collection rather than the hidden base scroller.
+    /// Declares the result's scroll owner at mount, before a load gate reveals its pixels.
+    /// Pass nil when an empty or error state replaces that result.
+    final func setStateScrollView(_ scrollView: UIScrollView?) {
+        guard scrollView !== stateScrollView else { return }
+        stateScrollView = scrollView
+        refreshContentScrollView()
+    }
+
+    /// Keep the system bar, edge style and fold anchors attached to the same scroll view.
     private func refreshContentScrollView() {
         let active: UIScrollView?
-        if !scrollView.isHidden, !scrollView.bounds.isEmpty {
+        if let stateScrollView {
+            active = stateScrollView
+        } else if !scrollView.isHidden, !scrollView.bounds.isEmpty {
             active = scrollView
         } else if let stateView {
             active = UKPageScrollViewport.scrollingDescendant(in: stateView)

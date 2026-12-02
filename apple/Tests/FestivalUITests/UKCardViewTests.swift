@@ -108,7 +108,7 @@ struct UKCardViewTests {
         #expect(await FrameTicker.wait(timeout: 4) { !arc.prefersDisplayRate && !gate.contentView.accessibilityElementsHidden } != nil)
     }
 
-    private func suggestionsHost(_ transport: Catalogue) throws -> (FestivalSession, UKSuggestionsViewController, UIWindow) {
+    private func suggestionsHost(_ transport: Catalogue, navigation: Bool = false) throws -> (FestivalSession, UKSuggestionsViewController, UIWindow) {
         let origin = try #require(URL(string: "http://127.0.0.1:9"))
         let api = try FestivalAPI(baseURL: origin, transport: transport)
         let identity = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8))
@@ -116,9 +116,91 @@ struct UKCardViewTests {
         let page = UKSuggestionsViewController(context: UKContext(session: session))
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = page
+        window.rootViewController = navigation ? UINavigationController(rootViewController: page) : page
         window.makeKeyAndVisible()
         return (session, page, window)
+    }
+
+    @Test("Suggestions binds the scrolling collection to the navigation bar from mount through reveal")
+    func suggestionsTopEdgeTracksLoadedRows() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let (_, page, window) = try suggestionsHost(Catalogue(), navigation: true)
+        defer { window.isHidden = true }
+        let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
+        window.layoutIfNeeded()
+        #expect(page.contentScrollView(for: .top) === list, "Navigation must attach to the list while the first load is gated")
+        try #require(await FrameTicker.wait(timeout: 6) {
+            !list.isHidden && list.visibleCells.contains { $0 is UKSuggestionInitialBatchCell }
+        } != nil)
+        try await Task.sleep(for: .seconds(1))
+        #expect(page.contentScrollView(for: .top) === list)
+        #expect(list.topEdgeEffect.style == .soft && !list.topEdgeEffect.isHidden)
+        list.traitOverrides.accessibilityContrast = .high
+        list.updateTraitsIfNeeded()
+        #expect(list.topEdgeEffect.style == .hard)
+    }
+
+    @Test("The system top edge softens detail scrolled behind the Suggestions title")
+    func suggestionsContentSoftensBeneathNavigation() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let (_, page, window) = try suggestionsHost(Catalogue(), navigation: true)
+        defer { window.isHidden = true }
+        let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
+        let bar = try #require(page.navigationController?.navigationBar)
+        try #require(await FrameTicker.wait(timeout: 6) {
+            !list.isHidden && list.contentSize.height > list.bounds.height && !list.visibleCells.isEmpty
+        } != nil)
+        try await Task.sleep(for: .seconds(1))
+        // A known high-frequency patch is easier to distinguish from the album-art background than text.
+        let size = CGSize(width: 128, height: 22)
+        let marker = UIImageView(image: UIGraphicsImageRenderer(size: size).image { context in
+            for x in 0..<Int(size.width) {
+                (x.isMultiple(of: 2) ? UIColor.white : UIColor.black).setFill()
+                context.fill(CGRect(x: CGFloat(x), y: 0, width: 1, height: size.height))
+            }
+        })
+        list.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
+        window.layoutIfNeeded()
+        let barFrame = bar.convert(bar.bounds, to: window)
+        let target = CGRect(x: list.convert(list.bounds, to: window).minX + 16, y: barFrame.midY - 11,
+                            width: size.width, height: size.height)
+        let hostCell = try #require(list.visibleCells.first { $0.convert($0.bounds, to: window).contains(CGPoint(x: target.midX, y: target.midY)) })
+        marker.frame = hostCell.contentView.convert(target, from: window)
+        marker.isAccessibilityElement = false
+        hostCell.contentView.addSubview(marker)
+        func darknessChanges() throws -> Double {
+            let image = try #require(UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }.cgImage)
+            let scale = CGFloat(image.width) / window.bounds.width
+            let roi = target.applying(CGAffineTransform(scaleX: scale, y: scale))
+            let crop = try #require(image.cropping(to: roi.integral))
+            var data = [UInt8](repeating: 0, count: crop.width * crop.height)
+            try data.withUnsafeMutableBytes { bytes in
+                let context = try #require(CGContext(data: bytes.baseAddress, width: crop.width, height: crop.height,
+                    bitsPerComponent: 8, bytesPerRow: crop.width, space: CGColorSpaceCreateDeviceGray(),
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+            }
+            let stride = max(1, Int(scale.rounded()))
+            var sum = 0, count = 0
+            for y in 0..<crop.height {
+                for x in stride..<crop.width {
+                    let index = y * crop.width + x
+                    sum += abs(Int(data[index]) - Int(data[index - stride]))
+                    count += 1
+                }
+            }
+            return Double(sum) / Double(count)
+        }
+        list.topEdgeEffect.isHidden = true
+        try await Task.sleep(for: .milliseconds(500))
+        let unfiltered = try darknessChanges()
+        list.topEdgeEffect.isHidden = false
+        try await Task.sleep(for: .milliseconds(500))
+        let softened = try darknessChanges()
+        #expect(unfiltered > 40, "The sharp control must be visible underneath the actual navigation bar")
+        #expect(softened < unfiltered * 0.8, "Showing UIKit's edge must visibly attenuate the same scrolled pixels")
     }
 
     @Test("An open compact Suggestions list switches to wrapping category cards at AX5 and restores compact rows")
@@ -170,13 +252,13 @@ struct UKCardViewTests {
             self.descendants(of: page.view).contains { $0.accessibilityIdentifier == "fst.service-status.retry" }
         } != nil)
         let state = try #require(descendants(of: page.view).compactMap { $0 as? UKServiceStatusView }.first)
-        let holder = try #require(descendants(of: page.view).first { $0.accessibilityIdentifier == "fst.suggestions.list" })
+        let list = try #require(descendants(of: page.view).first { $0.accessibilityIdentifier == "fst.suggestions.list" })
         let retry = try #require(descendants(of: state).first { $0.accessibilityIdentifier == "fst.service-status.retry" })
         for insets in [UIEdgeInsets(top: 0, left: 80, bottom: 0, right: 0), .init(top: 0, left: 0, bottom: 0, right: 80)] {
             page.additionalSafeAreaInsets = insets
             page.view.layoutIfNeeded()
             let safe = page.view.safeAreaLayoutGuide.layoutFrame
-            for viewport in [holder, state] {
+            for viewport in [list, state] {
                 let frame = viewport.convert(viewport.bounds, to: page.view)
                 #expect(abs(frame.minX - safe.minX) <= 1 && abs(frame.maxX - safe.maxX) <= 1)
             }

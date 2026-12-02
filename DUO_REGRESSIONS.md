@@ -121,6 +121,32 @@ Recordings: [matched before/after](apple/build/perf/duo-global-axis-20261201/gif
 
 ## Physical Duo performance
 
+### Suggestions: manual production scroll on the cover
+
+December 1, physical iPhone Duo, iOS 27.3, 466 × 678 pt cover portrait. The
+operator used their existing profile and manually scrolled the **installed
+Release** `d1ceedfcc` with the normal production backend. The probe did not
+select an account, send a service request, change settings, or drive gestures.
+This measures the build **before** the Suggestions header correction.
+
+The app's Instruments frame lifetimes, not the simultaneously recorded video
+frame rate, give the presentation intervals. Ten input bursts had corroborating
+moving Suggestions rows on screen. From the first fresh input timestamp through
+the last plus up to 400 ms of early coast, average cadence was **100–109 fps**.
+One of ten windows met the **8.38 ms** p95 budget; none met p99. Per-window
+p99 was **16.67–66.67 ms**. There were 42 late intervals among 524. Each short
+window had 47–76 intervals, so nearest-rank p99 is its worst interval. These
+are input-correlated windows, not instrumented touch-down/release boundaries.
+
+Local video analysis tracked at least three agreeing lines at 125 ms intervals.
+Across the 86 confirmed moving samples (absolute speed ≥30 pt/s), median row
+speed was **560 pt/s**, and the fastest sampled interval was **3,717 pt/s**.
+This is on-screen content speed, not finger speed. Exclude navigation and
+idle; do not infer a network or GPU cause from coincident slow frames.
+
+[Per-burst measurements and method](apple/build/deploy/duo-suggestions-header-20261201/live-launch/report.json)
+· [cadence chart](apple/build/deploy/duo-suggestions-header-20261201/live-scroll.html).
+
 Initial device comparison: iOS 27.3, unfolded landscape (951 × 669 pt), optimized probe builds of the reported Release revision `115a7c76e` and follow-up `72374f899`. Both used the same device-local synthetic fixtures. The separate probe app froze background and marquee animation, settled for 12 s, then recorded one idle window and two near-8 s scroll passes at a requested 900 pt/s per build and surface. A pair required the same scroller, viewport and content range, with committed travel speed within 2% and total travel within 5%. These are in-app display-link and CPU counters, not shipping Release swipe traces or display scanout measurements.
 
 | Surface | Main-thread scroll CPU (ms/s) | Main-thread turn p95 (ms) | Display-link hitch time (ms/s) |

@@ -103,20 +103,6 @@ private final class UKSuggestionFooterCell: UKSelfSizingCell {
     }
 }
 
-/// A scroll view that only holds the Suggestions collection view, so VoiceOver and UI tests find
-/// the list as a ScrollView (as the SwiftUI page's `ScrollView`); it never scrolls itself.
-private final class UKSuggestionsListHolder: UIScrollView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isScrollEnabled = false
-        contentInsetAdjustmentBehavior = .never
-        backgroundColor = .clear
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-}
-
 // MARK: - Suggestions
 
 /// `/suggestions`: score-driven song suggestions for the selected player
@@ -233,7 +219,6 @@ final class UKSuggestionsViewController:
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        collection.accessibilityIdentifier = "fst.suggestions.collection"
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) {
             (page: UKSuggestionsViewController, _) in page.collection.collectionViewLayout.invalidateLayout()
         }
@@ -526,21 +511,10 @@ final class UKSuggestionsViewController:
         collection.delegate = self
         collection.prefetchDataSource = self
         collection.alwaysBounceVertical = true
-        // The list reads as a ScrollView named `fst.suggestions.list` (the SwiftUI element type); a
-        // plain scroll view holds the collection view, which does the scrolling.
-        let holder = UKSuggestionsListHolder()
-        holder.accessibilityIdentifier = "fst.suggestions.list"
-        gate.contentView.addSubview(holder)
-        pinPageViewport(holder, in: gate.contentView)
-        collection.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(collection)
-        let frame = holder.frameLayoutGuide
-        NSLayoutConstraint.activate([
-            collection.leadingAnchor.constraint(equalTo: frame.leadingAnchor),
-            collection.trailingAnchor.constraint(equalTo: frame.trailingAnchor),
-            collection.topAnchor.constraint(equalTo: frame.topAnchor),
-            collection.bottomAnchor.constraint(equalTo: frame.bottomAnchor),
-        ])
+        collection.accessibilityIdentifier = "fst.suggestions.list"
+        gate.contentView.addSubview(collection)
+        pinPageViewport(collection, in: gate.contentView)
+        setStateScrollView(collection)
         collection.refreshControl = {
             let control = UIRefreshControl()
             control.tintColor = BrandUIColors.textPrimary
@@ -634,6 +608,7 @@ final class UKSuggestionsViewController:
             collection.isHidden = !showsCollection
             view.setNeedsLayout()
         }
+        setStateScrollView(showsCollection || isFirstPageLoading ? collection : nil)
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
         let appendedBatch = renderedBoundary?.batchGeneration != generation
@@ -939,7 +914,7 @@ final class UKSuggestionsViewController:
 
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
                         sizeForItemAt path: IndexPath) -> CGSize {
-        // The holder already excludes the rail. Adjusted insets can still describe the previous edge mid-rotation.
+        // The viewport already excludes the rail. Adjusted insets can still describe the previous edge mid-rotation.
         let width = max(1, collectionView.bounds.width - 32)
         if measuredAt?.width != width || measuredAt?.traits != collectionView.traitCollection {
             heights.removeAll()
