@@ -22,6 +22,7 @@
     {
       "parallelizable" : false,
       "selectedTests" : [
+        "LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab",
         "LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags"
       ],
       "target" : {

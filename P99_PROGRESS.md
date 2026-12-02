@@ -43,6 +43,12 @@ Use the marker image UUID, not just `0.1.0 (1)`, to match a recording to it.
 The standalone runner moved rows on three loopback-fixture drags and issued no
 swipe on the wrong page. Neither check is a production timing result.
 
+On the USB Pro, the separate `open-tab` setup launched the installed build 245
+(`2610.20.01`) and verified hittable Suggestions rows using the existing profile. CoreDevice
+and XCTest could operate it, but Instruments could not resolve the verified running
+PID. An Instruments-owned launch did not produce both a running XCTest target and an
+attributable frame trace. No live frame p99 or hitch result was established.
+
 ## December 1 follow-up: fast Suggestions scrolling
 
 **Final result:** The signed Release comparison app `1f9bd8470a27` (product

@@ -6,7 +6,8 @@ lane. It has no application or package dependency. Its only supported target is:
 - scheme: `LiveSuggestionsDriver`
 - product: `LiveSuggestionsGestures.xctest`
 - test bundle: `com.sfenton.live-suggestions-gestures`
-- method: `LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags`
+- measurement: `LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags`
+- optional setup: `LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab`
 - attachment: `live-suggestions-gestures`, JSON UTI
 
 ## Build only
@@ -39,15 +40,17 @@ FST_LIVE_SUGGESTIONS_SIGNING=unsigned tools/live_suggestions_driver/build_for_te
 
 ## Physical-device preconditions
 
-1. On the physical iPhone, launch the normal
-   `com.sfenton.festivalscoretracker.native` installation normally.
-2. Leave the existing player selected and open Suggestions. If there is no existing
-   profile or no populated list, stop; do not select someone to make the test pass.
+1. Connect the unlocked Pro over USB. Use the normal
+   `com.sfenton.festivalscoretracker.native` installation, not the fixture comparison.
+2. With the operator's authorization, use `open-tab` below to launch FST if stopped,
+   dismiss its What's New sheet if shown, and open the existing player's Suggestions
+   tab. It verifies hittable rows, does not swipe, and stops on a missing profile,
+   onboarding, or unavailable results. Manual navigation is not required.
 3. Keep the app foregrounded or running in the background. Do not run the method
    when the page is wrong, the player is missing, the list is empty or the app is
    stopped.
 
-The test method never calls `launch`, `terminate`, `tap`, refresh, profile navigation
+The measurement method never calls `launch`, `terminate`, `tap`, refresh, profile navigation
 or a service. It reactivates only an already-running background process. It never
 reactivates a stopped app.
 
@@ -60,6 +63,11 @@ path. `UDID` must be the USB Pro's UDID; `REPORT` must name a new file.
 
 ```bash
 python3 tools/live_suggestions_capture.py preflight --manifest "$MANIFEST" --device "$UDID"
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 200 \
+  --purpose "Open the existing Suggestions tab" -- \
+  python3 tools/live_suggestions_capture.py open-tab --device "$UDID" --manifest "$MANIFEST" \
+    --open-existing-profile
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
   --purpose "Three observed live Suggestions drags" -- \

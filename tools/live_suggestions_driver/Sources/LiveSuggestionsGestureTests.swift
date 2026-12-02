@@ -10,6 +10,53 @@ final class LiveSuggestionsGestureTests: XCTestCase {
     private static let rowIdentifierPrefix = "fst.suggestions.row."
     private static let minimumMovement: CGFloat = 8
 
+    /// Open the existing player's native tab once, outside the measured gesture run.
+    @MainActor
+    func testOpenExistingSuggestionsTab() throws {
+        guard ProcessInfo.processInfo.environment["FST_LIVE_SUGGESTIONS_OPEN_TAB"] == "1" else {
+            throw XCTSkip("Explicit tab navigation opt-in is required.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: Self.applicationBundleIdentifier)
+        try requireOrReactivateRunning(app)
+        try openExistingSuggestionsTab(in: app)
+    }
+
+    /// Resolve only the normal tab for the current identity; never select a player or retry a read.
+    @MainActor
+    private func openExistingSuggestionsTab(in app: XCUIApplication) throws {
+        let dismiss = app.buttons["fst.whats-new.dismiss"]
+        if dismiss.exists && dismiss.isHittable { dismiss.tap() }
+
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", Self.rowIdentifierPrefix))
+        if !rows.firstMatch.exists || !rows.firstMatch.isHittable {
+            let tabs = app.tabBars.buttons
+            let suggestions = tabs.matching(identifier: "Suggestions")
+            guard suggestions.firstMatch.waitForExistence(timeout: 5), suggestions.count == 1,
+                  suggestions.firstMatch.isHittable else {
+                if tabs["Songs"].exists && tabs["Leaderboards"].exists && tabs["Settings"].exists
+                    && !tabs["Compete"].exists && !suggestions.firstMatch.exists {
+                    XCTFail("FST_SETUP_NO_SELECTED_PROFILE")
+                } else if app.buttons["fst.first-run.skip"].exists {
+                    XCTFail("FST_SETUP_FIRST_RUN")
+                } else {
+                    XCTFail("FST_SETUP_TAB_UNAVAILABLE")
+                }
+                throw LiveRunnerStop.page
+            }
+            if !suggestions.firstMatch.isSelected { suggestions.firstMatch.tap() }
+        }
+        guard rows.firstMatch.waitForExistence(timeout: 25) else {
+            let nodes = app.descendants(matching: .any)
+            if nodes["fst.suggestions.empty"].exists { XCTFail("FST_SETUP_NO_SELECTED_PROFILE") }
+            else if nodes["fst.suggestions.no-results"].exists { XCTFail("FST_SETUP_NO_RESULTS") }
+            else if nodes["fst.suggestions.syncing"].exists { XCTFail("FST_SETUP_SYNCING") }
+            else { XCTFail("FST_SETUP_ROWS_UNAVAILABLE") }
+            throw LiveRunnerStop.page
+        }
+        _ = try requirePopulatedVisibleSuggestions(in: app)
+    }
+
     /// Runs exactly three drags: up, continued up, then down.
     ///
     /// The app must already be running in the foreground or background on a populated

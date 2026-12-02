@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe three native drags on an already-open retail Suggestions page; never install or launch FST."""
+"""Observe three native drags in installed retail FST; launching and opening its tab require opt-in."""
 
 import argparse
 from datetime import datetime, timezone
@@ -22,6 +22,7 @@ MODEL = "iPhone 18 Pro"
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
 RECEIPT = "live-suggestions-gestures"
 TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags"
+OPEN_TAB_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
            "PublicationNotice": "notice", "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
@@ -125,18 +126,35 @@ def device_info(device, noun, *extra):
     return json.loads(raw)["result"]
 
 
-def installed_identity(udid):
-    """Resolve the installed product and fresh running PID; never launch it to fill a missing result."""
+def installed_app(udid):
+    """Resolve the exact installed retail bundle independently of its launch state."""
     apps = device_info(udid, "apps", "--filter", f'bundleIdentifier == "{RETAIL}"')["apps"]
     require(len(apps) == 1 and apps[0]["bundleIdentifier"] == RETAIL, "Normal FST is not installed.")
     app = apps[0]
     container = canonical_path(app["url"])
     require(container.startswith("/var/") and container.endswith("/FestivalMobile.app"),
             "Unexpected retail application container.")
+    return app
+
+
+def installed_identity(udid, *, launch_if_stopped=False, wait_seconds=0):
+    """Resolve the retail PID; only the separately authorized setup may launch a stopped app."""
+    app = installed_app(udid)
+    container = canonical_path(app["url"])
     # CoreDevice's executable is a URL, not a string predicate field; match its JSON path in memory.
-    processes = device_info(udid, "processes")["runningProcesses"]
-    pids = [p["processIdentifier"] for p in processes
-            if canonical_path(p.get("executable", "")) == container + "/FestivalMobile"]
+    def matching_pids():
+        return [p["processIdentifier"] for p in device_info(udid, "processes")["runningProcesses"]
+                if canonical_path(p.get("executable", "")) == container + "/FestivalMobile"]
+
+    pids = matching_pids()
+    if not pids and launch_if_stopped:
+        checked(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--timeout", "25",
+                 "--quiet", RETAIL], "Ordinary installed FST launch", 35)
+        pids = matching_pids()
+    deadline = time.monotonic() + wait_seconds
+    while not pids and time.monotonic() < deadline:
+        time.sleep(0.35)
+        pids = matching_pids()
     require(len(pids) == 1 and int(pids[0]) > 0,
             "Open the normal FST app on populated Suggestions and leave it unlocked; no attachable PID.")
     return app, int(pids[0])
@@ -145,13 +163,32 @@ def installed_identity(udid):
 def run_test(manifest, test_id, udid, result):
     """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
-    env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_GESTURES"] = "1"
-    checked(["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination", f"id={udid}",
+    require(test_id in {TEST_ID, OPEN_TAB_TEST_ID}, "Unknown observation test.")
+    env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_" + ("OPEN_TAB" if test_id == OPEN_TAB_TEST_ID else "GESTURES")] = "1"
+    args = ["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination", f"id={udid}",
              "-destination-timeout", "18", "-only-testing:" + test_id, "-parallel-testing-enabled", "NO",
-             "-maximum-test-execution-time-allowance", "75", "-test-timeouts-enabled", "YES",
+             "-maximum-test-execution-time-allowance", "120", "-test-timeouts-enabled", "YES",
              "-collect-test-diagnostics", "never", "-enablePerformanceTestsDiagnostics", "NO",
-             "-resultBundlePath", result], "Bounded Suggestions journey (wrong page, no motion or runner failure)",
-            125, env)
+             "-resultBundlePath", result]
+    outcome = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150, env=env)
+    if outcome.returncode:
+        for token, message in (
+            (b"FST_SETUP_NO_SELECTED_PROFILE", "FST has no selected profile; Suggestions cannot populate."),
+            (b"FST_SETUP_FIRST_RUN", "The first-run screen is blocking the Suggestions tab."),
+            (b"FST_SETUP_TAB_UNAVAILABLE", "The native Suggestions tab is not available."),
+            (b"FST_SETUP_NO_RESULTS", "Suggestions opened but this profile has no results."),
+            (b"FST_SETUP_SYNCING", "Suggestions opened but this profile's scores are syncing."),
+            (b"FST_SETUP_ROWS_UNAVAILABLE", "Suggestions opened but no results became available."),
+            (b"Suggestions content movement could not be verified", "A drag did not produce verifiable row movement."),
+            (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
+            (b"A visible native Suggestions list is required", "The populated Suggestions list was not visible."),
+            (b"The app must already be running", "The installed app stopped before the test could observe it."),
+        ):
+            if token in outcome.stdout:
+                raise CaptureError(message)
+        drags = sum(b"Press " in line and b"drag to" in line for line in outcome.stdout.splitlines())
+        raise CaptureError(f"Native Suggestions test failed (exit {outcome.returncode}; "
+                           f"{drags} logged drag commands); no complete receipt.")
     summary = json.loads(checked(["xcrun", "xcresulttool", "get", "test-results", "summary",
                                   "--path", result], "Test summary"))
     require(summary.get("passedTests") == 1 and summary.get("failedTests") == 0
@@ -199,14 +236,19 @@ def finish_recording(proc):
         raise CaptureError("Instruments failed to finalize the capture.")
 
 
-def record(udid, manifest, test_id, tmp):
-    """Attach before running the native gestures; do not score if either app identity check changes."""
+def require_usb_pro(udid):
+    """Reject simulator, wireless or wrong-device targets before launch or input."""
     info = device_info(udid, "details")
     hw = info.get("hardwareProperties", {})
     require(hw.get("marketingName") == MODEL and hw.get("udid", "").lower() == udid.lower(),
             "Expected the explicitly named physical iPhone 18 Pro, not a simulator or another phone.")
     require(info.get("connectionProperties", {}).get("transportType", "").lower() in {"wired", "usb"},
             "The live run requires the requested USB connection.")
+
+
+def record(udid, manifest, test_id, tmp):
+    """Attach before running the native gestures; do not score if either app identity check changes."""
+    require_usb_pro(udid)
     app, pid = installed_identity(udid)
     trace, result = tmp / "frames.trace", tmp / "gesture.xcresult"
     options = tmp / "options.json"
@@ -287,10 +329,12 @@ def main(argv=None):
     """Offline preflight by default; recording requires a held phone and explicit opt-in."""
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "record"):
+    for name in ("preflight", "open-tab", "record"):
         cmd = subs.add_parser(name)
         cmd.add_argument("--manifest", type=Path, required=True)
-        cmd.add_argument("--device", required=name == "record")
+        cmd.add_argument("--device", required=name != "preflight")
+        if name == "open-tab":
+            cmd.add_argument("--open-existing-profile", action="store_true", required=True)
         if name == "record":
             cmd.add_argument("--observe-loaded-suggestions", action="store_true", required=True)
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
@@ -301,6 +345,15 @@ def main(argv=None):
         preflight(manifest, args.device)
         if args.command == "preflight":
             print("Signed runner-only preflight passed. No device or production access.")
+            return 0
+        if args.command == "open-tab":
+            require_usb_pro(args.device)
+            app, pid = installed_identity(args.device, launch_if_stopped=True, wait_seconds=10)
+            with tempfile.TemporaryDirectory(prefix="fst-suggestions-tab-") as private:
+                run_test(manifest, OPEN_TAB_TEST_ID, args.device, Path(private) / "setup.xcresult")
+            after, after_pid = installed_identity(args.device)
+            require((pid, app["url"]) == (after_pid, after["url"]), "FST changed during tab navigation.")
+            print("Populated Suggestions verified in the installed app; no measurement gestures issued.")
             return 0
         require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:

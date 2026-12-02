@@ -47,6 +47,18 @@ class TargetTests(unittest.TestCase):
             processes.append({"processIdentifier": 42, "executable": self.container + "FestivalMobile"})
             self.assertEqual(capture.installed_identity("A"), (app, 42))
 
+    def test_explicit_setup_starts_only_the_stopped_retail_bundle(self):
+        app = {"bundleIdentifier": capture.RETAIL, "url": self.container}
+        running = {"runningProcesses": [{"processIdentifier": 42, "executable": self.container + "FestivalMobile"}]}
+        replies = [{"apps": [app]}, {"runningProcesses": []}, running, {"apps": [app]}, running]
+        with patch.object(capture, "device_info", side_effect=replies), patch.object(capture, "checked") as launch:
+            for _ in range(2):
+                self.assertEqual(capture.installed_identity("A", launch_if_stopped=True), (app, 42))
+            launch.assert_called_once()
+            command = launch.call_args.args[0]
+            self.assertEqual(command[-1], capture.RETAIL)
+            self.assertNotIn("--terminate-existing", command)
+
 
 class MarkerTests(unittest.TestCase):
     def test_only_fixed_names_on_the_target_leave_the_trace(self):
