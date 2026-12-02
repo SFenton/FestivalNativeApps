@@ -1003,6 +1003,20 @@ final class UKSuggestionsViewController:
         requestContinuation()
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+              collection.window != nil, !collection.isHidden else { return }
+        ProductionEventSignposts.suggestionsDragBegan()
+    }
+
+    func scrollViewDidEndDragging(
+        _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+    ) {
+        guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+              collection.window != nil, !collection.isHidden else { return }
+        ProductionEventSignposts.suggestionsDragEnded()
+    }
+
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === collection else {
             super.scrollViewDidScroll(scrollView)

@@ -566,6 +566,7 @@ public actor FestivalAPI {
         let response = try await send(Self.makeRequest(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
         ))
+        ProductionEventSignposts.publicationReceived()
         guard try Self.mapStatus(response, acceptsSyncing: false) == .success,
               response.status == 200 else {
             throw FestivalAPIError.httpStatus(response.status)

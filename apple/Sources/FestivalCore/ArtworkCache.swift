@@ -91,6 +91,7 @@ public actor ArtworkCache {
                     )
                     request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                     let response = try await transport.send(request)
+                    ProductionEventSignposts.artworkReceived()
                     guard response.status == 200 else {
                         throw FestivalAPIError.httpStatus(response.status)
                     }

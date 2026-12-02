@@ -214,7 +214,10 @@ public enum PublicationLiveUpdates {
                     case .opened:
                         opened = true
                     case let .message(data):
-                        if case .publicationChanged = PublicationLiveMessage.parse(data) { changed = true }
+                        if case .publicationChanged = PublicationLiveMessage.parse(data) {
+                            ProductionEventSignposts.publicationNotice()
+                            changed = true
+                        }
                     }
                     if changed { break }
                 }
