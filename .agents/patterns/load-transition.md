@@ -58,6 +58,9 @@ On Apple, the minimum spinner hold starts when the spinner appears. A read
 settling during that hold must not restart it: UIKit `UKReloadGate` and SwiftUI
 `FestivalReloadGate` retain the timer for the same pending wait. Content stays
 hidden from touch and VoiceOver until reveal (`UIKitReloadGateTests`).
+Only the current render's animation completion may change content visibility:
+the outgoing spinner must not hide an already revealed result, even if its
+layer animation ends after the phase timer.
 
 For a scrolling result that already showed content, UIKit's opt-in `prefersDisplayRateOnReload` applies a frame-rate preference to the visible replacement arc's existing rotation, not to the app or scroll view. Suggestions uses it for publication changes. At reveal, on initial load, in Low Power Mode or with Reduce Motion, leave cadence to the system. Keep the same spinner hold and fades; do not run a display link just to produce frames.
 

@@ -155,7 +155,7 @@ final class UKSuggestionsViewController:
     private var cards: [String: (category: SuggestionCategory, view: UKSuggestionCardView)] = [:]
     private var visibleList: [SuggestionCategory] = []
     private var groupSize = 1
-    private var usesCompactRows: Bool { groupSize > 1 }
+    private var usesCompactRows: Bool { groupSize > 1 && collection.traitCollection.userInterfaceIdiom == .phone }
     private var compactItems: [[Item]] = []
     private var heights: [Item: CGFloat] = [:]
     private var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
@@ -189,6 +189,11 @@ final class UKSuggestionsViewController:
     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
     private var presentationGeneration = 0
     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
+    private struct FooterState: Equatable {
+        let more: Bool
+        let loading: Bool
+    }
+    private var renderedFooter: FooterState?
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
@@ -450,6 +455,7 @@ final class UKSuggestionsViewController:
     // MARK: List
 
     private func installList() {
+        renderedBoundary = nil
         let key = session.selectedPlayer?.accountId
         let gate = UKReloadGate(
             key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions",
@@ -503,13 +509,36 @@ final class UKSuggestionsViewController:
     }
 
     private func updateList() {
-        cancelCardWarmup()
         // A publication notification can precede its replacement catalogue. Do not fit the old
         // mix against new score/artwork state and then fit the real replacement a second time.
         if let renderedRevision, renderedRevision != session.publicationRevision,
            renderedBoundary?.mixGeneration == viewModel.mixGeneration, !viewModel.categories.isEmpty {
             viewModel.invalidate()
         }
+        let token = SuggestionsPaginationPolicy.Token(
+            mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration,
+            filter: viewModel.filter, visibleInstruments: visibleInstruments
+        )
+        let footer = FooterState(more: viewModel.hasMore, loading: viewModel.isLoadingMore)
+        if renderedBoundary == token, renderedRevision == session.publicationRevision,
+           groupSize == desiredGroupSize, usesCompactRows, !collection.isHidden, inner == nil,
+           viewModel.loadState == .loaded, let dataSource {
+            if footer != renderedFooter {
+                if renderedFooter?.more != footer.more {
+                    heights[.footer] = nil
+                    collection.collectionViewLayout.invalidateLayout()
+                }
+                if let path = dataSource.indexPath(for: .footer),
+                   let cell = collection.cellForItem(at: path) as? UKSuggestionFooterCell {
+                    cell.configure(hasMore: footer.more, isLoadingMore: footer.loading) { [weak self] in
+                        Task { @MainActor in await self?.refresh() }
+                    }
+                }
+                renderedFooter = footer
+            }
+            return
+        }
+        cancelCardWarmup()
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
         defer { UIKitLayoutCostProbe.end(measurement) }
@@ -607,9 +636,8 @@ final class UKSuggestionsViewController:
         }
         dataSource.apply(snapshot, animatingDifferences: false)
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
-        renderedBoundary = SuggestionsPaginationPolicy.Token(
-            mixGeneration: mix, batchGeneration: generation, filter: viewModel.filter, visibleInstruments: instruments
-        )
+        renderedBoundary = token
+        renderedFooter = footer
         updateArtworkWindow()
     }
 
