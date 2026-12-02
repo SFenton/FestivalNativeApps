@@ -1,6 +1,7 @@
 """Verify retail identity and the privacy boundary of the live Suggestions host."""
 
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from tools import live_suggestions_capture as capture
@@ -29,6 +30,22 @@ class TargetTests(unittest.TestCase):
                                 ("A", 12, self.container.replace("ABC", "A"))]:
             with self.subTest(udid=udid, pid=pid), self.assertRaises(capture.CaptureError):
                 capture.check_target(self.root, udid, pid, path)
+
+    def test_running_pid_must_come_from_the_installed_container(self):
+        app = {"bundleIdentifier": capture.RETAIL, "url": self.container}
+        processes = [{"processIdentifier": 27, "executable": self.container.replace("ABC", "OLD") + "FestivalMobile"}]
+
+        def metadata(_, noun, *flags):
+            if noun == "apps":
+                return {"apps": [app]}
+            self.assertEqual((noun, flags), ("processes", ()))
+            return {"runningProcesses": processes}
+
+        with patch.object(capture, "device_info", side_effect=metadata):
+            with self.assertRaisesRegex(capture.CaptureError, "no attachable PID"):
+                capture.installed_identity("A")
+            processes.append({"processIdentifier": 42, "executable": self.container + "FestivalMobile"})
+            self.assertEqual(capture.installed_identity("A"), (app, 42))
 
 
 class MarkerTests(unittest.TestCase):

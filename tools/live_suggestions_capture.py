@@ -133,8 +133,8 @@ def installed_identity(udid):
     container = canonical_path(app["url"])
     require(container.startswith("/var/") and container.endswith("/FestivalMobile.app"),
             "Unexpected retail application container.")
-    processes = device_info(udid, "processes", "--filter",
-                            'executable ENDSWITH "/FestivalMobile.app/FestivalMobile"')["runningProcesses"]
+    # CoreDevice's executable is a URL, not a string predicate field; match its JSON path in memory.
+    processes = device_info(udid, "processes")["runningProcesses"]
     pids = [p["processIdentifier"] for p in processes
             if canonical_path(p.get("executable", "")) == container + "/FestivalMobile"]
     require(len(pids) == 1 and int(pids[0]) > 0,
