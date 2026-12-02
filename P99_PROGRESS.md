@@ -110,11 +110,19 @@ candidate interval exceeded its requested presentation period by more than
 coasts; these sparse gauges do not measure app energy or battery drain. Neither
 rate change is in the normal app. The separate offset diagnostic saw only
 7–8 pt of native travel in the final quarter of an ordinary control coast.
-This is genuine slow movement, not an idle interval to discard. A further
-`UIUpdateLink` phase-action experiment compiled but was not measured: the
-phone refused to launch the signed XCTest runner because the Developer App
-certificate was no longer trusted. Do not treat either failed capture as a
-cadence result. Apple documents refresh requests as
+This is genuine slow movement, not an idle interval to discard. Two attempts
+to start a separate `UIUpdateLink` phase-action measurement failed before
+usable input. Xcode's certificate-trust suggestion was not a diagnosis: the
+same installed runner subsequently launched over the paired USB connection
+without re-signing, reinstalling it, or changing trust settings. Neither
+failed attempt is a cadence result. The subsequent same-binary control,
+`UIUpdateLink` phase-action and `CADisplayLink` runs each completed eight real
+coasts. The phase-action arm received 213–221 update callbacks per coast but
+only 130–138 distinct native position changes. Its eight presented-frame p99s
+were 16.67–33.34 ms. A callback is not a new scrolling frame; the extra
+update clock was not retained. The private receipts are under
+`apple/build/perf/pro18-postrelease-20261202/captures/verified-runner-*`.
+Apple documents refresh requests as
 [preferences, not guarantees](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays).
 
 ### Production-backed coast confirmation (December 2)
