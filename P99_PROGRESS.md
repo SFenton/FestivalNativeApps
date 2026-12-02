@@ -1,6 +1,6 @@
 # Physical iPhone 18 Pro p99 snapshot
 
-Physical observations through 2026-12-01; the Suggestions simulator comparison
+Physical observations through 2026-12-02; the Suggestions simulator comparison
 below is separate from the new physical measurements. This is not a production
 qualification or a claim that all hitches are gone. Binary identifiers below
 are executable SHA-256 prefixes, not source commits. The scroll gate is
@@ -9,15 +9,35 @@ opening, launch and transition hitches are separate measurements.
 
 ## Live Suggestions: physical iPhone 18 Pro
 
-**Awaiting a phone baseline.** The 20/20 result below was driven motion on a loopback
+**First server-backed native-drag baseline (December 2).** With operator approval the
+normal all-up Release `b1ed2b52e` replaced build 245 **in place**; the existing
+profile produced hittable Suggestions rows. Starting the standalone XCTest runner
+first and then launching the signed normal bundle under Instruments worked on the
+USB Pro, even though attaching to its already verified PID did not. No fixture
+origin, forced refresh, frame-rate driver or new profile was used. Every measured
+window ran from the collection's native drag-begin marker to release, not through
+deceleration or XCTest waiting. The marker image matched the installed binary UUID.
+
+| Live drag | Presented intervals | p95 | p99 | Over 8.3833 ms | Instruments hitch time | Marked arrivals during drag |
+|---|---:|---:|---:|---:|---:|---|
+| First up | 160 | 12.50 ms | 33.34 ms | 28 (17.5%) | 20.84 ms (2 hitches) | 1 artwork response |
+| Second up | 136 | 16.67 ms | 33.34 ms | 74 (54.4%) | 0 ms | None |
+| Reverse | 135 | 16.67 ms | 33.34 ms | 77 (57.0%) | 0 ms | None |
+
+**No 120 Hz qualification:** all three observed sample p99s exceeded budget, and
+none reached the minimum of 300 intervals per drag. Thermal state was nominal and
+Low Power Mode off throughout the three recorded starts. No publication response
+or change notice overlapped these drags. Artwork timing alone does not establish
+causation; an over-budget interval is not automatically an Instruments hitch.
+
+The 20/20 result below was driven motion on a loopback
 fixture. Even on that fixture the separate native-pan experiment did not hit 120 Hz
 p99. Do not compare the two as if the data source were the only change. The folded
 Duo recording is not a Pro baseline either.
 
 1. Verify the USB Pro, installed FST version/build, running container and Instruments
    target. Leave the existing profile, network and accessibility settings alone.
-   The last Pro inventory recorded `2610.20.01 (245)`: don't silently replace it or
-   attribute its behavior to the newer all-up build.
+   Record the actual build; do not attribute an all-up observation to the superseded build.
 2. Observe one populated Suggestions list, with three native drags: first traversal,
    continuation, reversal. Keep the naturally occurring artwork and publication
    work enabled. No forced refresh, induced latency, search, synthetic notice, route
@@ -36,7 +56,7 @@ Duo recording is not a Pro baseline either.
 The [capture command](tools/live_suggestions_capture.py) uses a separate test runner.
 It never installs FST. Raw Instruments and XCTest data stays temporary on the host;
 the retained result is a per-gesture timing and event-count report.
-The locally signed, **not deployed** all-up Release with arrival markers is
+The locally signed, **deployed** all-up Release with arrival markers is
 `b1ed2b52e` (arm64 UUID `D08A22DB-0565-3D37-A22F-29033DB28AB9`, executable
 SHA-256 `837265e2493a7dbc70a71356a0546669b8fd2d4e57c04118a23c8180d12ec581`).
 Use the marker image UUID, not just `0.1.0 (1)`, to match a recording to it.
@@ -47,7 +67,7 @@ On the USB Pro, the separate `open-tab` setup launched the installed build 245
 (`2610.20.01`) and verified hittable Suggestions rows using the existing profile. CoreDevice
 and XCTest could operate it, but Instruments could not resolve the verified running
 PID. An Instruments-owned launch did not produce both a running XCTest target and an
-attributable frame trace. No live frame p99 or hitch result was established.
+attributable frame trace. No p99 or hitch result was established **for build 245**.
 
 ## December 1 follow-up: fast Suggestions scrolling
 

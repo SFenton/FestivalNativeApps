@@ -50,9 +50,14 @@ FST_LIVE_SUGGESTIONS_SIGNING=unsigned tools/live_suggestions_driver/build_for_te
    when the page is wrong, the player is missing, the list is empty or the app is
    stopped.
 
-The measurement method never calls `launch`, `terminate`, `tap`, refresh, profile navigation
-or a service. It reactivates only an already-running background process. It never
-reactivates a stopped app.
+The default measurement method never launches, terminates or navigates. For an
+explicit recorder-owned launch, `FST_LIVE_SUGGESTIONS_WAIT_FOR_TRACED_LAUNCH=1`
+waits for the normal bundle to become foreground and invokes the same bounded
+existing-tab setup before timing. Start XCTest first, wait for the test method
+to start, then launch that exact bundle with Instruments. This avoids starting
+XCTest over a freshly launched trace target. Do not send fixture or profile flags.
+Use the trace TOC to verify target device, PID and exact installed container;
+for a marked Release also match the event image UUID to the signed binary.
 
 ## Preflight and capture
 

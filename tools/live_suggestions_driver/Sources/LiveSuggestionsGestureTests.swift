@@ -72,7 +72,15 @@ final class LiveSuggestionsGestureTests: XCTestCase {
         continueAfterFailure = false
 
         let app = XCUIApplication(bundleIdentifier: Self.applicationBundleIdentifier)
-        try requireOrReactivateRunning(app)
+        if ProcessInfo.processInfo.environment["FST_LIVE_SUGGESTIONS_WAIT_FOR_TRACED_LAUNCH"] == "1" {
+            guard app.wait(for: .runningForeground, timeout: 45) else {
+                XCTFail("FST_TRACE_LAUNCH_NOT_FOREGROUND")
+                throw LiveRunnerStop.appState
+            }
+            try openExistingSuggestionsTab(in: app)
+        } else {
+            try requireOrReactivateRunning(app)
+        }
 
         let directions: [(startY: CGFloat, endY: CGFloat, expectedDelta: CGFloat)] = [
             (0.76, 0.34, -1),
