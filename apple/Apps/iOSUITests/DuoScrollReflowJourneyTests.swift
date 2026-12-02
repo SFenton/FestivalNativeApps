@@ -123,22 +123,23 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
     }
 
     @MainActor
-    func testCompeteSuggestionsAndRivalsReportOverflowHonestly() throws {
+    func testSuggestionsKeepsItsDeepCollectionThroughReflow() throws {
+        try verify(Destination("suggestions", tab: "suggestions", scrolls: ["fst.suggestions.list"], swipes: 3, profile: true), audit: true)
+    }
+
+    @MainActor
+    func testCompeteAndRivalsReportOverflowHonestly() throws {
         for destination in [
             Destination(
                 "compete", tab: "compete", route: "compete",
                 scrolls: ["fst.rivals.page.scroll"], swipes: 5, profile: true
             ),
             Destination(
-                "suggestions", tab: "suggestions", route: "suggestions",
-                scrolls: ["fst.suggestions.list"], swipes: 6, profile: true
-            ),
-            Destination(
                 "rivals", tab: "rivals", route: "rivals",
                 scrolls: ["fst.rivals.page.scroll"], swipes: 5, profile: true
             ),
         ] {
-            try verify(destination, audit: destination.name == "suggestions")
+            try verify(destination)
         }
     }
 
@@ -340,12 +341,13 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             XCUIDevice.shared.orientation = originalOrientation
             hinge.angle = originalAngle
         }
-        XCUIDevice.shared.orientation = .portrait
-        hinge.angle = .pi
         app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
         app.launch()
         defer { app.terminate() }
 
+        // After a preceding journey restores the cover, target the new foreground scene, not the home screen.
+        XCUIDevice.shared.orientation = .portrait
+        hinge.angle = .pi
         waitForDuoWindow(widthAtLeast: 900, in: app)
         let metadata = """
         window=\(app.windows.firstMatch.frame)
@@ -365,9 +367,20 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
                 list.waitForExistence(timeout: FestivalApp.budget(25)),
                 "\(destination.name): missing \(identifier)"
             )
-            for _ in 0..<destination.swipes where list.isHittable {
-                list.swipeUp()
-                Thread.sleep(forTimeInterval: 0.15)
+            if identifier == "fst.suggestions.list" {
+                let row = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.suggestions.row.'")).firstMatch
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { row.exists && row.isHittable },
+                              "Suggestions must show an accessible row before scrolling")
+                let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.65))
+                let end = start.withOffset(CGVector(dx: 0, dy: -220))
+                for _ in 0..<destination.swipes {
+                    start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+                }
+            } else {
+                for _ in 0..<destination.swipes where list.isHittable {
+                    list.swipeUp()
+                    Thread.sleep(forTimeInterval: 0.15)
+                }
             }
             Thread.sleep(forTimeInterval: 0.5)
             lists.append(list)
