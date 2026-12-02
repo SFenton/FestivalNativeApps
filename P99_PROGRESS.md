@@ -7,6 +7,42 @@ are executable SHA-256 prefixes, not source commits. The scroll gate is
 nearest-rank p99 at 120 Hz-class cadence on **each** of two moving windows;
 opening, launch and transition hitches are separate measurements.
 
+## Live Suggestions: physical iPhone 18 Pro
+
+**Awaiting a phone baseline.** The 20/20 result below was driven motion on a loopback
+fixture. Even on that fixture the separate native-pan experiment did not hit 120 Hz
+p99. Do not compare the two as if the data source were the only change. The folded
+Duo recording is not a Pro baseline either.
+
+1. Verify the USB Pro, installed FST version/build, running container and Instruments
+   target. Leave the existing profile, network and accessibility settings alone.
+   The last Pro inventory recorded `2610.20.01 (245)`: don't silently replace it or
+   attribute its behavior to the newer all-up build.
+2. Observe one populated Suggestions list, with three native drags: first traversal,
+   continuation, reversal. Keep the naturally occurring artwork and publication
+   work enabled. No forced refresh, induced latency, search, synthetic notice, route
+   sweep or run-until-it-passes loop.
+3. Report the presented-frame p95/p99, sample count, fraction over 8.3833 ms, worst
+   interval and Instruments hitch time for each gesture. Count artwork completions,
+   publication responses and socket notices **inside** the measured motion. If none
+   arrive, that workload remains untested. On a build without event markers, overlap
+   is **unknown**, not zero. Short windows are descriptive, not qualification.
+4. If a repeatable miss appears, distinguish a native refresh-rate choice from
+   app or render-server work, then profile the implicated phase separately. Reproduce
+   with the same gestures on a fixture, change one thing, and confirm on-device
+   against a comparable live observation before keeping the change. A coincident
+   response alone does not establish cause.
+
+The [capture command](tools/live_suggestions_capture.py) uses a separate test runner.
+It never installs FST. Raw Instruments and XCTest data stays temporary on the host;
+the retained result is a per-gesture timing and event-count report.
+The locally signed, **not deployed** all-up Release with arrival markers is
+`b1ed2b52e` (arm64 UUID `D08A22DB-0565-3D37-A22F-29033DB28AB9`, executable
+SHA-256 `837265e2493a7dbc70a71356a0546669b8fd2d4e57c04118a23c8180d12ec581`).
+Use the marker image UUID, not just `0.1.0 (1)`, to match a recording to it.
+The standalone runner moved rows on three loopback-fixture drags and issued no
+swipe on the wrong page. Neither check is a production timing result.
+
 ## December 1 follow-up: fast Suggestions scrolling
 
 **Final result:** The signed Release comparison app `1f9bd8470a27` (product

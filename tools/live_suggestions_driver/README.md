@@ -1,0 +1,93 @@
+# Live Suggestions gesture runner
+
+`LiveSuggestionsDriver` is a standalone, opt-in iOS UI-test runner under the runner
+lane. It has no application or package dependency. Its only supported target is:
+
+- scheme: `LiveSuggestionsDriver`
+- product: `LiveSuggestionsGestures.xctest`
+- test bundle: `com.sfenton.live-suggestions-gestures`
+- method: `LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags`
+- attachment: `live-suggestions-gestures`, JSON UTI
+
+## Build only
+
+From the named all-up checkout, run:
+
+```bash
+tools/live_suggestions_driver/build_for_testing.sh
+```
+
+The script generates all project, DerivedData, cache and log files under the primary
+checkout's ignored `apple/build/perf/pro18-live-suggestions-prep/driver/`. It pins
+`DEVELOPER_DIR`, holds the `devcap` build pool, uses a generic iOS destination and
+does not allow provisioning updates. It verifies the generated `.xctestrun` before
+returning.
+
+The default build requests normal automatic Apple Development signing with the
+locally available team. A signing failure is retained in
+`build-for-testing-signed.log`; build preparation does not modify an account,
+provisioning policy or production target. It never passes
+`-allowProvisioningUpdates`.
+
+To compile and inspect the standalone runner when no local provisioning profile
+matches the runner's `.xctrunner`, set `FST_LIVE_SUGGESTIONS_SIGNING=unsigned`.
+That build is compile-only and must not be represented as installable:
+
+```bash
+FST_LIVE_SUGGESTIONS_SIGNING=unsigned tools/live_suggestions_driver/build_for_testing.sh
+```
+
+## Physical-device preconditions
+
+1. On the physical iPhone, launch the normal
+   `com.sfenton.festivalscoretracker.native` installation normally.
+2. Leave the existing player selected and open Suggestions. If there is no existing
+   profile or no populated list, stop; do not select someone to make the test pass.
+3. Keep the app foregrounded or running in the background. Do not run the method
+   when the page is wrong, the player is missing, the list is empty or the app is
+   stopped.
+
+The test method never calls `launch`, `terminate`, `tap`, refresh, profile navigation
+or a service. It reactivates only an already-running background process. It never
+reactivates a stopped app.
+
+## Preflight and capture
+
+Use the [host capture](../live_suggestions_capture.py), not `xcodebuild` alone:
+it verifies the signed runner, current retail PID and Instruments target and is
+the only step that sets the gesture opt-in. The build script prints `MANIFEST`'s
+path. `UDID` must be the USB Pro's UDID; `REPORT` must name a new file.
+
+```bash
+python3 tools/live_suggestions_capture.py preflight --manifest "$MANIFEST" --device "$UDID"
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
+  --purpose "Three observed live Suggestions drags" -- \
+  python3 tools/live_suggestions_capture.py record --device "$UDID" --manifest "$MANIFEST" \
+    --observe-loaded-suggestions --output "$REPORT"
+```
+
+`preflight` is offline, including the provisioning check. Do not add the opt-in
+to CI or the retail app's launch environment. The prepared runner manifest disables
+video and discards system attachments even on failure. Only the aggregate JSON
+survives the host's temporary directory.
+
+## Gesture and attachment contract
+
+The method performs exactly three bounded native `XCUICoordinate` drags on safe
+inner list coordinates: up (first traversal), up (continuation) and down (reversal).
+Before and after every drag it requires a hittable collection view and at least one
+hittable native `fst.suggestions.row.*` button. It proves movement only from
+matching on-device AX row identities and frame displacement. Labels and identifiers
+are never serialized.
+
+Only the native gesture call is bracketed by `mach_absolute_time`. `conditions`
+records the device thermal state (0 nominal to 3 critical) and Low Power Mode
+at the start of each drag, without changing either. The attachment shape is:
+
+```json
+{"version":1,"gestures":[{"index":1,"start_mach":1,"end_mach":2,"moved":true},{"index":2,"start_mach":3,"end_mach":4,"moved":true},{"index":3,"start_mach":5,"end_mach":6,"moved":true}],"conditions":[{"thermal":0,"low_power":false},{"thermal":0,"low_power":false},{"thermal":0,"low_power":false}]}
+```
+
+The values shown above are examples only. All timing values and indexes are integers,
+all keys are fixed, and each record must report `moved: true`.
