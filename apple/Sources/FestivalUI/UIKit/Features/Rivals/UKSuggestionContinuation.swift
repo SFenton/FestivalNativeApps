@@ -4,6 +4,22 @@ import UIKit
 
 // MARK: - Compact continuation rows
 
+/// Refit delegated card and song sizes when the usable viewport resizes, not when it scrolls.
+final class UKSuggestionCompactLayout: UICollectionViewFlowLayout {
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        newBounds.width != collectionView?.bounds.width || super.shouldInvalidateLayout(forBoundsChange: newBounds)
+    }
+
+    override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forBoundsChange: newBounds)
+        if newBounds.width != collectionView?.bounds.width, let flow = context as? UICollectionViewFlowLayoutInvalidationContext {
+            flow.invalidateFlowLayoutDelegateMetrics = true
+            flow.invalidateFlowLayoutAttributes = true
+        }
+        return context
+    }
+}
+
 /// One native song action within a segmented category card. The material and touch
 /// target stay mounted when another song with the same metadata layout enters.
 final class UKSuggestionContinuationCell: UICollectionViewCell {

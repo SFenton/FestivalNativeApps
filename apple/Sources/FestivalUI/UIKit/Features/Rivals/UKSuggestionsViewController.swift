@@ -109,6 +109,7 @@ private final class UKSuggestionsListHolder: UIScrollView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isScrollEnabled = false
+        contentInsetAdjustmentBehavior = .never
         backgroundColor = .clear
     }
 
@@ -525,18 +526,21 @@ final class UKSuggestionsViewController:
         collection.delegate = self
         collection.prefetchDataSource = self
         collection.alwaysBounceVertical = true
-        collection.translatesAutoresizingMaskIntoConstraints = false
         // The list reads as a ScrollView named `fst.suggestions.list` (the SwiftUI element type); a
         // plain scroll view holds the collection view, which does the scrolling.
         let holder = UKSuggestionsListHolder()
         holder.accessibilityIdentifier = "fst.suggestions.list"
-        holder.translatesAutoresizingMaskIntoConstraints = false
         gate.contentView.addSubview(holder)
-        holder.ukPin(to: gate.contentView)
-        collection.translatesAutoresizingMaskIntoConstraints = true
-        collection.frame = holder.bounds
-        collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        pinPageViewport(holder, in: gate.contentView)
+        collection.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(collection)
+        let frame = holder.frameLayoutGuide
+        NSLayoutConstraint.activate([
+            collection.leadingAnchor.constraint(equalTo: frame.leadingAnchor),
+            collection.trailingAnchor.constraint(equalTo: frame.trailingAnchor),
+            collection.topAnchor.constraint(equalTo: frame.topAnchor),
+            collection.bottomAnchor.constraint(equalTo: frame.bottomAnchor),
+        ])
         collection.refreshControl = {
             let control = UIRefreshControl()
             control.tintColor = BrandUIColors.textPrimary
@@ -692,7 +696,7 @@ final class UKSuggestionsViewController:
         for id in changed { heights[id] = nil }
         heights[.footer] = nil
         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
-            collection.setCollectionViewLayout(usesCompactRows ? UICollectionViewFlowLayout() : makeLayout(), animated: false)
+            collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
         }
         dataSource.apply(snapshot, animatingDifferences: false)
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
@@ -703,9 +707,8 @@ final class UKSuggestionsViewController:
 
     private func overlay(_ view: UIView) {
         guard let host = gate?.contentView else { return }
-        view.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(view)
-        view.ukPin(to: host)
+        pinPageViewport(view, in: host)
         inner = view
     }
 
@@ -936,8 +939,8 @@ final class UKSuggestionsViewController:
 
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
                         sizeForItemAt path: IndexPath) -> CGSize {
-        let width = max(1, collectionView.bounds.width - collectionView.adjustedContentInset.left
-                        - collectionView.adjustedContentInset.right - 32)
+        // The holder already excludes the rail. Adjusted insets can still describe the previous edge mid-rotation.
+        let width = max(1, collectionView.bounds.width - 32)
         if measuredAt?.width != width || measuredAt?.traits != collectionView.traitCollection {
             heights.removeAll()
             rowHeights.removeAll()

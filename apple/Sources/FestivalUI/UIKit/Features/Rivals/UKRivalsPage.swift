@@ -209,12 +209,22 @@ class UKRivalsPageViewController:
     /// - Parameter container: The page or its load gate's content view.
     final func placeScrollView(in container: UIView) {
         container.insertSubview(scrollView, at: 0)
+        pinPageViewport(scrollView, in: container)
+    }
+
+    /// Keeps interactive content beside the system rail without cutting off vertical scroll edges.
+    ///
+    /// - Parameters:
+    ///   - viewport: The scroller, its accessibility holder, or its replacement state.
+    ///   - container: The page or reload gate whose safe area follows the system bars.
+    final func pinPageViewport(_ viewport: UIView, in container: UIView) {
+        viewport.translatesAutoresizingMaskIntoConstraints = false
         let guide = container.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            viewport.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            viewport.topAnchor.constraint(equalTo: container.topAnchor),
+            viewport.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
     }
 

@@ -685,6 +685,90 @@ final class SuggestionsJourneyTests: XCTestCase {
         }, "Expected the physical 951x669 inner landscape window, got \(window.frame) at \(hinge.angle) rad")
         try body(app)
     }
+
+    /// Song buttons and the scrolling viewport stay beside either system rail after rotation or folding.
+    @MainActor
+    func testDuoSuggestionsRespectSystemRailAcrossPoses() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try assertRailClearance(at: .large)
+    }
+
+    /// At AX5 the enlarged song buttons remain beside either rail and Filter stays reachable.
+    @MainActor
+    func testDuoSuggestionsRespectEitherRailAtAX5() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try assertRailClearance(at: .accessibilityExtraExtraExtraLarge)
+    }
+
+    @available(iOS 27.3, *)
+    @MainActor
+    private func assertRailClearance(at textSize: UIContentSizeCategory) throws {
+        try withPhysicalUnfoldedDuo(arguments: ["-UIPreferredContentSizeCategoryName", textSize.rawValue]) { app in
+            let device = XCUIDevice.shared
+            let hinge = try XCTUnwrap(device.hinge)
+            let list = app.scrollViews["fst.suggestions.list"]
+            let window = app.windows.firstMatch
+            let poses: [(String, UIDeviceOrientation, CGFloat, CGSize)] = [
+                ("flat", .portrait, .pi, CGSize(width: 951, height: 669)),
+                ("book", .portrait, .pi / 2, CGSize(width: 951, height: 669)),
+                ("cover", .portrait, 0, CGSize(width: 466, height: 678)),
+                ("cover-left", .landscapeLeft, 0, CGSize(width: 678, height: 466)),
+                ("cover-right", .landscapeRight, 0, CGSize(width: 678, height: 466)),
+                ("inner-portrait", .landscapeLeft, .pi, CGSize(width: 669, height: 951)),
+                ("partially-folded-portrait", .landscapeLeft, .pi / 2, CGSize(width: 669, height: 951)),
+            ]
+            var overlaps: [String] = []
+            var railSides: Set<String> = []
+            for (name, orientation, angle, size) in poses where !textSize.isAccessibilityCategory || name.hasPrefix("cover-") {
+                hinge.angle = angle
+                device.orientation = orientation
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                    abs(hinge.angle - angle) < 0.05 && window.frame.size == size && list.exists
+                }, "\(name): the requested Duo viewport was not reached")
+                let tab = app.buttons.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 10), "\(name): missing native Suggestions tab")
+                SongsUITestSupport.waitUntilFrameSettles(tab)
+                let viewport = window.frame
+                let rows = try FestivalApp.snapshotNodes(in: list) {
+                    $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.")
+                        && !$0.frame.isEmpty && viewport.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+                }
+                XCTAssertFalse(rows.isEmpty, "\(name): no visible song buttons")
+                XCTAssertTrue(rows.allSatisfy { !$0.label.isEmpty && $0.frame.height >= 44 }, "\(name): inaccessible song action")
+                record(app, name: "suggestions-rail-\(name)-\(textSize.rawValue)")
+                XCTContext.runActivity(named: "Rail geometry \(name)") { activity in
+                    let attachment = XCTAttachment(string: "\(name): window \(viewport), tab \(tab.frame), list \(list.frame), first row \(rows.first?.frame ?? .zero)")
+                    attachment.name = "geometry-\(name)"
+                    attachment.lifetime = .keepAlways
+                    activity.add(attachment)
+                }
+                if angle > 0 && size.height > size.width {
+                    let filter = app.buttons["fst.suggestions.filter-button"]
+                    XCTAssertTrue(filter.isHittable)
+                    XCTAssertLessThanOrEqual(filter.frame.maxY, tab.frame.minY + 1)
+                } else {
+                    let left = tab.frame.midX < window.frame.midX
+                    railSides.insert(left ? "left" : "right")
+                    let fits: (CGRect) -> Bool = { left ? $0.minX >= tab.frame.maxX - 1 : $0.maxX <= tab.frame.minX + 1 }
+                    if !fits(list.frame) || !rows.allSatisfy({ fits($0.frame) }) {
+                        overlaps.append("\(name): tab \(tab.frame), list \(list.frame), rows \(rows.map(\.frame))")
+                    }
+                    if angle == 0 {
+                        let row = try XCTUnwrap(rows.first)
+                        if abs(row.frame.minX - list.frame.minX - 16) > 1 || abs(list.frame.maxX - row.frame.maxX - 16) > 1 {
+                            overlaps.append("\(name): incorrect margins: list \(list.frame), row \(row.frame)")
+                        }
+                    }
+                }
+                ShellUITestSupport.tapToolbarItem("fst.suggestions.filter-button", overflowLabels: ["Filter", "Filter Suggestions"], in: app)
+                let done = app.buttons["fst.suggestions.filter.done"]
+                XCTAssertTrue(done.waitForExistence(timeout: 10), "\(name): Filter must open")
+                done.tap()
+            }
+            XCTAssertEqual(railSides, ["left", "right"])
+            XCTAssertTrue(overlaps.isEmpty, overlaps.joined(separator: "\n"))
+        }
+    }
     #endif
 
     /// Attach the app's current display to the Xcode result bundle.

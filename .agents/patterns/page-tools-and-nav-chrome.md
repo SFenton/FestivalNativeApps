@@ -122,6 +122,13 @@ their own role promotes them. This follows
 [HIG Designing for iPhone Duo — Vertical controls](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo#Vertical-controls):
 keep native placement, put navigation first, preserve group boundaries and let
 the system handle compression. The horizontal account pill is unchanged.
+
+On UIKit's Compete, Rivals and Suggestions pages, keep the scroll viewport
+beside the system rail. `UKRivalsPageViewController.pinPageViewport` pins its
+horizontal edges to the containing view's live safe area and leaves the vertical
+edges available for native scroll effects. Constrain the viewport, not every
+row: rotating the Duo changes which side is reserved, not the page padding.
+
 Retain each bar-item anchor through value or menu updates. When the list of
 contextual actions changes, publish a replacement native group with the retained
 items: mutating the installed group's items can leave the vertical bar painting

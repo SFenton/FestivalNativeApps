@@ -160,6 +160,30 @@ struct UKCardViewTests {
         #expect(await FrameTicker.wait(timeout: 5) { containsRows(from: 8) && !containsRows(from: 7) } != nil)
     }
 
+    @Test("Suggestions keeps its error and Retry in the same live viewport as the list")
+    func suggestionsRetryFollowsHorizontalSafeArea() async throws {
+        let transport = Catalogue()
+        await transport.serve(7, available: false)
+        let (_, page, window) = try suggestionsHost(transport)
+        defer { window.isHidden = true }
+        try #require(await FrameTicker.wait(timeout: 5) {
+            self.descendants(of: page.view).contains { $0.accessibilityIdentifier == "fst.service-status.retry" }
+        } != nil)
+        let state = try #require(descendants(of: page.view).compactMap { $0 as? UKServiceStatusView }.first)
+        let holder = try #require(descendants(of: page.view).first { $0.accessibilityIdentifier == "fst.suggestions.list" })
+        let retry = try #require(descendants(of: state).first { $0.accessibilityIdentifier == "fst.service-status.retry" })
+        for insets in [UIEdgeInsets(top: 0, left: 80, bottom: 0, right: 0), .init(top: 0, left: 0, bottom: 0, right: 80)] {
+            page.additionalSafeAreaInsets = insets
+            page.view.layoutIfNeeded()
+            let safe = page.view.safeAreaLayoutGuide.layoutFrame
+            for viewport in [holder, state] {
+                let frame = viewport.convert(viewport.bounds, to: page.view)
+                #expect(abs(frame.minX - safe.minX) <= 1 && abs(frame.maxX - safe.maxX) <= 1)
+            }
+            #expect(safe.contains(retry.convert(retry.bounds, to: page.view)))
+        }
+    }
+
     @Test("A continuation slot updates its song, spoken chart and metadata while retaining the row and artwork view")
     func continuationSlotRebindsItsVisibleAndSpokenSong() throws {
         let context = UKContext(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
