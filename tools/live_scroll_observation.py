@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import live_suggestions_capture as capture
 from apple_perf import frame_presentations, read_trace_table
-from live_suggestions_score import native_drag_metrics
+from live_suggestions_score import MAX_FRESH_INPUT_GAP_NS, TIMESTAMP_MATCH_TOLERANCE_NS, native_drag_metrics
 
 SUBSYSTEM = "com.sfenton.fst.page-scroll"
 ROUTES = ("songs", "full-rankings", "full-combo-rankings", "compete", "song-detail", "song-leaderboard",
@@ -53,6 +53,17 @@ def grade(events, frames, swaps):
     """Keep all complete windows and explicitly disqualify lost boundaries or ambiguous motion."""
     active = {}
     pages = {}
+    presentations = {str(f["swap_id"]): f["presented_ns"] for f in frames}
+    input_times = set()
+    for row in swaps:
+        stamp = presentations.get(row.get("swap-id"))
+        raw_hid, raw_swap = row.get("hid-time") or "", row.get("timestamp") or ""
+        if stamp is None or not raw_hid.isdecimal() or not raw_swap.isdecimal():
+            continue
+        hid = int(raw_hid)
+        if (hid > 0 and 0 <= stamp - hid < MAX_FRESH_INPUT_GAP_NS
+                and abs(stamp - int(raw_swap)) <= TIMESTAMP_MATCH_TOLERANCE_NS):
+            input_times.add(hid)
     def page(route):
         return pages.setdefault(route, {"windows": [], "issues": []})
 
@@ -80,6 +91,11 @@ def grade(events, frames, swaps):
             entry["issues"].append("outside-presented-trace")
             continue
         metrics = native_drag_metrics(frames, swaps, lo, time_ns)
+        # A long stationary hold plus a small net displacement is not a sustained scroll.
+        ticks = [lo, *sorted(h for h in input_times if lo < h < time_ns), time_ns]
+        if max(b - a for a, b in zip(ticks, ticks[1:])) > MAX_FRESH_INPUT_GAP_NS:
+            metrics["eligible"] = False
+            metrics["issues"].append("insufficient-input-coverage")
         entry["windows"].append({"direction": "forward" if travel > 0 else "reverse", **metrics})
     for route, _ in active.values():
         page(route)["issues"].append("unpaired-begin")

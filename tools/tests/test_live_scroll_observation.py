@@ -11,6 +11,8 @@ class ObservationTests(unittest.TestCase):
         self.budget = 8_333_333
         self.frames = [{"presented_ns": self.budget * n, "swap_id": str(n), "render_ms": None,
                         "hitch_ms": 0.0, "hitch_type": None} for n in range(1, 1500)]
+        self.swaps = [{"swap-id": f["swap_id"], "hid-time": str(f["presented_ns"] - 150_000),
+                       "timestamp": str(f["presented_ns"])} for f in self.frames]
 
     def drag(self, start, end, route=2, token="12", travel=600):
         return [(start * self.budget, token, route, "Begin", False, 0),
@@ -19,12 +21,13 @@ class ObservationTests(unittest.TestCase):
     def test_idle_unknown_and_insufficient_pages_do_not_share_samples(self):
         self.assertEqual(grade([], self.frames, []), {})
         events = self.drag(10, 340) + self.drag(400, 730, route=3) + self.drag(800, 1130, travel=-620)
-        pages = grade(events, self.frames, [])
+        pages = grade(events, self.frames, self.swaps)
         self.assertEqual({k: p["status"] for k, p in pages.items()}, {2:"inconclusive", 3:"inconclusive"})
 
     def test_three_separate_qualified_windows_include_a_reversal(self):
         events = self.drag(10, 340) + self.drag(400, 730) + self.drag(800, 1130, travel=-620)
-        pages = grade(events, self.frames, [])
+        self.assertEqual(grade(events, self.frames, [])[2]["status"], "inconclusive")
+        pages = grade(events, self.frames, self.swaps)
         self.assertEqual(pages[2]["status"], "pass")
         self.assertEqual(coverage(pages)["status"], "incomplete")
         self.assertNotIn("full-rankings", coverage(pages)["not_observed"])
@@ -32,7 +35,7 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual([w["interval_count"] for w in pages[2]["windows"]], [329] * 3)
         self.assertEqual(sum(w["late_count"] for w in pages[2]["windows"]), 0)
         events += self.drag(1200, 1210)
-        self.assertEqual(grade(events, self.frames, [])[2]["status"], "inconclusive")
+        self.assertEqual(grade(events, self.frames, self.swaps)[2]["status"], "inconclusive")
 
     def test_missing_cancellation_or_overlapping_route_disqualifies(self):
         events = self.drag(10, 340) + self.drag(400, 730) + self.drag(800, 1130, travel=-620)
