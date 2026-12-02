@@ -216,6 +216,11 @@ final class UKLoadingView: UIView {
     typealias Placement = FestivalLoadingView.Placement
 
     private let arc: UKArcView
+    /// Prefers display-rate motion only while this arc replaces a scrolling result.
+    var prefersDisplayRate: Bool {
+        get { arc.prefersDisplayRate }
+        set { arc.prefersDisplayRate = newValue }
+    }
     private let placement: Placement
     private let usesPageRegion: Bool
     /// Hinge provider for `fill` placement.
@@ -317,6 +322,9 @@ final class UKLoadingView: UIView {
 
 /// The spinning arc.
 final class UKArcView: UIView {
+    var prefersDisplayRate = false {
+        didSet { if prefersDisplayRate != oldValue { refreshAnimation() } }
+    }
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private let metrics: FestivalArcMetrics.Size
@@ -429,6 +437,10 @@ final class UKArcView: UIView {
         spin.fromValue = Self.restingAngle
         spin.toValue = Self.restingAngle + 2 * .pi
         spin.duration = FestivalArcMetrics.period
+        if prefersDisplayRate, !UKAccessibility.reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           let maximum = window?.windowScene?.screen.maximumFramesPerSecond, maximum > 60 {
+            spin.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(maximum), preferred: Float(maximum))
+        }
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
         // Anchor the layer timeline to the phase used by SwiftUI's wall clock.
         let fraction = FestivalArcMetrics.angle(at: Date.timeIntervalSinceReferenceDate) / 360

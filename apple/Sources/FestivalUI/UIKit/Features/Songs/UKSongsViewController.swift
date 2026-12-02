@@ -127,6 +127,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var scrollChromeUsesHardEdge = false
     lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     let observations = UKObservationBag()
+    private var listObservation: UKObservation?
     var quickLinks: UKQuickLinks?
     let quickLinksController = QuickLinksController()
     var tasks: [Task<Void, Never>] = []
@@ -212,6 +213,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        observeVisibleList()
+        publicationMayHaveChanged()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
         background.viewWillAppear()
         quickLinks?.didAppear()
@@ -226,6 +229,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
+        listObservation?.cancel()
+        listObservation = nil
         UKRefreshCommands.shared.unregister(self)
         quickLinks?.willDisappear()
         cancelSongArtworkPrefetches()
@@ -306,17 +311,20 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     // MARK: Observation
 
-    private func observeEverything() {
-        observations.observe { [weak self] in self?.installFilterPlacement() }
-        // Rebuilds the list whenever anything it read changes: the session's catalogue,
-        // Shop, selected profile, score index or window layout.
-        observations.observe { [weak self] in
+    /// Re-read all dependencies when this tab or navigation page returns. A covered page
+    /// need not sort the catalogue or apply diffable snapshots for intermediate generations.
+    private func observeVisibleList() {
+        listObservation = UKObservation { [weak self] in
             guard let self else { return }
             // Diffable cell configuration can read the band state after observation has ended.
             _ = self.session.bandLoadState
             _ = self.context.shell?.layout
             self.recompute()
         }
+    }
+
+    private func observeEverything() {
+        observations.observe { [weak self] in self?.installFilterPlacement() }
         observations.observe { [weak self] in
             guard let self else { return }
             let key = [self.session.publicationRevision, self.session.selectionRevision]
@@ -480,7 +488,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     /// new catalogue is read and the rebuilt list fades in (issue #304).
     private func publicationMayHaveChanged() {
         let revision = session.publicationRevision
-        guard revision != shownRevision, !refreshing else { return }
+        guard isVisible, revision != shownRevision, !refreshing else { return }
         refreshing = true
         hasRefreshed = true
         recompute()

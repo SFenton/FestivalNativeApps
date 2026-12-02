@@ -71,11 +71,12 @@ enum SuggestionsPaginationPolicy {
         /// Claims a token if no identical request has already been scheduled.
         ///
         /// - Parameters:
-        ///   - token: Current list boundary.
+        ///   - token: Latest model boundary.
+        ///   - rendered: Boundary in the installed collection snapshot that requested more content.
         ///   - canContinue: Whether more categories are currently available.
         /// - Returns: True for the one request that should run.
-        mutating func claim(_ token: Token, canContinue: Bool) -> Bool {
-            guard canContinue, latest != token else { return false }
+        mutating func claim(_ token: Token, rendered: Token?, canContinue: Bool) -> Bool {
+            guard canContinue, rendered == token, latest != token else { return false }
             latest = token
             return true
         }
@@ -87,7 +88,39 @@ enum SuggestionsPaginationPolicy {
     }
 }
 
-/// Owns one `SuggestionGenerator` for the current (selected player, catalogue publication)
+/// Serializes a source's mutable RNG and pipeline queue away from the UI actor.
+actor SuggestionPageSource {
+    private let generator: SuggestionGenerator
+    private var generation: Int
+
+    /// Starts at the mix generation belonging to this player and catalogue.
+    init(season: Int, generation: Int) {
+        generator = SuggestionGenerator(options: .init(currentSeason: season))
+        self.generation = generation
+    }
+
+    /// Builds catalogue and rival indexes from the same immutable source snapshot.
+    func prepare(
+        songs: [Song], candidates: Set<String>?,
+        scores: [String: [Instrument: PlayerScore]], rivals: RivalsAllResponse?
+    ) {
+        generator.setSource(songs: candidates.map { ids in songs.filter { ids.contains($0.songId) } } ?? songs,
+                            scoresIndex: scores)
+        if let rivals { generator.setRivalData(RivalDataIndex.build(from: rivals)) }
+    }
+
+    /// Advances the seeded mix; a delayed request from a superseded mix consumes nothing.
+    func next(_ count: Int, generation requested: Int) -> [SuggestionCategory]? {
+        guard requested >= generation else { return nil }
+        while generation < requested {
+            generator.resetForEndless()
+            generation += 1
+        }
+        return generator.getNext(count)
+    }
+}
+
+/// Owns one `SuggestionPageSource` for the current (selected player, catalogue publication)
 /// pair, the incrementally-loaded category list, and the persisted filter draft.
 ///
 /// A fresh `SuggestionsViewModel` belongs to one `SuggestionsScreen` instance (created as
@@ -128,9 +161,11 @@ final class SuggestionsViewModel {
     /// nothing is generated until they match again (paused, never re-labelled).
     private(set) var candidatesPaused = false
     @ObservationIgnored
-    private var generator: SuggestionGenerator?
+    private var generator: SuggestionPageSource?
     @ObservationIgnored
     private var sourceIdentity: String?
+    @ObservationIgnored
+    private weak var sourceSession: FestivalSession?
 
     /// Start with a previously saved (or default) filter draft.
     ///
@@ -193,12 +228,14 @@ final class SuggestionsViewModel {
         if categories.isEmpty, loadState != .loading { loadState = .loading }
         do {
             let payload = try await session.catalog()
+            guard session.selectedPlayer?.accountId == player.accountId, session.playerLoadState == .available else { return }
             if let required = candidatePublicationId, required != payload.observedPublicationId {
                 generator = nil
                 sourceIdentity = nil
                 categories = []
                 latestBatchIds = []
                 mixGeneration += 1
+                isLoadingMore = false
                 candidatesPaused = true
                 loadState = .loaded
                 return
@@ -210,6 +247,7 @@ final class SuggestionsViewModel {
             if identity != sourceIdentity {
                 sourceIdentity = identity
                 mixGeneration += 1
+                isLoadingMore = false
                 let requestedMixGeneration = mixGeneration
                 generator = nil
                 categories = []
@@ -220,14 +258,15 @@ final class SuggestionsViewModel {
                     currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
                 )
                 currentSeason = season
-                let engine = SuggestionGenerator(options: .init(currentSeason: season))
-                let songs = candidateSongIds.map { ids in payload.catalog.songs.filter { ids.contains($0.songId) } }
-                    ?? payload.catalog.songs
-                engine.setSource(songs: songs, scoresIndex: session.selectedPlayerScores)
-                if let rivalsAll = await rivalsAll(session: session, accountId: player.accountId) {
-                    engine.setRivalData(RivalDataIndex.build(from: rivalsAll))
-                }
+                let engine = SuggestionPageSource(season: season, generation: requestedMixGeneration)
+                let scores = session.selectedPlayerScores, candidates = candidateSongIds
+                let rivals = await rivalsAll(session: session, accountId: player.accountId)
                 guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                await engine.prepare(songs: payload.catalog.songs, candidates: candidates, scores: scores, rivals: rivals)
+                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                guard session.selectedPlayer?.accountId == player.accountId,
+                      session.publicationId == payload.observedPublicationId else { invalidate(); return }
+                sourceSession = session
                 generator = engine
             }
             if categories.isEmpty {
@@ -253,12 +292,16 @@ final class SuggestionsViewModel {
     func loadMore(expectedMixGeneration: Int) async {
         guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
-        defer { isLoadingMore = false }
+        defer { if expectedMixGeneration == mixGeneration { isLoadingMore = false } }
         #if DEBUG && os(iOS)
         let measurement = UIKitLayoutCostProbe.begin(.suggestionGeneration)
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
-        let next = generator.getNext(Self.pageSize)
+        guard let next = await generator.next(Self.pageSize, generation: expectedMixGeneration),
+              mixGeneration == expectedMixGeneration, self.generator === generator else { return }
+        guard let session = sourceSession, let player = session.selectedPlayer, let publication = session.publicationId,
+              sourceIdentity == Self.identity(accountId: player.accountId, observedPublicationId: publication)
+        else { invalidate(); return }
         if next.isEmpty {
             hasMore = false
         } else {
@@ -277,9 +320,9 @@ final class SuggestionsViewModel {
             && loadState == .loading
         guard !isBuildingInitialGenerator else { return }
         mixGeneration += 1
+        isLoadingMore = false
         latestBatchIds = []
-        guard let generator else { return }
-        generator.resetForEndless()
+        guard generator != nil else { return }
         categories = []
         hasMore = true
     }
@@ -287,8 +330,10 @@ final class SuggestionsViewModel {
     /// Force a full reload on the next `ensureLoaded` (e.g. after a profile change).
     func invalidate() {
         mixGeneration += 1
+        isLoadingMore = false
         generator = nil
         sourceIdentity = nil
+        sourceSession = nil
         categories = []
         latestBatchIds = []
         hasMore = true

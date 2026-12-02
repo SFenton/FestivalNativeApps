@@ -1949,6 +1949,7 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.reveal(highlights, in: app, scrollingUp: true)
         let originalHighlights = try XCTUnwrap(highlights.value as? String)
         SongsUITestSupport.setSwitch(highlights, to: "1")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         selectSection("Songs", in: app)
         let orbit = app.buttons["fst.songs.row.fixture-orbit"]
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
@@ -2119,6 +2120,7 @@ final class SongsJourneyTests: XCTestCase {
         selectSection("Settings", in: app)
         SongsUITestSupport.reveal(icons, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(icons, to: "1")
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: highlights, in: app)
         SongsUITestSupport.reveal(highlights, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(highlights, to: originalHighlights)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)

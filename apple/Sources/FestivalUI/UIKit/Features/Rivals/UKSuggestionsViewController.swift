@@ -53,11 +53,7 @@ final class UKSuggestionInitialBatchCell: UKFittedCardBatchCell<UKSuggestionCard
     }
 
     override func fittedHeight(_ card: UKSuggestionCardView, width: CGFloat) -> CGFloat {
-        let standard = !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        if standard, let fit = card.measuredCell, fit.width == width && fit.traits == traitCollection { return fit.height }
-        let height = UKSelfSizing.fittingHeight(of: card, width: width)
-        if standard { card.measuredCell = (width, traitCollection, height) }
-        return height
+        card.fittedHeight(at: width, traits: traitCollection)
     }
 
     override func prepareForReuse() {
@@ -130,11 +126,20 @@ private final class UKSuggestionsListHolder: UIScrollView {
 /// The Duo dual-source Item Shop pane (``SuggestionsCarouselPane``) is shelved with
 /// ``DualSourcePolicy``, so only the page itself is drawn.
 final class UKSuggestionsViewController:
-    UKRivalsPageViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UKPageMenuProviding {
-    private enum Section: Hashable { case cards, footer }
+    UKRivalsPageViewController, UICollectionViewDelegateFlowLayout, UICollectionViewDataSourcePrefetching, UKPageMenuProviding {
+    private enum Section: Hashable { case cards, continuations, footer }
     private enum Item: Hashable {
         case categories([String])
+        case heading(String)
+        case song(String, String)
         case footer
+
+        var continuationCategory: String? {
+            switch self {
+            case .heading(let id), .song(let id, _): id
+            case .categories, .footer: nil
+            }
+        }
     }
 
     private enum Mode: Equatable {
@@ -152,6 +157,12 @@ final class UKSuggestionsViewController:
     private var cards: [String: (category: SuggestionCategory, view: UKSuggestionCardView)] = [:]
     private var visibleList: [SuggestionCategory] = []
     private var groupSize = 1
+    private var usesCompactRows: Bool { groupSize > 1 && collection.traitCollection.userInterfaceIdiom == .phone }
+    private var compactItems: [[Item]] = []
+    private var heights: [Item: CGFloat] = [:]
+    private var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
+    private var measuredAt: (width: CGFloat, traits: UITraitCollection)?
+    private var headings: [String: UIView] = [:]
     private var logicalIndices: [String: Int] = [:]
     private var previousVisible: Set<Int> = []
     private var previousDirection: SongsArtworkDirection?
@@ -163,6 +174,7 @@ final class UKSuggestionsViewController:
 
     private var renderedCategories: [String: SuggestionCategory] = [:]
     private var renderedInstruments: Set<Instrument> = []
+    private var renderedRevision: Int?
     private var initialBatch: (mix: Int, batch: Int)?
     private var fadeIndexes: [String: Int] = [:]
     private var entered: Set<String> = []
@@ -179,7 +191,12 @@ final class UKSuggestionsViewController:
     private var cardWarmInterruptionTask: Task<Void, Never>?
     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
     private var presentationGeneration = 0
-    private var renderedBatchGeneration: Int?
+    private var renderedBoundary: SuggestionsPaginationPolicy.Token?
+    private struct FooterState: Equatable {
+        let more: Bool
+        let loading: Bool
+    }
+    private var renderedFooter: FooterState?
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
@@ -216,6 +233,9 @@ final class UKSuggestionsViewController:
     override func viewDidLoad() {
         super.viewDidLoad()
         collection.accessibilityIdentifier = "fst.suggestions.collection"
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) {
+            (page: UKSuggestionsViewController, _) in page.collection.collectionViewLayout.invalidateLayout()
+        }
         observations.observe { [weak self] in
             _ = FestivalSheetCoverage.shared.count
             self?.updateArtworkWindow()
@@ -310,6 +330,8 @@ final class UKSuggestionsViewController:
     private func scrollIdentifier(_ item: Item) -> String? {
         switch item {
         case let .categories(ids): "categories:\(ids.joined(separator: ","))"
+        case let .heading(id): "heading:\(id)"
+        case let .song(category, song): "song:\(category):\(song)"
         case .footer: "footer"
         }
     }
@@ -490,9 +512,11 @@ final class UKSuggestionsViewController:
     // MARK: List
 
     private func installList() {
+        renderedBoundary = nil
         let key = session.selectedPlayer?.accountId
         let gate = UKReloadGate(
-            key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions", spinnerIdentifier: "fst.suggestions.loading"
+            key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions",
+            spinnerIdentifier: "fst.suggestions.loading", prefersDisplayRateOnReload: true
         )
         gate.onReveal = { [weak self] in self?.view.setNeedsLayout() }
         self.gate = gate
@@ -542,6 +566,35 @@ final class UKSuggestionsViewController:
     }
 
     private func updateList() {
+        // A publication notification can precede its replacement catalogue. Do not fit the old
+        // mix against new score/artwork state and then fit the real replacement a second time.
+        if let renderedRevision, renderedRevision != session.publicationRevision,
+           renderedBoundary?.mixGeneration == viewModel.mixGeneration, !viewModel.categories.isEmpty {
+            viewModel.invalidate()
+        }
+        let token = SuggestionsPaginationPolicy.Token(
+            mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration,
+            filter: viewModel.filter, visibleInstruments: visibleInstruments
+        )
+        let footer = FooterState(more: viewModel.hasMore, loading: viewModel.isLoadingMore)
+        if renderedBoundary == token, renderedRevision == session.publicationRevision,
+           groupSize == desiredGroupSize, usesCompactRows, !collection.isHidden, inner == nil,
+           viewModel.loadState == .loaded, let dataSource {
+            if footer != renderedFooter {
+                if renderedFooter?.more != footer.more {
+                    heights[.footer] = nil
+                    collection.collectionViewLayout.invalidateLayout()
+                }
+                if let path = dataSource.indexPath(for: .footer),
+                   let cell = collection.cellForItem(at: path) as? UKSuggestionFooterCell {
+                    cell.configure(hasMore: footer.more, isLoadingMore: footer.loading) { [weak self] in
+                        Task { @MainActor in await self?.refresh() }
+                    }
+                }
+                renderedFooter = footer
+            }
+            return
+        }
         cancelCardWarmup()
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
@@ -579,11 +632,11 @@ final class UKSuggestionsViewController:
         }
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
-        let appendedBatch = renderedBatchGeneration != generation
+        let appendedBatch = renderedBoundary?.batchGeneration != generation
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
             initialBatch = (mix, generation)
         }
-        guard showsCollection, let dataSource else { cancelArtworkWindow(); return }
+        guard showsCollection, let dataSource else { renderedBoundary = nil; cancelArtworkWindow(); return }
         // A prefetched continuation must be painted on its first visible frame, even during a fling.
         let playsEntrance = initialBatch?.batch == generation && !settledGenerations.contains(generation)
         fadeIndexes = FadeStagger.batchIndexes(
@@ -593,31 +646,58 @@ final class UKSuggestionsViewController:
             beginBatchEntrance(generation: generation, count: fadeIndexes.count)
         }
         let instruments = visibleInstruments
-        let instrumentsChanged = renderedInstruments != instruments
-        if instrumentsChanged { cards.removeAll() }
+        let inputsChanged = renderedInstruments != instruments || renderedRevision != session.publicationRevision
+        if inputsChanged {
+            cards.removeAll()
+            heights.removeAll()
+            rowHeights.removeAll()
+        }
         let existing = Set(dataSource.snapshot().itemIdentifiers)
         groupSize = desiredGroupSize
         let first = Array(visibleList.prefix(groupSize))
-        let groups = (first.isEmpty ? [] : [first]) + visibleList.dropFirst(first.count).map { [$0] }
+        let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
         previousVisible.removeAll()
-        let changed: [Item] = groups.compactMap { group in
+        let changedCards = groups.compactMap { group -> Item? in
             let item = Item.categories(group.map(\.id))
-            return existing.contains(item) && (instrumentsChanged || group.contains { renderedCategories[$0.id] != $0 }) ? item : nil
+            return existing.contains(item) && (inputsChanged || group.contains { renderedCategories[$0.id] != $0 }) ? item : nil
+        }
+        let continuations = usesCompactRows ? visibleList.dropFirst(first.count) : []
+        var changed = changedCards
+        let rows: [Item] = continuations.flatMap { category -> [Item] in
+            let items: [Item] = [.heading(category.id)] + category.songs.map { .song(category.id, $0.id) }
+            if inputsChanged || renderedCategories[category.id] != category {
+                headings[category.id] = nil
+                changed.append(contentsOf: items.filter(existing.contains))
+            }
+            return items
         }
         renderedCategories = Dictionary(uniqueKeysWithValues: visibleList.map { ($0.id, $0) })
         renderedInstruments = instruments
+        renderedRevision = session.publicationRevision
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        snapshot.appendSections([.cards, .footer])
+        snapshot.appendSections(usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+        if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
         snapshot.appendItems([.footer], toSection: .footer)
-        if instrumentsChanged || Set(snapshot.itemIdentifiers) != existing {
+        if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
             collection.ukScrollReflowIntentDidChange()
         }
         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
+        for removed in existing.subtracting(snapshot.itemIdentifiers) {
+            heights[removed] = nil
+            if case let .heading(id) = removed { headings[id] = nil }
+        }
+        compactItems = usesCompactRows ? snapshot.sectionIdentifiers.map { snapshot.itemIdentifiers(inSection: $0) } : []
+        for id in changed { heights[id] = nil }
+        heights[.footer] = nil
+        if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
+            collection.setCollectionViewLayout(usesCompactRows ? UICollectionViewFlowLayout() : makeLayout(), animated: false)
+        }
         dataSource.apply(snapshot, animatingDifferences: false)
-        warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation)
-        renderedBatchGeneration = generation
+        if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+        renderedBoundary = token
+        renderedFooter = footer
         updateArtworkWindow()
     }
 
@@ -630,12 +710,26 @@ final class UKSuggestionsViewController:
     }
 
     private func configureDataSource() {
+        collection.register(UKSuggestionHeadingCell.self, forCellWithReuseIdentifier: "suggestions.heading")
+        for kind: SuggestionRowLayout in [.hidden, .season, .singleInstrument, .percentile, .unfcAccuracy, .rival, .instrumentChips] {
+            collection.register(UKSuggestionContinuationCell.self, forCellWithReuseIdentifier: "suggestions.row.\(kind)")
+        }
         collection.register(UKSuggestionCell.self, forCellWithReuseIdentifier: UKSuggestionCell.reuse)
         collection.register(UKSuggestionInitialBatchCell.self, forCellWithReuseIdentifier: UKSuggestionInitialBatchCell.reuse)
         collection.register(UKSuggestionFooterCell.self, forCellWithReuseIdentifier: UKSuggestionFooterCell.reuse)
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [weak self] collection, indexPath, item in
             guard let self else { return nil }
             switch item {
+            case let .heading(id):
+                let cell = collection.dequeueReusableCell(withReuseIdentifier: "suggestions.heading", for: indexPath) as! UKSuggestionHeadingCell
+                cell.show(self.heading(for: id))
+                return cell
+            case let .song(id, songID):
+                let (song, segment) = self.continuationSong(id: songID, categoryID: id)
+                let reuse = "suggestions.row.\(SuggestionRowLayout.forCategory(id))"
+                let cell = collection.dequeueReusableCell(withReuseIdentifier: reuse, for: indexPath) as! UKSuggestionContinuationCell
+                cell.bind(song, key: id, segment: segment, context: self.context, season: self.viewModel.currentSeason, instruments: self.renderedInstruments)
+                return cell
             case let .categories(ids):
                 if ids.count > 1 {
                     let cell = collection.dequeueReusableCell(
@@ -828,6 +922,78 @@ final class UKSuggestionsViewController:
 
     // MARK: Delegate
 
+    /// The compact feed keeps the measured first batch intact and virtualizes each subsequent song.
+    func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
+                        insetForSectionAt section: Int) -> UIEdgeInsets {
+        .init(top: section == 0 ? 16 : 0, left: 16,
+              bottom: section == 0 ? UKSuggestionInitialBatchCell.spacing : (section == compactItems.count - 1 ? 16 : 0), right: 16)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
+                        minimumLineSpacingForSectionAt section: Int) -> CGFloat {
+        section == 0 ? UKSuggestionInitialBatchCell.spacing : 0
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
+                        sizeForItemAt path: IndexPath) -> CGSize {
+        let width = max(1, collectionView.bounds.width - collectionView.adjustedContentInset.left
+                        - collectionView.adjustedContentInset.right - 32)
+        if measuredAt?.width != width || measuredAt?.traits != collectionView.traitCollection {
+            heights.removeAll()
+            rowHeights.removeAll()
+            measuredAt = (width, collectionView.traitCollection)
+        }
+        // UIKit can ask about disappearing sections while replacing layouts at a text-size change.
+        guard compactItems.indices.contains(path.section), compactItems[path.section].indices.contains(path.item) else { return .zero }
+        let item = compactItems[path.section][path.item]
+        if let height = heights[item] { return .init(width: width, height: height) }
+        let height: CGFloat
+        switch item {
+        case .categories(let ids):
+            height = ids.reduce(CGFloat(max(0, ids.count - 1)) * UKSuggestionInitialBatchCell.spacing) { sum, id in
+                guard let category = renderedCategories[id] else { preconditionFailure("Missing Suggestions batch category") }
+                let view = card(for: category, defersArtwork: true)
+                return sum + view.fittedHeight(at: width, traits: collectionView.traitCollection)
+            }
+        case .heading(let id):
+            height = 8 + UKSelfSizing.fittingHeight(of: heading(for: id), width: max(1, width - 8))
+        case .song(let categoryID, let songID):
+            let (song, segment) = continuationSong(id: songID, categoryID: categoryID)
+            let key = UKSuggestionRowHeightKey(key: categoryID, item: song)
+            let body: CGFloat
+            if let key, let cached = rowHeights[key] { body = cached }
+            else {
+                let row = UKSuggestionContinuationCell.makeRow(song, key: categoryID, context: context,
+                                                               season: viewModel.currentSeason, instruments: renderedInstruments)
+                body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
+                if let key { rowHeights[key] = body }
+            }
+            height = body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
+                + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
+        case .footer:
+            let footer = UKSuggestionFooterCell()
+            footer.configure(hasMore: viewModel.hasMore, isLoadingMore: viewModel.isLoadingMore, startNewMix: {})
+            height = UKSelfSizing.fittingHeight(of: footer.contentView, width: width)
+        }
+        heights[item] = height
+        return .init(width: width, height: height)
+    }
+
+    private func heading(for id: String) -> UIView {
+        if let heading = headings[id] { return heading }
+        guard let category = renderedCategories[id] else { preconditionFailure("Missing Suggestions heading") }
+        let heading = UKSuggestionCardView.makeHeading(for: category)
+        heading.accessibilityIdentifier = "fst.suggestions.category.\(id)"
+        headings[id] = heading
+        return heading
+    }
+
+    private func continuationSong(id: String, categoryID: String) -> (SuggestionSongItem, FestivalGroupSegment) {
+        guard let category = renderedCategories[categoryID], let i = category.songs.firstIndex(where: { $0.id == id })
+        else { preconditionFailure("Missing song in the installed Suggestions snapshot") }
+        return (category.songs[i], .position(index: i, count: category.songs.count, columns: 1))
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         #if DEBUG
         if indexPath.section == 0 {
@@ -846,8 +1012,10 @@ final class UKSuggestionsViewController:
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        let index = indexPaths.filter { $0.section == 0 }.compactMap { path -> Int? in
-            guard case let .categories(ids) = dataSource?.itemIdentifier(for: path), ids.count == 1,
+        let index = indexPaths.compactMap { path -> Int? in
+            guard let item = dataSource?.itemIdentifier(for: path) else { return nil }
+            if let id = item.continuationCategory { return logicalIndices[id] }
+            guard case let .categories(ids) = item, ids.count == 1,
                   let id = ids.first else { return nil }
             return logicalIndices[id]
         }.max()
@@ -896,7 +1064,12 @@ final class UKSuggestionsViewController:
               !FestivalSheetCoverage.shared.isCovered, let dataSource else { return }
         var visible: Set<Int> = []
         for cell in collection.visibleCells {
-            guard let path = collection.indexPath(for: cell), case let .categories(ids) = dataSource.itemIdentifier(for: path) else { continue }
+            guard let path = collection.indexPath(for: cell), let item = dataSource.itemIdentifier(for: path) else { continue }
+            if let id = item.continuationCategory, let index = logicalIndices[id] {
+                visible.insert(index)
+                continue
+            }
+            guard case let .categories(ids) = item else { continue }
             if let batch = cell as? UKSuggestionInitialBatchCell {
                 let viewport = collection.convert(collection.bounds, to: batch.contentView)
                 for (id, card) in zip(ids, batch.cards) where !card.frame.isEmpty && viewport.intersects(card.frame) {
@@ -970,8 +1143,11 @@ final class UKSuggestionsViewController:
 
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
+        headings.removeAll()
+        heights.removeAll()
+        rowHeights.removeAll()
         cancelCardWarmup()
-        renderedBatchGeneration = nil
+        renderedBoundary = nil
         cancelArtworkWindow()
         lastArtworkOffset = nil
         artworkDirection = .forward
@@ -993,7 +1169,8 @@ final class UKSuggestionsViewController:
             visibleInstruments: visibleInstruments
         )
         guard continuationClaims.claim(
-            token, canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+            token, rendered: renderedBoundary,
+            canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
         ) else { return }
         runTask { [weak self] in
             guard let self else { return }
@@ -1003,7 +1180,7 @@ final class UKSuggestionsViewController:
                 filter: self.viewModel.filter,
                 visibleInstruments: self.visibleInstruments
             )
-            guard current == token else { return }
+            guard current == token, self.renderedBoundary == token else { return }
             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
         }
     }

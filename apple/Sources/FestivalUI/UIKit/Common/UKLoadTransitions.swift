@@ -144,6 +144,8 @@ final class UKReloadGate: UIView {
     private var keyPending = false
     private var timer: Task<Void, Never>?
     private let retainsFrame: Bool
+    private let prefersDisplayRateOnReload: Bool
+    private var renderVersion: UInt = 0
     private var lastReveal: UKReloadReveal?
 
     /// Called just before the content is revealed (``FestivalReloadGate`` `onReveal`).
@@ -165,10 +167,13 @@ final class UKReloadGate: UIView {
     ///   - spinnerLabel: Spoken label of the spinner.
     ///   - spinnerIdentifier: Spinner identifier.
     ///   - retainsFrame: Keep the content laid out after its first reveal.
-    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil, retainsFrame: Bool = false) {
+    ///   - prefersDisplayRateOnReload: Let the visible arc match a scrolling result's cadence during replacement.
+    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil,
+         retainsFrame: Bool = false, prefersDisplayRateOnReload: Bool = false) {
         transition = ReloadTransition(isLoading: isLoading)
         shownKey = key
         self.retainsFrame = retainsFrame
+        self.prefersDisplayRateOnReload = prefersDisplayRateOnReload
         spinner = UKLoadingView(accessibilityLabel: spinnerLabel, placement: .fill, identifier: spinnerIdentifier)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -255,9 +260,12 @@ final class UKReloadGate: UIView {
     // MARK: Render
 
     private func render(animation: (FadeKind, TimeInterval)?) {
+        renderVersion &+= 1
+        let version = renderVersion
         let hasContent = transition.hasShownContent
         let showsResult = transition.showsContent && !keyPending
         let spinnerAlpha: CGFloat = transition.showsSpinner || keyPending ? 1 : 0
+        if prefersDisplayRateOnReload { spinner.prefersDisplayRate = hasContent && !showsResult }
         let contentAlpha: CGFloat = retainsFrame ? (hasContent ? 1 : 0) : (showsResult ? 1 : 0)
         let apply = { [self] in
             spinner.alpha = spinnerAlpha
@@ -276,7 +284,11 @@ final class UKReloadGate: UIView {
             case .content: animator = UKFadeIn.animator(duration: duration)
             }
             animator.addAnimations(apply)
-            animator.addCompletion { [weak self] _ in self?.contentView.isHidden = !(self?.retainsFrame == true ? hasContent : showsResult) }
+            animator.addCompletion { [weak self] _ in
+                // A spinner-out completion can arrive after the next render has started revealing the result.
+                guard let self, renderVersion == version else { return }
+                contentView.isHidden = !(retainsFrame ? hasContent : showsResult)
+            }
             animator.startAnimation()
         } else {
             apply()

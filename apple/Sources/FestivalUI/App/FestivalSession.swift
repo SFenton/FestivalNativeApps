@@ -45,6 +45,8 @@ final class FestivalSession {
     @ObservationIgnored
     private var sharedClient: FestivalAPI?
     @ObservationIgnored
+    private var catalogLoad: CatalogLoad?
+    @ObservationIgnored
     let artwork: ArtworkCache
     @ObservationIgnored
     private let thumbnails = NSCache<NSString, DecodedArtwork>()
@@ -165,12 +167,42 @@ final class FestivalSession {
         return created
     }
 
-    /// Load songs and publish their verified generation to the navigation shell.
+    /// One in-flight read for this session revision, never a cache of completed catalogues.
+    @MainActor private final class CatalogLoad {
+        let revision: Int
+        let task: Task<CatalogPayload, Error>
+        var waiters: Set<UUID> = []
+
+        init(revision: Int, client: FestivalAPI) {
+            self.revision = revision
+            task = Task { try await client.catalog() }
+        }
+    }
+
+    /// Load songs and publish their verified generation to the navigation shell. Pages
+    /// reacting to the same publication share the pending read, not a retained result.
     ///
     /// - Returns: Catalog data with explicit freshness and publication provenance.
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func catalog() async throws -> CatalogPayload {
-        let payload = try await client().catalog()
+        try Task.checkCancellation()
+        let load: CatalogLoad
+        if let current = catalogLoad, current.revision == publicationRevision {
+            load = current
+        } else {
+            load = CatalogLoad(revision: publicationRevision, client: try client())
+            catalogLoad = load
+        }
+        let waiter = UUID()
+        load.waiters.insert(waiter)
+        let payload = try await withTaskCancellationHandler {
+            defer { releaseCatalogWaiter(waiter, from: load) }
+            let value = try await load.task.value
+            try Task.checkCancellation()
+            return value
+        } onCancel: {
+            Task { @MainActor in self.releaseCatalogWaiter(waiter, from: load) }
+        }
         try await observe(publicationId: payload.observedPublicationId)
         if catalogCurrentSeason != payload.catalog.currentSeason {
             catalogCurrentSeason = payload.catalog.currentSeason
@@ -181,6 +213,13 @@ final class FestivalSession {
             artworkPaths = Array(candidates.shuffled().prefix(100))
         }
         return payload
+    }
+
+    /// A departing page cannot cancel the transfer another page still needs.
+    private func releaseCatalogWaiter(_ waiter: UUID, from load: CatalogLoad) {
+        guard load.waiters.remove(waiter) != nil, load.waiters.isEmpty else { return }
+        if catalogLoad === load { catalogLoad = nil }
+        load.task.cancel()
     }
 
     /// Read the independent, publication-aware public Item Shop feed.
