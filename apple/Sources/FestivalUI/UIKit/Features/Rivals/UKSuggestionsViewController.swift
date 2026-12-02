@@ -452,7 +452,8 @@ final class UKSuggestionsViewController:
     private func installList() {
         let key = session.selectedPlayer?.accountId
         let gate = UKReloadGate(
-            key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions", spinnerIdentifier: "fst.suggestions.loading"
+            key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions",
+            spinnerIdentifier: "fst.suggestions.loading", prefersDisplayRateOnReload: true
         )
         gate.onReveal = { [weak self] in self?.view.setNeedsLayout() }
         self.gate = gate
@@ -503,6 +504,12 @@ final class UKSuggestionsViewController:
 
     private func updateList() {
         cancelCardWarmup()
+        // A publication notification can precede its replacement catalogue. Do not fit the old
+        // mix against new score/artwork state and then fit the real replacement a second time.
+        if let renderedRevision, renderedRevision != session.publicationRevision,
+           renderedBoundary?.mixGeneration == viewModel.mixGeneration, !viewModel.categories.isEmpty {
+            viewModel.invalidate()
+        }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
         defer { UIKitLayoutCostProbe.end(measurement) }

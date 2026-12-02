@@ -36,32 +36,94 @@ private actor UKArtworkFailingFixtureTransport: HTTPTransport {
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
-    @Test("An open compact Suggestions list switches to wrapping category cards at AX5 and restores compact rows")
-    func compactSuggestionsAdaptsToLiveTextSize() async throws {
-        struct Catalogue: HTTPTransport {
-            func send(_ request: URLRequest) async throws -> HTTPResult {
-                switch request.url?.path {
-                case "/api/publication":
-                    return HTTPResult(status: 200, data: Data(#"{"contractVersion":1,"publicationId":7,"publishedScrapeId":7,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8))
-                case "/api/player/fixture-player-1":
-                    return HTTPResult(status: 200, data: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1","totalScores":0,"scores":[]}"#.utf8), headers:["X-FST-Publication-Id":"7"])
-                case "/api/songs":
-                    let songs = (1...40).map { #"{"songId":"fixture-\#($0)","title":"Fixture \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
-                    return HTTPResult(status: 200, data: Data("{\"count\":40,\"songs\":[\(songs.joined(separator: ","))]}".utf8),
-                                      headers: ["X-FST-Publication-Id":"7"])
-                case "/api/player/fixture-player-1/rivals/all": return HTTPResult(status: 404, data: Data())
-                default: throw FestivalAPIError.invalidResource
-                }
+    private actor Catalogue: HTTPTransport {
+        private var publication = 7
+        private var available = true
+        private(set) var catalogueReads: [Int] = []
+
+        func serve(_ publication: Int, available: Bool) {
+            self.publication = publication
+            self.available = available
+        }
+
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            let headers = ["X-FST-Publication-Id": "\(publication)"]
+            switch request.url?.path {
+            case "/api/publication":
+                return HTTPResult(status: 200, data: Data(#"{"contractVersion":1,"publicationId":\#(publication),"publishedScrapeId":\#(publication),"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8))
+            case "/api/player/fixture-player-1":
+                return HTTPResult(status: 200, data: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1","totalScores":0,"scores":[]}"#.utf8), headers: headers)
+            case "/api/songs":
+                catalogueReads.append(publication)
+                guard available else { throw URLError(.notConnectedToInternet) }
+                let songs = (1...40).map { #"{"songId":"fixture-\#(publication)-\#($0)","title":"Fixture \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
+                return HTTPResult(status: 200, data: Data("{\"count\":40,\"songs\":[\(songs.joined(separator: ","))]}".utf8), headers: headers)
+            case "/api/player/fixture-player-1/rivals/all": return HTTPResult(status: 404, data: Data())
+            default: throw FestivalAPIError.invalidResource
             }
         }
+    }
+
+    @Test("Songs skips hidden catalogue revisions and resumes its live list when it returns")
+    func hiddenSongsReobservesLatestPublication() async throws {
+        let transport = Catalogue()
         let origin = try #require(URL(string: "http://127.0.0.1:9"))
-        let api = try FestivalAPI(baseURL: origin, transport: Catalogue())
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
+        let session = FestivalSession(factory: { api })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = songs
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func shows(_ id: Int) -> Bool { songs.visibleSongs.first?.songId.hasPrefix("fixture-\(id)-") == true }
+        try #require(await FrameTicker.wait(timeout: 8) { shows(7) } != nil)
+        window.rootViewController = UIViewController()
+        try #require(await FrameTicker.wait(timeout: 3) { !songs.isVisible } != nil)
+        var observed = session.publicationRevision
+        let observer = UKObservation { observed = session.publicationRevision }
+        defer { observer.cancel() }
+        for id in [8, 9] {
+            await transport.serve(id, available: true)
+            _ = try await session.refreshPublication()
+            try #require(await FrameTicker.wait(timeout: 3) { observed == session.publicationRevision } != nil)
+            #expect(!songs.refreshing && shows(7))
+        }
+        #expect(await transport.catalogueReads.allSatisfy { $0 == 7 })
+        window.rootViewController = songs
+        try #require(await FrameTicker.wait(timeout: 8) { shows(9) && !songs.refreshing } != nil)
+        await transport.serve(10, available: true)
+        _ = try await session.refreshPublication()
+        #expect(await FrameTicker.wait(timeout: 8) { shows(10) && !songs.refreshing } != nil)
+    }
+
+    @Test("Only a visible replacement arc opts into display-rate motion")
+    func displayRateRequestEndsWithReload() async throws {
+        let gate = UKReloadGate(key: 7, isLoading: false, prefersDisplayRateOnReload: true)
+        let arc = try #require(descendants(of: gate).compactMap { $0 as? UKArcView }.first)
+        #expect(!arc.prefersDisplayRate)
+        gate.update(key: 8, isLoading: true)
+        #expect(arc.prefersDisplayRate)
+        gate.update(key: 8, isLoading: false)
+        #expect(await FrameTicker.wait(timeout: 4) { !arc.prefersDisplayRate && !gate.contentView.accessibilityElementsHidden } != nil)
+    }
+
+    private func suggestionsHost(_ transport: Catalogue) throws -> (FestivalSession, UKSuggestionsViewController, UIWindow) {
+        let origin = try #require(URL(string: "http://127.0.0.1:9"))
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
         let identity = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8))
         let session = FestivalSession(factory: { api }, debugSelectedPlayer: identity)
         let page = UKSuggestionsViewController(context: UKContext(session: session))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+        let window = UIWindow(windowScene: scene)
         window.rootViewController = page
         window.makeKeyAndVisible()
+        return (session, page, window)
+    }
+
+    @Test("An open compact Suggestions list switches to wrapping category cards at AX5 and restores compact rows")
+    func compactSuggestionsAdaptsToLiveTextSize() async throws {
+        let (_, page, window) = try suggestionsHost(Catalogue())
         defer { window.isHidden = true }
         for (size, compact) in [(UIContentSizeCategory.large, true), (.accessibilityExtraExtraExtraLarge, false), (.large, true)] {
             page.traitOverrides.preferredContentSizeCategory = size
@@ -74,6 +136,28 @@ struct UKCardViewTests {
             }
             #expect(settled != nil, "Missing populated layout for \(size)")
         }
+    }
+
+    @Test("A failed replacement catalogue offers Retry instead of presenting the old mix as current")
+    func supersededSuggestionsWaitForReplacement() async throws {
+        let transport = Catalogue()
+        let (session, page, window) = try suggestionsHost(transport)
+        defer { window.isHidden = true }
+        let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
+        func containsRows(from publication: Int) -> Bool {
+            page.view.layoutIfNeeded()
+            return !list.isHidden && descendants(of: list).contains { $0.accessibilityIdentifier?.hasPrefix("fst.suggestions.row.fixture-\(publication)-") == true }
+        }
+        try #require(await FrameTicker.wait(timeout: 5) { containsRows(from: 7) } != nil)
+        await transport.serve(8, available: false)
+        _ = try await session.refreshPublication()
+        func retry() -> UIButton? {
+            descendants(of: page.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "fst.service-status.retry" }
+        }
+        try #require(await FrameTicker.wait(timeout: 5) { list.isHidden && retry() != nil } != nil)
+        await transport.serve(8, available: true)
+        try #require(retry()).sendActions(for: .primaryActionTriggered)
+        #expect(await FrameTicker.wait(timeout: 5) { containsRows(from: 8) && !containsRows(from: 7) } != nil)
     }
 
     @Test("A continuation slot updates its song, spoken chart and metadata while retaining the row and artwork view")

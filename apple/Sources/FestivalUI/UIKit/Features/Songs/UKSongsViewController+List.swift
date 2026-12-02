@@ -312,7 +312,7 @@ extension UKSongsViewController {
 
     /// Decides what the page shows from the session, settings and search, and applies it.
     func recompute() {
-        guard isViewLoaded, dataSource != nil else { return }
+        guard isVisible, isViewLoaded, dataSource != nil else { return }
         let pipeline = makePipeline()
         var next = Presented.loading
         var newDisclosures: [SongsDisclosure] = []
