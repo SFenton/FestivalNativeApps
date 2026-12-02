@@ -480,7 +480,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         }
     }
 
-    private func container(freshness publicationId: Int?, content: UIView) -> UIView {
+    private func container(freshness publicationId: Int?, content: UIScrollView) -> UIView {
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 8
@@ -488,6 +488,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             stack.addArrangedSubview(UKFreshnessDisclosureView(message: "Showing live path without publication verification", symbol: "info.circle"))
         }
         stack.addArrangedSubview(content)
+        UKNativeDragRate.bind(content, to: stack)
         return stack
     }
 

@@ -81,6 +81,18 @@ If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMe
 
 ### Scripted hardware stress
 
+For the **other production-backed pages**, a marked build can observe actual use
+without a route driver. Use `tools/live_scroll_observation.py --observe-normal-use
+--device UDID --image-uuid UUID --seconds 180 --output REPORT` under the physical
+device lease. The tool launches normal FST under Instruments but **does not choose
+a destination, search, tap or swipe**. Only paired `NativePageDrag` events from
+the expected app container, PID, image and `com.sfenton.fst.page-scroll` subsystem
+are graded. Static numeric page codes are mapped to route names; no profile,
+song, team, query, URL or page text is recorded. Cancellation, lack of content
+proof, missing pairs, fewer than 300 intervals, missing direction reversal and
+never-observed routes do not establish qualification. This is separate from the
+fixture matrix and the bounded Suggestions comparison.
+
 - For the physical Pro's 120 Hz **p99** gate, grade the first and second complete moving windows separately. Use the unrounded nearest-rank interval and compare with `1000/120 + 0.05` ms. Count actual presented intervals, late frames and the worst hitch; an opening hitch is not a scroll percentile. Require one signed binary for the whole inventory and a positive loaded-state and fixture receipt on each route. Pages that fit and redirects have no scroll result.
 - Exercise both the default Song Detail and the extra [`--dense-song-detail` fixture](../fixtures.md). Check chart and roster counts and actual content range; a short fixture can miss the cost of the same view with every preview filled.
 - **Approved Pro service-backed comparison (not a production load test):** perform an ordinary anonymous, allowlisted navigation, verify nonempty native content and real displayed artwork, drain pending reads, then permanently close network admission before simulated scrolling. Verify unchanged admission counters and publication across both windows. Report coverage by route and distinguish already-presented covers, new decodes from downloaded bytes, and CDN transfers. Do not select real identities or drive a production route grid to fill missing cases.

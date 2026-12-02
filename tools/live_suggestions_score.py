@@ -306,10 +306,17 @@ def _native_swipe(
     if [e["kind"] for e in bounds] != ["began", "ended"] or bounds[0]["time_ns"] >= bounds[1]["time_ns"]:
         return {**summary, **_frame_metrics([]), "eligible": False, "issues": ["unpaired-native-drag"]}
     lo, hi = (e["time_ns"] for e in bounds)
-    window = [f for f in frames if lo <= f["presented_ns"] < hi]
-    metrics = _frame_metrics(window)
     arrivals = {kind: sum(lo <= e["time_ns"] < hi and e["kind"] == kind for e in local)
                 for kind in ("artwork", "publication", "notice")}
+    return {**summary, **native_drag_metrics(frames, swap_rows, lo, hi), "natural_arrivals": arrivals}
+
+
+def native_drag_metrics(frames: list[dict], swap_rows: list[dict], lo: int, hi: int) -> dict:
+    """Grade all presented intervals inside one proven native drag on the same trace clock."""
+    if not 0 <= lo < hi:
+        raise ValueError("Invalid native drag window.")
+    window = [f for f in frames if lo <= f["presented_ns"] < hi]
+    metrics = _frame_metrics(window)
     issues = []
     if metrics["interval_count"] < MIN_INTERVALS_PER_SWIPE:
         issues.append("too-few-presentation-intervals")
@@ -318,7 +325,7 @@ def _native_swipe(
     trailing = hi - window[-1]["presented_ns"] if window else hi - lo
     if max(leading, trailing) > MAX_FRESH_INPUT_GAP_NS:
         issues.append("unobserved-native-window-edge")
-    return {**summary, **metrics, "natural_arrivals": arrivals, "duration_ns": hi - lo,
+    return {**metrics, "duration_ns": hi - lo,
             "leading_frame_free_ns": leading, "trailing_frame_free_ns": trailing,
             "requested_cadence": _requested_cadence(window, swap_rows),
             "render_over_budget": sum(f["render_ms"] is not None

@@ -332,6 +332,7 @@ extension UIViewController {
     func ukRegisterScrollReflow(
         _ scrollView: UIScrollView?, source: any UKScrollReflowSource
     ) {
+        UKNativeDragRate.bind(scrollView, to: self)
         ukShell?.scrollReflow.register(scrollView, owner: self, source: source)
     }
 }

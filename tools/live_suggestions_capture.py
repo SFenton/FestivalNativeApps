@@ -81,8 +81,8 @@ def job_table(run, schema, pid):
     return f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"{scope}]'
 
 
-def named_events(raw, pid, image_uuids=None):
-    """Reduce only target-authored events to a timestamp and fixed kind before discarding the XML."""
+def scoped_signposts(raw, pid, names, *, subsystem=SUBSYSTEM):
+    """Yield only the requested static event names authored by the traced app in the measurement subsystem."""
     root = ET.fromstring(raw)
     nodes = root.findall("node")
     require(len(nodes) == 1, "Ambiguous signpost export.")
@@ -95,24 +95,35 @@ def named_events(raw, pid, image_uuids=None):
     def resolve(el):
         return ids[el.attrib["ref"]] if "ref" in el.attrib else el
 
-    events = []
     for row in node.findall("row"):
         fields = {k: resolve(v) for k, v in zip(columns, row)}
-        if (fields["subsystem"].text != SUBSYSTEM or fields["category"].text != "DynamicTracing"
-                or fields["name"].text not in MARKERS or fields["event-type"].text != "Event"):
+        if (fields["subsystem"].text != subsystem or fields["category"].text != "DynamicTracing"
+                or fields["name"].text not in names):
             continue
         process_pid = fields["process"].find("pid")
         if process_pid is None or resolve(process_pid).text != str(pid):
             continue
         stamp = int(fields["time"].text)
         require(stamp >= 0, "Invalid signpost time.")
-        if image_uuids is not None and "emit-location" in fields:
+        image_uuid = None
+        if "emit-location" in fields:
             uuid_node = fields["emit-location"].find("uuid")
             if uuid_node is not None:
                 uuid = resolve(uuid_node)
                 value = uuid.text or uuid.get("fmt", "")
                 if re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
-                    image_uuids.add(value.upper())
+                    image_uuid = value.upper()
+        yield stamp, fields, image_uuid
+
+
+def named_events(raw, pid, image_uuids=None):
+    """Reduce only target-authored events to a timestamp and fixed kind before discarding the XML."""
+    events = []
+    for stamp, fields, image_uuid in scoped_signposts(raw, pid, MARKERS):
+        if fields["event-type"].text != "Event":
+            continue
+        if image_uuids is not None and image_uuid is not None:
+            image_uuids.add(image_uuid)
         events.append({"time_ns": stamp, "kind": MARKERS[fields["name"].text]})
     return sorted(events, key=lambda e: e["time_ns"])
 

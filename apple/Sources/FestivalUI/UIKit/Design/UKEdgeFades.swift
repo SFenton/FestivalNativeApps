@@ -47,6 +47,7 @@ private final class UKPassiveNativeDragRatePreference {
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var accessibilityObserver: UKAccessibilityObserver?
     private var armed = false
+    private var observedDrag: UKObservedPageDrag?
 
     /// Share the preference when the same viewport owns both a top and a bottom edge.
     static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
@@ -62,6 +63,15 @@ private final class UKPassiveNativeDragRatePreference {
         panObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
             MainActor.assumeIsolated {
                 guard let self, !(self.armed && pan.state == .changed) else { return }
+                if let list = self.scrollView {
+                    switch pan.state {
+                    case .began: self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
+                    case .ended, .cancelled, .failed:
+                        self.observedDrag?.finish(scrollView: list, completed: pan.state == .ended)
+                        self.observedDrag = nil
+                    default: break
+                    }
+                }
                 self.refresh()
             }
         }
@@ -172,6 +182,24 @@ private final class UKPassiveNativeDragRatePreference {
 }
 
 // MARK: - Native viewport edges
+
+/// Binds the same passive preference to a page or pane with no visual edge. Rebinding releases its previous scroller.
+@MainActor
+enum UKNativeDragRate {
+    private static var bindingKey: UInt8 = 0
+
+    static func bind(_ scrollView: UIScrollView?, to owner: NSObject) {
+        guard #available(iOS 26.0, *) else { return }
+        objc_setAssociatedObject(owner, &bindingKey, scrollView.map { UKPassiveNativeDragRatePreference.acquire(scrollView: $0) },
+                                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    #if DEBUG
+    static func boundOwner(on owner: NSObject) -> AnyObject? {
+        objc_getAssociatedObject(owner, &bindingKey) as AnyObject?
+    }
+    #endif
+}
 
 /// Styles a native bar edge without observing scroll position or masking the list.
 @MainActor

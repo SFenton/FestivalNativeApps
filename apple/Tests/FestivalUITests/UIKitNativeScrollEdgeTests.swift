@@ -6,6 +6,26 @@ import UIKit
 @MainActor
 @Suite("Native UIKit scroll edges")
 struct UIKitNativeScrollEdgeTests {
+    @Test("An edgeless pane shares a single scroller preference and releases it on replacement")
+    func edgelessViewportOwnership() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let list = UIScrollView(), pane = UIView()
+        weak var bound: AnyObject?
+        try autoreleasepool {
+            UKNativeDragRate.bind(list, to: pane)
+            bound = UKNativeDragRate.boundOwner(on: pane)
+            try #require(bound != nil)
+            let edge = try #require(UKScrollEdge(scrollView: list))
+            withExtendedLifetime(edge) {
+                #expect(edge.debugPassiveDragRateOwner == bound.map(ObjectIdentifier.init))
+                UKNativeDragRate.bind(nil, to: pane)
+                #expect(UKNativeDragRate.boundOwner(on: pane) == nil)
+                #expect(bound != nil)
+            }
+        }
+        #expect(bound == nil)
+    }
+
     @Test("Top and bottom owners share one passive native-drag preference")
     func passivePreferenceIsDeduplicated() throws {
         guard #available(iOS 26.0, *) else { return }

@@ -109,6 +109,7 @@ targets:
     sources:
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+      - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift

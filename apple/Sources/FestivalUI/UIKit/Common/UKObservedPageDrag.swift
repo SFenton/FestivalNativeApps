@@ -1,0 +1,191 @@
+#if os(iOS)
+import FestivalAppSupport
+import OSLog
+import UIKit
+
+// MARK: - Fixed, non-identifying Instruments contract
+
+/// Numeric route codes for `tools/live_scroll_observation.py`. Never put an associated `AppRoute` value in the trace.
+enum UKObservedScrollPage: Int32, CaseIterable {
+    case songs = 1, fullRankings, fullComboRankings, compete, songDetail, songLeaderboard, songBandLeaderboard
+    case bandRankings, playerProfile, statistics, rivals, allRivals, rivalDetail, rivalry, suggestions, shop
+    case playerBands, bandDetail, playerHistory, settings, globalSearch, privacyPolicy, notifications, songPaths, leaderboards
+
+    @MainActor
+    static func resolve(_ controller: UIViewController.Type, route: AppRoute?) -> Self? {
+        switch (controller, route) {
+        case (is UKSongsViewController.Type, nil): .songs
+        case (is UKFullRankingsViewController.Type, .fullRankings?): .fullRankings
+        case (is UKFullRankingsViewController.Type, .fullComboRankings?): .fullComboRankings
+        case (is UKCompeteViewController.Type, nil), (is UKCompeteViewController.Type, .compete?): .compete
+        case (is UKSongDetailViewController.Type, .songDetail?): .songDetail
+        case (is UKSongLeaderboardViewController.Type, .songLeaderboard?): .songLeaderboard
+        case (is UKSongBandLeaderboardViewController.Type, .songBandLeaderboard?): .songBandLeaderboard
+        case (is UKBandRankingsViewController.Type, .bandRankings?): .bandRankings
+        case (is UKStatisticsViewController.Type, nil), (is UKStatisticsViewController.Type, .statistics?): .statistics
+        case (is UKPlayerProfileViewController.Type, .player?): .playerProfile
+        case (is UKRivalsViewController.Type, nil), (is UKRivalsViewController.Type, .rivals?): .rivals
+        case (is UKAllRivalsViewController.Type, .allRivals?): .allRivals
+        case (is UKRivalDetailViewController.Type, .rivalDetail?): .rivalDetail
+        case (is UKRivalryViewController.Type, .rivalry?): .rivalry
+        case (is UKSuggestionsViewController.Type, nil), (is UKSuggestionsViewController.Type, .suggestions?): .suggestions
+        case (is UKShopViewController.Type, nil), (is UKShopViewController.Type, .shop?): .shop
+        case (is UKPlayerBandsViewController.Type, .playerBands?): .playerBands
+        case (is UKBandDetailViewController.Type, .band?): .bandDetail
+        case (is UKPlayerHistoryViewController.Type, .playerHistory?): .playerHistory
+        case (is UKSettingsViewController.Type, nil): .settings
+        case (is UKGlobalSearchViewController.Type, nil): .globalSearch
+        case (is UKPrivacyPolicyViewController.Type, nil): .privacyPolicy
+        case (is UKNotificationsViewController.Type, nil): .notifications
+        case (is UKSongPathsViewController.Type, nil): .songPaths
+        case (is UKLeaderboardsViewController.Type, nil), (is UKLeaderboardsViewController.Type, .leaderboards?): .leaderboards
+        default: nil
+        }
+    }
+
+    /// The actual viewport and a proof of loaded content, independent of the page's title.
+    private var contract: (viewport: String?, proof: [String]) {
+        switch self {
+        case .songs: ("fst.songs.list", ["fst.songs.row."])
+        case .fullRankings, .fullComboRankings: ("fst.full-rankings.rows", ["fst.full-rankings.ranked-count", "fst.full-rankings.row."])
+        case .compete: ("fst.rivals.page.scroll", ["fst.compete.leaderboard-card."])
+        case .songDetail: ("fst.song-detail.scroll", ["fst.song-detail.hero-title"])
+        case .songLeaderboard: ("fst.song-leaderboard.rows", ["fst.song-leaderboard.row."])
+        case .songBandLeaderboard: ("fst.song-band-leaderboard.rows", ["fst.song-band-leaderboard.row."])
+        case .bandRankings: ("fst.band-rankings.rows", ["fst.band-rankings.row."])
+        case .playerProfile, .statistics: ("fst.player.available", ["fst.player.overview"])
+        case .rivals: ("fst.rivals.page.scroll", ["fst.rivals.song-card."])
+        case .allRivals: ("fst.rivals.page.scroll", ["fst.all-rivals.row."])
+        case .rivalDetail: ("fst.rivals.page.scroll", ["fst.rival-detail.title"])
+        case .rivalry: ("fst.rivals.page.scroll", ["fst.rivalry.title"])
+        case .suggestions: ("fst.suggestions.list", ["fst.suggestions.row."])
+        case .shop: ("fst.shop.list", ["fst.shop.song.", "fst.shop.row."])
+        case .playerBands: ("fst.player-bands.list", ["fst.player-bands.row."])
+        case .bandDetail: (nil, ["fst.band.members-section"])
+        case .playerHistory: ("fst.history", ["fst.history.row."])
+        case .settings: ("fst.settings.page.scroll", ["fst.settings.licenses"])
+        case .globalSearch: (nil, ["fst.global-search.result.song"])
+        case .privacyPolicy: ("fst.privacy-policy.content", ["fst.privacy-policy.effective-date"])
+        case .notifications: ("fst.notifications.list", ["fst.notifications.row."])
+        case .songPaths: ("fst.paths.text.", ["fst.paths.activation."])
+        case .leaderboards: ("fst.leaderboards.list", [])
+        }
+    }
+
+    /// Reject alternate scroll owners and loading, empty and error states. The bounded scan runs only under Instruments.
+    @MainActor
+    func hasProof(_ scroll: UIScrollView, in controller: UIViewController) -> Bool {
+        let (viewport, prefixes) = contract
+        if self == .songPaths {
+            guard scroll.accessibilityIdentifier?.hasPrefix("fst.paths.text.") == true else { return false }
+        } else if let viewport {
+            guard scroll.accessibilityIdentifier == viewport else { return false }
+        } else if self == .bandDetail {
+            guard scroll.superview === controller.viewIfLoaded else { return false }
+        } else if !(scroll is UICollectionView) { return false }
+        if let overview = controller as? UKLeaderboardsViewController { return overview.ukHasRankedOverviewContent }
+        var queue: [(UIView, Int)]
+        if let collection = scroll as? UICollectionView {
+            queue = collection.visibleCells.prefix(16).map { ($0, 0) }
+        } else {
+            queue = [(scroll, 0)]
+        }
+        var index = 0
+        while index < queue.count {
+            let (view, depth) = queue[index]
+            index += 1
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            if let id = view.accessibilityIdentifier, prefixes.contains(where: id.hasPrefix) { return true }
+            if depth < 8, queue.count < 96 {
+                queue.append(contentsOf: view.subviews.prefix(96 - queue.count).map { ($0, depth + 1) })
+            }
+        }
+        return false
+    }
+}
+
+// MARK: - Passive drag witness
+
+/// Records a natural pan in Instruments only. It never schedules a frame, navigates, requests data or writes to the device.
+@MainActor
+final class UKObservedPageDrag {
+    private static let log = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: .dynamicTracing)
+    private weak var originalView: UIScrollView?
+    private weak var originalController: UIViewController?
+    private weak var originalWindow: UIWindow?
+    private let id = OSSignpostID(log: UKObservedPageDrag.log)
+    private let page: UKObservedScrollPage
+    private let initialOffset: CGFloat
+    private let viewport: CGSize
+    private let range: ClosedRange<CGFloat>
+    private var finished = false
+
+    private init(_ scroll: UIScrollView, _ controller: UIViewController, _ page: UKObservedScrollPage,
+                 _ range: ClosedRange<CGFloat>) {
+        originalView = scroll
+        originalController = controller
+        originalWindow = scroll.window
+        self.page = page
+        self.range = range
+        initialOffset = scroll.contentOffset.y
+        viewport = scroll.bounds.size
+    }
+
+    /// Called only at a native pan transition. Unrecognized or unproven surfaces emit nothing.
+    static func begin(scrollView: UIScrollView) -> UKObservedPageDrag? {
+        guard log.signpostsEnabled else { return nil }
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        return nil
+        #else
+        guard scrollView.isTracking, scrollView.panGestureRecognizer.state == .began,
+              let (controller, page, range) = eligibility(scrollView) else { return nil }
+        let witness = UKObservedPageDrag(scrollView, controller, page, range)
+        os_signpost(.begin, log: log, name: "NativePageDrag", signpostID: witness.id, "route=%{public}d", page.rawValue)
+        return witness
+        #endif
+    }
+
+    /// A matching release must retain the viewport, readable content and scrollable range and actually move it.
+    func finish(scrollView: UIScrollView, completed: Bool) {
+        guard !finished else { return }
+        finished = true
+        let delta = scrollView.contentOffset.y - initialOffset
+        var valid: Int32 = 0
+        if completed, scrollView === originalView, scrollView.window === originalWindow,
+           let (controller, endPage, endRange) = Self.eligibility(scrollView), controller === originalController,
+           endPage == page, scrollView.bounds.size == viewport,
+           abs(range.lowerBound - endRange.lowerBound) <= 0.5, abs(range.upperBound - endRange.upperBound) <= 0.5,
+           delta.isFinite, abs(delta) >= 8, abs(delta) <= CGFloat(Int32.max) {
+            valid = 1
+        }
+        os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
+                    "route=%{public}d completed=%{public}d travel=%{public}d",
+                    page.rawValue, valid, valid == 1 ? Int32(delta.rounded()) : 0)
+    }
+
+    private static func eligibility(_ scroll: UIScrollView) -> (UIViewController, UKObservedScrollPage, ClosedRange<CGFloat>)? {
+        guard scroll.isScrollEnabled, !scroll.isZooming, !scroll.bounds.isEmpty, let window = scroll.window,
+              window.isKeyWindow, window.windowScene?.activationState == .foregroundActive else { return nil }
+        var view: UIView? = scroll
+        while let current = view {
+            guard !current.isHidden, current.alpha > 0.01 else { return nil }
+            if current === window { break }
+            view = current.superview
+        }
+        let inset = scroll.adjustedContentInset
+        let lo = -inset.top, hi = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        guard lo.isFinite, hi.isFinite, hi > lo + 1, (lo - 0.5...hi + 0.5).contains(scroll.contentOffset.y),
+              scroll.contentSize.width + inset.left + inset.right <= scroll.bounds.width + 1 else { return nil }
+        var responder: UIResponder? = scroll
+        while let current = responder {
+            if let vc = current as? UIViewController {
+                guard let page = UKObservedScrollPage.resolve(type(of: vc), route: vc.ukRoute),
+                      page.hasProof(scroll, in: vc) else { return nil }
+                return (vc, page, lo...hi)
+            }
+            responder = current.next
+        }
+        return nil
+    }
+}
+#endif

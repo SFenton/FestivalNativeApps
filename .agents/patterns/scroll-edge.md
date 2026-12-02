@@ -36,6 +36,12 @@ UIKit song-board journeys use `fst.<board>.bottom-chrome` for the scroll viewpor
 
 UIKit viewport registration also owns the **passive direct-drag refresh preference** on 120 Hz-capable physical displays. The actual pan, including cancellation, determines its lifetime; a top and bottom edge share one owner. It does not drive scrolling, generate updates, alter the 30 Hz artwork clock, or hold the display fast during idle or deceleration. Defer to the system during reduced motion, Low Power Mode, non-nominal thermal state, or an inactive or hidden viewport. Preserve native gestures ([HIG: Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)); [ProMotion timing preferences](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) are hints, not guarantees.
 
+Registering the authoritative page scroller for layout reflow also binds that
+preference for pages without a native visual edge (for example Search and Shop).
+The independent image and text Paths panes bind their own visible content
+scrollers. A registration must never add a visual edge merely to obtain the
+refresh preference.
+
 ## Canonical implementation
 
 | Edge kind | Apple (`apple/Sources/…`) | Android (`android/app/src/main/java/com/festivalscoretracker/android/…`) | Windows (`windows/…`) |

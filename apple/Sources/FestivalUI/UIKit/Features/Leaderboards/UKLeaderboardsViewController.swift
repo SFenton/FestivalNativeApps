@@ -318,6 +318,18 @@ final class UKLeaderboardsViewController:
         return visibleInstruments.allSatisfy { loaded(instrumentStates[$0]) } && BandType.allCases.allSatisfy { loaded(bandStates[$0]) }
     }
 
+    /// True only when the current overview has finished its load and contains ranked rows, not just card skeletons.
+    var ukHasRankedOverviewContent: Bool {
+        guard allCardsLoaded, settledKey == reloadKey else { return false }
+        return visibleInstruments.contains {
+            if case let .loaded(payload)? = instrumentStates[$0] { return !payload.rankings.entries.isEmpty }
+            return false
+        } || BandType.allCases.contains {
+            if case let .loaded(payload)? = bandStates[$0] { return !payload.rankings.entries.isEmpty }
+            return false
+        }
+    }
+
     private func loadAll(preparesOpening: Bool = false) async {
         let result = await LeaderboardsPreloader.load(
             session: session, instruments: visibleInstruments, rankBy: rankBy, bandMetric: rankBy.bandMetric
