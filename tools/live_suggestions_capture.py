@@ -367,12 +367,13 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
         events = named_events(raw, pid, image_uuids)
         (tmp / "live-markers.json").write_text(json.dumps(events))
         if observe_pages:
-            from live_scroll_observation import decode_drags, grade, coverage, ROUTES
+            from live_scroll_observation import decode_drags, grade, coverage, recording_id, ROUTES
             from apple_perf import frame_presentations, read_trace_table
             pages = grade(decode_drags(raw, pid, marked_uuid),
                           frame_presentations(read_trace_table((tmp / "coreanimation-lifetime-interval.xml").read_text())),
                           read_trace_table((tmp / "display-surface-swap.xml").read_text()))
-            page_evidence = {"inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
+            page_evidence = {"recording_id": recording_id(run, marked_uuid, pid),
+                             "inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
                              "input": "Suggestions has three scripted drags; no other page receives generated input"}
     if marked_uuid is not None:
         require(image_uuids == {marked_uuid}, "Marker image does not match the authorized Release.")

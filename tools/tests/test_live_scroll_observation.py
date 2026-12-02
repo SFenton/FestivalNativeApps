@@ -3,7 +3,7 @@
 import unittest
 import xml.etree.ElementTree as ET
 
-from tools.live_scroll_observation import coverage, decode_drags, grade
+from tools.live_scroll_observation import coverage, decode_drags, grade, merge
 
 
 class ObservationTests(unittest.TestCase):
@@ -64,3 +64,22 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(decode_drags(encoded, 13, image), [])
         with self.assertRaises(ValueError):
             decode_drags(encoded, 12, "00000000-0000-0000-0000-000000000000")
+
+    def test_merge_independent_contacts_but_never_pool_short_or_reuse_duplicate_runs(self):
+        image = "DF95C146-E59B-3D3D-A044-558D4253E5A5"
+        def receipt(token, events):
+            page = grade(events, self.frames, self.swaps)[2]
+            return {"recording_id": token * 24, "version": "1.0", "build": "3", "os": "27.0",
+                    "bundle": "com.sfenton.festivalscoretracker.native", "marker_image_uuid": image,
+                    "pages": {"full-rankings": page}}
+        a = receipt("a", self.drag(10, 340))
+        b = receipt("b", self.drag(30, 365) + self.drag(500, 833, travel=-450))
+        restored = merge([a, b], image)
+        self.assertEqual(restored["pages"]["full-rankings"]["status"], "pass")
+        self.assertEqual(restored["inventory"]["status"], "incomplete")
+        short = receipt("c", self.drag(900, 920))
+        self.assertEqual(merge([a, b, short], image)["pages"]["full-rankings"]["status"], "inconclusive")
+        with self.assertRaises(ValueError):
+            merge([a, a, b], image)
+        with self.assertRaises(ValueError):
+            merge([a, dict(b, marker_image_uuid="another-build")], image)

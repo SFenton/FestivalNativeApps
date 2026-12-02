@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,8 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import live_suggestions_capture as capture
 from apple_perf import frame_presentations, read_trace_table
-from live_suggestions_score import MAX_FRESH_INPUT_GAP_NS, TIMESTAMP_MATCH_TOLERANCE_NS, native_drag_metrics
+from live_suggestions_score import (MAX_FRESH_INPUT_GAP_NS, MIN_INTERVALS_PER_SWIPE, PRESENTATION_BUDGET_NS,
+                                    TIMESTAMP_MATCH_TOLERANCE_NS, native_drag_metrics)
 
 SUBSYSTEM = "com.sfenton.fst.page-scroll"
 ROUTES = ("songs", "full-rankings", "full-combo-rankings", "compete", "song-detail", "song-leaderboard",
@@ -101,17 +103,74 @@ def grade(events, frames, swaps):
         page(route)["issues"].append("unpaired-begin")
 
     for entry in pages.values():
-        windows = entry["windows"]
-        if len(windows) < 3 or len({w["direction"] for w in windows}) < 2:
-            entry["issues"].append("need-three-drags-including-reversal")
-        entry["issues"] = sorted(set(entry["issues"]))
-        if entry["issues"] or any(not w["eligible"] for w in windows):
-            entry["status"] = "inconclusive"
-        elif any(not w["sample_p99_within_budget"] for w in windows):
-            entry["status"] = "miss"
-        else:
-            entry["status"] = "pass"
+        finish_page(entry)
     return pages
+
+
+def finish_page(entry):
+    """Assess independent windows; never combine frame intervals from different drags or pages."""
+    windows = entry["windows"]
+    if len(windows) < 3 or len({w["direction"] for w in windows}) < 2:
+        entry["issues"].append("need-three-drags-including-reversal")
+    entry["issues"] = sorted(set(entry["issues"]))
+    if entry["issues"] or any(not w["eligible"] for w in windows):
+        entry["status"] = "inconclusive"
+    elif any(not w["sample_p99_within_budget"] for w in windows):
+        entry["status"] = "miss"
+    else:
+        entry["status"] = "pass"
+
+
+def recording_id(run, image_uuid, pid):
+    """Identify a trace run without persisting its process or device identifiers."""
+    date = run.findtext("info/summary/start-date")
+    capture.require(date, "Missing trace start time.")
+    return hashlib.sha256(f"{date}|{pid}|{image_uuid}".encode()).hexdigest()[:24]
+
+
+def merge(reports, image_uuid):
+    """Combine independent ordinary-use recordings of the same installed build without dropping failed evidence."""
+    capture.require(reports, "No observations supplied.")
+    seen, pages, sources = set(), {}, set()
+    for report in reports:
+        capture.require(isinstance(report, dict), "Expected an original passive report.")
+        evidence = report.get("passive_page_evidence") if "passive_page_evidence" in report else report
+        capture.require(isinstance(evidence, dict) and isinstance(evidence.get("pages"), dict),
+                        "Expected an original passive recording, not an inventory or fixture result.")
+        token = evidence.get("recording_id", "")
+        capture.require(isinstance(token, str) and re.fullmatch(r"[a-f0-9]{24}", token) and token not in seen,
+                        "Missing or duplicate recording identity.")
+        actual = report.get("marker_image_uuid") or (
+            image_uuid if report.get("marker_image_uuids") == [image_uuid] else None)
+        capture.require(report.get("bundle") == capture.RETAIL and actual == image_uuid,
+                        "Recording is unattributed or belongs to a different executable.")
+        source = (report.get("version"), report.get("build"), report.get("os"))
+        capture.require(all(isinstance(x, str) and x for x in source), "Missing product or OS version.")
+        seen.add(token)
+        sources.add(source)
+        for name, result in evidence["pages"].items():
+            capture.require(name in ROUTES and isinstance(result, dict) and isinstance(result.get("windows"), list)
+                            and isinstance(result.get("issues"), list) and all(isinstance(i, str) for i in result["issues"]),
+                            "Unknown or invalid page.")
+            entry = pages.setdefault(ROUTES.index(name) + 1, {"windows": [], "issues": []})
+            # Only the minimum independent window/direction count can be satisfied by a later recording.
+            entry["issues"].extend(i for i in result["issues"] if i != "need-three-drags-including-reversal")
+            for w in result["windows"]:
+                capture.require(isinstance(w, dict) and w.get("direction") in ("forward", "reverse") and type(w.get("eligible")) is bool,
+                                "Invalid input direction or window.")
+                if w["eligible"]:
+                    capture.require(type(w.get("interval_count")) is int and w["interval_count"] >= MIN_INTERVALS_PER_SWIPE
+                                    and type(w.get("p99_ns")) is int and w["p99_ns"] > 0
+                                    and w.get("sample_p99_within_budget") is (w["p99_ns"] <= PRESENTATION_BUDGET_NS)
+                                    and w.get("issues") == [], "Inconsistent qualified window.")
+                entry["windows"].append(w)
+    capture.require(len(sources) == 1, "Do not combine different build or OS versions.")
+    for entry in pages.values():
+        finish_page(entry)
+    version, build, os_version = sources.pop()
+    return {"scope": "combined-ordinary-use-recordings", "session_count": len(seen), "bundle": capture.RETAIL,
+            "version": version, "build": build, "os": os_version, "marker_image_uuid": image_uuid,
+            "inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()}}
 
 
 def coverage(pages):
@@ -154,6 +213,7 @@ def observe(udid, image_uuid, seconds, private):
                   table("display-surface-swap")) if events else {}
     return {"scope": "observed-pages-only", "bundle": capture.RETAIL, "version": app["version"],
             "build": app["bundleVersion"], "os": run.find("info/target/device").get("os-version"),
+            "recording_id": recording_id(run, image_uuid, pid),
             "marker_image_uuid": image_uuid if events else None,
             "pages": {ROUTES[route-1]: value for route, value in pages.items()},
             "inventory": coverage(pages),
@@ -163,21 +223,29 @@ def observe(udid, image_uuid, seconds, private):
 def main():
     """Record one operator-approved, bounded passive session, retaining only an anonymous aggregate."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", required=True)
+    parser.add_argument("--device")
     parser.add_argument("--image-uuid", required=True)
-    parser.add_argument("--seconds", type=int, required=True)
-    parser.add_argument("--observe-normal-use", action="store_true", required=True)
+    parser.add_argument("--seconds", type=int)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--observe-normal-use", action="store_true")
+    action.add_argument("--merge", type=Path, nargs="+", help="Merge original anonymous receipts offline")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     os.environ["DEVELOPER_DIR"] = capture.DEVELOPER
     try:
-        capture.require(15 <= args.seconds <= 240, "Choose a 15-240 second observation.")
         capture.require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", args.image_uuid),
                         "Supply the exact marked Mach-O UUID.")
         capture.require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
-        with tempfile.TemporaryDirectory(prefix="fst-passive-page-scroll-") as directory:
-            report = observe(args.device, args.image_uuid, args.seconds, Path(directory))
+        if args.merge:
+            capture.require(not args.device and args.seconds is None, "Offline merge takes no device options.")
+            report = merge([json.loads(f.read_bytes()) for f in args.merge], args.image_uuid)
             capture.save_report(args.output, report)
+        else:
+            capture.require(args.device and args.seconds is not None and 15 <= args.seconds <= 240,
+                            "Supply a device and choose a 15-240 second observation.")
+            with tempfile.TemporaryDirectory(prefix="fst-passive-page-scroll-") as directory:
+                report = observe(args.device, args.image_uuid, args.seconds, Path(directory))
+                capture.save_report(args.output, report)
         print(f"Observed {len(report['pages'])} named pages. Unseen pages are unverified.")
         return {"miss": 1, "pass": 0, "incomplete": 2}[report["inventory"]["status"]]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:

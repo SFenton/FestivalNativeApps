@@ -90,8 +90,11 @@ the expected app container, PID, image and `com.sfenton.fst.page-scroll` subsyst
 are graded. Static numeric page codes are mapped to route names; no profile,
 song, team, query, URL or page text is recorded. Cancellation, lack of content
 proof, missing pairs, fewer than 300 intervals, missing direction reversal and
-never-observed routes do not establish qualification. This is separate from the
-fixture matrix and the bounded Suggestions comparison.
+never-observed routes do not establish qualification. Combine distinct ordinary
+sessions offline with `--merge REPORT1 REPORT2 --image-uuid UUID --output TOTAL`.
+This never combines intervals across drags, builds or OS versions, and a duplicate
+recording or a still-unseen page cannot fill a coverage gap. This is separate
+from the fixture matrix and the bounded Suggestions comparison.
 
 - For the physical Pro's 120 Hz **p99** gate, grade the first and second complete moving windows separately. Use the unrounded nearest-rank interval and compare with `1000/120 + 0.05` ms. Count actual presented intervals, late frames and the worst hitch; an opening hitch is not a scroll percentile. Require one signed binary for the whole inventory and a positive loaded-state and fixture receipt on each route. Pages that fit and redirects have no scroll result.
 - Exercise both the default Song Detail and the extra [`--dense-song-detail` fixture](../fixtures.md). Check chart and roster counts and actual content range; a short fixture can miss the cost of the same view with every preview filled.
