@@ -170,6 +170,7 @@ final class UKSuggestionsViewController:
     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+    private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
     private var loadedAccountId: String?
     private var toolSignature: [Bool] = []
     private let artworkOwner = UUID()
@@ -324,6 +325,7 @@ final class UKSuggestionsViewController:
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        groupedDrag = nil
         cancelCardWarmup()
         artworkVisible = false
         cancelArtworkWindow()
@@ -1035,6 +1037,11 @@ final class UKSuggestionsViewController:
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }
+        groupedDrag = nil
+        if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+           initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
+            groupedDrag = (collection.contentOffset.y, boundary)
+        }
         ProductionEventSignposts.suggestionsDragBegan()
     }
 
@@ -1044,6 +1051,26 @@ final class UKSuggestionsViewController:
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }
         ProductionEventSignposts.suggestionsDragEnded()
+        if !decelerate { prefetchSettledFirstBatch() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if scrollView === collection { prefetchSettledFirstBatch() }
+    }
+
+    /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
+    /// Apply the existing trailing-card rule once the reader finishes a forward gesture.
+    private func prefetchSettledFirstBatch() {
+        guard let drag = groupedDrag else { return }
+        groupedDrag = nil
+        guard usesCompactRows, canWarmCards(), gate?.contentView.isUserInteractionEnabled == true,
+              drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
+              session.selectedPlayer?.accountId == loadedAccountId,
+              visibleList.count == groupSize, collection.contentOffset.y > drag.start,
+              let last = previousVisible.max(),
+              SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: last, itemCount: visibleList.count)
+        else { return }
+        requestContinuation()
     }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {

@@ -125,6 +125,36 @@ update clock was not retained. The private receipts are under
 Apple documents refresh requests as
 [preferences, not guarantees](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays).
 
+### Keeping a fast flick moving across the first page
+
+After fixing the stationary position jump, the compact list still stopped a
+fast flick at the old end. In the first timed physical fixture run, ten more
+categories were ready **24 ms after the claim**. The first snapshot did not
+start until **1,607 ms after the claim**, after UIKit left tracking mode; the
+next continuation had the same separation. A separate CPU profile put 20 of
+35 sampled main-thread milliseconds in compact item sizing on the first
+continuation. Simply claiming from UIKit's projected landing at finger-up
+still installed the batch after settlement and did not recover any travel.
+
+The first ten compact categories share one collection cell. Applying the
+existing last-three-category prefetch rule when a forward gesture settles
+lets the list prepare the next batch before another flick. In A/B and B/A
+order, both controls stopped at y=3,917 and the candidates coasted **176 and
+90 pt beyond it**. In the product-guarded repeat the batch was installed
+361 ms before the next contact and the flick travelled **177 pt beyond** the
+old end. The offset did not change during the append. The same eight-command
+workloads kept the same generation sequence (10, 20, 30); reverse and
+stationary callbacks do not claim a new boundary. These are native **fixture**
+results, not a live p99 pass. Private captures: `logical-rest-{a1,b1,b2,a2}`
+and `product-settled-{a1,b1,ordinary}` in the December 2 postrelease kit.
+
+Across 24 separate ordinary fixture coasts, every recorded content offset in
+the last quarter was on a physical-pixel boundary. That quarter had only
+22–24 pixels of monotonic travel in 53–55 nominal 120 Hz periods. The clock
+can fire on the intermediate refreshes without a different native position
+to display. Keep the full presentation gate; do not score callbacks or
+insert duplicate frames.
+
 ### Production-backed coast confirmation (December 2)
 
 The normal developer-signed Release contains the append fix from `b3cd932e8`

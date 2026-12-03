@@ -60,6 +60,8 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **[Suggestions first-page continuity](P99_PROGRESS.md#keeping-a-fast-flick-moving-across-the-first-page):** A forward gesture settling among the last three grouped cards prepares the next batch before another flick. Same-phone fixture A/Bs crossed the old bottom without a position jump. This removes a paging interruption, not the remaining variable-refresh tail.
+
 - **[Suggestions after finger-up](P99_PROGRESS.md#production-backed-coast-confirmation-december-2):** The compact append-position fix is installed. On the production-backed Pro, the latest three complete native coasts measured 20.84 ms sample p99 each, all below the 300-interval qualification minimum. The fixture-only rate overrides missed their targets and were not shipped.
 
 - **[Production-backed native dragging on iPhone 18 Pro](P99_PROGRESS.md#live-suggestions-physical-iphone-18-pro):** `5d0bc030e` passed three matched Suggestions windows, but the subsequent contact measurement on `e96f67e26` missed on the first drag and reversal (16.67 ms); the reported slow pairs followed Core Animation's requested cadence. The passive preference runs only during eligible direct contact. [All 25 moving fixtures](P99_PROGRESS.md#remaining-scrolling-destinations-december-2) passed the driven gate, not live native qualification. Other pages can be observed passively during normal use; no automated production route grid.
