@@ -451,6 +451,43 @@ predeclared match, so this is not proof of a regression either. The repeat
 gate failed; the trial remains disabled. Receipts:
 `rectangular-middle-physical/{first-result,pixel-result}.json`.
 
+A diagnostic removed the **decorative backdrop only**, keeping the same
+populated rows, row covers and native chrome. The regular arm had a visible
+moving artwork slot at contact, release and settlement; the flat arm had an
+opaque backing and no artwork or cover slot at those boundaries. A/B gave
+four versus zero post-cross hitches, but the flat capture had a 37.32 ms
+unobserved edge and the workloads did not match. In the **matched reverse
+pair**, the regular scene had one hitch (8.40 ms), the flat scene three
+(23.71 ms total). All four complete third-coast p99s stayed at 20.84 ms.
+This does not isolate a particular blend or prove decoration is free; it
+does rule out removing the backdrop as a reliable remedy. No user setting
+or normal appearance changed. Receipts: `preinstalled-backdrop-reference/result-{1,2}.json`.
+
+The three suggested locations were also checked on seven separate captures
+of preinstalled, normally decorated content with the same ordered-content
+digest. A confirmed hitch had to be bracketed by native samples wholly
+within 75 pt of the proposed location, with gaps at most 25 ms. All seven
+fully traversed the pre-edge band around −550 pt without an observed hitch
+there. The +1,320 pt band had a confirmed hitch on four of seven eligible
+traversals. All three fully sampled traversals of the +1,850 pt band had a
+confirmed hitch there; the other four were incomplete or sparse, not misses.
+These are retrospective location checks, not proof of a content or timer
+trigger. Receipts: `spatial-hitch-evidence/held-out-report.json`.
+
+A further diagnostic shifted only the **second setup gesture**. The signed
+app and first 20 categories were unchanged; the original XCTest attachment
+in every arm still recorded the same 8,500 pt/s command for the third flick.
+The third releases moved by 280 and 554 pt. In the first pair both late
+bands again contained a hitch at the shifted content position rather than
+at the original elapsed time. In the reverse pair the shifted flick had
+none in the +1,320 pt band, and the unshifted flick did not fully sample
+the +1,850 pt band. The 10% contact-travel guard failed in both pairs, and
+frame-edge coverage also failed in the first. **Neither pair qualifies to
+distinguish a content location from a timing trigger.** Do not special-case
+a row or change the full-coast gate based on this finding. The four complete
+third-coast sample p99s stayed at 20.84 ms. Receipts:
+`shifted-runway/result-{1,2}.json`.
+
 The deadline-specific visibility probe saw a new mounted title at six
 callbacks but its first strict through-settlement check was inconclusive:
 the model had generated 30 categories while the screen still showed 20.
