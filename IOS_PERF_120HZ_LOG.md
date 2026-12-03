@@ -53,9 +53,26 @@ methodology from earlier sessions: [P99_PROGRESS.md](P99_PROGRESS.md),
 
 _To be filled from research R1._
 
-## Suggestions opportunity list
+## Metric decision (2026-12-03, from R2)
 
-_To be filled from research R2._
+Earlier "passing" pages were graded **finger-down only** (sustained drags ≥300 intervals);
+Suggestions also passes that (8.340–8.341 ms live). The 20.84 ms Suggestions miss was
+**release→full stop**, which every page *and a bare UIScrollView* fails (slow tail moves
+<1 px/refresh; ProMotion rate is a preference). Uniform gate adopted for ALL pages:
+1. **Contact** (drag-begin→release): p99 ≤ 8.3833 ms.
+2. **Fast coast** (release→speed < 300 pt/s, from release velocity + UIKit decel rate): p99 ≤ 8.3833 ms.
+3. **Tail** (<300 pt/s → settle): report only (hitches, actual-over-requested period).
+New finding: every page dips to 80 Hz for 5–7 frames ~33 ms after release (our contact
+rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
+
+## Suggestions opportunity list (R2, ranked)
+
+- **O1** shared: hold contact `UIUpdateLink` ~100 ms after release when decelerating
+  (`UKEdgeFades.swift:122-181`) — all pages; only lever on gate 2.
+- **O2** Suggestions: in-place metadata rebind instead of rebuild (`UKSuggestionCardView.swift:326-363`).
+- **O3** Suggestions: arithmetic rival/chip row heights (`UKSuggestionsViewController.swift:970-981`).
+- **O4** remove no-op rounded clips on continuation panels / first-page cards (GPU offscreen).
+- O5/O6 minor. Full tried-and-rejected list: `session-state/…/research/R2-suggestions.md` §2.
 
 ## Session log
 
@@ -67,3 +84,12 @@ _To be filled from research R2._
   R2 Suggestions metric + opportunities (Opus 5.5 high) → `…/research/R2-suggestions.md`;
   T1 device baseline vs prod (Terra 6.1 medium) → primary repo
   `apple/build/perf/pro18-120hz-20261203/BASELINE.md` + reusable `run_suggestions_ab.sh`.
+- 09:02 — T1 **blocked**: HEAD has no release→settle signpost; runner/scorer hard-code 3 slow drags.
+  Release `1546d27ba` built (UUID `FD8379E6-…`), runner built; no capture. Report:
+  primary repo `apple/build/perf/pro18-120hz-20261203/BASELINE.md`.
+- 09:04 — Dispatched I1 (MAI-Code-2 xhigh): passive `NativePageCoast` signpost in the
+  shared scroll owner (all pages), N-flick XCUITest runner + generic page opener,
+  contact/coast/fast-coast scorer, tracked one-command `tools/ios_flick_ab.sh`.
+- 09:06 — R2 done (metric + O1–O6). Steered I1 to grade contact / fast-coast(<300 pt/s) / tail.
+  Dispatched I2 (MAI-Code-2 xhigh, worktree branch `perf/o2-suggestions-inplace-metadata`) for O2.
+  O1 waits for I1 (same shared scroll owner file).
