@@ -342,7 +342,55 @@ new title because the page had not yet been installed. This rules out missing
 mounted titles at these sampled positions, not blanks between them or in
 the compositor. Private receipts: `visible-crossing-proof/span/{coverage-result,pair-result}.json`.
 
-A separate Time Profiler capture attributed 24 ms of sampled main-thread
+### Fitting against UIKit's submission deadline
+
+The passive `UIUpdateLink.afterUpdateComplete` trial uses remaining time
+on UIKit's callback stack. It neither requests refreshes nor drives the scroll
+offset. The original implementation compared `UIUpdateInfo` objects by
+identity. It skipped all 16 updates, fitted nothing and fell back to the
+ordinary post-settlement append. The corrected trial observed distinct objects
+with equal clock values. It used the phase argument synchronously, with the
+same headroom, cancellation and timeout gates.
+
+Against the fixed-frame exact-fit candidate, the corrected scheduler fitted
+the same 43 items in **57.1 vs 144.8 ms** from ready to installed in a matched
+pair. It finished with 2.99 ms before the callback deadline and crossed the
+old end without moving the reader during the append. There was no Instruments
+hitch overlapping its preparation, versus a 6.62 ms GPU hitch in the control;
+the complete crossing coast's maximum interval went from 41.67 to 20.84 ms.
+**Full-coast p99 stayed at 20.84 ms.** In reverse order the candidate took
+57.8 ms and had 3.18 ms of time left; neither preparation overlapped a hitch.
+Release offsets differed beyond the predeclared limit, so this is not a second
+matched latency win. The reverse-order complete-coast maximum was 41.67 ms
+in both arms. Private receipts: `deadline-{fixed-a1,passive-b1}` and
+`deadline-callback-{a1,b1,b2,a2}`. Finishing an apply before a submission
+deadline is not proof of when that content was presented.
+
+Against installed paging behavior in the same fixture binary, stock
+stopped at the old bottom in both orders. The deadline-aware arm crossed
+by **1,897 and 1,946 pt** with zero synchronous offset change. All 43 items
+were fitted in each run, the page was installed in 57.7 and 55.2 ms from
+readiness, and the callback had 2.52 and 3.73 ms remaining. None of the
+four corrected timing runs had a hitch overlapping preparation. This is
+a local improvement, not a hitch-free scroll: the two extended coasts
+in the stock comparison had four and five reported hitches respectively
+and 20.84 ms sample p99. Inputs matched, but the stock coasts were clipped,
+so those are not same-travel latency comparisons. Receipts:
+`stock-deadline-{a1,b1,b2,a2}`; reproducible fixture delta:
+`deadline-callback-physical/tested-deadline.patch`.
+
+The deadline-specific visibility probe saw a new mounted title at six
+callbacks but its first strict through-settlement check was inconclusive:
+the model had generated 30 categories while the screen still showed 20.
+Retain that result. A separate prospective run checked equality of the
+actual installed category and song values, not just identifiers. In that
+run the model and screen both remained at 20; the original strict check
+also passed. All six samples from 17 to 239 pt beyond the old bottom had a
+valid mounted new title. This run did not exercise the pending-successor
+case and neither diagnostic captured pixels or qualified cadence. Receipts:
+`visible-crossing-proof/{deadline,rendered-prefix}`.
+
+A separate Time Profiler capture of the **fixed-frame** candidate attributed 24 ms of sampled main-thread
 CPU to exact item preparation over 139 ms of wall time. Heading fitting
 accounted for 14 ms inclusive and heading construction for 8 ms inclusive;
 row construction accounted for 2 ms. The final snapshot used 4 ms of
