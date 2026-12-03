@@ -208,3 +208,7 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   Next: I12 adds `deep-flicks` workload (≥3,500 pt/s, chained forward flicks deep into continuations)
   + pooled per-run gates; baseline ×2.
 - 13:03 — Dispatched **I12** (MAI, shared checkout + device): deep-flicks/deep-drags workloads, pooled gates, more pages registered, baseline (Suggestions ×2, Songs, each new page). Dispatched **T3** (Terra): merge driver 7f8251a41 into all 9 candidate branches/worktrees.
+- 13:05 — **T3 done**: driver 7f8251a41 merged into all candidates (O1 `87c66a3d4` — UKEdgeFades conflict
+  resolved keeping relocation + driver hooks; O2 `2efe6a943`; P1 `d109a34f7`; O4 `956eee1df`; O3 `63efd776d`;
+  O5 `c50bdbb02`; P5 `e48879bb6`; P6 `12b3f0f16`; P3 `d6d88b580`). macOS swift builds pass (iOS-only driver
+  code not compiled there — first A/B build per arm is the iOS check).
