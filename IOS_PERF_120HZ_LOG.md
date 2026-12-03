@@ -189,3 +189,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   row/cell hosts, band score parts, score-history rows, band views, notifications flags, global search,
   Suggestions continuation heading + footer. Not migrated: Songs dynamic pool, Suggestions card metadata
   (O2), board/page-chrome batch orchestration. Builds/tests/6 sim journeys green.
+- 11:30 — I6 still iterating on device (smoke dirs inapp-smoke-suggestions-final{,2,3,4}, release-velocity/event-timestamp fixes). Dispatched **I11** (P3 shared UKMeasuredHeightCache, migrate 4 caches), MAI xhigh, worktree.
