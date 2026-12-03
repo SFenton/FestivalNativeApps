@@ -125,3 +125,6 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   O1 waits for I1 (same shared scroll owner file).
 - 09:07 — R1 done. Plan order: harness → baseline → O1 (+P9) shared → O2 → P1 shared measure
   (Suggestions headings + 11 section-header pages) → O3/P3 → P2/P4–P6; each A/B'd on device.
+- 09:31 — I2 done: O2 candidate `26f52d294` on `perf/o2-suggestions-inplace-metadata`
+  (worktree `t3-844b635f-…`): in-place metadata + rival/chip reuse; iOS/macOS builds, 27 card tests pass.
+  Awaiting device A/B. I3 (P1, branch `perf/p1-shared-text-measure`) dispatched 09:07.
