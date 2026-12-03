@@ -165,7 +165,8 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks `f9d298d7d` | suggestions, songs | ready |
 | 7 | P5 UKFrameYieldWarmer (compact warm-up on) | perf/p5-frame-yield-warmer `e1e15a18b` | suggestions | ready |
 | 8 | P6 UKReuseSlot (shared) | perf/p6-rebind-slot `4c0c787ee` | leaderboards, song detail, profile bands, search, notifications, suggestions | ready |
-| 9+ | P3, P2, P7, P10 | — | per change | not started |
+| 9 | P3 UKMeasuredHeightCache (shared) | perf/p3-measured-height-cache `0738dba24` | suggestions, songs, shop, player bands | ready (conflicts with O3 in sizeForItemAt) |
+| 10+ | P2, P7, P10 | — | per change | not started |
 
 Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
 Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, Notifications, Settings.
@@ -190,3 +191,6 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   Suggestions continuation heading + footer. Not migrated: Songs dynamic pool, Suggestions card metadata
   (O2), board/page-chrome batch orchestration. Builds/tests/6 sim journeys green.
 - 11:30 — I6 still iterating on device (smoke dirs inapp-smoke-suggestions-final{,2,3,4}, release-velocity/event-timestamp fixes). Dispatched **I11** (P3 shared UKMeasuredHeightCache, migrate 4 caches), MAI xhigh, worktree.
+- 11:55 — **I11 done**: P3 `0738dba24` (worktree t3-0374f199). Shared UKMeasuredHeightCache; migrated
+  Suggestions card/item/row caches, fitted-card batches (Suggestions + Player Bands), Songs metadata plans
+  (Songs, Shop, First Run). Builds/tests green. Rebase conflict surface with O3: Suggestions sizeForItemAt.
