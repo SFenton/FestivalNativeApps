@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"
+DEFAULT_PATTERN="forward,forward,forward,reverse"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  tools/ios_flick_ab.sh [--dry-run] <git-commit-or-worktree-path> <label> \
+    [--page suggestions] \
+    [--flick-pattern forward,forward,forward,reverse] \
+    [--flick-velocity 5000]
+
+Build and sign FestivalMobile Release, install it in place on
+$FST_PERF_DEVICE_UDID, open the named populated page, and record/score native
+flicks. Existing app data is preserved.
+EOF
+}
+
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+  shift
+fi
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || $# -lt 2 ]]; then
+  usage
+  exit 0
+fi
+
+SOURCE="$1"
+LABEL="$2"
+shift 2
+PAGE="suggestions"
+PATTERN="$DEFAULT_PATTERN"
+VELOCITY="5000"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --page)
+      PAGE="${2:-}"
+      shift 2
+      ;;
+    --flick-pattern)
+      PATTERN="${2:-}"
+      shift 2
+      ;;
+    --flick-velocity)
+      VELOCITY="${2:-}"
+      shift 2
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ ! "$LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "Label must be a safe path component." >&2
+  exit 2
+fi
+if [[ ! "$PAGE" =~ ^[a-z0-9-]+$ ]]; then
+  echo "Page must be a registered lowercase identifier." >&2
+  exit 2
+fi
+if [[ ! "$PATTERN" =~ ^(forward|reverse)(,(forward|reverse))*$ ]]; then
+  echo "Flick pattern must be comma-separated forward/reverse values." >&2
+  exit 2
+fi
+IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
+if (( ${#PATTERN_ITEMS[@]} > 8 )); then
+  echo "Flick pattern is limited to eight gestures." >&2
+  exit 2
+fi
+if [[ ! "$VELOCITY" =~ ^[0-9]+([.][0-9]+)?$ ]] \
+    || ! awk -v value="$VELOCITY" 'BEGIN { exit !(value >= 500 && value <= 10000) }'; then
+  echo "Flick velocity must be between 500 and 10000 points/second." >&2
+  exit 2
+fi
+
+RUN="$OUTPUT_ROOT/$LABEL"
+if [[ -e "$RUN" ]]; then
+  echo "Output already exists; choose a new label: $RUN" >&2
+  exit 2
+fi
+
+if [[ -d "$SOURCE" ]]; then
+  SOURCE_ORIGIN="$(cd "$SOURCE" && pwd)"
+  SOURCE_SHA="$(git -C "$SOURCE_ORIGIN" rev-parse HEAD)"
+  SOURCE_MODE="worktree"
+  if [[ -n "$(git -C "$SOURCE_ORIGIN" status --porcelain -- apple 2>/dev/null || true)" ]]; then
+    SOURCE_DIRTY=1
+  else
+    SOURCE_DIRTY=0
+  fi
+elif SOURCE_SHA="$(git -C "$ROOT" rev-parse --verify "$SOURCE^{commit}" 2>/dev/null)"; then
+  SOURCE_MODE="commit"
+  SOURCE_DIR="$RUN/source"
+  SOURCE_DIRTY=0
+else
+  echo "Source is neither a worktree path nor a commit in $ROOT." >&2
+  exit 2
+fi
+SOURCE_DIR="$RUN/source"
+
+if (( DRY_RUN )); then
+  cat <<EOF
+source_mode=$SOURCE_MODE
+source_sha=$SOURCE_SHA
+source_dirty=$SOURCE_DIRTY
+output=$RUN
+page=$PAGE
+flick_pattern=$PATTERN
+flick_velocity=$VELOCITY
+device=\${FST_PERF_DEVICE_UDID:-<required>}
+EOF
+  exit 0
+fi
+
+DEVICE="${FST_PERF_DEVICE_UDID:-}"
+if [[ -z "$DEVICE" ]]; then
+  echo "Set FST_PERF_DEVICE_UDID to the authorized physical device." >&2
+  exit 2
+fi
+mkdir -p "$RUN"
+mkdir -p "$SOURCE_DIR"
+if [[ "$SOURCE_MODE" == "commit" ]]; then
+  git -C "$ROOT" archive "$SOURCE_SHA" apple | tar -x -C "$SOURCE_DIR"
+else
+  rsync -a \
+    --exclude='.build/' \
+    --exclude='.swiftpm/' \
+    --exclude='build/' \
+    --exclude='FestivalNativeApple.xcodeproj/' \
+    "$SOURCE_ORIGIN/apple/" "$SOURCE_DIR/apple/"
+fi
+
+DERIVED="$RUN/derived-data"
+XCODEGEN_CACHE="$RUN/xcodegen-cache"
+APP_PROJECT="$SOURCE_DIR/apple/FestivalNativeApple.xcodeproj"
+BUILD_LOG="$RUN/build-release.log"
+xcodegen generate \
+  --quiet \
+  --spec "$SOURCE_DIR/apple/project.yml" \
+  --project "$SOURCE_DIR/apple" \
+  --cache-path "$XCODEGEN_CACHE"
+
+DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
+  --pool build \
+  --wait 120 \
+  --hold 900 \
+  --purpose "Build $LABEL Release for native flick A/B" \
+  -- \
+  env DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild \
+    -quiet \
+    -project "$APP_PROJECT" \
+    -scheme FestivalMobile \
+    -configuration Release \
+    -destination generic/platform=iOS \
+    -derivedDataPath "$DERIVED" \
+    -jobs 4 \
+    ARCHS=arm64 \
+    CODE_SIGNING_ALLOWED=YES \
+    CODE_SIGN_STYLE=Automatic \
+    DEVELOPMENT_TEAM=3Q9X8JX23S \
+    'CODE_SIGN_IDENTITY=Apple Development' \
+    FST_GIT_SHA="$SOURCE_SHA" \
+    build \
+    >"$BUILD_LOG" 2>&1
+
+APP="$DERIVED/Build/Products/Release-iphoneos/FestivalMobile.app"
+BINARY="$APP/FestivalMobile"
+codesign --verify --deep --strict "$APP"
+UUID_LINE="$(xcrun dwarfdump --uuid "$BINARY" | awk '/arm64/ { print; exit }')"
+MACH_O_UUID="$(awk '{print $2}' <<<"$UUID_LINE")"
+if [[ ! "$MACH_O_UUID" =~ ^[A-F0-9]{8}(-[A-F0-9]{4}){3}-[A-F0-9]{12}$ ]]; then
+  echo "Could not identify the signed arm64 Mach-O UUID." >&2
+  exit 2
+fi
+BINARY_SHA256="$(shasum -a 256 "$BINARY" | awk '{print $1}')"
+
+python3 - "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
+  "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" <<'PY'
+import json
+import sys
+
+path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity = sys.argv[1:]
+with open(path, "x", encoding="utf-8") as stream:
+    json.dump({
+        "source_mode": mode,
+        "source_sha": sha,
+        "source_dirty": bool(int(dirty)),
+        "macho_uuid": uuid,
+        "binary_sha256": binary_sha,
+        "page": page,
+        "flick_pattern": pattern,
+        "flick_velocity": float(velocity),
+    }, stream, indent=2)
+    stream.write("\n")
+PY
+
+FST_PRIMARY_REPO="$ROOT" "$ROOT/tools/live_suggestions_driver/build_for_testing.sh" \
+  >"$RUN/driver-build.log" 2>&1
+MANIFESTS=()
+while IFS= read -r manifest; do
+  MANIFESTS+=("$manifest")
+done < <(find "$ROOT/apple/build/perf/pro18-live-suggestions-prep/driver/DerivedData/Build/Products" \
+  -type f -name '*.xctestrun' -print)
+if [[ ${#MANIFESTS[@]} -ne 1 ]]; then
+  echo "Expected one signed runner manifest, found ${#MANIFESTS[@]}." >&2
+  exit 3
+fi
+MANIFEST="${MANIFESTS[0]}"
+python3 "$ROOT/tools/live_suggestions_capture.py" preflight \
+  --manifest "$MANIFEST" \
+  --device "$DEVICE"
+
+REPORT="$RUN/report.json"
+MARKDOWN="$RUN/report.md"
+CAPTURE_STATUS="$RUN/capture.exit"
+export FST_FLICK_ROOT="$ROOT"
+export FST_FLICK_DEVICE="$DEVICE"
+export FST_FLICK_APP="$APP"
+export FST_FLICK_MANIFEST="$MANIFEST"
+export FST_FLICK_PAGE="$PAGE"
+export FST_FLICK_PATTERN="$PATTERN"
+export FST_FLICK_VELOCITY="$VELOCITY"
+export FST_FLICK_UUID="$MACH_O_UUID"
+export FST_FLICK_REPORT="$REPORT"
+export FST_FLICK_MARKDOWN="$MARKDOWN"
+export FST_FLICK_CAPTURE_STATUS="$CAPTURE_STATUS"
+
+DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
+  --device "$DEVICE" \
+  --wait 120 \
+  --hold 900 \
+  --purpose "Install and capture $LABEL native flicks" \
+  -- \
+  bash -c '
+    set -euo pipefail
+    xcrun devicectl device install app --device "$FST_FLICK_DEVICE" "$FST_FLICK_APP"
+    python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" open-page \
+      --manifest "$FST_FLICK_MANIFEST" \
+      --device "$FST_FLICK_DEVICE" \
+      --open-existing-profile \
+      --page "$FST_FLICK_PAGE"
+    set +e
+    python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" record \
+      --manifest "$FST_FLICK_MANIFEST" \
+      --device "$FST_FLICK_DEVICE" \
+      --observe-loaded-page \
+      --flicks \
+      --page "$FST_FLICK_PAGE" \
+      --flick-pattern "$FST_FLICK_PATTERN" \
+      --flick-velocity "$FST_FLICK_VELOCITY" \
+      --expected-marker-image-uuid "$FST_FLICK_UUID" \
+      --output "$FST_FLICK_REPORT" \
+      --markdown "$FST_FLICK_MARKDOWN"
+    status=$?
+    set -e
+    printf "%s\n" "$status" > "$FST_FLICK_CAPTURE_STATUS"
+    if [[ $status -eq 2 ]]; then
+      exit 2
+    fi
+  '
+
+echo "Native flick capture complete:"
+echo "  identity=$RUN/identity.json"
+echo "  report=$REPORT"
+echo "  markdown=$MARKDOWN"
+echo "  capture_status=$(cat "$CAPTURE_STATUS")"

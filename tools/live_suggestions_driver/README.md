@@ -7,8 +7,11 @@ lane. It has no application or package dependency. Its only supported target is:
 - product: `LiveSuggestionsGestures.xctest`
 - test bundle: `com.sfenton.live-suggestions-gestures`
 - measurement: `LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags`
+- native flicks: `LiveSuggestionsGestureTests/testLivePageNativeFlicks`
 - optional setup: `LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab`
+- generic setup: `LiveSuggestionsGestureTests/testOpenNamedPage`
 - attachment: `live-suggestions-gestures`, JSON UTI
+- flick attachment: `live-page-flicks`, JSON UTI
 
 ## Build only
 
@@ -80,6 +83,56 @@ python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
     --observe-loaded-suggestions --output "$REPORT"
 ```
 
+  ## Native flicks
+
+  The separate flick method operates on an already-open registered page. The
+  default sequence is three forward flicks and one reverse at 5,000 points/second.
+  Both the sequence and velocity are explicit host options:
+
+  ```bash
+  python3 tools/live_suggestions_capture.py open-page \
+    --manifest "$MANIFEST" --device "$UDID" --open-existing-profile --page suggestions
+
+  python3 tools/live_suggestions_capture.py record \
+    --manifest "$MANIFEST" --device "$UDID" --observe-loaded-page --flicks \
+    --page suggestions \
+    --flick-pattern forward,forward,forward,reverse \
+    --flick-velocity 5000 \
+    --expected-marker-image-uuid "$MACH_O_UUID" \
+    --output "$REPORT_JSON" --markdown "$REPORT_MD"
+  ```
+
+  Each release uses
+  `XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)`
+  with no post-release hold. Before the next touch, the runner waits for repeated
+  accessible row identities and geometry to become idle; it never sleeps for a
+  guessed coast duration. The registry in `LiveSuggestionsGestureTests` currently
+  contains Suggestions. Adding another tab/route requires only another
+  `PageContract` plus its list/row identifiers.
+
+  The host pairs the runner's variable-length receipt with the shared
+  `NativePageDrag` and `NativePageCoast` intervals. It validates every marker
+  against the supplied Mach-O UUID, then grades contact, release-to-settle, the
+  first 400 ms of coast, and the continuous drag-to-settle moving window from
+  Frame Lifetimes `start + duration`. The result includes nearest-rank p95/p99,
+  maximum, over-budget count, signed point travel and artwork/publication/notice
+  counts. The 400 ms row reports the coast's complete travel scope because no
+  intermediate offset marker is emitted.
+
+  Run the complete build/install/capture arm from one tracked entry point:
+
+  ```bash
+  tools/ios_flick_ab.sh "$SOURCE_COMMIT_OR_WORKTREE" suggestions-candidate \
+    --page suggestions \
+    --flick-pattern forward,forward,forward,reverse
+  ```
+
+  The script holds a `devcap` device lease for install, `open-page` and capture.
+  It requires `FST_PERF_DEVICE_UDID`, preserves the app container and writes
+  `identity.json`, `report.json` and `report.md` under the fixed Pro performance
+  directory. `--dry-run` prints the resolved source, label and workload without
+  building or using a device.
+
 For the developer-signed Release with dynamic event markers, use
 `--launch-marked-suggestions "$MACH_O_UUID"` **instead of** `--observe-loaded-suggestions`.
 This mode stops only an existing verified normal FST process, starts the runner first,
@@ -119,3 +172,11 @@ at the start of each drag, without changing either. The attachment shape is:
 
 The values shown above are examples only. All timing values and indexes are integers,
 all keys are fixed, and each record must report `moved: true`.
+
+The flick attachment uses version 2, a fixed page identifier, 1–8 gesture
+records, a `forward`/`reverse` direction and matching per-gesture conditions.
+The host rejects reordered, partial or identifier-bearing payloads:
+
+```json
+{"version":2,"page":"suggestions","gestures":[{"index":1,"direction":"forward","start_mach":1,"end_mach":2,"moved":true}],"conditions":[{"thermal":0,"low_power":false}]}
+```

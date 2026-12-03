@@ -1,0 +1,183 @@
+"""Synthetic, device-free scoring tests for variable-length native flicks."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.live_flick_score import PRESENTATION_BUDGET_NS, score
+
+
+def table(columns, rows):
+    """Build one simplified Instruments XML table."""
+    schema = "".join(f"<col><mnemonic>{column}</mnemonic></col>" for column in columns)
+    body = ""
+    for row in rows:
+        body += "<row>" + "".join(
+            f"<value>{value}</value>" if value is not None else "<sentinel/>"
+            for value in row
+        ) + "</row>"
+    return f'<trace-query-result><node><schema>{schema}</schema>{body}</node></trace-query-result>'
+
+
+def add_presentations(rows, swap_id, start, intervals):
+    """Append one bounded presentation sequence and return the next swap ID."""
+    presented = start
+    for interval in [*intervals, None]:
+        rows.append((presented - 1, 1, swap_id, 1, 0, None))
+        swap_id += 1
+        if interval is not None:
+            presented += interval
+    return swap_id
+
+
+def write_capture(directory: Path, *, late=False, gesture_count=2) -> None:
+    """Write N complete contacts/coasts with exact page and event metadata."""
+    directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
+    gestures = {
+        "version": 2,
+        "page": "suggestions",
+        "gestures": [
+            {
+                "index": index,
+                "direction": direction,
+                "start_mach": 10_000_000_000 * index,
+                "end_mach": 10_000_000_000 * index + 200_000_000,
+                "moved": True,
+            }
+            for index, direction in enumerate(directions, 1)
+        ],
+    }
+    directory.joinpath("gestures.json").write_text(json.dumps(gestures))
+    directory.joinpath("time-info.xml").write_text(table(
+        ("mabs-epoch", "timebase-info", "update-time"),
+        (("0", "1/1", "0"),),
+    ))
+
+    contacts = []
+    coasts = []
+    events = []
+    lifetime_rows = [(1_000_000_000, 1, 1, 1, 0, None)]
+    swap_id = 2
+    for index, gesture in enumerate(gestures["gestures"], 1):
+        sign = 1 if gesture["direction"] == "forward" else -1
+        contact_start = gesture["start_mach"] + 10_000_000
+        contact_end = gesture["end_mach"] - 10_000_000
+        coast_start = contact_end
+        coast_end = coast_start + 320 * PRESENTATION_BUDGET_NS
+        contact_gaps = [PRESENTATION_BUDGET_NS] * 21
+        coast_gaps = [PRESENTATION_BUDGET_NS] * 319
+        if late and index == 1:
+            coast_gaps[10] += 1
+        swap_id = add_presentations(
+            lifetime_rows, swap_id, contact_start + 1_000_000, contact_gaps
+        )
+        swap_id = add_presentations(
+            lifetime_rows, swap_id, coast_start + 1_000_000, coast_gaps
+        )
+        contacts.append({
+            "index": index,
+            "route": 15,
+            "start_ns": contact_start,
+            "end_ns": contact_end,
+            "completed": True,
+            "travel": sign * 180,
+        })
+        coasts.append({
+            "index": index,
+            "route": 15,
+            "start_ns": coast_start,
+            "end_ns": coast_end,
+            "completed": True,
+            "direction": sign,
+            "travel": sign * 720,
+        })
+        events.extend([
+            {"time_ns": contact_start + 2_000_000, "kind": "publication"},
+            {"time_ns": coast_start + 2_000_000, "kind": "artwork"},
+            {"time_ns": coast_start + 3_000_000, "kind": "notice"},
+        ])
+    lifetime_rows.append((50_000_000_000, 1, swap_id, 1, 0, None))
+    directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
+        ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
+        lifetime_rows,
+    ))
+    directory.joinpath("page-markers.json").write_text(json.dumps({
+        "version": 2,
+        "contacts": contacts,
+        "coasts": coasts,
+    }))
+    directory.joinpath("live-markers.json").write_text(json.dumps(
+        sorted(events, key=lambda event: event["time_ns"])
+    ))
+
+
+class LiveFlickScoreTests(unittest.TestCase):
+    """Nearest-rank and variable-gesture behavior without a device."""
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = Path(self.temporary.name)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_two_complete_gestures_score_all_four_windows(self):
+        write_capture(self.directory)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["gesture_count"], 2)
+        self.assertEqual(set(report["gestures"][0]["windows"]),
+                         {"contact", "coast", "fast-coast", "moving"})
+        self.assertTrue(all(
+            window["sample_p99_within_budget"]
+            for gesture in report["gestures"]
+            for window in gesture["windows"].values()
+        ))
+
+    def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
+        write_capture(self.directory, late=True)
+
+        report = score(self.directory)
+        coast = report["gestures"][0]["windows"]["fast-coast"]
+
+        self.assertEqual(report["status"], "miss")
+        self.assertEqual(coast["p99_ns"], PRESENTATION_BUDGET_NS + 1)
+        self.assertEqual(coast["over_budget_count"], 1)
+        self.assertEqual(coast["marker_counts"], {
+            "artwork": 1,
+            "publication": 0,
+            "notice": 1,
+        })
+        self.assertEqual(report["gestures"][0]["windows"]["contact"]["marker_counts"]["publication"], 1)
+
+    def test_missing_nth_marker_never_falls_back_to_a_shorter_capture(self):
+        write_capture(self.directory)
+        document = json.loads(self.directory.joinpath("page-markers.json").read_text())
+        document["coasts"].pop()
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(document))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["issues"], ["invalid-page-marker-count"])
+
+    def test_direction_field_cannot_mask_reverse_signed_coast_travel(self):
+        write_capture(self.directory)
+        document = json.loads(self.directory.joinpath("page-markers.json").read_text())
+        document["coasts"][0]["direction"] = 1
+        document["coasts"][0]["travel"] = -720
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(document))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertIn("coast-direction-mismatch", report["gestures"][0]["issues"])
+
+
+if __name__ == "__main__":
+    unittest.main()

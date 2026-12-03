@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Observe three native drags in installed retail FST; launching and opening its tab require opt-in."""
+"""Observe native page drags/flicks in installed FST; launch and setup require explicit opt-in."""
 
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -21,11 +22,25 @@ RETAIL = "com.sfenton.festivalscoretracker.native"
 MODEL = "iPhone 18 Pro"
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
 RECEIPT = "live-suggestions-gestures"
+FLICK_RECEIPT = "live-page-flicks"
 TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags"
+FLICK_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testLivePageNativeFlicks"
 OPEN_TAB_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab"
+OPEN_PAGE_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenNamedPage"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
            "PublicationNotice": "notice", "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
+PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
+PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
+PAGE_CODES = {
+    "songs": 1, "full-rankings": 2, "full-combo-rankings": 3, "compete": 4,
+    "song-detail": 5, "song-leaderboard": 6, "song-band-leaderboard": 7,
+    "band-rankings": 8, "player-profile": 9, "statistics": 10, "rivals": 11,
+    "all-rivals": 12, "rival-detail": 13, "rivalry": 14, "suggestions": 15,
+    "shop": 16, "player-bands": 17, "band-detail": 18, "player-history": 19,
+    "settings": 20, "global-search": 21, "privacy-policy": 22,
+    "notifications": 23, "song-paths": 24, "leaderboards": 25,
+}
 
 
 class CaptureError(ValueError):
@@ -128,6 +143,72 @@ def named_events(raw, pid, image_uuids=None):
     return sorted(events, key=lambda e: e["time_ns"])
 
 
+def named_page_intervals(raw, pid, expected_image, page):
+    """Pair UUID-attributed shared drag/coast signposts without persisting their identities."""
+    require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
+            "Expected marker Mach-O UUID is invalid.")
+    require(page in PAGE_CODES, "Unknown native page.")
+    expected_image = expected_image.upper()
+    active = {}
+    finished = {"contact": [], "coast": []}
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PAGE_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(image == expected_image, "Page marker image does not match the signed executable.")
+        kind = PAGE_MARKERS[fields["name"].text]
+        event_type = fields["event-type"].text
+        require(event_type in {"Begin", "End"}, f"Invalid {kind} interval event.")
+        identifier = fields["identifier"].text
+        require(identifier and identifier.isdecimal() and int(identifier) > 0,
+                "Invalid page marker identity.")
+        key = (kind, identifier)
+        if event_type == "Begin":
+            require(key not in active, f"Duplicate {kind} interval begin.")
+            message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+            match = re.fullmatch(r"route=(\d+)", message)
+            require(match, f"Unknown {kind} begin format.")
+            route = int(match[1])
+            require(route == PAGE_CODES[page], "Unexpected page route marker.")
+            active[key] = {"route": route, "start_ns": stamp}
+            continue
+
+        prior = active.pop(key, None)
+        require(prior is not None and stamp > prior["start_ns"], f"Unpaired {kind} interval end.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        if kind == "contact":
+            match = re.fullmatch(
+                r"route=(\d+) completed=([01]) travel=(-?(?:\d{1,3}(?:,\d{3})+|\d+))",
+                message,
+            )
+            require(match, "Unknown shared contact measurement format.")
+            travel = int(match[3].replace(",", ""))
+            direction = None
+        else:
+            match = re.fullmatch(
+                r"route=(\d+) completed=([01]) direction=(-1|0|1) "
+                r"travel=(-?(?:\d{1,3}(?:,\d{3})+|\d+))",
+                message,
+            )
+            require(match, "Unknown shared coast measurement format.")
+            travel = int(match[4].replace(",", ""))
+            direction = int(match[3])
+        if (1 << 64) - (1 << 31) <= travel < 1 << 64:
+            travel -= 1 << 64
+        require(-(1 << 31) <= travel < 1 << 31, "Page travel is out of range.")
+        require(int(match[1]) == prior["route"] == PAGE_CODES[page], "Page route changed mid-interval.")
+        prior.update({"end_ns": stamp, "completed": match[2] == "1", "travel": travel})
+        if direction is not None:
+            prior["direction"] = direction
+        finished[kind].append(prior)
+    require(not active, "Missing shared page interval end.")
+    for values in finished.values():
+        values.sort(key=lambda item: item["start_ns"])
+        for index, value in enumerate(values, 1):
+            value["index"] = index
+    require(finished["contact"] and finished["coast"], "Missing shared page intervals.")
+    return {"version": 2, **{kind + "s": values for kind, values in finished.items()}}
+
+
 def device_info(device, noun, *extra):
     """Read metadata from exactly the device under our devcap lease."""
     require("device-" + device in os.environ.get("DEVCAP_HELD", "").split(","),
@@ -167,15 +248,44 @@ def installed_identity(udid, *, launch_if_stopped=False, wait_seconds=0):
         time.sleep(0.35)
         pids = matching_pids()
     require(len(pids) == 1 and int(pids[0]) > 0,
-            "Open the normal FST app on populated Suggestions and leave it unlocked; no attachable PID.")
+            "Open the normal FST app on the requested populated page and leave it unlocked; no attachable PID.")
     return app, int(pids[0])
 
 
-def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained=False):
+def run_test(
+    manifest,
+    test_id,
+    udid,
+    result,
+    *,
+    recorder_launch=None,
+    sustained=False,
+    flick_page=None,
+    flick_pattern=None,
+    flick_velocity=None,
+):
     """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
+    valid_tests = {TEST_ID, FLICK_TEST_ID, OPEN_TAB_TEST_ID, OPEN_PAGE_TEST_ID}
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
-    require(test_id in {TEST_ID, OPEN_TAB_TEST_ID}, "Unknown observation test.")
-    env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_" + ("OPEN_TAB" if test_id == OPEN_TAB_TEST_ID else "GESTURES")] = "1"
+    require(test_id in valid_tests, "Unknown observation test.")
+    if test_id == OPEN_TAB_TEST_ID:
+        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_OPEN_TAB"] = "1"
+    elif test_id == OPEN_PAGE_TEST_ID:
+        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_OPEN_PAGE"] = "1"
+    elif test_id == FLICK_TEST_ID:
+        env["TEST_RUNNER_FST_LIVE_PAGE_FLICKS"] = "1"
+    else:
+        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_GESTURES"] = "1"
+    if test_id in {OPEN_PAGE_TEST_ID, FLICK_TEST_ID}:
+        require(flick_page in PAGE_CODES, "A registered native page is required.")
+        env["TEST_RUNNER_FST_LIVE_PAGE"] = flick_page
+    if test_id == FLICK_TEST_ID:
+        pattern = validate_flick_pattern(flick_pattern)
+        env["TEST_RUNNER_FST_LIVE_FLICKS_PATTERN"] = pattern
+        if flick_velocity is not None:
+            require(math.isfinite(flick_velocity) and 500 <= flick_velocity <= 10_000,
+                    "Native flick velocity must be 500-10000 points/second.")
+            env["TEST_RUNNER_FST_LIVE_FLICKS_VELOCITY"] = str(flick_velocity)
     if sustained:
         env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_SUSTAINED"] = "1"
     if recorder_launch is not None:
@@ -215,9 +325,14 @@ def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained
             (b"FST_SETUP_NO_RESULTS", "Suggestions opened but this profile has no results."),
             (b"FST_SETUP_SYNCING", "Suggestions opened but this profile's scores are syncing."),
             (b"FST_SETUP_ROWS_UNAVAILABLE", "Suggestions opened but no results became available."),
+            (b"FST_SETUP_PAGE_UNAVAILABLE", "The runner has no registered contract for that page."),
+            (b"FST_SETUP_PAGE_ROWS_UNAVAILABLE", "The requested page did not become populated."),
+            (b"FST_FLICK_PATTERN_INVALID", "The requested native flick pattern is invalid."),
             (b"Suggestions content movement could not be verified", "A drag did not produce verifiable row movement."),
+            (b"Suggestions did not settle to a visible native list", "A flick did not settle to a visible page."),
             (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
             (b"A visible native Suggestions list is required", "The populated Suggestions list was not visible."),
+            (b"A visible native page list and row are required", "The requested page was not ready."),
             (b"The app must already be running", "The installed app stopped before the test could observe it."),
             (b"FST_TRACE_LAUNCH_NOT_FOREGROUND", "Instruments launch did not reach the foreground."),
         ):
@@ -232,10 +347,20 @@ def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained
             and summary.get("skippedTests") == 0, "One complete, unskipped Suggestions journey is required.")
 
 
-def export_receipt(result, directory):
+def validate_flick_pattern(value):
+    """Normalize one bounded forward/reverse sequence for N native flicks."""
+    pattern = value or "forward,forward,forward,reverse"
+    tokens = [token.strip().lower() for token in pattern.split(",")]
+    require(1 <= len(tokens) <= 8 and all(token in {"forward", "reverse"} for token in tokens),
+            "Choose 1-8 comma-separated forward/reverse flicks.")
+    return ",".join(tokens)
+
+
+def export_receipt(result, directory, *, flick_page=None):
     """Export the single explicitly named timing attachment, never screenshots or the activity tree."""
     out = directory / "receipt"
-    checked(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--filter", RECEIPT + "*",
+    receipt_name = RECEIPT if flick_page is None else FLICK_RECEIPT
+    checked(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--filter", receipt_name + "*",
              "--output-path", out], "Timing attachment export")
     manifest = json.loads((out / "manifest.json").read_bytes())
     entries = [a for target in manifest for a in target["attachments"]]
@@ -243,8 +368,13 @@ def export_receipt(result, directory):
     name = entries[0]["exportedFileName"]
     require(Path(name).name == name, "Invalid attachment path.")
     data = json.loads((out / name).read_bytes())
-    require(data.get("version") == 1 and isinstance(data.get("gestures"), list)
-            and len(data["gestures"]) == 3, "Incomplete live gestures.")
+    if flick_page is None:
+        require(data.get("version") == 1 and isinstance(data.get("gestures"), list)
+                and len(data["gestures"]) == 3, "Incomplete live gestures.")
+    else:
+        require(data.get("version") == 2 and data.get("page") == flick_page
+                and isinstance(data.get("gestures"), list) and 1 <= len(data["gestures"]) <= 8,
+                "Incomplete native page flicks.")
     clean = []
     for i, g in enumerate(data["gestures"], 1):
         require(g.get("index") == i and g.get("moved") is True
@@ -252,12 +382,23 @@ def export_receipt(result, directory):
                 and 0 < g["start_mach"] < g["end_mach"]
                 and (not clean or clean[-1]["end_mach"] < g["start_mach"]),
                 "Missing ordered gesture markers or movement.")
-        clean.append({k: g[k] for k in ("index", "start_mach", "end_mach", "moved")})
-    (directory / "gestures.json").write_text(json.dumps({"version": 1, "gestures": clean}))
+        expected = {"index", "direction", "start_mach", "end_mach", "moved"} if flick_page else {
+            "index", "start_mach", "end_mach", "moved"
+        }
+        require(set(g) == expected, "Unexpected gesture receipt fields.")
+        if flick_page:
+            require(g.get("direction") in {"forward", "reverse"}, "Invalid native flick direction.")
+        clean.append({k: g[k] for k in expected})
+    receipt = {"version": 2 if flick_page else 1, "gestures": clean}
+    if flick_page:
+        receipt["page"] = flick_page
+    (directory / "gestures.json").write_text(json.dumps(receipt))
     conditions = data.get("conditions", [])
-    require(len(conditions) == 3 and all(isinstance(c, dict) and set(c) == {"thermal", "low_power"}
-            and type(c["thermal"]) is int and c["thermal"] in range(4)
-            and type(c["low_power"]) is bool for c in conditions), "Missing device conditions.")
+    require(len(conditions) == len(clean)
+            and all(isinstance(c, dict) and set(c) == {"thermal", "low_power"}
+                    and type(c["thermal"]) is int and c["thermal"] in range(4)
+                    and type(c["low_power"]) is bool for c in conditions),
+            "Missing device conditions.")
     return conditions
 
 
@@ -283,9 +424,31 @@ def require_usb_pro(udid):
             "The live run requires the requested USB connection.")
 
 
-def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, observe_pages=False):
+def record(
+    udid,
+    manifest,
+    test_id,
+    tmp,
+    *,
+    marked_uuid=None,
+    sustained=False,
+    observe_pages=False,
+    flick_page=None,
+    flick_pattern=None,
+    flick_velocity=None,
+    expected_marker_uuid=None,
+):
     """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
     require_usb_pro(udid)
+    flicks = flick_page is not None
+    require(not (sustained and flicks), "Native flicks and sustained drags are separate workloads.")
+    if flicks:
+        require(marked_uuid is None, "Native flicks attach to the already-open installed app.")
+        require(not observe_pages, "Native flicks already use the shared page witness.")
+        require(expected_marker_uuid, "Supply the exact marker Mach-O UUID for native flicks.")
+        require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}",
+                             expected_marker_uuid), "Expected marker Mach-O UUID is invalid.")
+        test_id = FLICK_TEST_ID
     if marked_uuid is None:
         app, pid = installed_identity(udid)
     else:
@@ -302,6 +465,8 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
     trace, result = tmp / "frames.trace", tmp / "gesture.xcresult"
     options = tmp / "options.json"
     subsystems = [SUBSYSTEM]
+    if flicks:
+        subsystems.append(PAGE_SUBSYSTEM)
     if observe_pages:
         require(marked_uuid is not None, "Passive page attribution requires a verified marked binary.")
         from live_scroll_observation import SUBSYSTEM as page_subsystem
@@ -331,6 +496,8 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
             if marked_uuid is None:
                 start_recording()
             run_test(manifest, test_id, udid, result, sustained=sustained,
+                     flick_page=flick_page, flick_pattern=flick_pattern,
+                     flick_velocity=flick_velocity,
                      recorder_launch=start_recording if marked_uuid is not None else None)
             if marked_uuid is None:
                 require(proc.poll() is None, "Recording ended before the journey completed.")
@@ -344,7 +511,7 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
             (app["url"], app["version"], app["bundleVersion"]), "Retail installation changed.")
     if marked_uuid is None:
         require(installed_identity(udid)[1] == pid, "Retail PID changed.")
-    conditions = export_receipt(result, tmp)
+    conditions = export_receipt(result, tmp, flick_page=flick_page)
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
     if marked_uuid is not None:
@@ -366,6 +533,12 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
         raw = checked(export + ["--xpath", selector], "Export target markers", 150)
         events = named_events(raw, pid, image_uuids)
         (tmp / "live-markers.json").write_text(json.dumps(events))
+        if flicks:
+            page_markers = named_page_intervals(
+                raw, pid, expected_marker_uuid, flick_page
+            )
+            (tmp / "page-markers.json").write_text(json.dumps(page_markers))
+            image_uuids.add(expected_marker_uuid.upper())
         if observe_pages:
             from live_scroll_observation import decode_drags, grade, coverage, recording_id, ROUTES
             from apple_perf import frame_presentations, read_trace_table
@@ -375,16 +548,25 @@ def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, o
             page_evidence = {"recording_id": recording_id(run, marked_uuid, pid),
                              "inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
                              "input": "Suggestions has three scripted drags; no other page receives generated input"}
-    if marked_uuid is not None:
-        require(image_uuids == {marked_uuid}, "Marker image does not match the authorized Release.")
-    from live_suggestions_score import score
+    expected_uuid = marked_uuid or expected_marker_uuid
+    if flicks:
+        require((tmp / "page-markers.json").is_file() and (tmp / "live-markers.json").is_file(),
+                "Missing target-attributed native flick markers.")
+    if expected_uuid is not None:
+        require(image_uuids == {expected_uuid.upper()}, "Marker image does not match the authorized Release.")
+    if flicks:
+        from live_flick_score import score
+    else:
+        from live_suggestions_score import score
     scored = score(tmp)
     return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
             "marker_image_uuids": sorted(image_uuids),
-            "gesture_workload": "sustained" if sustained else "standard",
+            "gesture_workload": "native-flicks" if flicks else ("sustained" if sustained else "standard"),
+            "gesture_pattern": validate_flick_pattern(flick_pattern) if flicks else None,
             "passive_page_evidence": page_evidence,
-            "surface": "Suggestions", "mode": "installed Release, existing profile, ordinary networking",
+            "surface": flick_page or "suggestions",
+            "mode": "installed Release, existing profile, ordinary networking",
             "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
 
 
@@ -425,25 +607,72 @@ def save_report(path, report):
             os.unlink(staged.name)
 
 
+def save_flick_markdown(path, report):
+    """Render one row per gesture/window without retaining labels, profiles or routes."""
+    cadence = report.get("cadence", {})
+    lines = [
+        f"# Native flick report: {report.get('surface', 'unknown')}",
+        "",
+        f"- Status: `{cadence.get('status', 'inconclusive')}`",
+        f"- Pattern: `{report.get('gesture_pattern', '')}`",
+        f"- Marker image UUID: `{','.join(report.get('marker_image_uuids', []))}`",
+        f"- Version: `{report.get('version', '')}` / build `{report.get('build', '')}`",
+        "",
+        "| Gesture | Window | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Artwork | Publication | Notice |",
+        "|---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    def milliseconds(value):
+        return "-" if value is None else f"{value / 1_000_000:.4f} ms"
+
+    for gesture in cadence.get("gestures", []):
+        for name in ("contact", "coast", "fast-coast", "moving"):
+            window = gesture["windows"][name]
+            markers = window["marker_counts"]
+            travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
+            lines.append(
+                f"| {gesture['index']} | {name} | {window['interval_count']} | "
+                f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
+                f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "
+                f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
+            )
+    data = "\n".join(lines) + "\n"
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(data)
+
+
 def main(argv=None):
     """Offline preflight by default; recording requires a held phone and explicit opt-in."""
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "open-tab", "record"):
+    for name in ("preflight", "open-tab", "open-page", "record"):
         cmd = subs.add_parser(name)
         cmd.add_argument("--manifest", type=Path, required=True)
         cmd.add_argument("--device", required=name != "preflight")
-        if name == "open-tab":
+        if name in {"open-tab", "open-page"}:
             cmd.add_argument("--open-existing-profile", action="store_true", required=True)
+        if name == "open-page":
+            cmd.add_argument("--page", default="suggestions")
         if name == "record":
             mode = cmd.add_mutually_exclusive_group(required=True)
-            mode.add_argument("--observe-loaded-suggestions", action="store_true")
+            mode.add_argument(
+                "--observe-loaded-suggestions",
+                "--observe-loaded-page",
+                dest="observe_loaded_suggestions",
+                action="store_true",
+            )
             mode.add_argument("--launch-marked-suggestions", metavar="MACH_O_UUID",
                               help="Launch the identified Release once, open the existing tab and verify marker identity")
             cmd.add_argument("--sustained", action="store_true", help="Select sustained native drags on the test runner")
+            cmd.add_argument("--flicks", action="store_true", help="Run the variable-length native coast workload")
+            cmd.add_argument("--page", default="suggestions", help="Registered native page name")
+            cmd.add_argument("--flick-pattern", help="Comma-separated forward/reverse sequence (default: 3/1)")
+            cmd.add_argument("--flick-velocity", type=float, help="High native gesture velocity in points/second")
+            cmd.add_argument("--expected-marker-image-uuid", help="Exact installed Mach-O UUID for an attached flick run")
             cmd.add_argument("--include-passive-pages", action="store_true",
                              help="Also attribute any natural page drags; does not automate additional pages")
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
+            cmd.add_argument("--markdown", type=Path, help="New markdown summary (native flicks only)")
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
     try:
@@ -461,14 +690,48 @@ def main(argv=None):
             require((pid, app["url"]) == (after_pid, after["url"]), "FST changed during tab navigation.")
             print("Populated Suggestions verified in the installed app; no measurement gestures issued.")
             return 0
+        if args.command == "open-page":
+            require_usb_pro(args.device)
+            app, pid = installed_identity(args.device, launch_if_stopped=True, wait_seconds=10)
+            page = args.page.lower()
+            require(page in PAGE_CODES, "Unknown native page.")
+            with tempfile.TemporaryDirectory(prefix="fst-native-page-") as private:
+                run_test(
+                    manifest,
+                    OPEN_PAGE_TEST_ID,
+                    args.device,
+                    Path(private) / "setup.xcresult",
+                    flick_page=page,
+                )
+            after, after_pid = installed_identity(args.device)
+            require((pid, app["url"]) == (after_pid, after["url"]), "FST changed during page setup.")
+            print(f"Populated {page} verified in the installed app; no measurement gestures issued.")
+            return 0
         require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
+        if args.flicks:
+            require(args.observe_loaded_suggestions, "Native flicks require an already-open populated page.")
+            require(args.expected_marker_image_uuid, "Native flicks require the expected Mach-O UUID.")
+            require(not args.sustained and not args.include_passive_pages,
+                    "Native flicks cannot be combined with another workload.")
+            require(args.markdown is None or (not args.markdown.exists() and args.markdown.parent.is_dir()),
+                    "Markdown output must be a new file.")
+        else:
+            require(args.expected_marker_image_uuid is None and args.markdown is None
+                    and args.flick_pattern is None and args.flick_velocity is None,
+                    "Flick-only options require --flicks.")
         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
             report = record(args.device, manifest, TEST_ID, Path(private),
                             marked_uuid=args.launch_marked_suggestions, sustained=args.sustained,
-                            observe_pages=args.include_passive_pages)
+                            observe_pages=args.include_passive_pages,
+                            flick_page=args.page.lower() if args.flicks else None,
+                            flick_pattern=validate_flick_pattern(args.flick_pattern) if args.flicks else None,
+                            flick_velocity=args.flick_velocity,
+                            expected_marker_uuid=args.expected_marker_image_uuid)
             save_report(args.output, report)
+            if args.markdown:
+                save_flick_markdown(args.markdown, report)
         status = report["cadence"]["status"]
-        print(f"Live Suggestions: {status}. Aggregate report: {args.output}")
+        print(f"Live native page: {status}. Aggregate report: {args.output}")
         return {"pass": 0, "miss": 1, "inconclusive": 2}[status]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)

@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 
 from tools import live_suggestions_capture as capture
+from tools import live_scroll_observation
+from tools.live_flick_score import PAGES
 
 
 class ReportTests(unittest.TestCase):
@@ -79,6 +81,50 @@ class TargetTests(unittest.TestCase):
 
 
 class MarkerTests(unittest.TestCase):
+    def test_host_page_codes_match_shared_native_route_order(self):
+        self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
+        self.assertEqual(PAGES, live_scroll_observation.ROUTES)
+
+    def page_export(self, image="AABBCCDD-1122-3344-5566-001122334455"):
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        rows = (
+            ("10", "Begin", "NativePageDrag", "7", "route=15"),
+            ("20", "End", "NativePageDrag", "7", "route=15 completed=1 travel=180"),
+            ("20", "Begin", "NativePageCoast", "8", "route=15"),
+            ("30", "End", "NativePageCoast", "8",
+             "route=15 completed=1 direction=1 travel=720"),
+        )
+        for stamp, event_type, name, identifier, message in rows:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>{event_type}</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{identifier}</string>
+                <string>{message}</string><return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        return ET.tostring(root)
+
+    def test_shared_page_intervals_require_exact_uuid_and_numeric_contract(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        parsed = capture.named_page_intervals(
+            self.page_export(image), 12, image, "suggestions"
+        )
+        self.assertEqual(parsed["contacts"][0]["travel"], 180)
+        self.assertEqual(parsed["coasts"][0]["direction"], 1)
+        self.assertEqual(parsed["coasts"][0]["travel"], 720)
+        self.assertNotIn("identifier", json.dumps(parsed))
+        with self.assertRaisesRegex(capture.CaptureError, "marker image"):
+            capture.named_page_intervals(
+                self.page_export(image), 12, "00112233-4455-6677-8899-AABBCCDDEEFF",
+                "suggestions",
+            )
+
     def test_scoped_marker_image_is_resolved_across_instruments_references(self):
         image = "aabbccdd-1122-3344-5566-001122334455"
         cols = ("time", "process", "event-type", "name", "subsystem", "category", "emit-location")
