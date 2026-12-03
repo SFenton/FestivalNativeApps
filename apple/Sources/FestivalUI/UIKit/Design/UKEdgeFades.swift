@@ -199,6 +199,10 @@ private final class UKPassiveNativeDragRatePreference {
         awaitingNativeCoast = false
     }
 
+    fileprivate func didScroll(_ scrollView: UIScrollView) {
+        observedCoast?.observe(scrollView: scrollView)
+    }
+
     fileprivate func finishPerfCoast(on scrollView: UIScrollView) {
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
@@ -331,6 +335,11 @@ private final class UKObservedScrollDelegateProxy: NSObject, UIScrollViewDelegat
     func scrollViewWillBeginDecelerating(_ scrollView: UIScrollView) {
         observer?.willBeginDecelerating(scrollView)
         (original as? any UIScrollViewDelegate)?.scrollViewWillBeginDecelerating?(scrollView)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        observer?.didScroll(scrollView)
+        (original as? any UIScrollViewDelegate)?.scrollViewDidScroll?(scrollView)
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {

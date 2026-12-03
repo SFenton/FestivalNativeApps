@@ -121,7 +121,6 @@ final class UKObservedPageDrag {
     private let viewport: CGSize
     private let range: ClosedRange<CGFloat>
     private var finished = false
-
     private init(_ scroll: UIScrollView, _ controller: UIViewController, _ page: UKObservedScrollPage,
                  _ range: ClosedRange<CGFloat>) {
         originalView = scroll
@@ -218,6 +217,7 @@ final class UKObservedPageCoast {
     private let viewport: CGSize
     private let range: ClosedRange<CGFloat>
     private var finished = false
+    private var boundaryEmitted = false
 
     private init(
         _ scroll: UIScrollView, _ controller: UIViewController, _ page: UKObservedScrollPage,
@@ -277,6 +277,24 @@ final class UKObservedPageCoast {
             "route=%{public}d completed=%{public}d direction=%{public}d travel=%{public}d",
             page.rawValue, valid, direction, travel
         )
+    }
+
+    /// Emits one cheap event if native deceleration first moves beyond the valid loaded range.
+    func observe(scrollView: UIScrollView) {
+        guard !finished, !boundaryEmitted, scrollView === originalView,
+              scrollView.isDecelerating,
+              Self.isOutsideRange(scrollView.contentOffset.y, range)
+        else { return }
+        boundaryEmitted = true
+        os_signpost(
+            .event, log: UKObservedPageDrag.log, name: "NativePageCoastBoundary",
+            signpostID: id,
+            "route=%{public}d", page.rawValue
+        )
+    }
+
+    static func isOutsideRange(_ offset: CGFloat, _ range: ClosedRange<CGFloat>) -> Bool {
+        offset.isFinite && !range.contains(offset)
     }
 
     /// Resolve signed point travel only when it is a bounded, unclamped native movement.

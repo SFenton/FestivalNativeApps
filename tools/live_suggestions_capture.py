@@ -35,6 +35,8 @@ MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
 PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
 PAGE_BATCH_MARKERS = {"PerfSuggestionsBatchAppend": "batch-append"}
 PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
+PAGE_BOUNDARY_MARKERS = {"NativePageCoastBoundary": "boundary"}
+PAGE_MARKER_FORMAT_VERSION = 3
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
 PERF_RECEIPT_MARKERS = {
     "PerfTouchGestureBegan": "gesture-began",
@@ -230,7 +232,7 @@ def named_perf_receipt(raw, pid, expected_image, page):
 
 
 def named_page_intervals(raw, pid, expected_image, page):
-    """Pair UUID-attributed shared drag/coast signposts without persisting their identities."""
+    """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
             "Expected marker Mach-O UUID is invalid.")
     require(page in PAGE_CODES, "Unknown native page.")
@@ -307,6 +309,8 @@ def named_page_intervals(raw, pid, expected_image, page):
         prior.update({"end_ns": stamp, "completed": match[2] == "1", "travel": travel})
         if direction is not None:
             prior["direction"] = direction
+        if kind == "coast":
+            prior["_identifier"] = identifier
         finished[kind].append(prior)
     require(not active, "Missing shared page interval end.")
     for values in finished.values():
@@ -314,7 +318,40 @@ def named_page_intervals(raw, pid, expected_image, page):
         for index, value in enumerate(values, 1):
             value["index"] = index
     require(finished["contact"] and finished["coast"], "Missing shared page intervals.")
-    return {"version": 2, **{kind + "s": values for kind, values in finished.items()}}
+    coasts_by_identifier = {
+        value["_identifier"]: value for value in finished["coast"]
+    }
+    require(len(coasts_by_identifier) == len(finished["coast"]),
+            "Coast interval identities were reused.")
+    boundaries = {}
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PAGE_BOUNDARY_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(image == expected_image, "Coast boundary image does not match the signed executable.")
+        require(fields["event-type"].text == "Event", "Invalid coast boundary event.")
+        identifier = fields["identifier"].text
+        require(identifier and identifier.isdecimal() and int(identifier) > 0,
+                "Invalid coast boundary identity.")
+        coast = coasts_by_identifier.get(identifier)
+        require(coast is not None, "Coast boundary has no matching interval.")
+        require(identifier not in boundaries, "Duplicate coast boundary event.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        match = re.fullmatch(r"route=(\d+)", message)
+        require(match and int(match[1]) == coast["route"] == PAGE_CODES[page],
+                "Unknown coast boundary format or route.")
+        require(coast["start_ns"] <= stamp <= coast["end_ns"],
+                "Coast boundary falls outside its interval.")
+        boundaries[identifier] = {
+            "coast_index": coast["index"],
+            "time_ns": stamp,
+        }
+    for coast in finished["coast"]:
+        coast.pop("_identifier")
+    return {
+        "version": PAGE_MARKER_FORMAT_VERSION,
+        **{kind + "s": values for kind, values in finished.items()},
+        "boundaries": sorted(boundaries.values(), key=lambda value: value["coast_index"]),
+    }
 
 
 def device_info(device, noun, *extra):
@@ -981,7 +1018,8 @@ def inapp_record(
         "mode": "in-app driver, installed Release, ordinary keyless networking",
         "driver": "inapp",
         "driver_caveat": (
-            "In-process touches bypass backboardd's HID touch-rate boost; "
+            "In-process touches bypass backboardd's HID touch-rate boost; the driver "
+            "pre-arms its 120 Hz forcing link one frame before touch-began; "
             "compare only with in-app-driver captures, not XCTest numbers."
         ),
         "conditions_at_drag_start": conditions,
@@ -1042,6 +1080,8 @@ def save_flick_markdown(path, report):
         f"- Release velocities: `{','.join(map(str, report.get('release_velocities_pt_s', [])))}` pt/s",
         f"- Maximum witnessed scroll depth: `{cadence.get('max_scroll_depth_pt', 0)}` pt",
         f"- Continuation batches loaded: `{cadence.get('continuation_batches_loaded', 0)}`",
+        "- Coast-boundary evidence: "
+        f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
         "## Pooled",
         "",
@@ -1052,7 +1092,7 @@ def save_flick_markdown(path, report):
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
-    for name in ("contact", "fast-coast", "tail"):
+    for name in ("contact", "fast-coast", "post-boundary", "tail"):
         window = cadence.get("pooled", {}).get(name)
         if window is None:
             continue
@@ -1067,7 +1107,7 @@ def save_flick_markdown(path, report):
 
     hitches = [
         (window_name, hitch)
-        for window_name in ("contact", "fast-coast", "tail")
+        for window_name in ("contact", "fast-coast", "post-boundary", "tail")
         for hitch in cadence.get("pooled", {}).get(window_name, {}).get("hitches", [])
     ]
     if hitches:
@@ -1088,7 +1128,7 @@ def save_flick_markdown(path, report):
 
     marker_events = [
         (window_name, event)
-        for window_name in ("contact", "fast-coast", "tail")
+        for window_name in ("contact", "fast-coast", "post-boundary", "tail")
         for event in cadence.get("pooled", {}).get(window_name, {}).get("marker_events", [])
     ]
     if marker_events:
@@ -1113,7 +1153,9 @@ def save_flick_markdown(path, report):
         "|---:|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
-        for name in ("contact", "fast-coast", "tail", "fixed-400ms", "moving"):
+        for name in (
+            "contact", "fast-coast", "post-boundary", "tail", "fixed-400ms", "moving"
+        ):
             window = gesture["windows"][name]
             markers = window["marker_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])

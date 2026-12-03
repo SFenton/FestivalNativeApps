@@ -250,6 +250,7 @@ private final class UKPerfTouchRun {
             }
             try await prepareRange(
                 step,
+                index: gestures.count + 1,
                 on: activeScroll,
                 allowBoundaryReset: !(plan.workload.isDeep && page.name == "suggestions")
             )
@@ -283,25 +284,44 @@ private final class UKPerfTouchRun {
 
     private func prepareRange(
         _ gesture: UKPerfTouchGesture,
+        index: Int,
         on scroll: UIScrollView,
         allowBoundaryReset: Bool
     ) async throws {
-        let deadline = CACurrentMediaTime() + 5
+        let reservesModeledForwardCoast =
+            plan.workload.reservesModeledForwardCoast && gesture.direction == .forward
+        let deadline = CACurrentMediaTime() + (reservesModeledForwardCoast ? 8 : 5)
         let inset = scroll.adjustedContentInset
         let lower = -inset.top
         var upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
-        let required = abs(gesture.endY - gesture.startY) * scroll.bounds.height
+        let contactTravel = abs(gesture.endY - gesture.startY) * scroll.bounds.height
+        let required = reservesModeledForwardCoast
+            ? gesture.modeledFastCoastDistance(
+                distancePoints: contactTravel,
+                decelerationRatePerMillisecond: UIScrollView.DecelerationRate.normal.rawValue
+            ) + scroll.bounds.height
+            : contactTravel
         var offset = scroll.contentOffset.y
         var needsReset = gesture.direction == .forward
             ? upper - offset < required
             : offset - lower < required
-        while needsReset, !allowBoundaryReset, CACurrentMediaTime() < deadline {
+        while needsReset, (reservesModeledForwardCoast || !allowBoundaryReset),
+              CACurrentMediaTime() < deadline {
             try await Task.sleep(for: .milliseconds(50))
             upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
             offset = scroll.contentOffset.y
             needsReset = gesture.direction == .forward
                 ? upper - offset < required
                 : offset - lower < required
+        }
+        if needsReset, reservesModeledForwardCoast {
+            let available = gesture.direction == .forward ? upper - offset : offset - lower
+            UKPerfTouchTrace.rangeWaitTimedOut(
+                index: index,
+                requiredPoints: required,
+                availablePoints: max(0, available)
+            )
+            return
         }
         guard needsReset else { return }
         guard allowBoundaryReset else {
@@ -388,6 +408,7 @@ private final class UKPerfTouchGestureRunner {
     private var lastTimestamp = CACurrentMediaTime()
     private var startMach: UInt64 = 0
     private var completion: CheckedContinuation<UKPerfTouchGestureEvidence, Error>?
+    private var firstFrame: CheckedContinuation<Void, Never>?
     private var gestureIndex = 0
 
     init(injector: UKPerfTouchInjector) {
@@ -426,24 +447,39 @@ private final class UKPerfTouchGestureRunner {
         }
         let touch = UITouch()
         self.touch = touch
+        gestureIndex = index
+        let link = CADisplayLink(target: self, selector: #selector(displayFrame(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        displayLink = link
+        await withCheckedContinuation { continuation in
+            firstFrame = continuation
+            link.add(to: .main, forMode: .common)
+        }
         let now = CACurrentMediaTime()
         lastTimestamp = now
         moveStarted = now + step.pressDuration
         startMach = mach_absolute_time()
-        gestureIndex = index
         UKPerfTouchTrace.gestureBegan(
             index: index, direction: step.direction, startMach: startMach, condition: condition
         )
-        try injector.send(.began, touch: touch, point: start, in: window, timestamp: now)
-        displayLink = CADisplayLink(target: self, selector: #selector(displayFrame(_:)))
-        displayLink?.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
-        displayLink?.add(to: .main, forMode: .common)
+        do {
+            try injector.send(.began, touch: touch, point: start, in: window, timestamp: now)
+        } catch {
+            link.invalidate()
+            displayLink = nil
+            throw error
+        }
         return try await withCheckedThrowingContinuation { continuation in
             completion = continuation
         }
     }
 
     @objc private func displayFrame(_ link: CADisplayLink) {
+        if let firstFrame {
+            self.firstFrame = nil
+            firstFrame.resume()
+            return
+        }
         do {
             guard let touch, let window, let step else {
                 throw UKPerfTouchError("gesture state was released during display callbacks")
@@ -795,6 +831,22 @@ enum UKPerfTouchTrace {
         event(
             "PerfSuggestionsBatchAppend",
             line: "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append"
+        )
+    }
+
+    @MainActor
+    static func rangeWaitTimedOut(index: Int, requiredPoints: Double, availablePoints: Double) {
+        os_signpost(
+            .event, log: log, name: "PerfDeepForwardRangeWaitTimeout",
+            "index=%{public}d required=%{public}d available=%{public}d",
+            Int32(index),
+            Int32(requiredPoints.rounded()),
+            Int32(availablePoints.rounded())
+        )
+        write(
+            "FST_PERF_RANGE_WAIT_TIMEOUT index=\(index) "
+                + "required=\(Int(requiredPoints.rounded())) "
+                + "available=\(Int(availablePoints.rounded()))"
         )
     }
 

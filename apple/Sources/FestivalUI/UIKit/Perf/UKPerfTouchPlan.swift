@@ -9,6 +9,7 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
     case deepDrags = "deep-drags"
 
     var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
+    var reservesModeledForwardCoast: Bool { self == .deepFlicks }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -66,6 +67,38 @@ struct UKPerfTouchGesture: Sendable {
     func movingDuration(distancePoints: Double) -> TimeInterval {
         if let duration { return duration }
         return abs(distancePoints) / velocityPointsPerSecond
+    }
+
+    /// Estimates the coast distance from modeled release speed until the scoring threshold.
+    ///
+    /// - Parameters:
+    ///   - distancePoints: Window-point contact travel used to resolve an explicit duration.
+    ///   - decelerationRatePerMillisecond: UIKit's multiplicative speed retained each millisecond.
+    ///   - thresholdPointsPerSecond: Lowest speed still included in the fast-coast window.
+    /// - Returns: The modeled point distance, including a velocity profile's release multiplier.
+    func modeledFastCoastDistance(
+        distancePoints: Double,
+        decelerationRatePerMillisecond: Double,
+        thresholdPointsPerSecond: Double = 300
+    ) -> Double {
+        let movingDuration = movingDuration(distancePoints: distancePoints)
+        precondition(
+            distancePoints.isFinite && distancePoints >= 0
+                && movingDuration.isFinite && movingDuration > 0
+        )
+        let averageSpeed = abs(distancePoints) / movingDuration
+        let releaseSpeed = averageSpeed * velocityProfile.terminalVelocityMultiplier
+        precondition(
+            releaseSpeed.isFinite && thresholdPointsPerSecond.isFinite
+                && thresholdPointsPerSecond > 0
+                && decelerationRatePerMillisecond.isFinite
+                && 0 < decelerationRatePerMillisecond
+                && decelerationRatePerMillisecond < 1,
+            "Modeled coast inputs must be finite and bounded."
+        )
+        guard releaseSpeed > thresholdPointsPerSecond else { return 0 }
+        return (releaseSpeed - thresholdPointsPerSecond)
+            / (1_000 * -log(decelerationRatePerMillisecond))
     }
 
     /// Interpolates one display-frame point from the plan's velocity profile.

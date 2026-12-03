@@ -43,6 +43,8 @@ def write_capture(
     short_contact=False,
     gesture_count=2,
     contact_hitch_count=None,
+    boundary_at=None,
+    boundary_signposts=False,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -129,11 +131,24 @@ def write_capture(
         ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
         lifetime_rows,
     ))
-    directory.joinpath("page-markers.json").write_text(json.dumps({
-        "version": 2,
+    page_markers = {
+        "version": 3 if boundary_signposts else 2,
         "contacts": contacts,
         "coasts": coasts,
-    }))
+    }
+    if boundary_signposts:
+        page_markers["boundaries"] = (
+            []
+            if boundary_at is None
+            else [{
+                "coast_index": boundary_at[0],
+                "time_ns": (
+                    coasts[boundary_at[0] - 1]["start_ns"]
+                    + boundary_at[1]
+                ),
+            }]
+        )
+    directory.joinpath("page-markers.json").write_text(json.dumps(page_markers))
     directory.joinpath("live-markers.json").write_text(json.dumps(
         sorted(events, key=lambda event: event["time_ns"])
     ))
@@ -160,11 +175,15 @@ class LiveFlickScoreTests(unittest.TestCase):
         self.assertEqual(report["pooled"]["fast-coast"]["interval_count"], 168)
         self.assertEqual(report["continuation_batches_loaded"], 2)
         self.assertEqual(set(report["gestures"][0]["windows"]),
-                         {"contact", "fast-coast", "tail", "fixed-400ms", "moving"})
+                         {
+                             "contact", "fast-coast", "post-boundary", "tail",
+                             "fixed-400ms", "moving",
+                         })
         self.assertTrue(all(
             window["sample_p99_within_budget"]
             for gesture in report["gestures"]
             for window in gesture["windows"].values()
+            if window["window"] != "content-boundary-to-modeled-fast-cut"
         ))
         self.assertEqual(
             [gesture["windows"]["contact"]["measurement_status"]
@@ -297,6 +316,106 @@ class LiveFlickScoreTests(unittest.TestCase):
             "not-applicable",
         )
         self.assertEqual(report["pooled"]["fast-coast"]["interval_count"], 84)
+
+    def test_boundary_signpost_cuts_fast_coast_and_reports_post_boundary(self):
+        boundary_offset = 20 * PRESENTATION_BUDGET_NS
+        write_capture(
+            self.directory,
+            boundary_signposts=True,
+            boundary_at=(1, boundary_offset),
+        )
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]
+        windows = gesture["windows"]
+        coast_start = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )["coasts"][0]["start_ns"]
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(gesture["boundary"], {
+            "time_ns": coast_start + boundary_offset,
+            "source": "signpost",
+        })
+        self.assertEqual(
+            windows["fast-coast"]["duration_ns"],
+            boundary_offset,
+        )
+        self.assertGreater(windows["post-boundary"]["duration_ns"], 0)
+        self.assertGreater(windows["post-boundary"]["interval_count"], 0)
+        self.assertEqual(
+            windows["post-boundary"]["measurement_status"],
+            "report-only",
+        )
+        self.assertEqual(
+            report["pooled"]["post-boundary"]["measurement_status"],
+            "report-only",
+        )
+        self.assertFalse(report["pooled"]["post-boundary"]["gated"])
+        self.assertEqual(report["boundary_evidence"]["signpost_count"], 1)
+
+    def test_missing_boundary_signposts_are_marked_without_recutting(self):
+        write_capture(self.directory)
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]
+
+        self.assertFalse(report["boundary_evidence"]["signposts_supported"])
+        self.assertEqual(
+            report["boundary_evidence"]["legacy_proxy_status"],
+            "unavailable",
+        )
+        self.assertEqual(report["boundary_evidence"]["missing_count"], 2)
+        self.assertEqual(gesture["boundary"]["source"], "missing")
+        self.assertEqual(gesture["windows"]["post-boundary"]["interval_count"], 0)
+        self.assertEqual(
+            gesture["windows"]["fast-coast"]["duration_ns"],
+            round(
+                math.log(300 / 1_250)
+                / math.log(0.998)
+                * 1_000_000
+            ),
+        )
+
+    def test_v2_scroll_deceleration_proxy_replays_boundary_cut(self):
+        write_capture(self.directory)
+        markers_path = self.directory / "page-markers.json"
+        markers = json.loads(markers_path.read_text())
+        for coast in markers["coasts"]:
+            coast["release_velocity_pt_s"] = 2_000
+        markers_path.write_text(json.dumps(markers))
+        rows = []
+        for coast in markers["coasts"]:
+            rows.append(f"""
+                <row>
+                    <event-time>{coast["end_ns"]}</event-time>
+                    <event-type>End</event-type>
+                    <signpost-name>Scroll_Deceleration</signpost-name>
+                    <os-log-metadata fmt="sy=1,000.0000"/>
+                </row>
+            """)
+        self.directory.joinpath("os-signpost.xml").write_text(
+            "<trace-query-result><node>"
+            + "".join(rows)
+            + "</node></trace-query-result>"
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(
+            report["boundary_evidence"]["legacy_proxy_status"],
+            "applied",
+        )
+        self.assertEqual(report["boundary_evidence"]["legacy_proxy_count"], 2)
+        self.assertTrue(all(
+            gesture["boundary"]["source"] == "proxy"
+            for gesture in report["gestures"]
+        ))
+        self.assertLess(
+            report["gestures"][0]["windows"]["fast-coast"]["duration_ns"],
+            report["gestures"][0]["windows"]["fast-coast"]["duration_ns"]
+            + report["gestures"][0]["windows"]["post-boundary"]["duration_ns"],
+        )
 
 
 if __name__ == "__main__":
