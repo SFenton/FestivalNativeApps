@@ -138,3 +138,10 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   Dispatched T2 (Terra): device baseline on `bea6f2dd6` (Suggestions flicks ×2, sustained, Songs flicks).
   Dispatched I4 (O4 clips, branch `perf/o4-suggestions-noop-clips`) at 09:40 and I5 (P9 file move +
   O1 100 ms release grace, branch `perf/o1-release-rate-grace`).
+- 09:56 — T2 **blocked**: XCTest "Timed out while enabling automation mode". Device screenshot
+  (`devicectl device capture screenshot`) shows iOS prompt **"Enter iPhone Passcode for XCTest — Enable UI
+  Automation"**. DevToolsSecurity (Mac) is not enough; the phone passcode is needed once (or Settings ›
+  Developer › UI Automation). Owner is away → fallback: in-app perf-only touch synthesizer (KIF-style
+  UITouch/IOHIDEvent injection, compiled only with `FST_PERF_DRIVER`, launched via xctrace launch args).
+  Caveat: in-process touches bypass backboardd HID touch boost — results labeled "in-app driver".
+  Before each device run, re-check via screenshot whether XCTest automation became available.
