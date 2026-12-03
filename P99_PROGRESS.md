@@ -379,6 +379,40 @@ so those are not same-travel latency comparisons. Receipts:
 `stock-deadline-{a1,b1,b2,a2}`; reproducible fixture delta:
 `deadline-callback-physical/tested-deadline.patch`.
 
+**Does inserting the page during the flick cause the remaining hitches?**
+A diagnostic installed the same next page after the second flick settled,
+without waiting artificially, changing scroll physics or adding a service
+read. An off-main digest verified identical ordered category, song, artwork
+and row metadata inputs. All four runs had the same old and new lower
+bounds and genuinely crossed the old end. In A/B and B/A order the ready
+page was installed **503 and 361 ms before** the third contact. Instruments
+still reported **three hitches after crossing in each ready run**, versus
+four and three when installation happened during the flick. No later page
+was installed during any third flick; one ready run did generate the next
+local page after crossing. All four complete third-coast p99s were 20.84 ms.
+This rules out mid-flick snapshot insertion as a *necessary* cause. It
+doesn't establish the cost of insertion or identify a particular row as
+the cause: neither pair met the 10% post-cross travel match, and first-order
+contact travel also differed. All 15 hitch presentations across these four
+full coasts occurred when consecutive verified desired intervals differed
+by at most 1 ms; a rate transition at presentation wasn't necessary either.
+Diagnostic only: `preinstalled-runway/result-{1,2}.json` and
+`preinstalled-runway/runway-rate-context.json`.
+
+A separate diagnostic recorded only time intervals for actual continuation
+cell providers, `willDisplay` callbacks and image assignments on tiles
+attached to the list. In each arm there were two post-cross hitch
+presentations. In one lifetime a cell bind and an image assignment both
+occurred; in the other, **none of the measured callbacks occurred**.
+Neither hitch lifetime in either arm overlapped a `willDisplay` callback.
+New-row provider calls still occupied 49 ms across 16 calls in the
+on-demand coast and 63 ms across 15 calls in the preinstalled coast
+(maximum individual calls 3.92 and 5.79 ms). These are wall times, not
+additive GPU costs. Binding is a measurable cost, not a sufficient
+explanation of the remaining hitch labels. The diagnostic arms also
+differed in release position; this was not a latency A/B. Numeric evidence:
+`continuation-bind-witness/result.json`.
+
 The deadline-specific visibility probe saw a new mounted title at six
 callbacks but its first strict through-settlement check was inconclusive:
 the model had generated 30 categories while the screen still showed 20.
