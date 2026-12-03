@@ -310,6 +310,17 @@ durations. Target the heading path or defer work when UIKit has little
 submission time left; do not alter row heights to improve this metric.
 Diagnostic only: `stock-exact-prep-profile-retry`.
 
+That profile also sampled 8 ms of heading construction **after** the first
+continuation was installed. A separate trial reused the very same heading
+views that had been fitted. Seven requested headings were constructed again
+in the control and all seven were reused in the candidate. Both installed
+the same 8,118 pt lower boundary and crossed the old end. There was no
+demonstrated presentation gain: both designated coasts had 20.84 ms sample
+p99, a 41.67 ms maximum gap and one reported hitch. The inputs passed the
+input check but not the realized-workload match, so even these observations
+do not establish equivalent latency. Do not retain extra views merely to
+reduce an allocation count. Receipts: `fit-heading-{create-a1,reuse-b1}`.
+
 ### Production-backed coast confirmation (December 2)
 
 The first normal developer-signed Release measured here contained the append fix from `b3cd932e8`
