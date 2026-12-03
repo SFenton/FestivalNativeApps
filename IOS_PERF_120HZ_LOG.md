@@ -207,3 +207,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   hitches (1 of ~47); per-gesture p99 == max at n<100 → need pooled contact grading (≥300 intervals).
   Next: I12 adds `deep-flicks` workload (≥3,500 pt/s, chained forward flicks deep into continuations)
   + pooled per-run gates; baseline ×2.
+- 13:03 — Dispatched **I12** (MAI, shared checkout + device): deep-flicks/deep-drags workloads, pooled gates, more pages registered, baseline (Suggestions ×2, Songs, each new page). Dispatched **T3** (Terra): merge driver 7f8251a41 into all 9 candidate branches/worktrees.
