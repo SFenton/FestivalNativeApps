@@ -157,7 +157,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | # | Candidate | Branch / commit | Pages to measure | Status |
 |---|---|---|---|---|
 | 0 | Baseline HEAD (+driver) | users/stefen/ios-perf | suggestions (flicks ×2, sustained), songs | waiting on I6 |
-| 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace (I5) | suggestions, songs, leaderboards, rivals | building |
+| 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace `3f787af90` (P9) + `9e5a45bc0` (O1) | suggestions, songs, leaderboards, rivals | ready |
 | 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
 | 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
 | 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips `9011c2ba5` | suggestions | ready (0 px diff /36, offscreen layers 2→1) |
@@ -170,3 +170,5 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 10:16 — **I4 done**: `9011c2ba5` (worktree t3-17af2200). 0 differing pixels across 36 RGBA comparisons;
   rounded offscreen-requiring layers 2→1 (continuation + first-page). iOS/macOS Release builds green.
   Pre-existing sim failure `settledGroupedCardsPrefetchBeforeNextFlick` (also fails on base).
+- 10:16 — **I5 done**: P9 `3f787af90` (drag-rate owner → UKNativeDragRate.swift), O1 `9e5a45bc0`
+  (100 ms post-release rate grace), worktree t3-9155bbf8. 3/3 unit tests, iOS/macOS builds, guards green.
