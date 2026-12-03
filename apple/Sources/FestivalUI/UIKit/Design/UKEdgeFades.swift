@@ -41,6 +41,8 @@ private final class UKPassiveNativeDragRatePreference {
         .weakToWeakObjects()
 
     private weak var scrollView: UIScrollView?
+    private var delegateProxy: UKObservedScrollDelegateProxy?
+    private var delegateObservation: NSKeyValueObservation?
     private var updateLink: UIUpdateLink?
     private var panObservation: NSKeyValueObservation?
     private var decelerationObservation: NSKeyValueObservation?
@@ -51,6 +53,7 @@ private final class UKPassiveNativeDragRatePreference {
     private var observedDrag: UKObservedPageDrag?
     private var observedCoast: UKObservedPageCoast?
     private var awaitingNativeCoast = false
+    private var releaseEvidence: (velocity: Int32, rate: Int32)?
 
     /// Share the preference when the same viewport owns both a top and a bottom edge.
     static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
@@ -62,6 +65,14 @@ private final class UKPassiveNativeDragRatePreference {
 
     private init(scrollView: UIScrollView) {
         self.scrollView = scrollView
+        installDelegateProxy(on: scrollView)
+        delegateObservation = scrollView.observe(\.delegate, options: [.new]) {
+            [weak self] scroll, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.installDelegateProxy(on: scroll)
+            }
+        }
         observeHierarchy()
         panObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
             MainActor.assumeIsolated {
@@ -71,16 +82,16 @@ private final class UKPassiveNativeDragRatePreference {
                     case .began:
                         self.finishObservedCoast(on: list, completed: false)
                         self.awaitingNativeCoast = false
+                        self.releaseEvidence = nil
                         self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
                     case .ended:
-                        self.observedDrag?.finish(scrollView: list, completed: true)
-                        self.observedDrag = nil
                         self.awaitingNativeCoast = true
                         self.beginObservedCoastIfEligible(on: list)
                     case .cancelled, .failed:
                         self.observedDrag?.finish(scrollView: list, completed: false)
                         self.observedDrag = nil
                         self.awaitingNativeCoast = false
+                        self.releaseEvidence = nil
                         self.finishObservedCoast(on: list, completed: false)
                     default: break
                     }
@@ -123,19 +134,54 @@ private final class UKPassiveNativeDragRatePreference {
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         observedCoast?.finish(scrollView: nil, completed: false)
+        delegateObservation?.invalidate()
+        if scrollView?.delegate === delegateProxy {
+            scrollView?.delegate = delegateProxy?.originalDelegate
+        }
         disarm()
     }
 
+    /// Capture release metadata from UIKit before preserving the original delegate's behavior.
+    func willEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        observedDrag?.finish(scrollView: scrollView, completed: true)
+        observedDrag = nil
+        releaseEvidence = UKObservedPageCoast.releaseEvidence(
+            velocityPointsPerMillisecond: velocity,
+            decelerationRate: scrollView.decelerationRate
+        )
+        awaitingNativeCoast = releaseEvidence != nil
+        beginObservedCoastIfEligible(on: scrollView)
+    }
+
     private func beginObservedCoastIfEligible(on scrollView: UIScrollView) {
-        guard awaitingNativeCoast, scrollView.isDecelerating else { return }
+        guard awaitingNativeCoast, scrollView.isDecelerating, let releaseEvidence else { return }
         awaitingNativeCoast = false
         guard observedCoast == nil else { return }
-        observedCoast = UKObservedPageCoast.begin(scrollView: scrollView)
+        observedCoast = UKObservedPageCoast.begin(
+            scrollView: scrollView,
+            releaseVelocityPointsPerSecond: releaseEvidence.velocity,
+            decelerationRatePerMillion: releaseEvidence.rate
+        )
     }
 
     private func finishObservedCoast(on scrollView: UIScrollView, completed: Bool) {
         observedCoast?.finish(scrollView: scrollView, completed: completed)
         observedCoast = nil
+        releaseEvidence = nil
+    }
+
+    private func installDelegateProxy(on scrollView: UIScrollView) {
+        if scrollView.delegate === delegateProxy { return }
+        let proxy = UKObservedScrollDelegateProxy(
+            original: scrollView.delegate,
+            observer: self
+        )
+        delegateProxy = proxy
+        scrollView.delegate = proxy
     }
 
     private func observeHierarchy() {
@@ -216,6 +262,48 @@ private final class UKPassiveNativeDragRatePreference {
         armed = false
         updateLink.isEnabled = false
         updateLink.preferredFrameRateRange = .default
+    }
+}
+
+/// Transparently forwards UIScrollView/UICollectionView delegate calls around the release witness.
+@MainActor
+@available(iOS 26.0, *)
+private final class UKObservedScrollDelegateProxy: NSObject, UIScrollViewDelegate {
+    nonisolated(unsafe) private weak var original: NSObject?
+    private weak var observer: UKPassiveNativeDragRatePreference?
+
+    var originalDelegate: (any UIScrollViewDelegate)? {
+        original as? any UIScrollViewDelegate
+    }
+
+    init(original: (any UIScrollViewDelegate)?, observer: UKPassiveNativeDragRatePreference) {
+        self.original = original as? NSObject
+        self.observer = observer
+    }
+
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        observer?.willEndDragging(
+            scrollView,
+            withVelocity: velocity,
+            targetContentOffset: targetContentOffset
+        )
+        (original as? any UIScrollViewDelegate)?.scrollViewWillEndDragging?(
+            scrollView,
+            withVelocity: velocity,
+            targetContentOffset: targetContentOffset
+        )
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        super.responds(to: aSelector) || original?.responds(to: aSelector) == true
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        original
     }
 }
 

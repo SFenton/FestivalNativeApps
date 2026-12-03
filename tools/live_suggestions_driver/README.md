@@ -83,11 +83,12 @@ python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
     --observe-loaded-suggestions --output "$REPORT"
 ```
 
-  ## Native flicks
+## Configurable native scroll plans
 
-  The separate flick method operates on an already-open registered page. The
-  default sequence is three forward flicks and one reverse at 5,000 points/second.
-  Both the sequence and velocity are explicit host options:
+The separate method operates on an already-open registered page. The generated
+default is three forward flicks and one reverse at 700 points/second across 80%
+of the viewport, producing a roughly 0.5–1 second moving contact at ordinary list
+heights. `sustained-drags` defaults to 400 points/second.
 
   ```bash
   python3 tools/live_suggestions_capture.py open-page \
@@ -97,29 +98,42 @@ python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
     --manifest "$MANIFEST" --device "$UDID" --observe-loaded-page --flicks \
     --page suggestions \
     --flick-pattern forward,forward,forward,reverse \
-    --flick-velocity 5000 \
+    --flick-velocity 700 \
     --expected-marker-image-uuid "$MACH_O_UUID" \
     --output "$REPORT_JSON" --markdown "$REPORT_MD"
   ```
 
-  Each release uses
-  `XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)`
-  with no post-release hold. Before the next touch, the runner waits for repeated
-  accessible row identities and geometry to become idle; it never sleeps for a
-  guessed coast duration. The registry in `LiveSuggestionsGestureTests` currently
-  contains Suggestions. Adding another tab/route requires only another
-  `PageContract` plus its list/row identifiers.
+Each release uses
+`XCUICoordinate.press(forDuration:thenDragTo:withVelocity:thenHoldForDuration:)`
+with no post-release hold. A step is rejected before input when its nominal moving
+contact is below 450 ms. Before the next touch, the runner waits for repeated
+accessible row identities and geometry to become idle; it never sleeps for a
+guessed coast duration. The registry currently contains Suggestions. Adding
+another tab/route requires only another `PageContract` plus its list/row
+identifiers.
 
-  The host pairs the runner's variable-length receipt with the shared
-  `NativePageDrag` and `NativePageCoast` intervals. It validates every marker
-  against the supplied Mach-O UUID, then grades contact, release-to-settle, the
-  first 400 ms of coast, and the continuous drag-to-settle moving window from
-  Frame Lifetimes `start + duration`. The result includes nearest-rank p95/p99,
-  maximum, over-budget count, signed point travel and artwork/publication/notice
-  counts. The 400 ms row reports the coast's complete travel scope because no
-  intermediate offset marker is emitted.
+For an exact named workload, pass a JSON plan with
+`--gesture-plan /path/to/plan.json` instead of pattern/velocity options:
 
-  Run the complete build/install/capture arm from one tracked entry point:
+```json
+{"workload":"sustained-drags","gestures":[{"direction":"forward","start_y":0.92,"end_y":0.12,"velocity":400,"press_duration":0.05,"hold_duration":0}]}
+```
+
+The allowed workloads are `flicks` and `sustained-drags`; both use the same native
+gesture and UUID-attributed marker contract. Plans contain 1–8 gestures.
+
+The host pairs the runner's variable-length receipt with shared
+`NativePageDrag`/`NativePageCoast` intervals and validates every marker image.
+Contact is the primary gated window (`drag-begin → release`, 120 Hz p99 at most
+8.3833 ms; fewer than 300 intervals is descriptive). Fast-coast is the secondary
+gated window: the scorer uses signed integer release velocity and
+`decelerationRate` from the coast begin marker to compute
+`ln(300 / |v0|) / ln(rate_per_ms)`, clamped to settle; a release below 300 pt/s has
+an empty fast-coast. Tail, fixed 400 ms and continuous moving windows are
+report-only. Partial-coast travel is unknown because no intermediate offset
+marker is emitted.
+
+Run the complete build/install/capture arm from one tracked entry point:
 
   ```bash
   tools/ios_flick_ab.sh "$SOURCE_COMMIT_OR_WORKTREE" suggestions-candidate \
@@ -127,11 +141,12 @@ python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
     --flick-pattern forward,forward,forward,reverse
   ```
 
-  The script holds a `devcap` device lease for install, `open-page` and capture.
-  It requires `FST_PERF_DEVICE_UDID`, preserves the app container and writes
-  `identity.json`, `report.json` and `report.md` under the fixed Pro performance
-  directory. `--dry-run` prints the resolved source, label and workload without
-  building or using a device.
+The script holds a `devcap` device lease for install, `open-page` and capture.
+It requires `FST_PERF_DEVICE_UDID`, preserves the app container and writes
+`identity.json`, `report.json` and `report.md` under the fixed Pro performance
+directory. Use `--workload sustained-drags` or `--gesture-plan plan.json` for the
+alternate workload. `--dry-run` prints the resolved source, label and workload
+without building or using a device.
 
 For the developer-signed Release with dynamic event markers, use
 `--launch-marked-suggestions "$MACH_O_UUID"` **instead of** `--observe-loaded-suggestions`.

@@ -52,5 +52,54 @@ struct UKObservedPageDragTests {
     @Test func suggestionsHasAStaticRouteInTheSharedWitness() {
         #expect(UKObservedScrollPage.resolve(UKSuggestionsViewController.self, route: .suggestions) == .suggestions)
     }
+
+    @Test func coastReleaseEvidenceUsesUIKitVelocityUnitsAndBoundedRate() {
+        let normal = UKObservedPageCoast.releaseEvidence(
+            velocityPointsPerMillisecond: CGPoint(x: 0, y: 1.25),
+            decelerationRate: .normal
+        )
+        #expect(normal?.velocity == 1_250 && normal?.rate == 998_000)
+        let reverse = UKObservedPageCoast.releaseEvidence(
+            velocityPointsPerMillisecond: CGPoint(x: 0, y: -0.42),
+            decelerationRate: .fast
+        )
+        #expect(reverse?.velocity == -420 && reverse?.rate == 990_000)
+    }
+
+    @Test func sharedScrollEdgePreservesReleaseDelegateBehavior() {
+        guard #available(iOS 26.0, *) else { return }
+        let list = UIScrollView()
+        let delegate = ScrollDelegateProbe()
+        list.delegate = delegate
+        var edge = UKScrollEdge(scrollView: list)
+        var target = CGPoint(x: 10, y: 20)
+
+        list.delegate?.scrollViewWillEndDragging?(
+            list,
+            withVelocity: CGPoint(x: 0, y: 1.2),
+            targetContentOffset: &target
+        )
+
+        #expect(edge != nil && delegate.calls == 1)
+        #expect(delegate.velocity == CGPoint(x: 0, y: 1.2))
+        #expect(target.y == 900)
+        edge = nil
+        #expect(list.delegate === delegate)
+    }
+}
+
+private final class ScrollDelegateProbe: NSObject, UIScrollViewDelegate {
+    var calls = 0
+    var velocity = CGPoint.zero
+
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        calls += 1
+        self.velocity = velocity
+        targetContentOffset.pointee.y = 900
+    }
 }
 #endif

@@ -13,7 +13,9 @@ Usage:
   tools/ios_flick_ab.sh [--dry-run] <git-commit-or-worktree-path> <label> \
     [--page suggestions] \
     [--flick-pattern forward,forward,forward,reverse] \
-    [--flick-velocity 5000]
+    [--flick-velocity 700] \
+    [--workload flicks] \
+    [--gesture-plan plan.json]
 
 Build and sign FestivalMobile Release, install it in place on
 $FST_PERF_DEVICE_UDID, open the named populated page, and record/score native
@@ -36,7 +38,10 @@ LABEL="$2"
 shift 2
 PAGE="suggestions"
 PATTERN="$DEFAULT_PATTERN"
-VELOCITY="5000"
+VELOCITY="700"
+VELOCITY_SET=0
+WORKLOAD="flicks"
+GESTURE_PLAN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --page)
@@ -49,6 +54,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --flick-velocity)
       VELOCITY="${2:-}"
+      VELOCITY_SET=1
+      shift 2
+      ;;
+    --workload)
+      WORKLOAD="${2:-}"
+      shift 2
+      ;;
+    --gesture-plan)
+      GESTURE_PLAN="${2:-}"
       shift 2
       ;;
     --help|-h)
@@ -80,9 +94,23 @@ if (( ${#PATTERN_ITEMS[@]} > 8 )); then
   echo "Flick pattern is limited to eight gestures." >&2
   exit 2
 fi
+if [[ -n "$GESTURE_PLAN" && ! -f "$GESTURE_PLAN" ]]; then
+  echo "Gesture plan must be a JSON file: $GESTURE_PLAN" >&2
+  exit 2
+fi
+if [[ -n "$GESTURE_PLAN" ]]; then
+  GESTURE_PLAN="$(cd "$(dirname "$GESTURE_PLAN")" && pwd)/$(basename "$GESTURE_PLAN")"
+fi
+if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" ]]; then
+  echo "Workload must be flicks or sustained-drags." >&2
+  exit 2
+fi
+if [[ "$WORKLOAD" == "sustained-drags" && $VELOCITY_SET -eq 0 ]]; then
+  VELOCITY="400"
+fi
 if [[ ! "$VELOCITY" =~ ^[0-9]+([.][0-9]+)?$ ]] \
-    || ! awk -v value="$VELOCITY" 'BEGIN { exit !(value >= 500 && value <= 10000) }'; then
-  echo "Flick velocity must be between 500 and 10000 points/second." >&2
+    || ! awk -v value="$VELOCITY" 'BEGIN { exit !(value >= 250 && value <= 10000) }'; then
+  echo "Gesture velocity must be between 250 and 10000 points/second." >&2
   exit 2
 fi
 
@@ -111,6 +139,19 @@ else
 fi
 SOURCE_DIR="$RUN/source"
 
+PYTHONPATH="$ROOT/tools" python3 - "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" <<'PY'
+import sys
+from live_suggestions_capture import validated_gesture_plan
+
+pattern, velocity, workload, plan_value = sys.argv[1:]
+validated_gesture_plan(
+    plan_value or None,
+    pattern=pattern,
+    velocity=float(velocity),
+    workload=workload,
+)
+PY
+
 if (( DRY_RUN )); then
   cat <<EOF
 source_mode=$SOURCE_MODE
@@ -120,6 +161,8 @@ output=$RUN
 page=$PAGE
 flick_pattern=$PATTERN
 flick_velocity=$VELOCITY
+workload=$WORKLOAD
+gesture_plan=${GESTURE_PLAN:-<generated>}
 device=\${FST_PERF_DEVICE_UDID:-<required>}
 EOF
   exit 0
@@ -187,12 +230,24 @@ if [[ ! "$MACH_O_UUID" =~ ^[A-F0-9]{8}(-[A-F0-9]{4}){3}-[A-F0-9]{12}$ ]]; then
 fi
 BINARY_SHA256="$(shasum -a 256 "$BINARY" | awk '{print $1}')"
 
-python3 - "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
-  "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" <<'PY'
+PYTHONPATH="$ROOT/tools" python3 - \
+  "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
+  "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" \
+  "$WORKLOAD" "$GESTURE_PLAN" <<'PY'
 import json
 import sys
+from live_suggestions_capture import validated_gesture_plan
 
-path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity = sys.argv[1:]
+(
+    path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity,
+    workload, plan_value,
+) = sys.argv[1:]
+plan = validated_gesture_plan(
+    plan_value or None,
+    pattern=pattern,
+    velocity=float(velocity),
+    workload=workload,
+)
 with open(path, "x", encoding="utf-8") as stream:
     json.dump({
         "source_mode": mode,
@@ -203,6 +258,8 @@ with open(path, "x", encoding="utf-8") as stream:
         "page": page,
         "flick_pattern": pattern,
         "flick_velocity": float(velocity),
+        "workload": plan["workload"],
+        "gesture_plan": plan,
     }, stream, indent=2)
     stream.write("\n")
 PY
@@ -233,6 +290,8 @@ export FST_FLICK_MANIFEST="$MANIFEST"
 export FST_FLICK_PAGE="$PAGE"
 export FST_FLICK_PATTERN="$PATTERN"
 export FST_FLICK_VELOCITY="$VELOCITY"
+export FST_FLICK_WORKLOAD="$WORKLOAD"
+export FST_FLICK_GESTURE_PLAN="$GESTURE_PLAN"
 export FST_FLICK_UUID="$MACH_O_UUID"
 export FST_FLICK_REPORT="$REPORT"
 export FST_FLICK_MARKDOWN="$MARKDOWN"
@@ -242,7 +301,7 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
   --device "$DEVICE" \
   --wait 120 \
   --hold 900 \
-  --purpose "Install and capture $LABEL native flicks" \
+  --purpose "Install and capture $LABEL native scroll plan" \
   -- \
   bash -c '
     set -euo pipefail
@@ -253,17 +312,26 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
       --open-existing-profile \
       --page "$FST_FLICK_PAGE"
     set +e
+    plan_args=()
+    if [[ -n "$FST_FLICK_GESTURE_PLAN" ]]; then
+      plan_args=(--gesture-plan "$FST_FLICK_GESTURE_PLAN")
+    else
+      plan_args=(
+        --flick-pattern "$FST_FLICK_PATTERN"
+        --flick-velocity "$FST_FLICK_VELOCITY"
+        --workload "$FST_FLICK_WORKLOAD"
+      )
+    fi
     python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" record \
       --manifest "$FST_FLICK_MANIFEST" \
       --device "$FST_FLICK_DEVICE" \
       --observe-loaded-page \
       --flicks \
       --page "$FST_FLICK_PAGE" \
-      --flick-pattern "$FST_FLICK_PATTERN" \
-      --flick-velocity "$FST_FLICK_VELOCITY" \
       --expected-marker-image-uuid "$FST_FLICK_UUID" \
       --output "$FST_FLICK_REPORT" \
-      --markdown "$FST_FLICK_MARKDOWN"
+      --markdown "$FST_FLICK_MARKDOWN" \
+      "${plan_args[@]}"
     status=$?
     set -e
     printf "%s\n" "$status" > "$FST_FLICK_CAPTURE_STATUS"

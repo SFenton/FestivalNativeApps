@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,9 @@ from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # 
 
 FORMAT_VERSION = 2
 PRESENTATION_BUDGET_NS = 8_383_300
-FAST_COAST_NS = 400_000_000
+PREFERRED_CONTACT_INTERVALS = 300
+FAST_COAST_THRESHOLD_PT_S = 300
+FIXED_COAST_CROSSCHECK_NS = 400_000_000
 MARKER_KINDS = ("artwork", "publication", "notice")
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
@@ -125,7 +128,15 @@ def _interval(document: dict, kind: str, index: int) -> dict:
         "completed",
         "travel",
     }
-    expected = common | ({"direction"} if kind == "coast" else set())
+    expected = common | (
+        {
+            "direction",
+            "release_velocity_pt_s",
+            "deceleration_rate_ppm",
+        }
+        if kind == "coast"
+        else set()
+    )
     actual = document.get(f"{kind}s")
     if not isinstance(actual, list) or index > len(actual):
         raise EvidenceError(f"invalid-{kind}-markers")
@@ -144,7 +155,13 @@ def _interval(document: dict, kind: str, index: int) -> dict:
         or not isinstance(value.get("completed"), bool)
         or not _integer(value.get("travel"))
         or abs(value["travel"]) >= 1 << 31
-        or (kind == "coast" and value.get("direction") not in (-1, 1))
+        or (kind == "coast" and (
+            value.get("direction") not in (-1, 1)
+            or not _integer(value.get("release_velocity_pt_s"))
+            or abs(value["release_velocity_pt_s"]) >= 1 << 31
+            or not _integer(value.get("deceleration_rate_ppm"))
+            or not 0 < value["deceleration_rate_ppm"] < 1_000_000
+        ))
     ):
         raise EvidenceError(f"invalid-{kind}-markers")
     return value
@@ -215,6 +232,9 @@ def _window(
     events: list[dict],
     travel: int | None,
     travel_scope: str,
+    *,
+    gate_role: str,
+    allow_empty: bool = False,
 ) -> dict:
     """Score one marker-bounded interval against consecutive presented frames."""
     if start_ns >= end_ns:
@@ -230,8 +250,11 @@ def _window(
             "travel_pt": travel,
             "travel_scope": travel_scope,
             "marker_counts": {kind: 0 for kind in MARKER_KINDS},
-            "eligible": False,
-            "issues": ["empty-window"],
+            "eligible": allow_empty,
+            "gated": gate_role != "report-only",
+            "gate_role": gate_role,
+            "measurement_status": "not-applicable" if allow_empty else "inconclusive",
+            "issues": [] if allow_empty else ["empty-window"],
         }
     selected = [
         frame for frame in frames if start_ns <= frame["presented_ns"] < end_ns
@@ -242,14 +265,14 @@ def _window(
     ]
     sorted_gaps = sorted(gaps)
     issues = []
-    if not selected:
+    if not selected and not allow_empty:
         issues.append("no-presented-target-frames")
     else:
         leading = selected[0]["presented_ns"] - start_ns
         trailing = end_ns - selected[-1]["presented_ns"]
         if max(leading, trailing) > MAX_FRAME_FREE_NS:
             issues.append("window-edge-frame-gap")
-    if not sorted_gaps:
+    if not sorted_gaps and not allow_empty:
         issues.append("no-presentation-intervals")
     p95 = _nearest_rank_ns(sorted_gaps, 95) if sorted_gaps else None
     p99 = _nearest_rank_ns(sorted_gaps, 99) if sorted_gaps else None
@@ -261,6 +284,17 @@ def _window(
         for kind in MARKER_KINDS
     }
     over_budget = sum(gap > PRESENTATION_BUDGET_NS for gap in gaps)
+    sample_within = p99 is not None and p99 <= PRESENTATION_BUDGET_NS
+    if issues:
+        measurement_status = "inconclusive"
+    elif allow_empty and not gaps:
+        measurement_status = "not-applicable"
+    elif gate_role == "contact" and len(gaps) < PREFERRED_CONTACT_INTERVALS:
+        measurement_status = "descriptive"
+    elif gate_role in {"contact", "fast-coast"}:
+        measurement_status = "pass" if sample_within else "miss"
+    else:
+        measurement_status = "report-only"
     return {
         "window": name,
         "duration_ns": end_ns - start_ns,
@@ -274,9 +308,25 @@ def _window(
         "travel_scope": travel_scope,
         "marker_counts": counts,
         "eligible": not issues,
-        "sample_p99_within_budget": p99 is not None and p99 <= PRESENTATION_BUDGET_NS,
+        "gated": gate_role != "report-only",
+        "gate_role": gate_role,
+        "measurement_status": measurement_status,
+        "sample_p99_within_budget": sample_within,
         "issues": issues,
     }
+
+
+def _fast_coast_end(coast: dict[str, Any]) -> int | None:
+    """Find the modeled 300 pt/s cutoff, clamped to native settlement."""
+    speed = abs(coast["release_velocity_pt_s"])
+    if speed <= FAST_COAST_THRESHOLD_PT_S:
+        return None
+    rate = coast["deceleration_rate_ppm"] / 1_000_000
+    cutoff_ms = math.log(FAST_COAST_THRESHOLD_PT_S / speed) / math.log(rate)
+    cutoff_ns = int(round(cutoff_ms * 1_000_000))
+    if not math.isfinite(cutoff_ms) or cutoff_ns < 0:
+        raise EvidenceError("invalid-fast-coast-model")
+    return min(coast["end_ns"], coast["start_ns"] + cutoff_ns)
 
 
 def _score(directory: Path) -> dict:
@@ -317,6 +367,11 @@ def _score(directory: Path) -> dict:
             gesture_issues.append("contact-outside-gesture-bracket")
         if abs(coast["start_ns"] - contact["end_ns"]) > MAX_BOUNDARY_MATCH_NS:
             gesture_issues.append("coast-not-paired-with-release")
+        velocity = coast["release_velocity_pt_s"]
+
+        fast_end = _fast_coast_end(coast)
+        tail_start = fast_end if fast_end is not None else coast["start_ns"]
+        fast_end = fast_end if fast_end is not None else coast["start_ns"]
 
         windows = {
             "contact": _window(
@@ -327,24 +382,39 @@ def _score(directory: Path) -> dict:
                 events,
                 contact["travel"],
                 "contact",
+                gate_role="contact",
             ),
-            "coast": _window(
-                "release-to-settle",
+            "fast-coast": _window(
+                "release-to-below-300-pt-per-second",
                 coast["start_ns"],
+                fast_end,
+                frames,
+                events,
+                None,
+                "unavailable-no-offset-marker-before-threshold",
+                gate_role="fast-coast",
+                allow_empty=abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
+            ),
+            "tail": _window(
+                "modeled-fast-cut-to-settle",
+                tail_start,
                 coast["end_ns"],
                 frames,
                 events,
-                coast["travel"],
-                "coast",
+                None,
+                "unavailable-no-offset-marker-at-threshold",
+                gate_role="report-only",
+                allow_empty=tail_start == coast["end_ns"],
             ),
-            "fast-coast": _window(
+            "fixed-400ms": _window(
                 "release-to-400ms",
                 coast["start_ns"],
-                min(coast["end_ns"], coast["start_ns"] + FAST_COAST_NS),
+                min(coast["end_ns"], coast["start_ns"] + FIXED_COAST_CROSSCHECK_NS),
                 frames,
                 events,
-                coast["travel"],
-                "coast-total",
+                None,
+                "unavailable-no-offset-marker-at-400ms",
+                gate_role="report-only",
             ),
             "moving": _window(
                 "drag-begin-to-settle",
@@ -354,12 +424,15 @@ def _score(directory: Path) -> dict:
                 events,
                 contact["travel"] + coast["travel"],
                 "contact-plus-coast",
+                gate_role="report-only",
             ),
         }
         if gesture_issues:
             for window in windows.values():
                 window["eligible"] = False
                 window["issues"] = sorted(set(window["issues"] + gesture_issues))
+                if window["gated"]:
+                    window["measurement_status"] = "inconclusive"
         scored.append(
             {
                 "index": gesture["index"],
@@ -382,13 +455,16 @@ def _score(directory: Path) -> dict:
                 window["eligible"] = False
                 window["issues"] = sorted(set(window["issues"] + issues))
 
-    flat_windows = [
+    gated_windows = [
         window for gesture in scored for window in gesture["windows"].values()
+        if window["gated"]
     ]
-    if any(not window["eligible"] for window in flat_windows) or issues:
+    if any(window["measurement_status"] == "inconclusive" for window in gated_windows) or issues:
         status = "inconclusive"
-    elif any(not window["sample_p99_within_budget"] for window in flat_windows):
+    elif any(window["measurement_status"] == "miss" for window in gated_windows):
         status = "miss"
+    elif any(window["measurement_status"] == "descriptive" for window in gated_windows):
+        status = "descriptive"
     else:
         status = "pass"
     return {
@@ -398,7 +474,9 @@ def _score(directory: Path) -> dict:
         "gesture_count": len(gestures),
         "limits": {
             "presentation_budget_ns": PRESENTATION_BUDGET_NS,
-            "fast_coast_ns": FAST_COAST_NS,
+            "preferred_contact_intervals": PREFERRED_CONTACT_INTERVALS,
+            "fast_coast_threshold_pt_s": FAST_COAST_THRESHOLD_PT_S,
+            "fixed_coast_crosscheck_ns": FIXED_COAST_CROSSCHECK_NS,
             "maximum_boundary_match_ns": MAX_BOUNDARY_MATCH_NS,
             "maximum_frame_free_ns": MAX_FRAME_FREE_NS,
             "percentile_method": "nearest-rank",
@@ -408,8 +486,9 @@ def _score(directory: Path) -> dict:
         "assumptions": [
             "frame presentation time is Frame Lifetimes start plus duration",
             "contact and coast endpoints come only from UUID-attributed shared signposts",
-            "fast-coast reuses the complete coast travel because the 400 ms point has no offset marker",
-            "moving is the continuous contact-plus-coast interval",
+            "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle",
+            "partial-coast travel is unknown because no intermediate offset marker is emitted",
+            "tail, fixed-400ms and moving are report-only",
         ],
     }
 
@@ -439,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     report = score(args.directory)
     print(json.dumps(report, indent=2, sort_keys=True))
-    return {"pass": 0, "miss": 1, "inconclusive": 2}[report["status"]]
+    return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[report["status"]]
 
 
 if __name__ == "__main__":

@@ -13,6 +13,23 @@ from tools.live_flick_score import PAGES
 
 
 class ReportTests(unittest.TestCase):
+    def test_gesture_plan_accepts_sustained_drags_and_rejects_short_work(self):
+        plan = {
+            "workload": "sustained-drags",
+            "gestures": [{
+                "direction": "forward",
+                "start_y": 0.9,
+                "end_y": 0.1,
+                "velocity": 400,
+                "press_duration": 0.05,
+                "hold_duration": 0,
+            }],
+        }
+        self.assertEqual(capture.validated_gesture_plan(plan), plan)
+        plan["gestures"][0]["end_y"] = 0.8
+        with self.assertRaisesRegex(capture.CaptureError, "out of bounds"):
+            capture.validated_gesture_plan(plan)
+
     def test_only_complete_private_output_is_published_and_never_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
@@ -96,7 +113,8 @@ class MarkerTests(unittest.TestCase):
         rows = (
             ("10", "Begin", "NativePageDrag", "7", "route=15"),
             ("20", "End", "NativePageDrag", "7", "route=15 completed=1 travel=180"),
-            ("20", "Begin", "NativePageCoast", "8", "route=15"),
+            ("20", "Begin", "NativePageCoast", "8",
+             "route=15 velocity=1,250 rate=998,000"),
             ("30", "End", "NativePageCoast", "8",
              "route=15 completed=1 direction=1 travel=720"),
         )
@@ -117,6 +135,8 @@ class MarkerTests(unittest.TestCase):
         )
         self.assertEqual(parsed["contacts"][0]["travel"], 180)
         self.assertEqual(parsed["coasts"][0]["direction"], 1)
+        self.assertEqual(parsed["coasts"][0]["release_velocity_pt_s"], 1_250)
+        self.assertEqual(parsed["coasts"][0]["deceleration_rate_ppm"], 998_000)
         self.assertEqual(parsed["coasts"][0]["travel"], 720)
         self.assertNotIn("identifier", json.dumps(parsed))
         with self.assertRaisesRegex(capture.CaptureError, "marker image"):

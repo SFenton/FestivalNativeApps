@@ -12,9 +12,10 @@ final class LiveSuggestionsGestureTests: XCTestCase {
     private static let categoryIdentifierPrefix = "fst.suggestions.category."
     private static let minimumMovement: CGFloat = 8
     private static let minimumFlickMovement: CGFloat = 48
+    private static let minimumMeaningfulContactSeconds: CGFloat = 0.45
     private static let sustainedVelocity: CGFloat = 125
     private static let minimumSustainedSeconds: CGFloat = 4.75
-    private static let defaultFlickVelocity: CGFloat = 5_000
+    private static let defaultFlickVelocity: CGFloat = 700
     private static let defaultFlickPattern = "forward,forward,forward,reverse"
     private static let pageContracts = [
         PageContract(
@@ -205,17 +206,23 @@ final class LiveSuggestionsGestureTests: XCTestCase {
         try requireOrReactivateRunning(app)
 
         let page = try configuredPageContract()
-        let pattern = try configuredFlickDirections()
-        let velocity = configuredFlickVelocity()
+        let plan = try configuredGesturePlan()
         var gestures: [FlickGestureEvidence] = []
-        for direction in pattern {
+        for step in plan.gestures {
+            let direction = step.direction
             let (list, _) = try requirePopulatedVisiblePage(page, in: app)
             let before = try stableAnchors(in: list, page: page)
-            let startY: CGFloat = direction == .forward ? 0.76 : 0.34
-            let endY: CGFloat = direction == .forward ? 0.34 : 0.76
+            let startY = step.startY
+            let endY = step.endY
             guard list.frame.height * abs(startY - endY) >= Self.minimumFlickMovement else {
                 XCTFail("Fast flick has insufficient nominal distance.")
                 throw LiveRunnerStop.movement
+            }
+            let nominalContactSeconds =
+                list.frame.height * abs(startY - endY) / CGFloat(step.velocity)
+            guard nominalContactSeconds >= Self.minimumMeaningfulContactSeconds else {
+                XCTFail("FST_FLICK_CONTACT_TOO_SHORT")
+                throw LiveRunnerStop.workload
             }
             let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: startY))
             let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: endY))
@@ -224,10 +231,10 @@ final class LiveSuggestionsGestureTests: XCTestCase {
             let lowPower = conditions.isLowPowerModeEnabled
             let startMach = mach_absolute_time()
             start.press(
-                forDuration: 0.05,
+                forDuration: step.pressDuration,
                 thenDragTo: end,
-                withVelocity: XCUIGestureVelocity(rawValue: velocity),
-                thenHoldForDuration: 0
+                withVelocity: XCUIGestureVelocity(rawValue: CGFloat(step.velocity)),
+                thenHoldForDuration: step.holdDuration
             )
             let endMach = mach_absolute_time()
 
@@ -541,24 +548,45 @@ final class LiveSuggestionsGestureTests: XCTestCase {
     }
 
     @MainActor
-    private func configuredFlickDirections() throws -> [FlickDirection] {
-        let raw = ProcessInfo.processInfo.environment["FST_LIVE_FLICKS_PATTERN"]
-            ?? Self.defaultFlickPattern
-        let tokens = raw.split(separator: ",").map {
-            String($0).trimmingCharacters(in: .whitespaces)
+    private func configuredGesturePlan() throws -> LiveScrollGesturePlan {
+        let raw: String
+        if let configured = ProcessInfo.processInfo.environment["FST_LIVE_SCROLL_PLAN"] {
+            raw = configured
+        } else {
+            let pattern = ProcessInfo.processInfo.environment["FST_LIVE_FLICKS_PATTERN"]
+                ?? Self.defaultFlickPattern
+            let velocity = ProcessInfo.processInfo.environment["FST_LIVE_FLICKS_VELOCITY"]
+                .flatMap(Double.init) ?? Double(Self.defaultFlickVelocity)
+            let tokens = pattern.split(separator: ",")
+            let steps = tokens.compactMap { token -> String? in
+                let direction = String(token).trimmingCharacters(in: .whitespaces)
+                guard direction == "forward" || direction == "reverse" else { return nil }
+                return """
+                {"direction":"\(direction)","start_y":\(direction == "forward" ? 0.92 : 0.12),
+                "end_y":\(direction == "forward" ? 0.12 : 0.92),"velocity":\(velocity),
+                "press_duration":0.05,"hold_duration":0}
+                """
+            }
+            raw = steps.count == tokens.count
+                ? "{\"workload\":\"flicks\",\"gestures\":[\(steps.joined(separator: ","))]}"
+                : "{}"
         }
-        let directions = tokens.compactMap(FlickDirection.init(rawValue:))
-        guard !directions.isEmpty, directions.count == tokens.count else {
+        guard let data = raw.data(using: .utf8),
+              let plan = try? JSONDecoder().decode(LiveScrollGesturePlan.self, from: data),
+              ["flicks", "sustained-drags"].contains(plan.workload),
+              1...8 ~= plan.gestures.count,
+              plan.gestures.allSatisfy({
+                  250...10_000 ~= $0.velocity
+                      && 0.05...0.95 ~= $0.startY
+                      && 0.05...0.95 ~= $0.endY
+                      && abs($0.startY - $0.endY) >= 0.25
+                      && 0...1 ~= $0.pressDuration
+                      && 0...0.25 ~= $0.holdDuration
+              }) else {
             XCTFail("FST_FLICK_PATTERN_INVALID")
             throw LiveRunnerStop.workload
         }
-        return directions
-    }
-
-    private func configuredFlickVelocity() -> CGFloat {
-        let raw = ProcessInfo.processInfo.environment["FST_LIVE_FLICKS_VELOCITY"]
-            .flatMap(Double.init) ?? Double(Self.defaultFlickVelocity)
-        return CGFloat(min(max(raw, 500), 10_000))
+        return plan
     }
 }
 
@@ -596,12 +624,35 @@ private struct PageContract {
     let stableIdentifierPrefix: String
 }
 
-private enum FlickDirection: String {
+private enum FlickDirection: String, Decodable {
     case forward
     case reverse
 
     var sign: CGFloat {
         self == .forward ? -1 : 1
+    }
+}
+
+private struct LiveScrollGesturePlan: Decodable {
+    let workload: String
+    let gestures: [LiveScrollGestureStep]
+}
+
+private struct LiveScrollGestureStep: Decodable {
+    let direction: FlickDirection
+    let startY: Double
+    let endY: Double
+    let velocity: Double
+    let pressDuration: Double
+    let holdDuration: Double
+
+    enum CodingKeys: String, CodingKey {
+        case direction
+        case startY = "start_y"
+        case endY = "end_y"
+        case velocity
+        case pressDuration = "press_duration"
+        case holdDuration = "hold_duration"
     }
 }
 

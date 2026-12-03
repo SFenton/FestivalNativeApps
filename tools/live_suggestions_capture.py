@@ -165,11 +165,29 @@ def named_page_intervals(raw, pid, expected_image, page):
         if event_type == "Begin":
             require(key not in active, f"Duplicate {kind} interval begin.")
             message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
-            match = re.fullmatch(r"route=(\d+)", message)
+            if kind == "contact":
+                match = re.fullmatch(r"route=(\d+)", message)
+            else:
+                match = re.fullmatch(
+                    r"route=(\d+) velocity=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
+                    r"rate=(\d{1,3}(?:,\d{3})+|\d+)",
+                    message,
+                )
             require(match, f"Unknown {kind} begin format.")
             route = int(match[1])
             require(route == PAGE_CODES[page], "Unexpected page route marker.")
             active[key] = {"route": route, "start_ns": stamp}
+            if kind == "coast":
+                velocity = int(match[2].replace(",", ""))
+                if (1 << 64) - (1 << 31) <= velocity < 1 << 64:
+                    velocity -= 1 << 64
+                rate = int(match[3].replace(",", ""))
+                require(-(1 << 31) <= velocity < 1 << 31 and 0 < rate < 1_000_000,
+                        "Invalid coast release evidence.")
+                active[key].update({
+                    "release_velocity_pt_s": velocity,
+                    "deceleration_rate_ppm": rate,
+                })
             continue
 
         prior = active.pop(key, None)
@@ -263,6 +281,7 @@ def run_test(
     flick_page=None,
     flick_pattern=None,
     flick_velocity=None,
+    gesture_plan=None,
 ):
     """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
     valid_tests = {TEST_ID, FLICK_TEST_ID, OPEN_TAB_TEST_ID, OPEN_PAGE_TEST_ID}
@@ -281,11 +300,13 @@ def run_test(
         env["TEST_RUNNER_FST_LIVE_PAGE"] = flick_page
     if test_id == FLICK_TEST_ID:
         pattern = validate_flick_pattern(flick_pattern)
-        env["TEST_RUNNER_FST_LIVE_FLICKS_PATTERN"] = pattern
-        if flick_velocity is not None:
-            require(math.isfinite(flick_velocity) and 500 <= flick_velocity <= 10_000,
-                    "Native flick velocity must be 500-10000 points/second.")
-            env["TEST_RUNNER_FST_LIVE_FLICKS_VELOCITY"] = str(flick_velocity)
+        plan = validated_gesture_plan(
+            gesture_plan,
+            pattern=pattern,
+            velocity=flick_velocity,
+            workload="flicks",
+        )
+        env["TEST_RUNNER_FST_LIVE_SCROLL_PLAN"] = json.dumps(plan, separators=(",", ":"))
     if sustained:
         env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_SUSTAINED"] = "1"
     if recorder_launch is not None:
@@ -328,6 +349,7 @@ def run_test(
             (b"FST_SETUP_PAGE_UNAVAILABLE", "The runner has no registered contract for that page."),
             (b"FST_SETUP_PAGE_ROWS_UNAVAILABLE", "The requested page did not become populated."),
             (b"FST_FLICK_PATTERN_INVALID", "The requested native flick pattern is invalid."),
+            (b"FST_FLICK_CONTACT_TOO_SHORT", "A gesture plan produces less than 450 ms of moving contact."),
             (b"Suggestions content movement could not be verified", "A drag did not produce verifiable row movement."),
             (b"Suggestions did not settle to a visible native list", "A flick did not settle to a visible page."),
             (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
@@ -354,6 +376,67 @@ def validate_flick_pattern(value):
     require(1 <= len(tokens) <= 8 and all(token in {"forward", "reverse"} for token in tokens),
             "Choose 1-8 comma-separated forward/reverse flicks.")
     return ",".join(tokens)
+
+
+def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flicks"):
+    """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
+    if value is None:
+        directions = validate_flick_pattern(pattern).split(",")
+        speed = (400.0 if workload == "sustained-drags" else 700.0) if velocity is None else velocity
+        require(math.isfinite(speed) and 250 <= speed <= 10_000,
+                "Native gesture velocity must be 250-10000 points/second.")
+        value = {
+            "workload": workload,
+            "gestures": [
+                {
+                    "direction": direction,
+                    "start_y": 0.92 if direction == "forward" else 0.12,
+                    "end_y": 0.12 if direction == "forward" else 0.92,
+                    "velocity": speed,
+                    "press_duration": 0.05,
+                    "hold_duration": 0,
+                }
+                for direction in directions
+            ],
+        }
+    elif isinstance(value, str):
+        path = Path(value).expanduser()
+        if path.is_file():
+            value = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            value = json.loads(value)
+    require(isinstance(value, dict) and set(value) == {"workload", "gestures"},
+            "Gesture plan must contain workload and gestures only.")
+    require(value["workload"] in {"flicks", "sustained-drags"},
+            "Gesture plan workload must be flicks or sustained-drags.")
+    gestures = value["gestures"]
+    require(isinstance(gestures, list) and 1 <= len(gestures) <= 8,
+            "Gesture plan must contain 1-8 gestures.")
+    expected = (
+        "direction", "start_y", "end_y", "velocity",
+        "press_duration", "hold_duration",
+    )
+    clean = []
+    for gesture in gestures:
+        require(isinstance(gesture, dict) and set(gesture) == set(expected),
+                "Unexpected gesture plan fields.")
+        require(gesture["direction"] in {"forward", "reverse"},
+                "Gesture direction must be forward or reverse.")
+        numeric = {key: gesture[key] for key in expected if key != "direction"}
+        require(all(isinstance(item, (int, float)) and not isinstance(item, bool)
+                    and math.isfinite(item) for item in numeric.values()),
+                "Gesture plan values must be finite numbers.")
+        require(
+            0.05 <= gesture["start_y"] <= 0.95
+            and 0.05 <= gesture["end_y"] <= 0.95
+            and abs(gesture["start_y"] - gesture["end_y"]) >= 0.25
+            and 250 <= gesture["velocity"] <= 10_000
+            and 0 <= gesture["press_duration"] <= 1
+            and 0 <= gesture["hold_duration"] <= 0.25,
+            "Gesture plan values are out of bounds.",
+        )
+        clean.append({key: gesture[key] for key in expected})
+    return {"workload": value["workload"], "gestures": clean}
 
 
 def export_receipt(result, directory, *, flick_page=None):
@@ -437,6 +520,8 @@ def record(
     flick_pattern=None,
     flick_velocity=None,
     expected_marker_uuid=None,
+    gesture_plan=None,
+    gesture_workload="flicks",
 ):
     """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
     require_usb_pro(udid)
@@ -498,6 +583,7 @@ def record(
             run_test(manifest, test_id, udid, result, sustained=sustained,
                      flick_page=flick_page, flick_pattern=flick_pattern,
                      flick_velocity=flick_velocity,
+                     gesture_plan=gesture_plan,
                      recorder_launch=start_recording if marked_uuid is not None else None)
             if marked_uuid is None:
                 require(proc.poll() is None, "Recording ended before the journey completed.")
@@ -559,11 +645,21 @@ def record(
     else:
         from live_suggestions_score import score
     scored = score(tmp)
+    plan = validated_gesture_plan(
+        gesture_plan,
+        pattern=flick_pattern,
+        velocity=flick_velocity,
+        workload=gesture_workload,
+    ) if flicks else None
     return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
             "marker_image_uuids": sorted(image_uuids),
-            "gesture_workload": "native-flicks" if flicks else ("sustained" if sustained else "standard"),
-            "gesture_pattern": validate_flick_pattern(flick_pattern) if flicks else None,
+            "gesture_workload": plan["workload"] if flicks else ("sustained" if sustained else "standard"),
+            "gesture_pattern": (
+                ",".join(step["direction"] for step in plan["gestures"])
+                if flicks else None
+            ),
+            "gesture_plan": plan,
             "passive_page_evidence": page_evidence,
             "surface": flick_page or "suggestions",
             "mode": "installed Release, existing profile, ordinary networking",
@@ -611,27 +707,28 @@ def save_flick_markdown(path, report):
     """Render one row per gesture/window without retaining labels, profiles or routes."""
     cadence = report.get("cadence", {})
     lines = [
-        f"# Native flick report: {report.get('surface', 'unknown')}",
+        f"# Native scroll report: {report.get('surface', 'unknown')}",
         "",
         f"- Status: `{cadence.get('status', 'inconclusive')}`",
         f"- Pattern: `{report.get('gesture_pattern', '')}`",
         f"- Marker image UUID: `{','.join(report.get('marker_image_uuids', []))}`",
         f"- Version: `{report.get('version', '')}` / build `{report.get('build', '')}`",
         "",
-        "| Gesture | Window | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Artwork | Publication | Notice |",
-        "|---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Window | Gate | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
     for gesture in cadence.get("gestures", []):
-        for name in ("contact", "coast", "fast-coast", "moving"):
+        for name in ("contact", "fast-coast", "tail", "fixed-400ms", "moving"):
             window = gesture["windows"][name]
             markers = window["marker_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
             lines.append(
-                f"| {gesture['index']} | {name} | {window['interval_count']} | "
+                f"| {gesture['index']} | {name} | {window['gate_role']} | "
+                f"{window['measurement_status']} | {window['interval_count']} | "
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
                 f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "
                 f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
@@ -668,6 +765,8 @@ def main(argv=None):
             cmd.add_argument("--page", default="suggestions", help="Registered native page name")
             cmd.add_argument("--flick-pattern", help="Comma-separated forward/reverse sequence (default: 3/1)")
             cmd.add_argument("--flick-velocity", type=float, help="High native gesture velocity in points/second")
+            cmd.add_argument("--gesture-plan", help="JSON object or path describing sustained-drags/flicks")
+            cmd.add_argument("--workload", choices=("flicks", "sustained-drags"), default="flicks")
             cmd.add_argument("--expected-marker-image-uuid", help="Exact installed Mach-O UUID for an attached flick run")
             cmd.add_argument("--include-passive-pages", action="store_true",
                              help="Also attribute any natural page drags; does not automate additional pages")
@@ -715,9 +814,19 @@ def main(argv=None):
                     "Native flicks cannot be combined with another workload.")
             require(args.markdown is None or (not args.markdown.exists() and args.markdown.parent.is_dir()),
                     "Markdown output must be a new file.")
+            plan = validated_gesture_plan(
+                args.gesture_plan,
+                pattern=args.flick_pattern,
+                velocity=args.flick_velocity,
+                workload=args.workload,
+            )
+            require(args.gesture_plan is None or (
+                args.flick_pattern is None and args.flick_velocity is None
+            ), "Use either --gesture-plan or legacy pattern/velocity options.")
         else:
             require(args.expected_marker_image_uuid is None and args.markdown is None
-                    and args.flick_pattern is None and args.flick_velocity is None,
+                    and args.flick_pattern is None and args.flick_velocity is None
+                    and args.gesture_plan is None,
                     "Flick-only options require --flicks.")
         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
             report = record(args.device, manifest, TEST_ID, Path(private),
@@ -726,13 +835,15 @@ def main(argv=None):
                             flick_page=args.page.lower() if args.flicks else None,
                             flick_pattern=validate_flick_pattern(args.flick_pattern) if args.flicks else None,
                             flick_velocity=args.flick_velocity,
-                            expected_marker_uuid=args.expected_marker_image_uuid)
+                            expected_marker_uuid=args.expected_marker_image_uuid,
+                            gesture_plan=plan if args.flicks else None,
+                            gesture_workload=args.workload)
             save_report(args.output, report)
             if args.markdown:
                 save_flick_markdown(args.markdown, report)
         status = report["cadence"]["status"]
         print(f"Live native page: {status}. Aggregate report: {args.output}")
-        return {"pass": 0, "miss": 1, "inconclusive": 2}[status]
+        return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)
         return 2

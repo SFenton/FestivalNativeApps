@@ -233,7 +233,11 @@ final class UKObservedPageCoast {
     }
 
     /// Called when UIKit transitions the released scroll view into native deceleration.
-    static func begin(scrollView: UIScrollView) -> UKObservedPageCoast? {
+    static func begin(
+        scrollView: UIScrollView,
+        releaseVelocityPointsPerSecond: Int32,
+        decelerationRatePerMillion: Int32
+    ) -> UKObservedPageCoast? {
         guard UKObservedPageDrag.log.signpostsEnabled else { return nil }
         #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
         return nil
@@ -243,7 +247,9 @@ final class UKObservedPageCoast {
         let witness = UKObservedPageCoast(scrollView, controller, page, range)
         os_signpost(
             .begin, log: UKObservedPageDrag.log, name: "NativePageCoast",
-            signpostID: witness.id, "route=%{public}d", page.rawValue
+            signpostID: witness.id,
+            "route=%{public}d velocity=%{public}d rate=%{public}d",
+            page.rawValue, releaseVelocityPointsPerSecond, decelerationRatePerMillion
         )
         return witness
         #endif
@@ -283,6 +289,18 @@ final class UKObservedPageCoast {
         let delta = (end - start).rounded()
         guard delta != 0, abs(delta) < CGFloat(Int32.max) else { return nil }
         return (delta > 0 ? 1 : -1, Int32(delta))
+    }
+
+    /// Convert UIKit's vertical release velocity from points/millisecond to bounded integer points/second.
+    static func releaseEvidence(
+        velocityPointsPerMillisecond: CGPoint,
+        decelerationRate: UIScrollView.DecelerationRate
+    ) -> (velocity: Int32, rate: Int32)? {
+        let velocity = velocityPointsPerMillisecond.y * 1_000
+        let rate = decelerationRate.rawValue * 1_000_000
+        guard velocity.isFinite, abs(velocity) <= CGFloat(Int32.max),
+              rate.isFinite, rate > 0, rate < 1_000_000 else { return nil }
+        return (Int32(velocity.rounded()), Int32(rate.rounded()))
     }
 }
 #endif

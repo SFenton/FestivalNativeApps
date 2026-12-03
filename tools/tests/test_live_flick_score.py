@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,7 +34,15 @@ def add_presentations(rows, swap_id, start, intervals):
     return swap_id
 
 
-def write_capture(directory: Path, *, late=False, gesture_count=2) -> None:
+def write_capture(
+    directory: Path,
+    *,
+    late=False,
+    contact_late=False,
+    tail_late=False,
+    short_contact=False,
+    gesture_count=2,
+) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
     gestures = {
@@ -44,7 +53,9 @@ def write_capture(directory: Path, *, late=False, gesture_count=2) -> None:
                 "index": index,
                 "direction": direction,
                 "start_mach": 10_000_000_000 * index,
-                "end_mach": 10_000_000_000 * index + 200_000_000,
+                "end_mach": 10_000_000_000 * index + (
+                    200_000_000 if short_contact else 3_000_000_000
+                ),
                 "moved": True,
             }
             for index, direction in enumerate(directions, 1)
@@ -67,10 +78,16 @@ def write_capture(directory: Path, *, late=False, gesture_count=2) -> None:
         contact_end = gesture["end_mach"] - 10_000_000
         coast_start = contact_end
         coast_end = coast_start + 320 * PRESENTATION_BUDGET_NS
-        contact_gaps = [PRESENTATION_BUDGET_NS] * 21
+        contact_gaps = [PRESENTATION_BUDGET_NS] * (21 if short_contact else 355)
         coast_gaps = [PRESENTATION_BUDGET_NS] * 319
+        if contact_late and index == 1:
+            for position in range(10, 14):
+                contact_gaps[position] += 1
         if late and index == 1:
             coast_gaps[10] += 1
+        if tail_late and index == 1:
+            for position in range(200, 204):
+                coast_gaps[position] += 1
         swap_id = add_presentations(
             lifetime_rows, swap_id, contact_start + 1_000_000, contact_gaps
         )
@@ -93,6 +110,8 @@ def write_capture(directory: Path, *, late=False, gesture_count=2) -> None:
             "completed": True,
             "direction": sign,
             "travel": sign * 720,
+            "release_velocity_pt_s": sign * 1_250,
+            "deceleration_rate_ppm": 998_000,
         })
         events.extend([
             {"time_ns": contact_start + 2_000_000, "kind": "publication"},
@@ -132,12 +151,19 @@ class LiveFlickScoreTests(unittest.TestCase):
         self.assertEqual(report["status"], "pass")
         self.assertEqual(report["gesture_count"], 2)
         self.assertEqual(set(report["gestures"][0]["windows"]),
-                         {"contact", "coast", "fast-coast", "moving"})
+                         {"contact", "fast-coast", "tail", "fixed-400ms", "moving"})
         self.assertTrue(all(
             window["sample_p99_within_budget"]
             for gesture in report["gestures"]
             for window in gesture["windows"].values()
         ))
+        expected_fast_ns = round(
+            math.log(300 / 1_250) / math.log(0.998) * 1_000_000
+        )
+        self.assertEqual(
+            report["gestures"][0]["windows"]["fast-coast"]["duration_ns"],
+            expected_fast_ns,
+        )
 
     def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
         write_capture(self.directory, late=True)
@@ -177,6 +203,49 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(report["status"], "inconclusive")
         self.assertIn("coast-direction-mismatch", report["gestures"][0]["issues"])
+
+    def test_low_release_velocity_makes_fast_coast_empty_and_tail_complete(self):
+        write_capture(self.directory)
+        document = json.loads(self.directory.joinpath("page-markers.json").read_text())
+        document["coasts"][0]["release_velocity_pt_s"] = 250
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(document))
+
+        report = score(self.directory)
+        windows = report["gestures"][0]["windows"]
+
+        self.assertEqual(windows["fast-coast"]["measurement_status"], "not-applicable")
+        self.assertEqual(windows["fast-coast"]["interval_count"], 0)
+        self.assertEqual(windows["tail"]["measurement_status"], "report-only")
+        self.assertGreater(windows["tail"]["interval_count"], 0)
+
+    def test_contact_is_primary_gated_and_tail_is_report_only(self):
+        write_capture(self.directory, contact_late=True, tail_late=True)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "miss")
+        self.assertEqual(
+            report["gestures"][0]["windows"]["contact"]["measurement_status"],
+            "miss",
+        )
+        self.assertFalse(
+            report["gestures"][0]["windows"]["tail"]["sample_p99_within_budget"]
+        )
+        self.assertEqual(
+            report["gestures"][0]["windows"]["tail"]["measurement_status"],
+            "report-only",
+        )
+
+    def test_short_contact_is_descriptive_even_at_budget(self):
+        write_capture(self.directory, short_contact=True)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "descriptive")
+        self.assertEqual(
+            report["gestures"][0]["windows"]["contact"]["measurement_status"],
+            "descriptive",
+        )
 
 
 if __name__ == "__main__":
