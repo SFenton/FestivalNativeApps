@@ -86,7 +86,11 @@ private final class UKPassiveNativeDragRatePreference {
                 if let list = self.scrollView {
                     switch pan.state {
                     case .began:
+                        #if FST_PERF_TOUCH_DRIVER
+                        self.finishObservedCoast(on: list, completed: true)
+                        #else
                         self.finishObservedCoast(on: list, completed: false)
+                        #endif
                         self.awaitingNativeCoast = false
                         self.releaseEvidence = nil
                         self.observedDrag = UKObservedPageDrag.begin(scrollView: list)

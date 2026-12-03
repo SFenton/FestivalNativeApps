@@ -42,6 +42,7 @@ def write_capture(
     tail_late=False,
     short_contact=False,
     gesture_count=2,
+    contact_hitch_count=None,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -81,10 +82,14 @@ def write_capture(
         contact_gaps = [PRESENTATION_BUDGET_NS] * (21 if short_contact else 355)
         coast_gaps = [PRESENTATION_BUDGET_NS] * 319
         if contact_late and index == 1:
-            for position in range(10, 14):
+            for position in range(10, 20):
+                contact_gaps[position] += 1
+        elif contact_hitch_count and index == 1:
+            for position in range(10, 10 + contact_hitch_count):
                 contact_gaps[position] += 1
         if late and index == 1:
-            coast_gaps[10] += 1
+            for position in range(10, 20):
+                coast_gaps[position] += 1
         if tail_late and index == 1:
             for position in range(200, 204):
                 coast_gaps[position] += 1
@@ -117,6 +122,7 @@ def write_capture(
             {"time_ns": contact_start + 2_000_000, "kind": "publication"},
             {"time_ns": coast_start + 2_000_000, "kind": "artwork"},
             {"time_ns": coast_start + 3_000_000, "kind": "notice"},
+            {"time_ns": coast_start + 4_000_000, "kind": "batch-append"},
         ])
     lifetime_rows.append((50_000_000_000, 1, swap_id, 1, 0, None))
     directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
@@ -150,6 +156,9 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(report["status"], "pass")
         self.assertEqual(report["gesture_count"], 2)
+        self.assertEqual(report["pooled"]["contact"]["interval_count"], 710)
+        self.assertEqual(report["pooled"]["fast-coast"]["interval_count"], 168)
+        self.assertEqual(report["continuation_batches_loaded"], 2)
         self.assertEqual(set(report["gestures"][0]["windows"]),
                          {"contact", "fast-coast", "tail", "fixed-400ms", "moving"})
         self.assertTrue(all(
@@ -157,6 +166,11 @@ class LiveFlickScoreTests(unittest.TestCase):
             for gesture in report["gestures"]
             for window in gesture["windows"].values()
         ))
+        self.assertEqual(
+            [gesture["windows"]["contact"]["measurement_status"]
+             for gesture in report["gestures"]],
+            ["descriptive", "descriptive"],
+        )
         expected_fast_ns = round(
             math.log(300 / 1_250) / math.log(0.998) * 1_000_000
         )
@@ -173,12 +187,14 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(report["status"], "miss")
         self.assertEqual(coast["p99_ns"], PRESENTATION_BUDGET_NS + 1)
-        self.assertEqual(coast["over_budget_count"], 1)
+        self.assertEqual(coast["over_budget_count"], 10)
         self.assertEqual(coast["marker_counts"], {
+            "batch-append": 1,
             "artwork": 1,
             "publication": 0,
             "notice": 1,
         })
+        self.assertEqual(coast["hitches"][0]["interval_ms"], 8.383)
         self.assertEqual(report["gestures"][0]["windows"]["contact"]["marker_counts"]["publication"], 1)
 
     def test_missing_nth_marker_never_falls_back_to_a_shorter_capture(self):
@@ -226,7 +242,7 @@ class LiveFlickScoreTests(unittest.TestCase):
         self.assertEqual(report["status"], "miss")
         self.assertEqual(
             report["gestures"][0]["windows"]["contact"]["measurement_status"],
-            "miss",
+            "descriptive",
         )
         self.assertFalse(
             report["gestures"][0]["windows"]["tail"]["sample_p99_within_budget"]
@@ -243,9 +259,24 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(report["status"], "descriptive")
         self.assertEqual(
-            report["gestures"][0]["windows"]["contact"]["measurement_status"],
+            report["pooled"]["contact"]["measurement_status"],
             "descriptive",
         )
+
+    def test_pooled_contact_passes_when_single_gesture_p99_is_descriptive_miss(self):
+        write_capture(self.directory, contact_hitch_count=4)
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]["windows"]["contact"]
+        pooled = report["pooled"]["contact"]
+
+        self.assertGreater(gesture["p99_ns"], PRESENTATION_BUDGET_NS)
+        self.assertEqual(gesture["measurement_status"], "descriptive")
+        self.assertEqual(pooled["interval_count"], 710)
+        self.assertEqual(pooled["over_budget_count"], 4)
+        self.assertEqual(pooled["measurement_status"], "pass")
+        self.assertEqual(report["status"], "pass")
+        self.assertTrue(all("gesture" in hitch for hitch in pooled["hitches"]))
 
 
 if __name__ == "__main__":

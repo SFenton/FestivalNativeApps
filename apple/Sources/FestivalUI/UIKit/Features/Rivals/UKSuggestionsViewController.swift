@@ -706,6 +706,11 @@ final class UKSuggestionsViewController:
         } else {
             dataSource.apply(snapshot, animatingDifferences: false)
         }
+        #if FST_PERF_TOUCH_DRIVER
+        if appendedBatch, renderedBoundary != nil, snapshot.numberOfItems > previousItems.count {
+            UKPerfTouchTrace.suggestionsBatchAppend()
+        }
+        #endif
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
         renderedBoundary = token
         renderedFooter = footer

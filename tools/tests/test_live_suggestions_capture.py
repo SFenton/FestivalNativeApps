@@ -31,6 +31,23 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "out of bounds"):
             capture.validated_gesture_plan(plan)
 
+    def test_deep_flick_plan_has_realistic_chained_contacts(self):
+        plan = capture.validated_gesture_plan(None, workload="deep-flicks")
+
+        self.assertEqual(len(plan["gestures"]), 16)
+        self.assertEqual(
+            [gesture["direction"] for gesture in plan["gestures"]],
+            ["forward"] * 12 + ["reverse"] * 4,
+        )
+        self.assertTrue(all(gesture["velocity"] == 4_000 for gesture in plan["gestures"]))
+        self.assertTrue(all(gesture["gap_after"] == 0.3 for gesture in plan["gestures"]))
+        self.assertTrue(all(
+            0.12 <= (
+                abs(gesture["end_y"] - gesture["start_y"]) * 700 / gesture["velocity"]
+            ) <= 0.16
+            for gesture in plan["gestures"]
+        ))
+
     def test_only_complete_private_output_is_published_and_never_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
@@ -89,6 +106,13 @@ class ReportTests(unittest.TestCase):
         )
         self.assertEqual(invalid.returncode, 2)
         self.assertIn("Driver must be inapp or xctest.", invalid.stderr)
+        deep = subprocess.run(
+            common + ["--workload", "deep-flicks"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("flick_velocity=4000", deep)
+        self.assertEqual(deep.count("forward"), 12)
+        self.assertEqual(deep.count("reverse"), 4)
 
 
 class TargetTests(unittest.TestCase):

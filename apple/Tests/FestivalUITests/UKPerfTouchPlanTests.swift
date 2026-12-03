@@ -114,5 +114,51 @@ struct UKPerfTouchPlanTests {
         #expect(profile.progress(at: 1) == 1)
         #expect(profile.terminalVelocityMultiplier > 4)
     }
+
+    @Test func deepFlicksPreserveSixteenChainedContacts() throws {
+        let gestures = (0..<16).map { index in
+            """
+            {
+              "direction": "\(index < 12 ? "forward" : "reverse")",
+              "start_y": \(index < 12 ? 0.94 : 0.07),
+              "end_y": \(index < 12 ? 0.07 : 0.94),
+              "velocity": 5000,
+              "press_duration": 0.02,
+              "hold_duration": 0,
+              "gap_after": 0.3
+            }
+            """
+        }.joined(separator: ",")
+        let plan = try UKPerfTouchPlan.decode(Data(
+            "{\"workload\":\"deep-flicks\",\"gestures\":[\(gestures)]}".utf8
+        ))
+
+        #expect(plan.workload == .deepFlicks)
+        #expect(plan.gestures.count == 16)
+        #expect(plan.gestures.filter { $0.direction == .forward }.count == 12)
+        #expect(plan.gestures.filter { $0.direction == .reverse }.count == 4)
+        #expect(plan.gestures.allSatisfy { $0.gapAfter == 0.3 })
+    }
+
+    @Test func deepDragsRejectExcessiveContactGap() {
+        #expect(throws: DecodingError.self) {
+            try UKPerfTouchPlan.decode(Data(
+                """
+                {
+                  "workload": "deep-drags",
+                  "gestures": [{
+                    "direction": "forward",
+                    "start_y": 0.94,
+                    "end_y": 0.07,
+                    "velocity": 2000,
+                    "press_duration": 0.02,
+                    "hold_duration": 0,
+                    "gap_after": 0.8
+                  }]
+                }
+                """.utf8
+            ))
+        }
+    }
 }
 #endif

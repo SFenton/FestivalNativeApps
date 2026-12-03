@@ -16,7 +16,7 @@ Usage:
     [--driver inapp|xctest] \
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
-    [--workload flicks] \
+    [--workload flicks|sustained-drags|deep-flicks|deep-drags] \
     [--gesture-plan plan.json]
 
 Build and sign FestivalMobile Release, install it in place on
@@ -40,6 +40,7 @@ LABEL="$2"
 shift 2
 PAGE="suggestions"
 PATTERN="$DEFAULT_PATTERN"
+PATTERN_SET=0
 VELOCITY="700"
 VELOCITY_SET=0
 WORKLOAD="flicks"
@@ -53,6 +54,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --flick-pattern)
       PATTERN="${2:-}"
+      PATTERN_SET=1
       shift 2
       ;;
     --flick-velocity)
@@ -97,8 +99,8 @@ if [[ ! "$PATTERN" =~ ^(forward|reverse)(,(forward|reverse))*$ ]]; then
   exit 2
 fi
 IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
-if (( ${#PATTERN_ITEMS[@]} > 8 )); then
-  echo "Flick pattern is limited to eight gestures." >&2
+if (( ${#PATTERN_ITEMS[@]} > 20 )); then
+  echo "Flick pattern is limited to twenty gestures." >&2
   exit 2
 fi
 if [[ -n "$GESTURE_PLAN" && ! -f "$GESTURE_PLAN" ]]; then
@@ -108,16 +110,31 @@ fi
 if [[ -n "$GESTURE_PLAN" ]]; then
   GESTURE_PLAN="$(cd "$(dirname "$GESTURE_PLAN")" && pwd)/$(basename "$GESTURE_PLAN")"
 fi
-if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" ]]; then
-  echo "Workload must be flicks or sustained-drags." >&2
+if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" \
+    && "$WORKLOAD" != "deep-flicks" && "$WORKLOAD" != "deep-drags" ]]; then
+  echo "Workload must be flicks, sustained-drags, deep-flicks or deep-drags." >&2
   exit 2
 fi
 if [[ "$DRIVER" != "inapp" && "$DRIVER" != "xctest" ]]; then
   echo "Driver must be inapp or xctest." >&2
   exit 2
 fi
+if [[ "$DRIVER" == "xctest" && ("$WORKLOAD" == "deep-flicks" || "$WORKLOAD" == "deep-drags") ]]; then
+  echo "Deep workloads require the in-app driver." >&2
+  exit 2
+fi
+if (( PATTERN_SET == 0 )); then
+  if [[ "$WORKLOAD" == "deep-flicks" || "$WORKLOAD" == "deep-drags" ]]; then
+    PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
+  fi
+fi
+IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
 if [[ $VELOCITY_SET -eq 0 ]]; then
-  if [[ "$WORKLOAD" == "sustained-drags" ]]; then
+  if [[ "$WORKLOAD" == "deep-flicks" ]]; then
+    VELOCITY="4000"
+  elif [[ "$WORKLOAD" == "deep-drags" ]]; then
+    VELOCITY="2000"
+  elif [[ "$WORKLOAD" == "sustained-drags" ]]; then
     VELOCITY="400"
   elif [[ "$DRIVER" == "inapp" ]]; then
     VELOCITY="1600"
