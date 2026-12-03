@@ -163,7 +163,8 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips `9011c2ba5` | suggestions | ready (0 px diff /36, offscreen layers 2→1) |
 | 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights `9ff453b2a` (contains O2+P1 cherry-picks) | suggestions | ready |
 | 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks `f9d298d7d` | suggestions, songs | ready |
-| 7+ | P3, P5 (compact warm-up), P6, P2, P7, P10 | — | per change | not started |
+| 7 | P5 UKFrameYieldWarmer (compact warm-up on) | perf/p5-frame-yield-warmer `e1e15a18b` | suggestions | ready |
+| 8+ | P3, P6, P2, P7, P10 | — | per change | not started |
 
 Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
 Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, Notifications, Settings.
@@ -179,3 +180,6 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 10:24 — **I8 done**: `f9d298d7d` (worktree t3-1d945505). Shared visible-range callback; migrated
   Suggestions refreshVisibleBatch + Songs artwork lookahead. Not migrated (every-frame geometry): Songs /
   Notifications row fades, Leaderboards reflow/fade/probe. Builds/tests/guards green.
+- 10:41 — **I9 done**: P5 `e1e15a18b` (worktree t3-bd8659d6). Shared UKFrameYieldWarmer; Suggestions
+  regular+compact warm-up and Privacy Policy migrated; Leaderboards/Compete/Rivals/Song Detail still on
+  UKOpeningFrame. Builds/tests/guards green. Only I6 (driver) still running.
