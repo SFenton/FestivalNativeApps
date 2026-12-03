@@ -156,7 +156,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 ## A/B queue (device, in-app driver; one arm change at a time vs. last kept build)
 | # | Candidate | Branch / commit | Pages to measure | Status |
 |---|---|---|---|---|
-| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf | suggestions (flicks ×2, sustained), songs | waiting on I6 |
+| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf `7f8251a41` | suggestions (flicks ×2, sustained), songs | smoke done; deep-flick baseline pending |
 | 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace `3f787af90` (P9) + `9e5a45bc0` (O1) | suggestions, songs, leaderboards, rivals | ready |
 | 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
 | 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
@@ -194,3 +194,16 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 11:55 — **I11 done**: P3 `0738dba24` (worktree t3-0374f199). Shared UKMeasuredHeightCache; migrated
   Suggestions card/item/row caches, fitted-card batches (Suggestions + Player Bands), Songs metadata plans
   (Songs, Shop, First Run). Builds/tests green. Rebase conflict surface with O3: Suggestions sizeForItemAt.
+- 13:00 — **I6 done**: in-app driver `7f8251a41` (FST_PERF_TOUCH_DRIVER-gated; `--driver inapp`).
+  First on-device numbers this campaign (prod backend, in-app driver):
+  | Capture | Contact p99 / n (per gesture) | Fast-coast p99 | Release pt/s |
+  |---|---|---|---|
+  | Suggestions flicks | 8.341/47, 8.342/47, **16.670/49**, 8.342/48 | 8.341, 8.339, 8.342, 8.342 (pass) | 1561,1591,1554,-1553 |
+  | Suggestions sustained | 8.342/196, 8.341/200, 8.342/200, 8.342/201 (797 total) | 8.338, 8.342, 8.336, 8.342 | ~395 |
+  | Songs flicks | **25.004/43**, 8.341/46, 8.342/45, 8.342/44 | 8.340, 8.342, 8.342, 8.342 | ~1560 |
+  Findings: (a) fast-coast gate already PASSES on Suggestions/Songs at ~1550 pt/s; tail is 20.84 ms
+  (48 Hz) report-only as expected. (b) flicks only travel ~1,440 pt → never reach continuation batches
+  (where Suggestions' append/fit work lives) → workload too gentle. (c) contact fails are single-frame
+  hitches (1 of ~47); per-gesture p99 == max at n<100 → need pooled contact grading (≥300 intervals).
+  Next: I12 adds `deep-flicks` workload (≥3,500 pt/s, chained forward flicks deep into continuations)
+  + pooled per-run gates; baseline ×2.
