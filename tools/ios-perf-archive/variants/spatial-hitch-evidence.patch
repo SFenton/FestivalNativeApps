@@ -1,0 +1,605 @@
+diff --git a/held_out.py b/held_out.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddfd79e184a1173e5e9d6974e0d93252e0bfe471
+--- /dev/null
++++ b/held_out.py
+@@ -0,0 +1,86 @@
++"""Check the three suggested locations on separate preinstalled-page traces; no capture or rendering changes."""
++import csv
++import importlib.util
++import json
++from pathlib import Path
++import sys
++import xml.etree.ElementTree as ET
++import spatial
++
++ROOT=Path(__file__).resolve().parents[1]
++sys.path.insert(0,str(ROOT/"preinstalled-runway"))
++from compare_runway import describe
++from apple_perf import read_trace_table, mach_window_ns
++
++# These are different capture IDs from the four that suggested the locations.
++CASES=(("preinstalled-runway","runway-ready-b1"),("preinstalled-runway","runway-ready-b2"),
++       ("fast-runway-native-reference","fast-ready-content-a1"),("fast-runway-native-reference","fast-ready-content-a2"),
++       ("rectangular-middle-physical","middle-radius-stock-a1"),
++       ("preinstalled-backdrop-reference","decorated-runway-a1"),("preinstalled-backdrop-reference","decorated-runway-a2"))
++CENTRES=(-550,1320,1850)
++
++
++def band(frames,samples,old,centre):
++    """Keep ambiguous brackets separate and never count an unvisited or sparse band as a miss."""
++    low,high=centre-75,centre+75
++    pts=[(t,y-old) for t,y in samples]
++    covers=bool(pts and pts[0][1]<=low and pts[-1][1]>=high)
++    segments=[(l,r) for l,r in zip(pts,pts[1:]) if l[1]<=high and low<=r[1]]
++    ordered=all(l[1]<=r[1] for l,r in zip(pts,pts[1:]))
++    dense=bool(segments) and max(r[0]-l[0] for l,r in segments)<=25_000_000
++    counts={"confirmed_presentations":0,"confirmed_hitch_presentations":0,
++            "ambiguous_hitches":0,"unconfirmed_interior_presentations":0}
++    for f in frames:
++        b=spatial.bracket(samples,f["presentation_ns"],old)
++        if b is None: continue
++        x,y=b["before_from_old_pt"],b["after_from_old_pt"]
++        if max(x,y)<low or min(x,y)>=high: continue
++        inside=low<=x<=y<high and b["gap_ns"]<=25_000_000
++        hitch=f["hitch_ns"]>0
++        if inside and f["displayed_swap_confirmed"]:
++            counts["confirmed_presentations"]+=1
++            counts["confirmed_hitch_presentations"]+=int(hitch)
++        else:
++            if inside: counts["unconfirmed_interior_presentations"]+=1
++            counts["ambiguous_hitches"]+=int(hitch)
++    return {"band_pt":[low,high],"fully_traversed":covers and ordered,"dense_samples":dense,
++            "eligible_for_complete_band":covers and ordered and dense and counts["confirmed_presentations"]>0,
++            **counts}
++
++
++def inspect(kit,name):
++    path=ROOT/"captures"/name
++    spec=importlib.util.spec_from_file_location("capture_grader",ROOT/kit/"exact_feed_grader.py")
++    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
++    a=module.score(path)
++    launch=a["launch"]; flags=launch["flags"]
++    spatial.require(not any(k in flags for k in ("FST_TRIAL_FLAT_DECORATION","FST_TRIAL_RECTANGULAR_MIDDLE",
++            "FST_TRIAL_BARE_NATIVE_CONTROL","FST_ROW_BIND_WITNESS","FST_VISIBLE_CROSSING_PROOF"))
++            and flags.get("FST_TRIAL_PREINSTALLED_RUNWAY")=="1","Wrong population")
++    summary=describe(path,a,True)
++    manifest=json.loads((path/"receipt/manifest.json").read_bytes())
++    entry,=[e for group in manifest for e in group["attachments"]]
++    filename=entry["exportedFileName"]
++    spatial.require(Path(filename).name==filename and not entry["isAssociatedWithFailure"]
++                    and json.loads((path/"receipt"/filename).read_bytes())==json.loads((path/"inputs.json").read_bytes()),
++                    "Not the original native-input attachment")
++    clock=read_trace_table((path/"time-info.xml").read_text())
++    ns=lambda v:mach_window_ns(clock,int(v),int(v)+1)[0]
++    _,lo,hi=[ns(v["mach"]) for v in a["coasts"][2]["phase_markers"]]
++    with (path/"moving-offsets.tsv").open() as source:
++        samples=[(ns(v["mach"]),float(v["y"])) for v in csv.DictReader(source,delimiter="\t") if lo<=ns(v["mach"])<=hi]
++    toc=ET.parse(path/"toc.xml").getroot()
++    frames=spatial.frames_from_tables(spatial.table(path/"coreanimation-lifetime-interval.xml","coreanimation-lifetime-interval",toc,True),
++                                      spatial.table(path/"display-surface-swap.xml","display-surface-swap",toc))
++    frames=[f for f in frames if lo<=f["presentation_ns"]<hi]
++    old=summary["old_bottom_pt"]
++    return {"capture":name,"driver":launch["driver_sha256"],"fixture":launch["fixture_sha256"],"content":summary["content_sha256"],
++            "app":launch["binary_sha256"],"device":a["device"],"old_edge":old,"native_travel_beyond_old_edge":summary["settled_beyond_old_pt"],
++            "all_hitches":sum(f["hitch_ns"]>0 for f in frames),"bands":[band(frames,samples,old,c) for c in CENTRES]}
++
++
++if __name__=="__main__":
++    cases=[inspect(*item) for item in CASES]
++    spatial.require(all(all(c[k]==cases[0][k] for k in ("driver","fixture","content","device","old_edge")) for c in cases),
++                    "Inconsistent foreground content, driver or reference coordinate")
++    print(json.dumps({"captures":cases,"scope":"Retrospective independent capture IDs; counts describe fully bracketed hitch locations, not exact pixels or a common visual cause."},indent=2,allow_nan=False))
+diff --git a/spatial.py b/spatial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e31f7be64b5e638772b0bd46009afd0b40720dc5
+--- /dev/null
++++ b/spatial.py
+@@ -0,0 +1,400 @@
++#!/usr/bin/env python3
++"""Describe displayed hitch lifetimes against retained native offset receipts."""
++
++import argparse
++import bisect
++import csv
++import hashlib
++import json
++import os
++import math
++import re
++import sys
++import xml.etree.ElementTree as ET
++from pathlib import Path
++from urllib.parse import unquote, urlsplit
++
++NAMES = ("stock-deadline-b1", "stock-deadline-b2",
++         "deadline-callback-b1", "deadline-callback-b2")
++SPANS = ((0, 500), (500, 1000), (1000, 1500), (1500, 2000))
++FIXTURE = "5eb3f59f673b48071db09afc7ef55b6300c28f9178f92ee8a47caed2081d8876"
++BUNDLE = "com.sfenton.festivalscoretracker.pro18nativecheck"
++DEVICE = os.environ.get("FST_PERF_DEVICE_UDID", "")
++
++
++def require(condition, message):
++    """Reject evidence that does not establish its claimed provenance."""
++    if not condition:
++        raise ValueError(message)
++
++
++def rows(path, fields):
++    """Read a strictly ordered native receipt."""
++    with path.open(encoding="utf-8", newline="") as stream:
++        reader = csv.DictReader(stream, delimiter="\t")
++        require(reader.fieldnames == fields, f"{path}: unexpected columns")
++        result = list(reader)
++    require(all(None not in row and None not in row.values() for row in result),
++            f"{path}: malformed rows")
++    ticks = [int(row["mach"]) for row in result]
++    require(ticks == sorted(set(ticks)), f"{path}: duplicate or unordered timestamps")
++    return result
++
++
++def table(path, schema, toc, target=False):
++    """Decode an Instruments export only when its TOC points to the expected table."""
++    root = ET.parse(path).getroot()
++    nodes = root.findall("./node")
++    require(len(nodes) == 1 and nodes[0].find("schema") is not None
++            and nodes[0].find("schema").get("name") == schema, f"{path}: schema")
++    match = re.fullmatch(r"//trace-toc\[1\]/run\[1\]/data\[1\]/table\[(\d+)\]",
++                         nodes[0].get("xpath", ""))
++    tables = toc.findall("./run[@number='1']/data/table")
++    index = int(match.group(1)) - 1 if match else -1
++    require(0 <= index < len(tables) and tables[index].get("schema") == schema,
++            f"{path}: TOC mismatch")
++    require(not target or tables[index].get("target-pid") == "SINGLE",
++            f"{path}: not target-scoped")
++    columns = [e.text for e in nodes[0].findall("./schema/col/mnemonic")]
++    ids = {e.get("id"): e for e in root.iter() if e.get("id")}
++
++    def value(element):
++        """Resolve the XML's shared value references."""
++        ref = element.get("ref")
++        if ref:
++            require(ref in ids, f"{path}: dangling XML reference")
++            element = ids[ref]
++        if element.tag == "sentinel":
++            return None
++        return (element.text or "").strip() or element.get("fmt")
++
++    result = []
++    for row in nodes[0].findall("./row"):
++        require(len(row) == len(columns), f"{path}: malformed row")
++        result.append(dict(zip(columns, map(value, row))))
++    return result
++
++
++def finite(value):
++    """Parse a finite native measurement."""
++    number = float(value)
++    require(math.isfinite(number), "Nonfinite measurement")
++    return number
++
++
++def validate_target(run, provenance):
++    """Bind the launched trace process to the captured PID and installed bundle path."""
++    target, device = run.find("./info/target/process"), run.find("./info/target/device")
++    pid = str(provenance["pid"])
++    process = [p for p in run.findall("./processes/process") if p.get("pid") == pid]
++    path = unquote(urlsplit(provenance["bundle_url"]).path).rstrip("/")
++    require(target is not None and target.get("type") == "launched" and target.get("pid") == pid
++            and device is not None and len(process) == 1 and process[0].get("path") == path,
++            "Trace target does not match provenance")
++    return device
++
++
++def evidence(directory):
++    """Validate original receipts, target identity, fixture and eight native inputs."""
++    def load(name):
++        return json.loads((directory / name).read_text())
++
++    launch, provenance = load("launch.json"), load("provenance.json")
++    require(provenance.get("target_verified") is True
++            and provenance.get("all_eight_inputs_verified") is True
++            and provenance.get("low_power_verified") is True, "Missing capture attestations")
++    for pk, lk in (("app_bundle", "bundle"), ("app_sha256", "binary_sha256"),
++                   ("image_uuid", "binary_uuid"), ("fixture_sha256", "fixture_sha256"),
++                   ("case", "route"), ("arm", "arm")):
++        require(provenance.get(pk) == launch.get(lk) and provenance.get(pk),
++                f"Launch/provenance mismatch: {pk}")
++    for key in ("binary_sha256", "driver_sha256", "fixture_sha256"):
++        require(re.fullmatch(r"[a-f0-9]{64}", launch.get(key, "")), f"Invalid {key}")
++    require(launch["route"] == "suggestions" and launch.get("fast") is True
++            and launch.get("unprepared") is True, "Unexpected workload")
++    fixture = launch["fixture_sha256"]
++    require(fixture == FIXTURE and launch["bundle"] == BUNDLE, "Unexpected fixture or probe bundle")
++    require(fixture in (directory / "pro18-fixture-port.txt").read_text()
++            and len((directory / "pro18-fixture-misses.tsv").read_text().splitlines()) == 1,
++            "Fixture archive or misses receipt invalid")
++    guard = set((directory / "pro18-force-launch-guard.txt").read_text().splitlines())
++    require({"bundle=" + launch["bundle"], "public_origin=blocked", "api_key=blocked",
++             "selected_headers=blocked", "public_socket=blocked", "fixture_socket=blocked",
++             "loopback_origin=http://127.0.0.1:18723"} <= guard, "Unsealed transport")
++    toc = ET.parse(directory / "toc.xml").getroot()
++    runs = toc.findall("./run")
++    require(len(runs) == 1 and runs[0].get("number") == "1", "Expected one trace run")
++    run = runs[0]
++    device = validate_target(run, provenance)
++    require(device.get("uuid") == DEVICE, "Unexpected capture device")
++    env = {e.get("key"): e.get("value") for e in run.findall("./info/target/environment/item")
++           if (e.get("key") or "").startswith("FST_")}
++    require(env == launch["flags"] and env.get("FST_COAST_CAPTURE"), "Trace flags mismatch")
++    clock = table(directory / "time-info.xml", "time-info", toc)
++    require(len(clock) == 1 and clock[0].get("update-time") == "0", "Missing run clock")
++    epoch = int(clock[0]["mabs-epoch"])
++    parts = clock[0]["timebase-info"].split("/")
++    require(len(parts) == 2 and all(x.isdecimal() and int(x) > 0 for x in parts), "Invalid timebase")
++    num, den = map(int, parts)
++
++    def ns(tick):
++        """Convert native absolute Mach ticks to Instruments run-relative nanoseconds."""
++        tick = int(tick)
++        require(tick >= epoch, "Mach tick precedes trace")
++        return (tick - epoch) * num // den
++
++    receipt = load("receipt/manifest.json")
++    attachments = [a for target in receipt for a in target["attachments"]]
++    require(len(attachments) == 1 and not attachments[0]["isAssociatedWithFailure"],
++            "Invalid input attachment")
++    require(attachments[0].get("deviceId") == device.get("uuid"), "Input receipt device mismatch")
++    name = attachments[0]["exportedFileName"]
++    require(name == Path(name).name and load("receipt/" + name) == load("inputs.json"),
++            "Input file differs from original XCTest receipt")
++    inputs, links = load("inputs.json"), load("input-links.json")
++    markers = rows(directory / "pro18-native-gesture.tsv",
++                   ["mach", "kind", "offset", "categories", "thermal", "low_power",
++                    "route", "width", "height", "range", "velocity"])
++    require(len(inputs) == len(links) == 8 and provenance.get("input_count") == 8
++            and provenance.get("expected_gestures") == 8, "Expected eight inputs")
++    contacts = [e for e in provenance["app_page_contacts"] if len(e) >= 6 and e[3] == "End"]
++    require(len(contacts) == 8, "Missing target page contact proofs")
++    coasts = []
++    for i, (inp, link, contact) in enumerate(zip(inputs, links, contacts), 1):
++        forward = i != 6
++        require(inp["index"] == link["index"] == i and inp["forward"] == int(forward)
++                and int(inp["start_mach"]) < int(inp["end_mach"])
++                and (i == 1 or int(inp["start_mach"]) > int(inputs[i-2]["end_mach"])),
++                "Input sequence or direction mismatch")
++        group = [r for r in markers if int(inp["start_mach"]) <= int(r["mach"]) <= int(inp["end_mach"])]
++        require([r["kind"] for r in group] == link["phases"] == ["contact", "release", "settled"]
++                and link["valid"] is True and str(contact[1]) == str(i) and contact[4] is True
++                and (contact[5] > 0 if forward else contact[5] < 0), "Unverified native input")
++        require(all(r["thermal"] == "0" and r["low_power"] == "0" and r["route"] == launch["route"]
++                    for r in group), "Non-nominal marker")
++        for r in group:
++            for field in ("offset", "width", "height", "range", "velocity"):
++                finite(r[field])
++        diff = finite(group[1]["offset"]) - finite(group[0]["offset"])
++        travel = finite(group[2]["offset"]) - finite(group[1]["offset"])
++        require((diff > 0 and travel > 40) if forward else (diff < 0 and travel < -40),
++                "Input travel contradicts direction")
++        coasts.append(group)
++    return launch, provenance, toc, device, ns, coasts
++
++
++def frames_from_tables(lifetimes, swaps):
++    """Join target lifetime rows to displayed swaps, retaining unmatched rows separately."""
++    by_id = {}
++    for row in swaps:
++        if row.get("swap-id") and row.get("timestamp"):
++            key = row["swap-id"]
++            require(key not in by_id, "Duplicate displayed swap ID")
++            by_id[key] = int(row["timestamp"])
++    seen, seen_presentations, result = set(), set(), []
++    for row in lifetimes:
++        if not row.get("swap-id"):
++            continue
++        key = row["swap-id"]
++        require(key not in seen and row.get("start") is not None and row.get("duration") is not None,
++                "Duplicate or incomplete lifetime")
++        seen.add(key)
++        start, duration = int(row["start"]), int(row["duration"])
++        hitch = int(row.get("hitch-duration") or 0)
++        require(start >= 0 and duration >= 0 and hitch >= 0, "Invalid lifetime")
++        end = start + duration
++        require(end not in seen_presentations, "Duplicate lifetime presentation")
++        seen_presentations.add(end)
++        actual = key in by_id and by_id[key] == end
++        result.append({"swap_id": key, "start_ns": start, "presentation_ns": end,
++                       "duration_ns": duration, "hitch_ns": hitch,
++                       "hitch_type": row.get("type-label"), "displayed_swap_confirmed": actual,
++                       "swap_timestamp_ns": by_id.get(key)})
++    return sorted(result, key=lambda x: x["presentation_ns"])
++
++
++def bracket(samples, time, old):
++    """Return observed adjacent receipts around a timestamp, without interpolation."""
++    times = [s[0] for s in samples]
++    i = bisect.bisect_left(times, time)
++    if i < len(samples) and times[i] == time:
++        before = after = samples[i]
++    elif i == 0 or i == len(samples):
++        return None
++    else:
++        before, after = samples[i-1], samples[i]
++    return {"before_ns": before[0], "before_from_old_pt": before[1] - old,
++            "after_ns": after[0], "after_from_old_pt": after[1] - old,
++            "gap_ns": after[0] - before[0]}
++
++
++def span_for_bracket(b):
++    """Classify only brackets wholly within one fixed half-open interval."""
++    if b is None:
++        return "unknown"
++    lo, hi = sorted((b["before_from_old_pt"], b["after_from_old_pt"]))
++    if hi < 0:
++        return "pre-edge"
++    if lo >= 2000:
++        return "outside"
++    for a, z in SPANS:
++        if lo >= a and hi < z:
++            return f"{a}..{z}"
++    return "boundary-or-outside-ambiguous"
++
++
++def analyze(frames, samples, old, release, settled, apply_start, apply_end):
++    """Retain every coast-overlapping hitch and summarize fixed spatial partitions."""
++    require(release < settled, "Invalid coast")
++    require(samples == sorted(samples) and len({t for t, _ in samples}) == len(samples),
++            "Duplicate or unordered offset samples")
++    samples = [(t, y) for t, y in samples if release <= t <= settled]
++    require(all(math.isfinite(y) for _, y in samples), "Nonfinite offset")
++    reversal = any(b[1] < a[1] for a, b in zip(samples, samples[1:]))
++    selected = [f for f in frames if release <= f["presentation_ns"] < settled]
++    hitch = [f for f in frames if f["hitch_ns"] > 0
++             and f["start_ns"] < settled and f["presentation_ns"] > release]
++    events = []
++    for f in hitch:
++        start = bracket(samples, f["start_ns"], old)
++        present = bracket(samples, f["presentation_ns"], old)
++        events.append({**f, "start_bracket": start, "presentation_bracket": present,
++                       "presentation_span": span_for_bracket(present) if not reversal else "unknown-direction-reversal",
++                       "lifetime_overlaps_apply": f["start_ns"] < apply_end and f["presentation_ns"] > apply_start})
++    partitions = []
++    for lo, hi in SPANS:
++        members = [s for s in samples if lo <= s[1] - old < hi]
++        # Crossing endpoints only establishes sampled traversal, not equal workload or continuous coverage.
++        covers = bool(samples and samples[0][1] - old <= lo and samples[-1][1] - old >= hi and not reversal)
++        observed_frames = [f for f in selected if not reversal and
++                           span_for_bracket(bracket(samples, f["presentation_ns"], old)) == f"{lo}..{hi}"]
++        partitions.append({"span_pt": [lo, hi], "sample_count": len(members),
++                           "sampled_extent_pt": [min(s[1]-old for s in members), max(s[1]-old for s in members)] if members else None,
++                           "sampled_full_traversal": covers,
++                           "eligibility": "descriptive-only" if covers else "ineligible-partial-or-unknown",
++                           "assigned_presentations": sum(f["displayed_swap_confirmed"] for f in observed_frames),
++                           "assigned_hitches": sum(e["displayed_swap_confirmed"] and e["presentation_span"] == f"{lo}..{hi}" for e in events)})
++    counts = {}
++    for e in events:
++        key = e["presentation_span"]
++        counts[key] = counts.get(key, 0) + 1
++    sample_counts = {"pre-edge": 0, "outside": 0, **{f"{a}..{b}": 0 for a, b in SPANS}}
++    for _, y in samples:
++        relative = y - old
++        key = ("pre-edge" if relative < 0 else "outside" if relative >= 2000 else
++               next(f"{a}..{b}" for a, b in SPANS if a <= relative < b))
++        sample_counts[key] += 1
++    frame_counts = {}
++    for frame in selected:
++        key = ("unknown-direction-reversal" if reversal else
++               span_for_bracket(bracket(samples, frame["presentation_ns"], old)))
++        frame_counts[key] = frame_counts.get(key, 0) + 1
++    confirmed = [f["presentation_ns"] for f in selected if f["displayed_swap_confirmed"]]
++    return {"sample_count": len(samples),
++            "sample_counts": sample_counts, "presentation_counts_including_unconfirmed": frame_counts,
++            "sample_time_extent_ns": [samples[0][0], samples[-1][0]] if samples else None,
++            "sample_largest_internal_gap_ns": max((b[0]-a[0] for a, b in zip(samples, samples[1:])), default=None),
++            "sample_offset_extent_from_old_pt": [min(y-old for _, y in samples), max(y-old for _, y in samples)] if samples else None,
++            "direction_reversal_observed": reversal, "presentations_in_coast": len(selected),
++            "confirmed_presentations_in_coast": sum(f["displayed_swap_confirmed"] for f in selected),
++            "unconfirmed_presentations_in_coast": sum(not f["displayed_swap_confirmed"] for f in selected),
++            "first_and_last_confirmed_presentation_ns": [confirmed[0], confirmed[-1]] if confirmed else None,
++            "confirmed_frame_edge_gaps_ns": [confirmed[0]-release, settled-confirmed[-1]] if confirmed else None,
++            "confirmed_frame_largest_internal_gap_ns": max((b-a for a, b in zip(confirmed, confirmed[1:])), default=None),
++            "hitch_counts_including_unconfirmed": counts, "hitches": events, "spans": partitions}
++
++
++def original_edge(boundaries, geometry, third, ns):
++    """Require the unique pre-install old edge and the third-coast append."""
++    installs = [r for r in boundaries if r["kind"] == "installed"]
++    transitions = [(a, b) for a, b in zip(installs, installs[1:])
++                   if a["categories"] == "10" and b["categories"] == "20"]
++    require(len(transitions) == 1, "Missing unique first 10-to-20 installation")
++    previous, installed = transitions[0]
++    before = [r for r in geometry if r["phase"] == "before" and r["count"] == "20"
++              and int(previous["mach"]) < int(r["mach"]) <= int(installed["mach"])]
++    require(len(before) == 1, "Missing unique pre-append geometry")
++    after = [r for r in geometry if r["phase"] == "after" and r["count"] == "20"
++             and int(before[0]["mach"]) < int(r["mach"]) <= int(installed["mach"])]
++    require(len(after) == 1, "Missing unique post-append geometry")
++    release, settled = ns(third[1]["mach"]), ns(third[2]["mach"])
++    old = finite(before[0]["max_y"])
++    require(abs(old - (finite(before[0]["min_y"]) + finite(third[1]["range"]))) <= 1
++            and third[1]["categories"] == "10" and third[2]["categories"] == "20"
++            and release <= ns(before[0]["mach"]) <= ns(after[0]["mach"]) <= ns(installed["mach"]) <= settled,
++            "Third-coast edge or append not established")
++    return old, before[0], after[0]
++
++
++def capture(directory):
++    """Analyze the designated third release through native rest of one retained capture."""
++    launch, provenance, toc, device, ns, coasts = evidence(directory)
++    geometry = rows(directory / "append-geometry.tsv",
++                    ["mach", "phase", "count", "y", "min_y", "max_y", "tracking", "dragging", "decelerating"])
++    boundaries = rows(directory / "feed-boundaries.tsv", ["mach", "kind", "offset", "categories"])
++    third = coasts[2]
++    release, settled = ns(third[1]["mach"]), ns(third[2]["mach"])
++    old, before, after = original_edge(boundaries, geometry, third, ns)
++    offset_rows = rows(directory / "moving-offsets.tsv", ["mach", "y", "scale"])
++    samples = [(ns(r["mach"]), finite(r["y"])) for r in offset_rows]
++    require(all(finite(r["scale"]) > 0 for r in offset_rows), "Invalid native offset scale")
++    lifetimes = table(directory / "coreanimation-lifetime-interval.xml", "coreanimation-lifetime-interval", toc, True)
++    swaps = table(directory / "display-surface-swap.xml", "display-surface-swap", toc)
++    frames = frames_from_tables(lifetimes, swaps)
++    result = analyze(frames, samples, old, release, settled, ns(before["mach"]), ns(after["mach"]))
++    result.update({"capture": directory.name, "old_bottom_pt": old,
++                   "release_ns": release, "settled_ns": settled,
++                   "apply_start_ns": ns(before["mach"]), "apply_end_ns": ns(after["mach"]),
++                   "release_offset_pt": finite(third[1]["offset"]),
++                   "settled_offset_pt": finite(third[2]["offset"]),
++                   "release_velocity_pt_s": finite(third[1]["velocity"]),
++                   "device": {k: device.get(k) for k in ("uuid", "model", "os-version")},
++                   "pid": provenance["pid"], "launch": launch,
++                   "input_file_sha256": {name: hashlib.sha256((directory / name).read_bytes()).hexdigest()
++                                         for name in ("inputs.json", "input-links.json", "provenance.json", "launch.json",
++                                                      "receipt/manifest.json", "pro18-fixture-port.txt",
++                                                      "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt",
++                                                      "toc.xml", "time-info.xml", "coreanimation-lifetime-interval.xml",
++                                                      "display-surface-swap.xml", "pro18-native-gesture.tsv",
++                                                      "moving-offsets.tsv", "append-geometry.tsv", "feed-boundaries.tsv")}})
++    manifest = json.loads((directory / "receipt/manifest.json").read_text())
++    receipt_name = manifest[0]["attachments"][0]["exportedFileName"]
++    result["input_file_sha256"]["receipt/" + receipt_name] = hashlib.sha256(
++        (directory / "receipt" / receipt_name).read_bytes()).hexdigest()
++    return result
++
++
++def cohort(results):
++    """Check capture identity without asserting equal dynamic workloads."""
++    keys = ("binary_sha256", "binary_uuid", "driver_sha256", "fixture_sha256", "bundle", "route", "fast", "unprepared")
++    for key in keys:
++        require(len({r["launch"].get(key) for r in results}) == 1, f"Different workload identity: {key}")
++    require(all(r["device"] == results[0]["device"] for r in results), "Different device/OS")
++    require(len({r["pid"] for r in results}) == len(results), "Duplicate capture target")
++    require(len({r["old_bottom_pt"] for r in results}) == 1, "Different old edge")
++    flags = [{k: v for k, v in r["launch"]["flags"].items() if k != "FST_COAST_CAPTURE"}
++             for r in results]
++    require(all(f == flags[0] for f in flags), "Different workload launch flags")
++    return {"identity": "matching fixture, binary, driver, route, device and old edge",
++            "dynamic_workload": "not established equal; offset alone is insufficient",
++            "conclusion": "descriptive sampled location evidence only; no pooled cadence or visual cause"}
++
++
++def main():
++    """Print the four-capture offline report as JSON."""
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--captures", type=Path, default=Path(__file__).resolve().parent.parent / "captures")
++    args = parser.parse_args()
++    try:
++        results = [capture(args.captures / name) for name in NAMES]
++        report = {"method": "third release to native rest; half-open presentation window; all overlapping hitch lifetimes",
++                  "cohort": cohort(results), "captures": results}
++        print(json.dumps(report, indent=2, allow_nan=False))
++    except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as error:
++        print(f"Invalid evidence: {error}", file=sys.stderr)
++        return 2
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/test_spatial.py b/test_spatial.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb4042c68052612bc04a8faf7e81f2a0746d8e77
+--- /dev/null
++++ b/test_spatial.py
+@@ -0,0 +1,101 @@
++"""Focused synthetic tests for spatial evidence and its provenance boundaries."""
++
++import unittest
++import xml.etree.ElementTree as ET
++
++import spatial
++
++
++def frame(start, end, swap="1", hitch=1):
++    """Build a synthetic displayed lifetime."""
++    return {"start_ns": start, "presentation_ns": end, "swap_id": swap,
++            "duration_ns": end-start, "hitch_ns": hitch, "hitch_type": "GPU Rendering",
++            "displayed_swap_confirmed": True, "swap_timestamp_ns": end}
++
++
++class SpatialTests(unittest.TestCase):
++    """Exercise sample ambiguity, event boundaries and evidence identity."""
++
++    def test_overlap_boundaries_and_pre_post_edge(self):
++        events = [frame(0, 10, "a"), frame(5, 15, "b"), frame(10, 20, "c"),
++                  frame(30, 40, "d"), frame(40, 50, "e")]
++        samples = [(10, -5), (15, 0), (20, 500), (30, 2000), (40, 2100)]
++        result = spatial.analyze(events, samples, 0, 10, 40, 21, 22)
++        self.assertEqual([x["swap_id"] for x in result["hitches"]], ["b", "c", "d"])
++        self.assertEqual(result["hitches"][0]["presentation_span"], "0..500")
++        self.assertEqual(result["hitches"][1]["presentation_span"], "500..1000")
++        self.assertEqual(result["hitches"][2]["presentation_span"], "outside")
++        self.assertEqual(result["sample_counts"]["pre-edge"], 1)
++        self.assertEqual(result["sample_counts"]["outside"], 2)
++        self.assertIsNone(result["hitches"][0]["start_bracket"])
++
++    def test_no_samples_or_one_sided_sample_is_unknown(self):
++        for samples in ([], [(12, 100)]):
++            result = spatial.analyze([frame(11, 13)], samples, 0, 10, 20, 14, 15)
++            self.assertEqual(result["hitches"][0]["presentation_span"], "unknown")
++            self.assertTrue(all(s["eligibility"] == "ineligible-partial-or-unknown" for s in result["spans"]))
++
++    def test_boundary_bracket_not_exact_position(self):
++        b = spatial.bracket([(1, 499), (3, 501)], 2, 0)
++        self.assertEqual(spatial.span_for_bracket(b), "boundary-or-outside-ambiguous")
++        self.assertEqual((b["before_from_old_pt"], b["after_from_old_pt"]), (499, 501))
++
++    def test_reversal_disqualifies_spatial_assignment(self):
++        result = spatial.analyze([frame(11, 14)], [(10, 0), (13, 600), (15, 500), (20, 2100)],
++                                 0, 10, 20, 17, 18)
++        self.assertTrue(result["direction_reversal_observed"])
++        self.assertEqual(result["hitches"][0]["presentation_span"], "unknown-direction-reversal")
++        self.assertTrue(all(s["assigned_presentations"] == 0 and not s["sampled_full_traversal"]
++                            for s in result["spans"]))
++
++    def test_duplicate_lifetimes_and_receipts_rejected(self):
++        lifetime = {"swap-id": "1", "start": "1", "duration": "2"}
++        with self.assertRaisesRegex(ValueError, "Duplicate"):
++            spatial.frames_from_tables([lifetime, lifetime], [])
++        with self.assertRaisesRegex(ValueError, "Duplicate"):
++            spatial.analyze([], [(1, 0), (1, 1)], 0, 0, 2, 0, 1)
++
++    def test_missing_geometry_rejected(self):
++        boundary = [{"kind": "installed", "categories": "10", "mach": "1"},
++                    {"kind": "installed", "categories": "20", "mach": "5"}]
++        third = [{}, {"mach": "2", "range": "100", "categories": "10"},
++                 {"mach": "8", "categories": "20"}]
++        with self.assertRaisesRegex(ValueError, "pre-append"):
++            spatial.original_edge(boundary, [], third, int)
++        with self.assertRaisesRegex(ValueError, "10-to-20"):
++            spatial.original_edge([], [], third, int)
++
++    def test_wrong_target_rejected(self):
++        run = ET.fromstring('<run><info><target><process type="launched" pid="1"/>'
++                            '<device/></target></info><processes>'
++                            '<process pid="1" path="/expected.app"/></processes></run>')
++        spatial.validate_target(run, {"pid": 1, "bundle_url": "file:///expected.app/"})
++        with self.assertRaisesRegex(ValueError, "target"):
++            spatial.validate_target(run, {"pid": 2, "bundle_url": "file:///expected.app/"})
++        with self.assertRaisesRegex(ValueError, "target"):
++            spatial.validate_target(run, {"pid": 1, "bundle_url": "file:///other.app/"})
++
++    def test_mismatched_workload_rejected(self):
++        a = {"launch": {"fixture_sha256": "a"}, "device": {}, "pid": 1, "old_bottom_pt": 100}
++        b = {"launch": {"fixture_sha256": "b"}, "device": {}, "pid": 2, "old_bottom_pt": 100}
++        with self.assertRaisesRegex(ValueError, "workload identity"):
++            spatial.cohort([a, b])
++        a["launch"]["flags"] = {"FST_COAST_CAPTURE": "a", "FST_PRO18_RTT": "1"}
++        b["launch"] = {"fixture_sha256": "a", "flags": {"FST_COAST_CAPTURE": "b", "FST_PRO18_RTT": "2"}}
++        with self.assertRaisesRegex(ValueError, "workload launch flags"):
++            spatial.cohort([a, b])
++
++    def test_partial_span_never_qualified(self):
++        result = spatial.analyze([], [(10, 0), (12, 700), (20, 1900)], 0, 10, 20, 13, 14)
++        self.assertTrue(result["spans"][0]["sampled_full_traversal"])
++        self.assertEqual(result["spans"][3]["eligibility"], "ineligible-partial-or-unknown")
++
++    def test_swap_mismatch_is_not_silently_counted_as_displayed(self):
++        lifetime = {"swap-id": "1", "start": "1", "duration": "2"}
++        result = spatial.frames_from_tables([lifetime], [{"swap-id": "1", "timestamp": "4"}])
++        self.assertFalse(result[0]["displayed_swap_confirmed"])
++        self.assertEqual(result[0]["swap_timestamp_ns"], 4)
++
++
++if __name__ == "__main__":
++    unittest.main()

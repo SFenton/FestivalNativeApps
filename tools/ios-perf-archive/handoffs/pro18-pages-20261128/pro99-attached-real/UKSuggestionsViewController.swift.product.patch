@@ -1,0 +1,292 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -43,6 +43,48 @@
+     }
+ }
+ 
++private final class UKSuggestionPairCell: UKSelfSizingCell {
++    static let reuse = "UKSuggestionPairCell"
++    private(set) var pair: [UKSuggestionCardView] = []
++    var didPositionCards: (() -> Void)?
++    func show(_ cards: [UKSuggestionCardView]) {
++        guard !cards.elementsEqual(pair, by: { $0 === $1 && $0.superview === contentView }) else { return }
++        for card in pair where card.superview === contentView { card.removeFromSuperview() }
++        pair = cards
++        for card in cards {
++            card.translatesAutoresizingMaskIntoConstraints = true
++            contentView.addSubview(card)
++        }
++        setNeedsLayout()
++    }
++    private func height(_ card: UKSuggestionCardView, width: CGFloat) -> CGFloat {
++        if let fit = card.measuredCell, fit.width == width && fit.traits == traitCollection { return fit.height }
++        let height = UKSelfSizing.fittingHeight(of: card, width: width)
++        card.measuredCell = (width, traitCollection, height)
++        return height
++    }
++    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
++        let result = proposed.copy() as! UICollectionViewLayoutAttributes
++        result.size.height = pair.reduce(0) { $0 + height($1, width: proposed.size.width) } + CGFloat(max(0,pair.count-1)) * 20
++        return result
++    }
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard contentView.bounds.width > 0 else { return }
++        var y: CGFloat = 0
++        for card in pair {
++            let h = height(card, width: contentView.bounds.width)
++            card.frame = CGRect(x: 0, y: y, width: contentView.bounds.width, height: h)
++            y += h + 20
++        }
++        didPositionCards?()
++    }
++    override func prepareForReuse() {
++        super.prepareForReuse()
++        show([])
++    }
++}
++
+ /// The list's last cell: a fixed-height spinner slot while more pages exist, else the
+ /// "seen every suggestion" message with Start New Mix.
+ private final class UKSuggestionFooterCell: UKSelfSizingCell {
+@@ -109,7 +151,7 @@
+     UKRivalsPageViewController, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UKPageMenuProviding {
+     private enum Section: Hashable { case cards, footer }
+     private enum Item: Hashable {
+-        case category(String)
++        case categories([String])
+         case footer
+     }
+ 
+@@ -125,6 +167,27 @@
+     private var mode: Mode?
+     private var cards: [String: (category: SuggestionCategory, view: UKSuggestionCardView)] = [:]
+     private var visibleList: [SuggestionCategory] = []
++    private var groupSize = 1
++    private var logicalIndices: [String: Int] = [:]
++    private var previousVisible: Set<Int> = []
++    private var previousDirection: SongsArtworkDirection?
++    private var reflowPending = false
++    private var desiredGroupSize: Int {
++        collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || ukLayout.widthClass == .regular ? 1 : SuggestionsViewModel.pageSize
++    }
++
++    override func viewDidLayoutSubviews() {
++        super.viewDidLayoutSubviews()
++        if mode == .list, dataSource != nil, desiredGroupSize != groupSize, !reflowPending {
++            reflowPending = true
++            DispatchQueue.main.async { [weak self] in
++                guard let self else { return }
++                reflowPending = false
++                if mode == .list, desiredGroupSize != groupSize { updateList() }
++            }
++        }
++        if groupSize > 1 { refreshVisibleBatch() }
++    }
+     private var renderedCategories: [String: SuggestionCategory] = [:]
+     private var renderedInstruments: Set<Instrument> = []
+     private var initialBatch: (mix: Int, batch: Int)?
+@@ -132,7 +195,7 @@
+     private var entered: Set<String> = []
+     private var settledGenerations: Set<Int> = []
+     private var entranceScopes: [Int: FestivalFadeInScope] = [:]
+-    private var entranceTasks: [UICollectionViewCell: Task<Void, Never>] = [:]
++    private var entranceTasks: [UIView: Task<Void, Never>] = [:]
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+     private var loadedAccountId: String?
+@@ -194,6 +257,7 @@
+     override func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
+         artworkVisible = true
++        if groupSize > 1 { refreshVisibleBatch() }
+         updateArtworkWindow()
+         UKRefreshCommands.shared.register(self) { [weak self] in await self?.refresh() }
+     }
+@@ -230,7 +294,8 @@
+             cancelArtworkWindow()
+             return
+         }
+-        var showing = Set(collection.indexPathsForVisibleItems.filter { $0.section == 0 }.map(\.item))
++        let visibleItems = collection.indexPathsForVisibleItems.filter { $0.section == 0 }.map(\.item)
++        var showing = groupSize > 1 ? previousVisible : Set(visibleItems)
+         if let index { showing.insert(index) }
+         guard let anchor = artworkDirection == .forward ? showing.max() : showing.min() else {
+             cancelArtworkWindow()
+@@ -459,16 +524,20 @@
+         let instrumentsChanged = renderedInstruments != instruments
+         if instrumentsChanged { cards.removeAll() }
+         let existing = Set(dataSource.snapshot().itemIdentifiers)
+-        let changed: [Item] = visibleList.compactMap { category in
+-            let item = Item.category(category.id)
+-            return existing.contains(item) && (instrumentsChanged || renderedCategories[category.id] != category)
+-                ? item : nil
++        groupSize = desiredGroupSize
++        let first = Array(visibleList.prefix(groupSize))
++        let groups = (first.isEmpty ? [] : [first]) + visibleList.dropFirst(first.count).map { [$0] }
++        logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
++        previousVisible.removeAll()
++        let changed: [Item] = groups.compactMap { group in
++            let item = Item.categories(group.map(\.id))
++            return existing.contains(item) && (instrumentsChanged || group.contains { renderedCategories[$0.id] != $0 }) ? item : nil
+         }
+         renderedCategories = Dictionary(uniqueKeysWithValues: visibleList.map { ($0.id, $0) })
+         renderedInstruments = instruments
+         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
+         snapshot.appendSections([.cards, .footer])
+-        snapshot.appendItems(visibleList.map { .category($0.id) }, toSection: .cards)
++        snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+         snapshot.appendItems([.footer], toSection: .footer)
+         snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
+         dataSource.apply(snapshot, animatingDifferences: false)
+@@ -485,14 +554,23 @@
+ 
+     private func configureDataSource() {
+         collection.register(UKSuggestionCell.self, forCellWithReuseIdentifier: UKSuggestionCell.reuse)
++        collection.register(UKSuggestionPairCell.self, forCellWithReuseIdentifier: UKSuggestionPairCell.reuse)
+         collection.register(UKSuggestionFooterCell.self, forCellWithReuseIdentifier: UKSuggestionFooterCell.reuse)
+         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [weak self] collection, indexPath, item in
+             guard let self else { return nil }
+             switch item {
+-            case let .category(id):
++            case let .categories(ids):
++                if ids.count > 1 {
++                    let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionPairCell.reuse, for: indexPath) as! UKSuggestionPairCell
++                    cell.didPositionCards = { [weak self] in self?.refreshVisibleBatch() }
++                    cell.show(ids.compactMap { self.renderedCategories[$0] }.map { self.card(for: $0, defersArtwork: true) })
++                    return cell
++                }
+                 let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionCell.reuse, for: indexPath) as! UKSuggestionCell
+-                if let category = self.visibleList.first(where: { $0.id == id }) {
+-                    cell.show(self.card(for: category))
++                if let id = ids.first, let category = self.renderedCategories[id] {
++                    let card = self.card(for: category)
++                    cell.show(card)
++                    card.beginDeferredArtwork()
+                 }
+                 return cell
+             case .footer:
+@@ -505,10 +583,10 @@
+         }
+     }
+ 
+-    private func card(for category: SuggestionCategory) -> UKSuggestionCardView {
++    private func card(for category: SuggestionCategory, defersArtwork: Bool = false) -> UKSuggestionCardView {
+         if let cached = cards[category.id], cached.category == category { return cached.view }
+         let card = UKSuggestionCardView(
+-            category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments
++            category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
+         )
+         cards[category.id] = (category, card)
+         return card
+@@ -539,7 +617,8 @@
+ 
+     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+         enterSuggestion(cell, at: indexPath)
+-        if indexPath.section == 0 { updateArtworkWindow(entering: indexPath.item) }
++        if groupSize == 1, indexPath.section == 0 { updateArtworkWindow(entering: indexPath.item) }
++        else if groupSize > 1 { refreshVisibleBatch() }
+     }
+ 
+     func collectionView(
+@@ -549,10 +628,11 @@
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+-        let index = indexPaths
+-            .filter { $0.section == 0 }
+-            .map(\.item)
+-            .max()
++        let index = indexPaths.filter { $0.section == 0 }.compactMap { path -> Int? in
++            guard case let .categories(ids) = dataSource?.itemIdentifier(for: path), ids.count == 1,
++                  let id = ids.first else { return nil }
++            return logicalIndices[id]
++        }.max()
+         guard let index,
+               SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: index, itemCount: visibleList.count)
+         else { return }
+@@ -571,6 +651,7 @@
+             updateArtworkWindow()
+         }
+         lastArtworkOffset = offset
++        if groupSize > 1 { refreshVisibleBatch() }
+         guard scrollView.isDragging || scrollView.isDecelerating else { return }
+         let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+         let remaining = scrollView.contentSize.height - visibleBottom
+@@ -582,6 +663,27 @@
+ 
+     // MARK: Entrances
+ 
++    private func refreshVisibleBatch() {
++        guard artworkVisible, collection.window != nil, let dataSource else { return }
++        var visible: Set<Int> = []
++        for cell in collection.visibleCells {
++            guard let path = collection.indexPath(for: cell), case let .categories(ids) = dataSource.itemIdentifier(for: path) else { continue }
++            if let batch = cell as? UKSuggestionPairCell {
++                let viewport = collection.convert(collection.bounds, to: batch.contentView)
++                for (id, card) in zip(ids, batch.pair) where !card.frame.isEmpty && viewport.intersects(card.frame) {
++                    if let index = logicalIndices[id] { visible.insert(index) }
++                    card.beginDeferredArtwork()
++                    enterCard(id, view: card)
++                }
++            } else if let id = ids.first, let index = logicalIndices[id] { visible.insert(index) }
++        }
++        if visible != previousVisible || previousDirection != artworkDirection {
++            previousVisible = visible
++            previousDirection = artworkDirection
++            updateArtworkWindow()
++        }
++    }
++
+     /// Opens the entrance window for the initial batch of the current mix.
+     private func beginBatchEntrance(generation: Int, count: Int) {
+         let scope = FestivalFadeInScope()
+@@ -603,22 +705,28 @@
+ 
+     /// Fades a card from the first batch once, without replaying on reuse.
+     private func enterSuggestion(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
+-        guard indexPath.section == 0, visibleList.indices.contains(indexPath.item) else { return }
+-        let category = visibleList[indexPath.item]
+-        guard let index = fadeIndexes[category.id], entered.insert(category.id).inserted else { return }
+-        guard let scope = entranceScopes[viewModel.batchGeneration],
+-              let task = UKFadeIn.scopedEntrance(cell.contentView, index: index, scope: scope)
+-        else { return }
+-        entranceTasks[cell] = task
++        guard indexPath.section == 0, case let .categories(ids) = dataSource?.itemIdentifier(for: indexPath) else { return }
++        if ids.count == 1, let id = ids.first { enterCard(id, view: cell.contentView) }
+     }
+ 
++    private func enterCard(_ id: String, view target: UIView) {
++        guard let index = fadeIndexes[id], entered.insert(id).inserted,
++              let scope = entranceScopes[viewModel.batchGeneration],
++              let task = UKFadeIn.scopedEntrance(target, index: index, scope: scope) else { return }
++        entranceTasks[target] = task
++    }
++
+     /// Finishes a reused cell so scrolling away never leaves it transparent on return.
+     private func finishSuggestionEntrance(_ cell: UICollectionViewCell) {
+-        guard let task = entranceTasks.removeValue(forKey: cell) else { return }
++        let views: [UIView] = (cell as? UKSuggestionPairCell)?.pair.map { $0 as UIView } ?? [cell.contentView]
++        views.forEach(finishEntrance)
++    }
++    private func finishEntrance(_ target: UIView) {
++        guard let task = entranceTasks.removeValue(forKey: target) else { return }
+         task.cancel()
+-        cell.contentView.layer.removeAllAnimations()
+-        cell.contentView.alpha = 1
+-        cell.contentView.transform = .identity
++        target.layer.removeAllAnimations()
++        target.alpha = 1
++        target.transform = .identity
+     }
+ 
+     /// Ends active batch entrances before the page leaves or a fresh mix replaces them.
+@@ -628,7 +736,7 @@
+         settledGenerations.formUnion(entranceScopes.keys)
+         entranceScopes.values.forEach { $0.close() }
+         entranceScopes.removeAll()
+-        for cell in Array(entranceTasks.keys) { finishSuggestionEntrance(cell) }
++        Array(entranceTasks.keys).forEach(finishEntrance)
+     }
+ 
+     /// Clears UI-owned reuse and continuation state after a mix or account change.

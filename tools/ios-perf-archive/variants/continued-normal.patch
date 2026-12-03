@@ -1,0 +1,253 @@
+diff --git a/apple/Sources/FestivalCore/ProductionEventSignposts.swift b/apple/Sources/FestivalCore/ProductionEventSignposts.swift
+index 3b68c5194a1c3c01b1910a83f889f8c20cbe504e..4fd098a8b074087aeba690aab41c37dddb013b0e 100644
+--- a/apple/Sources/FestivalCore/ProductionEventSignposts.swift
++++ b/apple/Sources/FestivalCore/ProductionEventSignposts.swift
+@@ -31,4 +31,31 @@ package enum ProductionEventSignposts {
+     package static func suggestionsDragEnded() {
+         os_signpost(.event, log: log, name: "SuggestionsDragEnded")
+     }
++
++    package static func groupedFeedClaim() {
++        os_signpost(.event, log: log, name: "SuggestionsGroupedPageClaim")
++    }
++
++    package static func groupedFeedInstalled() {
++        os_signpost(.event, log: log, name: "SuggestionsFirstContinuationInstalled")
++    }
++
++    /// Begin the release-to-rest interval for one eligible populated Suggestions coast.
++    package static func suggestionsCoastBegan() -> OSSignpostID? {
++        guard log.signpostsEnabled else { return nil }
++        let id = OSSignpostID(log: log)
++        os_signpost(.begin, log: log, name: "SuggestionsCoast", signpostID: id)
++        return id
++    }
++
++    /// End one Suggestions coast with fixed anonymous numeric evidence only.
++    package static func suggestionsCoastEnded(
++        _ id: OSSignpostID, valid: Bool, direction: Int32, travel: Int32
++    ) {
++        os_signpost(
++            .end, log: log, name: "SuggestionsCoast", signpostID: id,
++            "valid=%{public}d direction=%{public}d travel=%{public}d",
++            valid ? 1 : 0, direction, travel
++        )
++    }
+ }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 7785d2c4b89ba8c8c1a6eb7862c1b8a078830a15..b639601dc6c7ba820c6a2b1ba3f2c57896a46e95 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -1,8 +1,93 @@
+ #if os(iOS)
+ import FestivalCore
+ import FestivalDesign
++import OSLog
+ import UIKit
+ 
++// MARK: - Private passive coast witness
++
++/// Pairs the native release with the native end of deceleration without scheduling any work.
++@MainActor
++private final class UKSuggestionsCoastWitness {
++    private weak var originalCollection: UICollectionView?
++    private weak var originalController: UKSuggestionsViewController?
++    private weak var originalWindow: UIWindow?
++    private let signpostID: OSSignpostID
++    private let releaseOffset: CGFloat
++    private let viewport: CGSize
++    private let releaseRange: ClosedRange<CGFloat>
++    private var finished = false
++
++    private init(
++        _ collection: UICollectionView, controller: UKSuggestionsViewController,
++        signpostID: OSSignpostID, releaseOffset: CGFloat, viewport: CGSize,
++        releaseRange: ClosedRange<CGFloat>
++    ) {
++        originalCollection = collection
++        originalController = controller
++        originalWindow = collection.window
++        self.signpostID = signpostID
++        self.releaseOffset = releaseOffset
++        self.viewport = viewport
++        self.releaseRange = releaseRange
++    }
++
++    static func begin(
++        collection: UICollectionView, controller: UKSuggestionsViewController
++    ) -> UKSuggestionsCoastWitness? {
++        guard controller.ukDisplaysSuggestedRows(in: collection),
++              let window = collection.window, window.isKeyWindow,
++              window.windowScene?.activationState == .foregroundActive,
++              !collection.isZooming, !collection.bounds.isEmpty,
++              let range = scrollRange(of: collection),
++              range.contains(collection.contentOffset.y),
++              let signpostID = ProductionEventSignposts.suggestionsCoastBegan() else {
++            return nil
++        }
++        return UKSuggestionsCoastWitness(
++            collection, controller: controller, signpostID: signpostID,
++            releaseOffset: collection.contentOffset.y, viewport: collection.bounds.size,
++            releaseRange: range
++        )
++    }
++
++    func finish(collection: UICollectionView?, completed: Bool) {
++        guard !finished else { return }
++        finished = true
++        guard completed, let collection, collection === originalCollection,
++              collection.window === originalWindow,
++              let controller = originalController,
++              controller.ukDisplaysSuggestedRows(in: collection),
++              collection.bounds.size == viewport,
++              let endRange = Self.scrollRange(of: collection),
++              UKObservedPageDrag.provesTravel(
++                  from: releaseOffset, to: collection.contentOffset.y,
++                  was: releaseRange, now: endRange
++              ) else {
++            ProductionEventSignposts.suggestionsCoastEnded(
++                signpostID, valid: false, direction: 0, travel: 0
++            )
++            return
++        }
++        let delta = collection.contentOffset.y - releaseOffset
++        ProductionEventSignposts.suggestionsCoastEnded(
++            signpostID, valid: true, direction: delta > 0 ? 1 : -1,
++            travel: Int32(delta.rounded())
++        )
++    }
++
++    private static func scrollRange(of collection: UICollectionView) -> ClosedRange<CGFloat>? {
++        let inset = collection.adjustedContentInset
++        let lower = -inset.top
++        let upper = collection.contentSize.height - collection.bounds.height + inset.bottom
++        guard lower.isFinite, upper.isFinite, upper > lower + 1,
++              collection.contentSize.width + inset.left + inset.right <= collection.bounds.width + 1 else {
++            return nil
++        }
++        return lower...upper
++    }
++}
++
+ // MARK: - Cells
+ 
+ /// Hosts one category card in the Suggestions list.
+@@ -179,6 +264,7 @@ final class UKSuggestionsViewController:
+     private var cardWarmInterruptionTask: Task<Void, Never>?
+     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
+     private var presentationGeneration = 0
++    private var observedCoast: UKSuggestionsCoastWitness?
+     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
+     private struct FooterState: Equatable {
+         let more: Bool
+@@ -325,8 +411,9 @@ final class UKSuggestionsViewController:
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+-        groupedDrag = nil
++        cancelObservedCoast()
+         cancelCardWarmup()
++        groupedDrag = nil
+         artworkVisible = false
+         cancelArtworkWindow()
+     }
+@@ -636,14 +723,7 @@ final class UKSuggestionsViewController:
+         let previousItems = dataSource.snapshot().itemIdentifiers
+         let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+-        let first: [SuggestionCategory]
+-        if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
+-            // A filtered-out first-page card isn't a slot for a later page. Keep the existing batch cell's identity.
+-            let firstPageIDs = Set(viewModel.categories.prefix(groupSize).map(\.id))
+-            first = Array(visibleList.prefix { firstPageIDs.contains($0.id) })
+-        } else {
+-            first = Array(visibleList.prefix(groupSize))
+-        }
++        let first = Array(visibleList.prefix(groupSize))
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
+         previousVisible.removeAll()
+@@ -706,6 +786,10 @@ final class UKSuggestionsViewController:
+         } else {
+             dataSource.apply(snapshot, animatingDifferences: false)
+         }
++        if usesCompactRows, appendedBatch, renderedBoundary?.mixGeneration == mix,
++           renderedBoundary?.batchGeneration == initialBatch?.batch, generation != initialBatch?.batch {
++            ProductionEventSignposts.groupedFeedInstalled()
++        }
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
+@@ -1042,6 +1126,7 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        cancelObservedCoast()
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         groupedDrag = nil
+@@ -1058,15 +1143,24 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
+-        if !decelerate { prefetchSettledFirstBatch() }
++        if decelerate {
++            observedCoast = UKSuggestionsCoastWitness.begin(collection: collection, controller: self)
++        } else {
++            cancelObservedCoast()
++            prefetchSettledFirstBatch()
++        }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+-        if scrollView === collection { prefetchSettledFirstBatch() }
++        guard scrollView === collection else {
++            cancelObservedCoast()
++            return
++        }
++        observedCoast?.finish(collection: collection, completed: true)
++        observedCoast = nil
++        prefetchSettledFirstBatch()
+     }
+ 
+-    /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
+-    /// Offer the next logical card to the same prefetch rule when forward scrolling settles.
+     private func prefetchSettledFirstBatch() {
+         guard let drag = groupedDrag else { return }
+         groupedDrag = nil
+@@ -1079,7 +1173,17 @@ final class UKSuggestionsViewController:
+                   prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
+               )
+         else { return }
+-        requestContinuation()
++        requestContinuation(prefetchingGroupedPage: true)
++    }
++
++    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
++        guard scrollView === collection else { return }
++        cancelObservedCoast()
++    }
++
++    private func cancelObservedCoast() {
++        observedCoast?.finish(collection: nil, completed: false)
++        observedCoast = nil
+     }
+ 
+     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+@@ -1218,7 +1322,7 @@ final class UKSuggestionsViewController:
+     // MARK: Local pagination
+ 
+     /// Generates the next category batch once for the current list boundary.
+-    func requestContinuation() {
++    func requestContinuation(prefetchingGroupedPage: Bool = false) {
+         let token = SuggestionsPaginationPolicy.Token(
+             mixGeneration: viewModel.mixGeneration,
+             batchGeneration: viewModel.batchGeneration,
+@@ -1229,6 +1333,7 @@ final class UKSuggestionsViewController:
+             token, rendered: renderedBoundary,
+             canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+         ) else { return }
++        if prefetchingGroupedPage { ProductionEventSignposts.groupedFeedClaim() }
+         runTask { [weak self] in
+             guard let self else { return }
+             let current = SuggestionsPaginationPolicy.Token(

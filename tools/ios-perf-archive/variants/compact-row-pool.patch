@@ -1,0 +1,319 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+index 3408660ba9c153c641469edc617f9fd58e930b66..16e0c58c9e8c189eadcb8f5b20b7cf38cebb8bda 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+@@ -23,6 +23,8 @@ final class UKSuggestionCompactLayout: UICollectionViewFlowLayout {
+ /// One native song action within a segmented category card. The material and touch
+ /// target stay mounted when another song with the same metadata layout enters.
+ final class UKSuggestionContinuationCell: UICollectionViewCell {
++    static var bindingCounts = (created: 0, rebound: 0, crossKind: 0, wrongIdentity: 0)
++    private var boundKind: SuggestionRowLayout?
+     private let panel = UKCardView(cornerRadius: UKGroupSectionView.cornerRadius)
+     private let separator = UKHairlineView(leadingInset: FestivalGroupRows.padded.separatorInset)
+     private(set) var row: UKSuggestionSongRowView?
+@@ -52,14 +54,23 @@ final class UKSuggestionContinuationCell: UICollectionViewCell {
+             row = nil
+             publicationRevision = context.session.publicationRevision
+         }
++        let nextKind = SuggestionRowLayout.forCategory(key)
+         if let row {
++            Self.bindingCounts.rebound += 1
++            if boundKind != nextKind { Self.bindingCounts.crossKind += 1 }
+             row.bind(song, key: key, season: season, instruments: instruments)
+         } else {
++            Self.bindingCounts.created += 1
+             let view = Self.makeRow(song, key: key, context: context, season: season, instruments: instruments)
+             view.translatesAutoresizingMaskIntoConstraints = true
+             panel.contentView.addSubview(view)
+             row = view
+         }
++        boundKind = nextKind
++        if row?.accessibilityIdentifier != "fst.suggestions.row.\(song.id)"
++            || row?.accessibilityLabel?.hasPrefix(song.song.title) != true {
++            Self.bindingCounts.wrongIdentity += 1
++        }
+         row?.onSelect = { [weak navigator = context.navigator] in navigator?.push(.songDetail(song.song)) }
+         row?.beginDeferredArtwork()
+         setNeedsLayout()
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index eb939a00860543f1bace863c7726bc568f420d60..8aac5949c2beb90665a4e0f54e4b769ca58bbe0c 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -206,6 +206,8 @@ final class UKSuggestionsViewController:
+     private var releasedEpoch: UInt?
+     private static let usesAmortizedFeedAppendTrial =
+         ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
++    private static let sharesCompactRowPool =
++        ProcessInfo.processInfo.environment["FST_TRIAL_SHARED_COMPACT_ROW_POOL"] == "1"
+     private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
+     private static let amortizedAppendItemsPerFrame = 12
+     private static let amortizedAppendMaximumFrames = 16
+@@ -217,9 +219,8 @@ final class UKSuggestionsViewController:
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
+-    private let usesLogicalPageLeadTrial = true
+     private var isLogicalPageLeadTrialEligible: Bool {
+-        usesLogicalPageLeadTrial && usesCompactRows && mode == .list && inner == nil
++        Self.usesAmortizedFeedAppendTrial && usesCompactRows && mode == .list && inner == nil
+             && viewModel.loadState == .loaded
+             && visibleList.count == SuggestionsViewModel.pageSize
+             && viewModel.categories.count == SuggestionsViewModel.pageSize
+@@ -675,7 +676,13 @@ final class UKSuggestionsViewController:
+         let previousItems = dataSource.snapshot().itemIdentifiers
+         let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+-        let first = Array(visibleList.prefix(groupSize))
++        let first: [SuggestionCategory]
++        if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
++            let firstPageIDs = Set(viewModel.categories.prefix(groupSize).map(\.id))
++            first = Array(visibleList.prefix { firstPageIDs.contains($0.id) })
++        } else {
++            first = Array(visibleList.prefix(groupSize))
++        }
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
+         previousVisible.removeAll()
+@@ -764,6 +771,7 @@ final class UKSuggestionsViewController:
+ 
+     private func configureDataSource() {
+         collection.register(UKSuggestionHeadingCell.self, forCellWithReuseIdentifier: "suggestions.heading")
++        collection.register(UKSuggestionContinuationCell.self, forCellWithReuseIdentifier: "suggestions.row.compact")
+         for kind: SuggestionRowLayout in [.hidden, .season, .singleInstrument, .percentile, .unfcAccuracy, .rival, .instrumentChips] {
+             collection.register(UKSuggestionContinuationCell.self, forCellWithReuseIdentifier: "suggestions.row.\(kind)")
+         }
+@@ -779,7 +787,11 @@ final class UKSuggestionsViewController:
+                 return cell
+             case let .song(id, songID):
+                 let (song, segment) = self.continuationSong(id: songID, categoryID: id)
+-                let reuse = "suggestions.row.\(SuggestionRowLayout.forCategory(id))"
++                let kind = SuggestionRowLayout.forCategory(id)
++                let shared = Self.sharesCompactRowPool && self.usesCompactRows
++                    && !collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
++                    && kind != .rival && kind != .instrumentChips
++                let reuse = shared ? "suggestions.row.compact" : "suggestions.row.\(kind)"
+                 let cell = collection.dequeueReusableCell(withReuseIdentifier: reuse, for: indexPath) as! UKSuggestionContinuationCell
+                 cell.bind(song, key: id, segment: segment, context: self.context, season: self.viewModel.currentSeason, instruments: self.renderedInstruments)
+                 return cell
+@@ -1280,6 +1292,7 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         gestureEpoch &+= 1
++        UKSuggestionContinuationCell.bindingCounts = (0, 0, 0, 0)
+         releasedEpoch = nil
+         groupedDrag = nil
+         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+@@ -1319,6 +1332,11 @@ final class UKSuggestionsViewController:
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
+         releasedEpoch = nil
++        let bindings = UKSuggestionContinuationCell.bindingCounts
++        for (stage, count) in [("rows-created", bindings.created), ("rows-rebound", bindings.rebound),
++                               ("rows-cross-kind", bindings.crossKind), ("rows-wrong-identity", bindings.wrongIdentity)] {
++            ContinuationFixtureStage.mark(stage, viewModel.mixGeneration, viewModel.batchGeneration, count)
++        }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+         prefetchSettledFirstBatch()
+     }
+@@ -1522,45 +1540,12 @@ final class UKSuggestionsViewController:
+                 filter: self.viewModel.filter,
+                 visibleInstruments: self.visibleInstruments
+             )
+-            var amortizedAppendID: UUID?
+-            defer {
+-                if current == token,
+-                   amortizedAppendID == nil,
+-                   !Self.usesAmortizedFeedAppendTrial,
+-                   self.releasedEpoch == claimedGesture, self.collection.isDecelerating, !self.collection.isTracking,
+-                   self.initialBatch?.batch == token.batchGeneration, self.artworkDirection == .forward,
+-                   !Task.isCancelled,
+-                   self.mode == .list,
+-                   self.artworkVisible,
+-                   self.collection.window?.windowScene?.activationState == .foregroundActive,
+-                   !FestivalSheetCoverage.shared.isCovered,
+-                   self.usesCompactRows,
+-                   self.groupSize == self.desiredGroupSize,
+-                   self.gate?.contentView.isUserInteractionEnabled == true,
+-                   !self.collection.isHidden,
+-                   self.inner == nil,
+-                   self.loadedAccountId == self.session.selectedPlayer?.accountId,
+-                   self.session.playerLoadState == .available,
+-                   self.renderedRevision == self.session.publicationRevision,
+-                   self.renderedBoundary == token,
+-                   self.continuationClaims.latest == token,
+-                   self.viewModel.loadState == .loaded,
+-                   !self.viewModel.isLoadingMore,
+-                   self.viewModel.mixGeneration == token.mixGeneration,
+-                   self.viewModel.batchGeneration == token.batchGeneration + 1,
+-                   self.viewModel.filter == token.filter,
+-                   self.visibleInstruments == token.visibleInstruments {
+-                    self.updateList()
+-                }
+-            }
+             guard current == token, self.renderedBoundary == token else { return }
+             ContinuationFixtureStage.mark("task-enter", token.mixGeneration, token.batchGeneration, self.visibleList.count)
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+             ContinuationFixtureStage.mark("await-return", self.viewModel.mixGeneration, self.viewModel.batchGeneration, self.viewModel.categories.count)
+-            if self.initialBatch?.batch == token.batchGeneration {
+-                amortizedAppendID = self.armAmortizedAppend(for: token, gesture: claimedGesture)
+-            }
+-            if let amortizedAppendID {
++            if Self.usesAmortizedFeedAppendTrial, self.initialBatch?.batch == token.batchGeneration,
++               let amortizedAppendID = self.armAmortizedAppend(for: token, gesture: claimedGesture) {
+                 await self.prepareAmortizedAppend(amortizedAppendID)
+             }
+         }
+diff --git a/capture.py b/capture.py
+index c8b6fd4c87a69679520afd0478f1958f6f4c83b3..4c56272dea3eb1943eea1459a2bf737144680ed2 100644
+--- a/capture.py
++++ b/capture.py
+@@ -73,7 +73,7 @@ def run(args):
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     for flag in args.flag:
+-        cap.require(flag == "FST_TRIAL_AMORTIZED_FEED_APPEND" and flag not in flags,
++        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_SHARED_COMPACT_ROW_POOL"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+@@ -90,7 +90,7 @@ def run(args):
+                                 env=tenv, stdout=tl, stderr=subprocess.STDOUT)
+         recorder = None
+         try:
+-            deadline = time.monotonic() + 55
++            deadline = time.monotonic() + (90 if args.profile_append else 55)
+             while test.poll() is None and time.monotonic() < deadline:
+                 if re.search(rb"Test Case .*testNativeCoasts.*started", (out / "runner.log").read_bytes()):
+                     break
+diff --git a/exact_feed_grader.py b/exact_feed_grader.py
+index 4279669fb06e966f80d4826e55912d8ec6d53577..eb663d39a755955e91672814804b446f4a6546e5 100644
+--- a/exact_feed_grader.py
++++ b/exact_feed_grader.py
+@@ -16,7 +16,8 @@ EDGE_NS = 25_000_000
+ EPSILON = 1e-6
+ STAGES = ("claim", "task-enter", "actor-enter", "actor-exit", "model-ready",
+           "await-return", "before-apply", "after-apply",
+-          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback")
++          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback",
++          "rows-created", "rows-rebound", "rows-cross-kind", "rows-wrong-identity")
+ 
+ 
+ def tsv(path, fields):
+diff --git a/grade_pool.py b/grade_pool.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d507bc282623a00658b6be64d1633c568b12be0
+--- /dev/null
++++ b/grade_pool.py
+@@ -0,0 +1,56 @@
++"""Verify actual cross-layout reuse and complete-coast timing without assuming fewer objects means smoother motion."""
++import csv
++import json
++import sys
++from pathlib import Path
++
++from capture import cap
++from exact_feed_grader import compare, score
++
++
++def describe(root, arm):
++    """Keep counters associated with the actual gesture and fail closed on missing identity evidence."""
++    first = arm["first_10_to_20"]
++    cap.require(first.get("triggering_gesture") == 3 and first.get("cross_during_coast") is True
++                and abs(first["synchronous_apply_offset_change_pt"]) < .000001, "Missing real native crossing")
++    names = {"rows-created", "rows-rebound", "rows-cross-kind", "rows-wrong-identity"}
++    with (root/"stages.tsv").open() as source:
++        rows = [r for r in csv.DictReader(source, delimiter="\t") if r["kind"] in names]
++    gestures = []
++    for coast in arm["coasts"]:
++        cap.require(coast["input_authorized"] and coast["nominal"], "Not a verified nominal gesture")
++        contact, _, rest = [int(x["mach"]) for x in coast["phase_markers"]]
++        within = [r for r in rows if contact <= int(r["mach"]) < rest]
++        cap.require(len(within) == 4 and {r["kind"] for r in within} == names, "Ambiguous per-gesture counters")
++        counts = {r["kind"]:int(r["count"]) for r in within}
++        cap.require(min(counts.values()) >= 0 and counts["rows-cross-kind"] <= counts["rows-rebound"], "Invalid bind counters")
++        gestures.append({"counts":counts, "timing":coast["frame_presentation"]})
++    cap.require(len(rows) == 32 and len(gestures) == 8, "Unexpected extra or missing gesture receipts")
++    return {"gestures":gestures, "new_bottom":float(first["after_geometry"]["max_y"]),
++            "crossed_pt":first["observed_same_coast_travel_beyond_old_bottom_pt"]}
++
++
++def pair(left, right):
++    """Only repeat a benefit that reaches frame delivery, not merely a different recycling pattern."""
++    a,b=score(left),score(right)
++    trial="FST_TRIAL_SHARED_COMPACT_ROW_POOL"
++    cap.require(a["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == b["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == "1"
++                and trial not in a["launch"]["flags"] and b["launch"]["flags"].get(trial) == "1","Not the declared trial")
++    m=compare(a,b,.15,100,.10)
++    cap.require(not m["capture_issues"],"Mismatched fixture or inputs")
++    x,y=describe(left,a),describe(right,b)
++    cap.require(abs(x["new_bottom"]-y["new_bottom"])<=1,"Reuse changed content geometry")
++    cx,cy=[v["gestures"][2] for v in (x,y)]
++    for c in x["gestures"]: cap.require(c["counts"]["rows-cross-kind"]==0, "Control reused incompatible slots")
++    errors=sum(g["counts"]["rows-wrong-identity"] for v in (x,y) for g in v["gestures"])
++    w,z=cx["timing"],cy["timing"]
++    no_loss=all(z[k] <= w[k]+50_000 for k in ("presentation_interval_p99_ns","presentation_interval_max_ns","instrument_hitch_duration_ns"))
++    better=any(z[k]+50_000 < w[k] for k in ("presentation_interval_p99_ns","presentation_interval_max_ns","instrument_hitch_duration_ns"))
++    return {"control":x,"candidate":y,"pairs":m["pairs"],"identity_mismatches":errors,
++            "warrants_repeat": not errors and m["pairs"][2]["latency_comparable"] and no_loss and better
++            and cy["counts"]["rows-cross-kind"]>0 and cy["counts"]["rows-created"]<cx["counts"]["rows-created"],
++            "limit":"Identifiers and spoken title prefixes are not a complete accessibility, artwork or action test."}
++
++
++if __name__=="__main__":
++    print(json.dumps(pair(*(Path(v).resolve(strict=True) for v in sys.argv[1:])), indent=2, allow_nan=False))
+diff --git a/profile_preparation.py b/profile_preparation.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..08c96a5cee0b8fcf6ade476078d7dcea340e3bba
+--- /dev/null
++++ b/profile_preparation.py
+@@ -0,0 +1,50 @@
++"""Attribute target main-thread CPU samples to prefit and final apply separately (diagnostic runs only)."""
++import csv
++import json
++import sys
++from pathlib import Path
++
++from capture import cap
++from apple_perf import read_trace_table, mach_window_ns, profile_window
++from exact_feed_grader import score
++
++
++def report(path):
++    """Keep elapsed time, sample weight and inclusive stack attribution distinct."""
++    arm = score(path)
++    first = arm["first_10_to_20"]
++    cap.require(arm["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == "1"
++                and first["cross_during_coast"] is True, "Missing prepared native crossing")
++    clock = read_trace_table((path/"time-info.xml").read_text())
++    with (path/"stages.tsv").open() as source:
++        rows = [r for r in csv.DictReader(source, delimiter="\t")
++                if first["claim_mach"] <= int(r["mach"]) <= first["installed_mach"]]
++
++    def at(kind):
++        hits = [int(r["mach"]) for r in rows if r["kind"] == kind]
++        cap.require(len(hits) == 1, f"Expected exactly one {kind}")
++        return mach_window_ns(clock, hits[0], hits[0]+1)[0]
++
++    stacks = (path/"time-profile.xml").read_text()
++    result = {}
++    for label, left, right in [("prefit", "amortized-prepare-begin", "amortized-commit"),
++                               ("apply", "before-apply", "after-apply")]:
++        begin, end = at(left), at(right)
++        try:
++            data = profile_window(stacks, arm["capture_pid"], begin, end, True, 500)
++        except ValueError as error:
++            if str(error) != "No running samples in that PID, thread scope and time window.":
++                raise
++            result[label] = {"elapsed_ms": (end-begin)/1e6, "CPU": "no running samples in this interval"}
++            continue
++        terms = ("Amortized", "amortized", "fittedBody", "makeRow", "compactHeadingHeight",
++                 "makeHeading", "sizeForItemAt", "systemLayoutSizeFitting", "UKSelfSizing")
++        result[label] = {"elapsed_ms": (end-begin)/1e6, "main_thread_sampled_ms": data["sampled_cpu_ms"],
++                         "samples": data["samples"], "top_self": data["self"][:8],
++                         "inclusive_selected_not_additive": [v for v in data["inclusive"]
++                                                             if any(term in v["symbol"] for term in terms)][:18]}
++    return result
++
++
++if __name__ == "__main__":
++    print(json.dumps(report(Path(sys.argv[1]).resolve(strict=True)), indent=2, allow_nan=False))

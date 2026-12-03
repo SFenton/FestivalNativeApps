@@ -1,0 +1,247 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift b/apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift
+index 42026b653..962194aa6 100644
+--- a/apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift
+@@ -155,6 +155,9 @@ final class UKBackgroundView: UIView {
+             slotViews[id]?.removeFromSuperview()
+             slotViews[id] = nil
+         }
++        UKFrostMirrorView.publish(showsArt ? UKFrostMirrorView.State(  // EXPERIMENT
++            layers: carousel.layers, active: carousel.active, lightness: lightness, animate: animate
++        ) : nil)
+ 
+         // Song covers: the exiting one beneath the entering one.
+         let covers = showsArt ? CoverLayer.layers(overlay: overlay, exiting: exiting) : []
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift b/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
+index 8680f05d1..ba787f450 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
+@@ -1,4 +1,5 @@
+ #if os(iOS)
++import CoreImage
+ import FestivalDesign
+ import UIKit
+ 
+@@ -71,6 +72,7 @@ final class UKCardView: UIView {
+     private let tint = UIView()
+     private let rim = UKRimView()
+     private var observer: UKAccessibilityObserver?
++    private var frost: UKFrostMirrorView?  // EXPERIMENT
+ 
+     /// Corner radius (the whole card's, for a segment).
+     var cornerRadius: CGFloat { didSet { applyShape() } }
+@@ -80,6 +82,10 @@ final class UKCardView: UIView {
+     var isCapsule: Bool { didSet { applyShape() } }
+     /// Clips ``contentView`` to the card's corners (flush rows in a group card).
+     var clipsContent = false { didSet { contentView.clipsToBounds = clipsContent; applyShape() } }
++    // EXPERIMENT (render-cost ablation, not for commit)
++    static let debugNoBlur = ProcessInfo.processInfo.environment["FST_DEBUG_CARD_BLUR"] == "off"
++    static let debugBoardGroup = ProcessInfo.processInfo.environment["FST_DEBUG_BOARD_GROUP"] == "1"
++    var drawsSurface = true { didSet { backdrop.isHidden = !drawsSurface; rim.isHidden = !drawsSurface } }
+ 
+     /// Creates a card.
+     ///
+@@ -95,6 +101,11 @@ final class UKCardView: UIView {
+         backdrop.isUserInteractionEnabled = false
+         backdrop.clipsToBounds = true
+         backdrop.layer.cornerCurve = .continuous
++        if UKFrostMirrorView.enabled {  // EXPERIMENT
++            let mirror = UKFrostMirrorView()
++            backdrop.addSubview(mirror)
++            frost = mirror
++        }
+         backdrop.addSubview(blur)
+         backdrop.addSubview(tint)
+         for view in [backdrop, contentView, rim] {
+@@ -121,6 +132,7 @@ final class UKCardView: UIView {
+         super.layoutSubviews()
+         blur.frame = backdrop.bounds
+         tint.frame = backdrop.bounds
++        frost?.reposition()
+         if isCapsule {
+             let radius = min(bounds.width, bounds.height) / 2
+             backdrop.layer.cornerRadius = radius
+@@ -179,6 +191,11 @@ final class UKCardView: UIView {
+             tint.backgroundColor = BrandUIColors.surfaceFrosted
+             rim.setColors(top: BrandUIColors.glassBorder, bottom: BrandUIColors.glassBorder)
+         }
++        if UKCardView.debugNoBlur { blur.effect = nil }
++        if let frost {
++            blur.effect = nil
++            frost.isHidden = UKAccessibility.cardIsOpaque
++        }
+     }
+ 
+     /// The iOS tint over the material (``RowCardStyle/tint(increasedContrast:)``).
+@@ -211,6 +228,112 @@ final class UKCardView: UIView {
+     }
+ }
+ 
++// MARK: - EXPERIMENT: frost from a pre-blurred mirror of the backdrop (not for commit)
++
++/// A window-sized mirror of the backdrop's carousel slots showing covers blurred once,
++/// hosted inside a card and held at the window's origin so the card is a window onto it.
++@MainActor
++final class UKFrostMirrorView: UIView {
++    static let enabled = ProcessInfo.processInfo.environment["FST_DEBUG_FROST"] == "baked"
++
++    struct State {
++        var layers: [ArtworkBackdropState.Layer]
++        var active: Int
++        var lightness: Double
++        var animate: Bool
++    }
++
++    private static let live = NSHashTable<UKFrostMirrorView>.weakObjects()
++    private static var state: State?
++    private static var cache: [(source: CGImage, blurred: CGImage)] = []
++    private static let context = CIContext()
++
++    static func publish(_ next: State?) {
++        guard enabled else { return }
++        state = next
++        for view in live.allObjects { view.apply() }
++    }
++
++    static func blurred(_ source: CGImage) -> CGImage {
++        if let hit = cache.first(where: { $0.source === source }) { return hit.blurred }
++        let side: CGFloat = 96
++        let scale = side / CGFloat(max(source.width, source.height))
++        let small = CIImage(cgImage: source).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
++        let output = small.clampedToExtent().applyingGaussianBlur(sigma: 3).cropped(to: small.extent)
++        let result = context.createCGImage(output, from: small.extent) ?? source
++        cache.insert((source, result), at: 0)
++        if cache.count > 4 { cache.removeLast(cache.count - 4) }
++        return result
++    }
++
++    private var slots: [Int: CarouselSlotView] = [:]
++    private var observations: [NSKeyValueObservation] = []
++
++    init() {
++        super.init(frame: .zero)
++        isUserInteractionEnabled = false
++        isAccessibilityElement = false
++        Self.live.add(self)
++    }
++
++    @available(*, unavailable)
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
++
++    override func didMoveToWindow() {
++        super.didMoveToWindow()
++        observations.removeAll()
++        var ancestor = superview
++        while let view = ancestor {
++            if let scroll = view as? UIScrollView {
++                observations.append(scroll.observe(\.contentOffset) { [weak self] _, _ in
++                    MainActor.assumeIsolated { self?.reposition() }
++                })
++            }
++            ancestor = view.superview
++        }
++        reposition()
++        apply()
++    }
++
++    func reposition() {
++        guard let window, let superview else { return }
++        let target = superview.convert(window.bounds, from: nil)
++        guard target != frame else { return }
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        frame = target
++        slots.values.forEach { $0.frame = bounds }
++        CATransaction.commit()
++    }
++
++    private func apply() {
++        var liveSlots: Set<Int> = []
++        if let state = Self.state, window != nil {
++            for layer in state.layers {
++                guard let image = layer.image else { continue }
++                liveSlots.insert(layer.id)
++                let view: CarouselSlotView
++                if let existing = slots[layer.id] {
++                    view = existing
++                } else {
++                    view = CarouselSlotView(frame: bounds)
++                    addSubview(view)
++                    slots[layer.id] = view
++                }
++                view.layer.zPosition = layer.id == state.active ? 1 : 0
++                view.apply(
++                    image: Self.blurred(image), layer: layer, isActive: layer.id == state.active,
++                    lightness: state.lightness, animate: state.animate
++                )
++            }
++        }
++        for id in slots.keys where !liveSlots.contains(id) {
++            slots[id]?.removeFromSuperview()
++            slots[id] = nil
++        }
++    }
++}
++
+ // MARK: - Glass
+ 
+ /// A Festival glass surface (``View/festivalGlass(_:cornerRadius:interactive:)``): system
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
+index 620842153..acefdc56e 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
+@@ -344,6 +344,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
+         if let columnsProvider, bounds.width > 0 { setColumns(columnsProvider(bounds.width)) }
+         updateChromeInset()
+         onLayout?()
++        updateDebugGroupBackdrop()
+         // Measure the refitted rows before restoring the end, even if the chrome didn't resize.
+         if keepsEnd {
+             collectionView.layoutIfNeeded()
+@@ -393,6 +394,34 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
+ 
+     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+         if !restoringHeadOffset { onScroll?(scrollView) }
++        updateDebugGroupBackdrop()
++    }
++
++    // EXPERIMENT (render-cost ablation, not for commit): one material behind every row.
++    private var debugGroupBackdrop: UKCardView?
++    private func updateDebugGroupBackdrop() {
++        guard UKCardView.debugBoardGroup, !separateCards else { return }
++        let count = collectionView.numberOfSections > 1 ? collectionView.numberOfItems(inSection: 1) : 0
++        guard count > 0,
++              let first = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)),
++              let last = collectionView.layoutAttributesForItem(at: IndexPath(item: count - 1, section: 1)) else {
++            debugGroupBackdrop?.isHidden = true
++            return
++        }
++        let backdrop: UKCardView
++        if let existing = debugGroupBackdrop {
++            backdrop = existing
++        } else {
++            backdrop = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
++            backdrop.translatesAutoresizingMaskIntoConstraints = true
++            backdrop.isUserInteractionEnabled = false
++            backdrop.layer.zPosition = -1
++            collectionView.insertSubview(backdrop, at: 0)
++            debugGroupBackdrop = backdrop
++        }
++        backdrop.isHidden = false
++        let frame = first.frame.union(last.frame)
++        if backdrop.frame != frame { backdrop.frame = frame }
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+index e6a845f41..dd6b0fa2f 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+@@ -269,6 +269,7 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
+     func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
+         card.segment = segment
+         card.isHidden = row.bare
++        card.drawsSurface = !UKCardView.debugBoardGroup
+         hairline.isHidden = segment.isFirst || row.bare
+         band.isHidden = !row.isSelectedBand
+         let container = row.bare ? contentView : card.contentView

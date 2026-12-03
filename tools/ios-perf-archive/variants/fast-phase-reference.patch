@@ -1,0 +1,335 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift b/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
+index f88df8cc33182a1a86d8029e764a1800217177ec..0e0d4dc075510fadc403f0b6b5ebf6c30eb9b3a3 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
+@@ -29,9 +29,6 @@ enum UKObservedScrollPage: Int32, CaseIterable {
+         case (is UKRivalDetailViewController.Type, .rivalDetail?): .rivalDetail
+         case (is UKRivalryViewController.Type, .rivalry?): .rivalry
+         case (is UKSuggestionsViewController.Type, nil), (is UKSuggestionsViewController.Type, .suggestions?): .suggestions
+-        #if FST_NATIVE_FIXTURE
+-        case (is UKBareNativeControlViewController.Type, nil), (is UKBareNativeControlViewController.Type, .suggestions?): .suggestions
+-        #endif
+         case (is UKShopViewController.Type, nil), (is UKShopViewController.Type, .shop?): .shop
+         case (is UKPlayerBandsViewController.Type, .playerBands?): .playerBands
+         case (is UKBandDetailViewController.Type, .band?): .bandDetail
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift
+deleted file mode 100644
+index 652374b801785c0551481cc08e4814e9f6c851dd..0000000000000000000000000000000000000000
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift
++++ /dev/null
+@@ -1,168 +0,0 @@
+-#if os(iOS) && FST_NATIVE_FIXTURE
+-import FestivalCore
+-import UIKit
+-
+-/// A fixture-only Suggestions-route control whose content and motion use stock UIKit scrolling.
+-@MainActor
+-final class UKBareNativeControlViewController: UIViewController, UIScrollViewDelegate {
+-    /// Whether the isolated physical fixture explicitly requested the native-control route.
+-    static var isEnabled: Bool {
+-        ProcessInfo.processInfo.environment["FST_TRIAL_BARE_NATIVE_CONTROL"] == "1"
+-    }
+-
+-    private let scrollView = UIScrollView()
+-    private let markings = UKBareNativeMarkingsView()
+-
+-    override func viewDidLoad() {
+-        super.viewDidLoad()
+-        ukSetPageTitle("Suggestions")
+-        view.backgroundColor = .black
+-        view.isOpaque = true
+-
+-        scrollView.translatesAutoresizingMaskIntoConstraints = false
+-        scrollView.delegate = self
+-        scrollView.accessibilityIdentifier = "fst.suggestions.list"
+-        scrollView.backgroundColor = .black
+-        scrollView.isOpaque = true
+-        scrollView.contentInsetAdjustmentBehavior = .automatic
+-        scrollView.contentInset = .zero
+-        scrollView.scrollIndicatorInsets = .zero
+-        scrollView.alwaysBounceVertical = true
+-        scrollView.alwaysBounceHorizontal = false
+-        scrollView.bounces = true
+-        scrollView.bouncesZoom = false
+-        scrollView.isDirectionalLockEnabled = false
+-        scrollView.isPagingEnabled = false
+-        scrollView.minimumZoomScale = 1
+-        scrollView.maximumZoomScale = 1
+-        scrollView.zoomScale = 1
+-        scrollView.decelerationRate = .normal
+-        view.addSubview(scrollView)
+-
+-        markings.translatesAutoresizingMaskIntoConstraints = false
+-        markings.isUserInteractionEnabled = false
+-        markings.accessibilityIdentifier = "fst.native-control.markings"
+-        scrollView.addSubview(markings)
+-
+-        let guide = view.safeAreaLayoutGuide
+-        NSLayoutConstraint.activate([
+-            scrollView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+-            scrollView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+-
+-            markings.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+-            markings.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+-            markings.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+-            markings.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+-            markings.heightAnchor.constraint(equalToConstant: UKBareNativeMarkingsView.runwayPoints),
+-            markings.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+-        ])
+-        setContentScrollView(scrollView, for: .top)
+-        UKNativeDragRate.bind(scrollView, to: self)
+-    }
+-
+-    // MARK: - Native gesture receipts
+-
+-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+-        guard scrollView === self.scrollView else { return }
+-        ProductionEventSignposts.suggestionsDragBegan()
+-        CoastFixtureReceipt.mark(
+-            "contact", scrollView, count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
+-        )
+-    }
+-
+-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+-        guard scrollView === self.scrollView else { return }
+-        ProductionEventSignposts.suggestionsDragEnded()
+-        CoastFixtureReceipt.mark(
+-            decelerate ? "release" : "end", scrollView,
+-            count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
+-        )
+-    }
+-
+-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+-        guard scrollView === self.scrollView else { return }
+-        CoastFixtureReceipt.mark(
+-            "settled", scrollView, count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
+-        )
+-    }
+-
+-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+-        guard scrollView === self.scrollView else { return }
+-        NativeHandoffSampling.movement(scrollView)
+-    }
+-}
+-
+-/// Static, pixel-aligned markings that make genuinely moving pixels visible without animating them.
+-@MainActor
+-private final class UKBareNativeMarkingsView: UIView {
+-    static let markerCount = 292
+-    static let runwayPoints: CGFloat = 65_536
+-
+-    private let bars: [UIView]
+-    private var laidOutSize = CGSize.zero
+-
+-    override init(frame: CGRect) {
+-        bars = (0..<Self.markerCount).map { index in
+-            let bar = UIView()
+-            bar.isAccessibilityElement = true
+-            bar.isUserInteractionEnabled = false
+-            bar.accessibilityTraits = .staticText
+-            bar.accessibilityIdentifier = "fst.suggestions.row.\(index)"
+-            bar.accessibilityLabel = "Diagnostic horizontal marking \(index)"
+-            return bar
+-        }
+-        super.init(frame: frame)
+-        backgroundColor = .black
+-        isOpaque = true
+-        bars.forEach(addSubview)
+-    }
+-
+-    @available(*, unavailable)
+-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+-
+-    override func layoutSubviews() {
+-        super.layoutSubviews()
+-        guard bounds.size != laidOutSize else { return }
+-        laidOutSize = bounds.size
+-
+-        let scale = max(1, traitCollection.displayScale)
+-        func aligned(_ value: CGFloat) -> CGFloat {
+-            (value * scale).rounded(.toNearestOrAwayFromZero) / scale
+-        }
+-
+-        var state: UInt32 = 0xBADC_0DE5
+-        func next() -> UInt32 {
+-            state = state &* 1_664_525 &+ 1_013_904_223
+-            return state
+-        }
+-
+-        var y: CGFloat = 28
+-        let available = max(1, bounds.width - 32)
+-        for (index, bar) in bars.enumerated() {
+-            let leading = 16 + CGFloat(next() % 33)
+-            let width = available - leading - 16
+-            let fraction = CGFloat(88 + Int(next() % 129)) / 224
+-            let barHeight = CGFloat(3 + Int(next() % 5))
+-            let color: UIColor
+-            switch (Int(next()) + index) % 3 {
+-            case 0: color = .white
+-            case 1: color = .cyan
+-            default: color = .yellow
+-            }
+-
+-            let gap = CGFloat(173 + Int(next() % 91))
+-            bar.backgroundColor = color
+-            bar.frame = CGRect(
+-                x: aligned(leading),
+-                y: aligned(y),
+-                width: aligned(max(32, width * fraction)),
+-                height: aligned(barHeight)
+-            )
+-            y += gap
+-        }
+-        precondition(y < bounds.height, "Bare-native control markings must retain trailing runway")
+-    }
+-}
+-#endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
+index 88fd08ea59477c6be5859fc50bae31571470fdce..d64471267a0df5271b4fc3cf5f69e8163116efd3 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
+@@ -25,7 +25,7 @@ enum UKRivalsRoutes {
+         case let .rivalry(rivalId, mode, name, scope):
+             UKRivalryViewController(context: context, rivalId: rivalId, mode: mode, name: name, scope: scope)
+         case .compete: UKCompeteViewController(context: context)
+-        case .suggestions: suggestions(context: context)
++        case .suggestions: UKSuggestionsViewController(context: context)
+         default: nil
+         }
+     }
+@@ -40,18 +40,9 @@ enum UKRivalsRoutes {
+         switch section {
+         case .rivals: UKRivalsViewController(context: context)
+         case .compete: UKCompeteViewController(context: context)
+-        case .suggestions: suggestions(context: context)
++        case .suggestions: UKSuggestionsViewController(context: context)
+         default: nil
+         }
+     }
+-
+-    private static func suggestions(context: UKContext) -> UIViewController {
+-        #if FST_NATIVE_FIXTURE
+-        if UKBareNativeControlViewController.isEnabled {
+-            return UKBareNativeControlViewController()
+-        }
+-        #endif
+-        return UKSuggestionsViewController(context: context)
+-    }
+ }
+ #endif
+diff --git a/capture.py b/capture.py
+index 53cc95e4bb4da1a999f790eeb4d9d6750ac1ab57..f6fcffc16461f7c94c0b1fdf7b89f693cc7b71d0 100644
+--- a/capture.py
++++ b/capture.py
+@@ -70,8 +70,7 @@ def run(args):
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     if args.flag:
+-        cap.require(args.flag == "FST_TRIAL_BARE_NATIVE_CONTROL" and args.route == "suggestions",
+-                    "Unknown native-reference treatment")
++        cap.require(re.fullmatch(r"FST_TRIAL_[A-Z0-9_]+", args.flag), "Unknown trial flag namespace")
+         flags[args.flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+     plugin = runner_host / "PlugIns/LiveSuggestionsGestures.xctest/LiveSuggestionsGestures"
+@@ -143,7 +142,7 @@ def run(args):
+     page_id = obs.ROUTES.index(args.route) + 1
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv"),
+-                  (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" and not args.flag else []
++                  (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
+     for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+@@ -156,11 +155,6 @@ def run(args):
+                 "Bad sealed transport")
+     rows = list(csv.DictReader((out / "pro18-native-gesture.tsv").read_text().splitlines(), delimiter="\t"))
+     cap.require(rows and all(r["route"] == args.route for r in rows), "Wrong motion receipt")
+-    if args.flag:
+-        cap.require(all(int(r["categories"]) == 292 and float(r["range"]) > 64_000 for r in rows),
+-                    "Expected the bare, nonpaginating controller's native geometry")
+-    else:
+-        cap.require(all(0 < int(r["categories"]) < 292 for r in rows), "Expected actual populated feed")
+     linked = []
+     for inp in inputs:
+         group = [r for r in rows if inp["start_mach"] <= int(r["mach"]) <= inp["end_mach"]]
+diff --git a/compare_native.py b/compare_native.py
+deleted file mode 100644
+index 095b4154d28fcbf45dd011e694f976fea4c58ffc..0000000000000000000000000000000000000000
+--- a/compare_native.py
++++ /dev/null
+@@ -1,73 +0,0 @@
+-"""Compare controller references without allowing a bare viewport to qualify Suggestions."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-
+-from capture import cap
+-from grade_arm import manifest
+-from work import diagnose
+-
+-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scoring"))
+-from grader import score
+-
+-
+-def report(stock, bare):
+-    """Keep incomparable pairs and unknown requested intervals visible in the report."""
+-    roots = [stock, bare]
+-    configs = [json.loads((p/"launch.json").read_bytes()) for p in roots]
+-    left, right = configs
+-    for key in ("binary_sha256", "binary_uuid", "fixture_sha256", "driver_sha256", "bundle", "route", "fast"):
+-        cap.require(left[key] == right[key], f"Mismatched {key}")
+-    flag = "FST_TRIAL_BARE_NATIVE_CONTROL"
+-    cap.require(not left["fast"] and left["route"] == "suggestions" and flag not in left["flags"]
+-                and right["flags"].get(flag) == "1", "Expected ordinary stock and static native control")
+-    cap.require({k for k in left["flags"].keys() | right["flags"].keys() if k != "FST_COAST_CAPTURE"
+-                 and left["flags"].get(k) != right["flags"].get(k)} == {flag}, "Unexpected additional difference")
+-    summaries = []
+-    for i, p in enumerate(roots):
+-        validated = manifest(p)
+-        provenance = json.loads((p/"provenance.json").read_bytes())
+-        cap.require(provenance["all_eight_inputs_verified"] and all(validated["attestations"].values()),
+-                    "Unverified marker, input, thermal/power or route")
+-        with (p/"pro18-native-gesture.tsv").open() as source:
+-            marks = list(csv.DictReader(source, delimiter="\t"))
+-        with (p/"moving-offsets.tsv").open() as source:
+-            movements = list(csv.DictReader(source, delimiter="\t"))
+-        cap.require(len(marks) == 24 and (not i or len({m["range"] for m in marks}) == 1),
+-                    "Unexpected gesture count or changing static runway")
+-        cap.require(all((int(m["categories"]) == 292) == bool(i) for m in marks), "Unexpected controller identity")
+-        scored, work = score(validated), diagnose(p)
+-        coasts = []
+-        for j, (s, w) in enumerate(zip(scored["coasts"], work["coasts"])):
+-            c, release, rest = marks[3*j:3*j+3]
+-            pts = [float(m["y"]) for m in movements if int(release["mach"]) <= int(m["mach"]) <= int(rest["mach"])]
+-            cap.require(len(pts) >= 2, "No native motion in coast")
+-            lo = float(marks[0]["offset"])
+-            hi = lo + float(c["range"])
+-            inside = all(lo < v < hi for v in pts)
+-            coasts.append({"index": j+1, "speed": abs(float(release["velocity"])), "start": float(c["offset"]),
+-                           "release": float(release["offset"]), "contact_travel": s["contact_travel_pt"],
+-                           "travel": w["travel_pt"], "duration_ns": w["duration_ns"], "within_runway": inside,
+-                           "p99_ns": w["p99_ns"], "intervals": w["intervals"], "hitches": w["hitches"],
+-                           "unknown_requests": w["requested"]["unknown_count"],
+-                           "late_vs_verified_request": w["requested"]["late_actual_over_request_count"],
+-                           "edge_gap_ns": max(s["leading_frame_free_ns"], s["trailing_frame_free_ns"])})
+-        cap.require(len(coasts) == 8, "Missing coast")
+-        summaries.append(coasts)
+-    pairs = []
+-    for a, b in zip(*summaries):
+-        reasons = []
+-        for k, tol in [("speed", .15), ("contact_travel", .10), ("travel", .10), ("duration_ns", .10)]:
+-            x, y = abs(a[k]), abs(b[k])
+-            if min(x,y) <= 0 or abs(x-y) > max(x,y)*tol: reasons.append(k)
+-        if max(abs(a[k]-b[k]) for k in ("start","release")) > 85: reasons.append("starting_geometry")
+-        if not (a["within_runway"] and b["within_runway"]): reasons.append("runway")
+-        if max(a["edge_gap_ns"], b["edge_gap_ns"]) > 25_000_000: reasons.append("edge_coverage")
+-        pairs.append({"index":a["index"], "mismatches":reasons})
+-    return {"stock":summaries[0],"bare":summaries[1],"pairs":pairs,
+-            "scope":"Reference only. Static UIKit does not qualify Suggestions or establish hardware scanout."}
+-
+-
+-if __name__ == "__main__":
+-    print(json.dumps(report(*(Path(v).resolve(strict=True) for v in sys.argv[1:])), indent=2, allow_nan=False))

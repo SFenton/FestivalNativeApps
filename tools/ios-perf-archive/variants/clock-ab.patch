@@ -1,0 +1,148 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+index 22f913e675e2f38093ac62202fd3d563d7f3c30c..e1b7668e55b627b94597f04a46dfdcf040dccfd8 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+@@ -9,42 +9,10 @@ enum CoastFixtureReceipt {
+     private static var feed = "mach\tkind\toffset\tcategories\n"
+     private static var geometry = "mach\tphase\tcount\ty\tmin_y\tmax_y\ttracking\tdragging\tdecelerating\n"
+     private static let run = ProcessInfo.processInfo.environment["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:))
+-    private struct Position { let tick: UInt64; let y: CGFloat; let scale: CGFloat }
+-    private static var observingCoast = false
+-    private static var clocks: [UInt64] = []
+-    static func clockTick() { clocks.append(mach_absolute_time()) }
+-    private static var positions: [Position] = []
+-
+-    static func movement(_ list: UIScrollView) {
+-        guard observingCoast else { return }
+-        positions.append(Position(tick: mach_absolute_time(), y: list.contentOffset.y,
+-                                  scale: list.traitCollection.displayScale))
+-    }
+ 
+     static func mark(_ phase: String, _ list: UIScrollView, count: Int, route: String) {
+         let tick = mach_absolute_time()
+         guard let run, count > 0, list.window != nil, !list.isHidden else { return }
+-        if phase == "release" {
+-            clocks.reserveCapacity(3000)
+-            positions.reserveCapacity(3000)
+-            observingCoast = true
+-            movement(list)
+-        } else if phase == "settled" {
+-            movement(list)
+-            observingCoast = false
+-            let samples = positions
+-            let ticks = clocks
+-            let file = URL.documentsDirectory.appendingPathComponent("motion-\(run.uuidString).tsv")
+-            writer.async {
+-                let text = "mach\ty\tscale\n" + samples.map { "\($0.tick)\t\($0.y)\t\($0.scale)\n" }.joined()
+-                do {
+-                    try Data(text.utf8).write(to: file, options: .atomic)
+-                    let clockFile = URL.documentsDirectory.appendingPathComponent("clock-\(run.uuidString).tsv")
+-                    try Data(("mach\n" + ticks.map { "\($0)\n" }.joined()).utf8).write(to: clockFile, options: .atomic)
+-                }
+-                catch { fatalError("Cannot write fixture motion samples: \(error)") }
+-            }
+-        } else { observingCoast = false }
+         let process = ProcessInfo.processInfo
+         let speed = list.panGestureRecognizer.velocity(in: list).y
+         let range = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom - list.bounds.height
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+index 429fe418d854367b8a3a527431d0826b0ac5113c..9864baea0494ce919c2c38d61647d5e9019a4825 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -50,14 +50,12 @@ private final class UKPassiveNativeDragRatePreference {
+     private var armed = false
+     private var coasting = false
+     private static let trial = ProcessInfo.processInfo.environment["FST_TRIAL_COAST_CLOCK"] == "1"
+-    private static let useUpdateActions = ProcessInfo.processInfo.environment["FST_TRIAL_COAST_UPDATES"] == "1"
+     private var coastClock: CADisplayLink?
+-    @MainActor private final class ClockGuard: NSObject {
++    private final class ClockGuard: NSObject {
+         weak var list: UIScrollView?
+         let expiry = CACurrentMediaTime() + 6
+         init(_ list: UIScrollView) { self.list = list }
+         @objc func tick(_ link: CADisplayLink) {
+-            CoastFixtureReceipt.clockTick()
+             if list?.isDecelerating != true || list?.window?.isKeyWindow != true || link.timestamp >= expiry {
+                 link.invalidate()
+             }
+@@ -66,7 +64,7 @@ private final class UKPassiveNativeDragRatePreference {
+     private static let trace = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: "PassiveRate")
+ 
+     static func coast(_ active: Bool, in list: UIScrollView) {
+-        guard trial || useUpdateActions, let owner = owners.object(forKey: list) else { return }
++        guard trial, let owner = owners.object(forKey: list) else { return }
+         owner.coasting = active
+         owner.refresh()
+         if active, owner.armed { os_signpost(.event, log: trace, name: "PassiveRateCoastArm") }
+@@ -186,19 +184,7 @@ private final class UKPassiveNativeDragRatePreference {
+         )
+         if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+             arm(scrollView: scrollView, range: range)
+-            if Self.useUpdateActions, coasting, activeCoastUpdates == nil {
+-                let link = UIUpdateLink(view: scrollView)
+-                link.addAction(to: .afterCADisplayLinkDispatch) { _, _ in CoastFixtureReceipt.clockTick() }
+-                link.requiresContinuousUpdates = true
+-                let maxHz = Float(context.maximumFramesPerSecond)
+-                link.preferredFrameRateRange = CAFrameRateRange(minimum: maxHz, maximum: maxHz, preferred: maxHz)
+-                activeCoastUpdates = link
+-                link.isEnabled = true
+-            } else if !coasting {
+-                activeCoastUpdates?.isEnabled = false
+-                activeCoastUpdates = nil
+-            }
+-            if Self.trial, coasting, coastClock == nil {
++            if coasting, coastClock == nil {
+                 let link = CADisplayLink(target: ClockGuard(scrollView), selector: #selector(ClockGuard.tick(_:)))
+                 let maxHz = Float(context.maximumFramesPerSecond)
+                 link.preferredFrameRateRange = CAFrameRateRange(minimum: maxHz, maximum: maxHz, preferred: maxHz)
+@@ -233,10 +219,7 @@ private final class UKPassiveNativeDragRatePreference {
+         link.isEnabled = true
+     }
+ 
+-    private var activeCoastUpdates: UIUpdateLink?
+     private func disarm() {
+-        activeCoastUpdates?.isEnabled = false
+-        activeCoastUpdates = nil
+         coastClock?.invalidate()
+         coastClock = nil
+         guard armed, let updateLink else { return }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index d46a4cf5590329517aab6494a5948756a2b424a7..80b8fc341b3692a145c611f39b3277c836420c2f 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -1042,7 +1042,6 @@ final class UKSuggestionsViewController:
+     }
+ 
+     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+-        if scrollView === collection { CoastFixtureReceipt.movement(scrollView) }
+         guard scrollView === collection else {
+             super.scrollViewDidScroll(scrollView)
+             return
+diff --git a/capture.py b/capture.py
+index eea3a6fb7bc019cb4481469fc92f5f9a4d2df1aa..c644ae7780e4b53d1e344edbb719cb46613bb20f 100644
+--- a/capture.py
++++ b/capture.py
+@@ -106,12 +106,7 @@ def run(args):
+                 test.terminate()
+                 test.wait(timeout=15)
+             if recorder is not None and recorder.poll() is None:
+-                try:
+-                    cap.finish_recording(recorder)
+-                except subprocess.TimeoutExpired:
+-                    recorder.kill()
+-                    recorder.wait(timeout=10)
+-                    raise
++                cap.finish_recording(recorder)
+     summary = json.loads(cap.checked(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result], "XCTest summary"))
+     cap.require((summary.get("passedTests"), summary.get("failedTests"), summary.get("skippedTests")) == (1, 0, 0),
+                 "Not one successful test")
+@@ -142,8 +137,7 @@ def run(args):
+     page_id = obs.ROUTES.index(args.route) + 1
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv")] if args.route == "suggestions" and args.arm != "reference" else []
+-    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"),
+-                          (f"clock-{token}.tsv", "clock-ticks.tsv"), *feed_files,
++    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+                      "--domain-identifier", BUNDLE, "--source", "Documents/" + remote, "--destination", out / local], remote, 45)

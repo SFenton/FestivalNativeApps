@@ -1,0 +1,1105 @@
+--- a/tools/live_suggestions_capture.py
++++ b/tools/live_suggestions_capture.py
+@@ -26,6 +26,7 @@
+ SUBSYSTEM = "com.sfenton.fst.live-scroll"
+ MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
+            "PublicationNotice": "notice", "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
++COAST_MARKER = "SuggestionsCoast"
+ 
+ 
+ class CaptureError(ValueError):
+@@ -128,6 +129,56 @@
+     return sorted(events, key=lambda e: e["time_ns"])
+ 
+ 
++def named_coasts(raw, pid, expected_image):
++    """Pair one target-app coast interval by signpost identity and return numeric evidence only."""
++    require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
++            "Expected coast marker image is invalid.")
++    expected_image = expected_image.upper()
++    intervals = {}
++    order = []
++    for stamp, fields, image in scoped_signposts(raw, pid, {COAST_MARKER}):
++        require(image == expected_image, "Coast marker image does not match the expected executable.")
++        kind = fields["event-type"].text
++        require(kind in {"Begin", "End"}, "Invalid Suggestions coast interval event.")
++        identifier = fields["identifier"].text
++        require(identifier and identifier.isdecimal() and int(identifier) > 0,
++                "Invalid Suggestions coast identity.")
++        if kind == "Begin":
++            require(identifier not in intervals, "Duplicate Suggestions coast begin.")
++            intervals[identifier] = {"start_ns": stamp}
++            order.append(identifier)
++            continue
++        prior = intervals.get(identifier)
++        require(prior is not None and set(prior) == {"start_ns"} and stamp > prior["start_ns"],
++                "Unpaired Suggestions coast end.")
++        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
++        match = re.fullmatch(
++            r"valid=([01]) direction=(-1|0|1) travel=(-?(?:\d{1,3}(?:,\d{3})+|\d+))",
++            message,
++        )
++        require(match, "Unknown Suggestions coast measurement format.")
++        travel = int(match[3].replace(",", ""))
++        if (1 << 64) - (1 << 31) <= travel < 1 << 64:
++            travel -= 1 << 64
++        require(-(1 << 31) <= travel < 1 << 31, "Suggestions coast movement is out of range.")
++        prior.update({
++            "end_ns": stamp,
++            "valid": match[1] == "1",
++            "direction": int(match[2]),
++            "travel": travel,
++        })
++    require(order and len(order) == len(intervals), "Missing Suggestions coast intervals.")
++    result = []
++    for index, identifier in enumerate(order, 1):
++        coast = intervals[identifier]
++        require(set(coast) == {"start_ns", "end_ns", "valid", "direction", "travel"},
++                "Missing Suggestions coast end.")
++        result.append({"index": index, **coast})
++    require(all(earlier["end_ns"] <= later["start_ns"]
++                for earlier, later in zip(result, result[1:])),
++            "Overlapping Suggestions coast intervals.")
++    return result
++
+ def device_info(device, noun, *extra):
+     """Read metadata from exactly the device under our devcap lease."""
+     require("device-" + device in os.environ.get("DEVCAP_HELD", "").split(","),
+@@ -171,13 +222,16 @@
+     return app, int(pids[0])
+ 
+ 
+-def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained=False):
++def run_test(manifest, test_id, udid, result, *, recorder_launch=None, sustained=False, flicks=False):
+     """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
++    require(not (sustained and flicks), "Suggestions workload modes cannot be combined.")
+     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
+     require(test_id in {TEST_ID, OPEN_TAB_TEST_ID}, "Unknown observation test.")
+     env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_" + ("OPEN_TAB" if test_id == OPEN_TAB_TEST_ID else "GESTURES")] = "1"
+     if sustained:
+         env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_SUSTAINED"] = "1"
++    if flicks:
++        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_FLICKS"] = "1"
+     if recorder_launch is not None:
+         env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_WAIT_FOR_TRACED_LAUNCH"] = "1"
+     args = ["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination", f"id={udid}",
+@@ -216,6 +270,8 @@
+             (b"FST_SETUP_SYNCING", "Suggestions opened but this profile's scores are syncing."),
+             (b"FST_SETUP_ROWS_UNAVAILABLE", "Suggestions opened but no results became available."),
+             (b"Suggestions content movement could not be verified", "A drag did not produce verifiable row movement."),
++            (b"Suggestions did not settle to a visible native list", "A flick did not settle to visible rows."),
++            (b"Live Suggestions workload modes cannot be combined", "Conflicting Suggestions input modes."),
+             (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
+             (b"A visible native Suggestions list is required", "The populated Suggestions list was not visible."),
+             (b"The app must already be running", "The installed app stopped before the test could observe it."),
+@@ -283,9 +339,17 @@
+             "The live run requires the requested USB connection.")
+ 
+ 
+-def record(udid, manifest, test_id, tmp, *, marked_uuid=None, sustained=False, observe_pages=False):
++def record(udid, manifest, test_id, tmp, *, marked_uuid=None, expected_marker_uuid=None,
++           sustained=False, flicks=False, observe_pages=False):
+     """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
+     require_usb_pro(udid)
++    require(not (sustained and flicks), "Suggestions workload modes cannot be combined.")
++    if flicks:
++        require(marked_uuid is None,
++                "The coast confirmation attaches to an already-open app; it never launches FST.")
++        require(not observe_pages, "Coast confirmation cannot include the separate passive page observer.")
++        require(expected_marker_uuid is not None,
++                "Supply the exact expected Release image UUID for coast confirmation.")
+     if marked_uuid is None:
+         app, pid = installed_identity(udid)
+     else:
+@@ -330,7 +394,7 @@
+         try:
+             if marked_uuid is None:
+                 start_recording()
+-            run_test(manifest, test_id, udid, result, sustained=sustained,
++            run_test(manifest, test_id, udid, result, sustained=sustained, flicks=flicks,
+                      recorder_launch=start_recording if marked_uuid is not None else None)
+             if marked_uuid is None:
+                 require(proc.poll() is None, "Recording ended before the journey completed.")
+@@ -366,6 +430,10 @@
+         raw = checked(export + ["--xpath", selector], "Export target markers", 150)
+         events = named_events(raw, pid, image_uuids)
+         (tmp / "live-markers.json").write_text(json.dumps(events))
++        if flicks:
++            coasts = named_coasts(raw, pid, expected_marker_uuid)
++            (tmp / "coasts.json").write_text(json.dumps({"version": 1, "coasts": coasts}))
++            image_uuids.add(expected_marker_uuid.upper())
+         if observe_pages:
+             from live_scroll_observation import decode_drags, grade, coverage, recording_id, ROUTES
+             from apple_perf import frame_presentations, read_trace_table
+@@ -375,14 +443,19 @@
+             page_evidence = {"recording_id": recording_id(run, marked_uuid, pid),
+                              "inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
+                              "input": "Suggestions has three scripted drags; no other page receives generated input"}
+-    if marked_uuid is not None:
+-        require(image_uuids == {marked_uuid}, "Marker image does not match the authorized Release.")
+-    from live_suggestions_score import score
++    expected = marked_uuid or expected_marker_uuid
++    if expected is not None:
++        require(image_uuids == {expected.upper()}, "Marker image does not match the authorized Release.")
++    if flicks:
++        require((tmp / "coasts.json").is_file(), "No exportable Suggestions coast markers.")
++        from live_suggestions_coast import score
++    else:
++        from live_suggestions_score import score
+     scored = score(tmp)
+     return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
+             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
+             "marker_image_uuids": sorted(image_uuids),
+-            "gesture_workload": "sustained" if sustained else "standard",
++            "gesture_workload": "flick-coast" if flicks else ("sustained" if sustained else "standard"),
+             "passive_page_evidence": page_evidence,
+             "surface": "Suggestions", "mode": "installed Release, existing profile, ordinary networking",
+             "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
+@@ -441,6 +514,10 @@
+             mode.add_argument("--launch-marked-suggestions", metavar="MACH_O_UUID",
+                               help="Launch the identified Release once, open the existing tab and verify marker identity")
+             cmd.add_argument("--sustained", action="store_true", help="Select sustained native drags on the test runner")
++            cmd.add_argument("--flicks", action="store_true",
++                             help="Select three fast no-hold flicks and grade native release-to-rest coasts")
++            cmd.add_argument("--expected-marker-image-uuid", metavar="MACH_O_UUID",
++                             help="Expected app image for an already-open coast confirmation")
+             cmd.add_argument("--include-passive-pages", action="store_true",
+                              help="Also attribute any natural page drags; does not automate additional pages")
+             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
+@@ -462,14 +539,26 @@
+             print("Populated Suggestions verified in the installed app; no measurement gestures issued.")
+             return 0
+         require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
++        if args.flicks:
++            require(args.observe_loaded_suggestions,
++                    "Flick coast confirmation requires an already-open, populated Suggestions page.")
++            require(not args.include_passive_pages,
++                    "Flick coast confirmation is separate from passive page lifecycle observation.")
++            require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}",
++                                 args.expected_marker_image_uuid or ""),
++                    "Supply --expected-marker-image-uuid for the already-open Release.")
++        elif args.expected_marker_image_uuid is not None:
++            raise CaptureError("--expected-marker-image-uuid is only valid with --flicks.")
+         with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
+             report = record(args.device, manifest, TEST_ID, Path(private),
+-                            marked_uuid=args.launch_marked_suggestions, sustained=args.sustained,
++                            marked_uuid=args.launch_marked_suggestions,
++                            expected_marker_uuid=args.expected_marker_image_uuid,
++                            sustained=args.sustained, flicks=args.flicks,
+                             observe_pages=args.include_passive_pages)
+             save_report(args.output, report)
+         status = report["cadence"]["status"]
+         print(f"Live Suggestions: {status}. Aggregate report: {args.output}")
+-        return {"pass": 0, "miss": 1, "inconclusive": 2}[status]
++        return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
+     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
+         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)
+         return 2
+--- a/tools/live_suggestions_driver/README.md
++++ b/tools/live_suggestions_driver/README.md
+@@ -95,6 +95,38 @@
+ short drags and use the exact same workload on control and candidate. A missing
+ marker pair, trace gap, or fewer than 300 intervals is not a pass.
+ 
++For the separate last-live coast confirmation, the normal `Suggestions` page must
++already be open and populated and the exact signed Release image UUID must be
++known. The host attaches to that running PID; this branch never launches, opens a
++tab, selects a profile, refreshes content or contacts a service:
++
++```bash
++DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
++python3 tools/devcap.py run --device "$UDID" --wait 120 --hold 420 \
++  --purpose "Three ordinary Suggestions release-to-rest confirmations" -- \
++  python3 tools/live_suggestions_capture.py record --device "$UDID" --manifest "$MANIFEST" \
++    --observe-loaded-suggestions --flicks \
++    --expected-marker-image-uuid "$MACH_O_UUID" --output "$NEW_REPORT"
++```
++
++`--flicks` is mutually exclusive with `--sustained` and passive page observation.
++The runner issues exactly up, up, down with native `.fast` motion and zero post-drag
++hold. After each gesture it waits only for a repeated, hittable visible row snapshot
++before allowing the next touch; that timeout is setup evidence, not a coast endpoint.
++The app's opt-in `SuggestionsCoast` interval is the authoritative
++`scrollViewDidEndDragging(willDecelerate: true)` to
++`scrollViewDidEndDecelerating` window on the same populated collection.
++
++The separate `live_suggestions_coast.py` grader pairs only the expected PID/image
++markers, target-scoped frame lifetimes and the three external contact brackets.
++It retains raw integer nearest-rank p99 values and qualifies every complete coast
++independently at at most 8,383,333 ns only when that coast has at least 300
++intervals. Fewer intervals are `descriptive`, never a pass. Missing ends,
++cancellation, a new touch, page removal, no movement, marker mismatch, trace
++edges, holes and out-of-order contacts are inconclusive. The existing drag
++receipt, rate scorer and passive page observer are neither replaced nor used as
++fall-through proof for this branch.
++
+ `preflight` is offline, including the provisioning check. Do not add the opt-in
+ to CI or the retail app's launch environment. The prepared runner manifest disables
+ video and discards system attachments even on failure. Only the aggregate JSON
+--- a/tools/live_suggestions_driver/Sources/LiveSuggestionsGestureTests.swift
++++ b/tools/live_suggestions_driver/Sources/LiveSuggestionsGestureTests.swift
+@@ -10,6 +10,7 @@
+     private static let rowIdentifierPrefix = "fst.suggestions.row."
+     private static let categoryIdentifierPrefix = "fst.suggestions.category."
+     private static let minimumMovement: CGFloat = 8
++    private static let minimumFlickMovement: CGFloat = 48
+     private static let sustainedVelocity: CGFloat = 125
+     private static let minimumSustainedSeconds: CGFloat = 4.75
+ 
+@@ -86,6 +87,11 @@
+         }
+ 
+         let sustained = ProcessInfo.processInfo.environment["FST_LIVE_SUGGESTIONS_SUSTAINED"] == "1"
++        let flicks = ProcessInfo.processInfo.environment["FST_LIVE_SUGGESTIONS_FLICKS"] == "1"
++        guard !(sustained && flicks) else {
++            XCTFail("Live Suggestions workload modes cannot be combined.")
++            throw LiveRunnerStop.workload
++        }
+         let low: CGFloat = sustained ? 0.07 : 0.34
+         let high: CGFloat = sustained ? 0.82 : 0.76
+         let directions: [(startY: CGFloat, endY: CGFloat, expectedDelta: CGFloat)] = [
+@@ -94,11 +100,15 @@
+         var gestures: [GestureEvidence] = []
+         for direction in directions {
+             let (list, beforeRows) = try requirePopulatedVisibleSuggestions(in: app)
+-            let beforeAnchors = sustained ? try stableAnchors(in: list) : []
++            let beforeAnchors = sustained || flicks ? try stableAnchors(in: list) : []
+             if sustained && list.frame.height * (high - low) / Self.sustainedVelocity < Self.minimumSustainedSeconds {
+                 XCTFail("Sustained gesture has insufficient nominal moving duration.")
+                 throw LiveRunnerStop.movement
+             }
++            if flicks && list.frame.height * abs(direction.startY - direction.endY) < Self.minimumFlickMovement {
++                XCTFail("Fast flick has insufficient nominal calibrated distance.")
++                throw LiveRunnerStop.movement
++            }
+             let x: CGFloat = sustained ? 0.02 : 0.72
+             let start = list.coordinate(withNormalizedOffset: CGVector(dx: x, dy: direction.startY))
+             let end = list.coordinate(withNormalizedOffset: CGVector(dx: x, dy: direction.endY))
+@@ -110,15 +120,24 @@
+             start.press(
+                 forDuration: 0.05,
+                 thenDragTo: end,
+-                withVelocity: sustained ? XCUIGestureVelocity(rawValue: Self.sustainedVelocity) : .slow,
+-                thenHoldForDuration: sustained ? 0 : 0.15
++                withVelocity: flicks ? .fast
++                    : sustained ? XCUIGestureVelocity(rawValue: Self.sustainedVelocity) : .slow,
++                thenHoldForDuration: sustained || flicks ? 0 : 0.15
+             )
+             let endMach = mach_absolute_time()
+ 
+-            let (_, afterRows) = try requirePopulatedVisibleSuggestions(in: app)
+-            let afterAnchors = sustained ? try stableAnchors(in: list) : []
+-            let moved = sustained
+-                ? anchorMoved(before: beforeAnchors, after: afterAnchors, direction: direction.expectedDelta)
++            let settled = flicks ? try requireSettledPopulatedVisibleSuggestions(in: app)
++                : try requirePopulatedVisibleSuggestions(in: app)
++            let afterRows = settled.1
++            let afterAnchors = sustained || flicks ? try stableAnchors(in: settled.0) : []
++            let moved = sustained || flicks
++                ? anchorMoved(
++                    before: beforeAnchors, after: afterAnchors,
++                    direction: direction.expectedDelta,
++                    minimumMovement: flicks ? Self.minimumFlickMovement
++                        : Self.sustainedVelocity * Self.minimumSustainedSeconds,
++                    minimumMatchingNodes: flicks ? 1 : 2
++                )
+                 : contentMoved(before: beforeRows, after: afterRows, direction: direction.expectedDelta)
+             guard moved else {
+                 XCTFail("Suggestions content movement could not be verified.")
+@@ -200,10 +219,74 @@
+         guard nearestFirst.contains(where: { rows.matching(identifier: $0.identity).firstMatch.isHittable }) else {
+             XCTFail("A visible Suggestions row hit is required.")
+             throw LiveRunnerStop.page
++        }
++        return (list, evidence)
++    }
++
++    /// Waits for a settled visible list without treating the timeout itself as coast evidence.
++    @MainActor
++    private func requireSettledPopulatedVisibleSuggestions(
++        in app: XCUIApplication
++    ) throws -> (XCUIElement, [RowEvidence]) {
++        let deadline = Date().addingTimeInterval(8)
++        var previous: [RowEvidence] = []
++        var stableSamples = 0
++        while Date() < deadline {
++            guard let current = try visibleSuggestionsIfReady(in: app) else {
++                Thread.sleep(forTimeInterval: 0.08)
++                continue
++            }
++            if sameVisibleRows(previous, current.1) {
++                stableSamples += 1
++            } else {
++                previous = current.1
++                stableSamples = 0
++            }
++            if stableSamples >= 3 { return current }
++            Thread.sleep(forTimeInterval: 0.08)
+         }
++        XCTFail("Suggestions did not settle to a visible native list and hittable row.")
++        throw LiveRunnerStop.page
++    }
++
++    /// Returns current visible-list evidence without recording failure for a transient frame.
++    @MainActor
++    private func visibleSuggestionsIfReady(
++        in app: XCUIApplication
++    ) throws -> (XCUIElement, [RowEvidence])? {
++        let nativeList = app.collectionViews[Self.listIdentifier]
++        let list = nativeList.exists ? nativeList : app.scrollViews[Self.listIdentifier]
++        guard list.exists, list.isHittable else { return nil }
++        let listFrame = list.frame
++        var evidence: [RowEvidence] = []
++        func visit(_ node: XCUIElementSnapshot) {
++            if node.elementType == .button, node.identifier.hasPrefix(Self.rowIdentifierPrefix),
++               !node.frame.isEmpty, listFrame.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
++                evidence.append(RowEvidence(identity: node.identifier, frame: node.frame))
++            }
++            node.children.forEach(visit)
++        }
++        visit(try list.snapshot())
++        evidence.sort { $0.identity < $1.identity }
++        let rows = list.descendants(matching: .button)
++        guard evidence.contains(where: { rows.matching(identifier: $0.identity).firstMatch.isHittable }) else {
++            return nil
++        }
+         return (list, evidence)
+     }
+ 
++    private func sameVisibleRows(_ earlier: [RowEvidence], _ later: [RowEvidence]) -> Bool {
++        earlier.count == later.count && earlier.allSatisfy { prior in
++            later.contains {
++                $0.identity == prior.identity
++                    && abs($0.frame.midX - prior.frame.midX) < 0.5
++                    && abs($0.frame.midY - prior.frame.midY) < 0.5
++                    && abs($0.frame.width - prior.frame.width) < 0.5
++                    && abs($0.frame.height - prior.frame.height) < 0.5
++            }
++        }
++    }
++
+     /// Compares on-device row identities and frames without exporting either.
+     ///
+     /// - Parameters:
+@@ -246,26 +329,30 @@
+         return candidates.filter { counts[$0.identity] == 1 }
+     }
+ 
+-    /// Requires two distinct stable-size nodes to move together by the nominal distance.
++    /// Requires the requested number of stable-size nodes to move together by the nominal distance.
+     ///
+     /// - Parameters:
+     ///   - before: Unique native nodes before contact.
+     ///   - after: Unique native nodes after contact.
+     ///   - direction: Expected sign of content movement.
++    ///   - minimumMovement: Minimum expected displacement in points.
++    ///   - minimumMatchingNodes: One for flick calibration, two for the sustained arm.
+     /// - Returns: Whether consistent substantial movement was observed.
+     @MainActor
+-    private func anchorMoved(before: [RowEvidence], after: [RowEvidence], direction: CGFloat) -> Bool {
++    private func anchorMoved(
++        before: [RowEvidence], after: [RowEvidence], direction: CGFloat,
++        minimumMovement: CGFloat, minimumMatchingNodes: Int
++    ) -> Bool {
+         let deltas = before.compactMap { prior -> CGFloat? in
+             guard let current = after.first(where: { $0.identity == prior.identity }),
+                   abs(current.frame.width - prior.frame.width) < 1,
+                   abs(current.frame.height - prior.frame.height) < 1 else { return nil }
+             let delta = (current.frame.midY - prior.frame.midY) * direction
+-            return delta >= Self.sustainedVelocity * Self.minimumSustainedSeconds ? delta : nil
++            return delta >= minimumMovement ? delta : nil
+         }
+         return deltas.enumerated().contains { index, delta in
+-            deltas.dropFirst(index + 1).contains { other in
+-                abs(other - delta) < 2
+-            }
++            let agreeing = deltas.dropFirst(index + 1).filter { abs($0 - delta) < 2 }.count + 1
++            return agreeing >= minimumMatchingNodes
+         }
+     }
+ 
+@@ -308,4 +395,5 @@
+     case appState
+     case page
+     case movement
++    case workload
+ }
+--- a/tools/tests/test_live_suggestions_capture.py
++++ b/tools/tests/test_live_suggestions_capture.py
+@@ -79,6 +79,65 @@
+ 
+ 
+ class MarkerTests(unittest.TestCase):
++    def coast_export(self, *, image="AABBCCDD-1122-3344-5566-001122334455"):
++        cols = (
++            "time", "process", "event-type", "name", "subsystem", "category",
++            "identifier", "message", "emit-location",
++        )
++        node = ET.fromstring("<node><schema/></node>")
++        for col in cols:
++            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
++        node.append(ET.fromstring(f"""<row><event-time>10</event-time><process><pid>12</pid></process>
++            <event-type>Begin</event-type><string>{capture.COAST_MARKER}</string>
++            <string>{capture.SUBSYSTEM}</string><string>DynamicTracing</string>
++            <string>7</string><sentinel/><return-location><uuid>{image}</uuid></return-location></row>"""))
++        node.append(ET.fromstring(f"""<row><event-time>20</event-time><process><pid>12</pid></process>
++            <event-type>End</event-type><string>{capture.COAST_MARKER}</string>
++            <string>{capture.SUBSYSTEM}</string><string>DynamicTracing</string>
++            <string>7</string><string>valid=1 direction=1 travel=245</string>
++            <return-location><uuid>{image}</uuid></return-location></row>"""))
++        root = ET.Element("trace-query-result")
++        root.append(node)
++        return ET.tostring(root)
++
++    def test_coast_interval_requires_expected_target_image_and_discards_identity(self):
++        image = "AABBCCDD-1122-3344-5566-001122334455"
++
++        self.assertEqual(capture.named_coasts(self.coast_export(), 12, image), [{
++            "index": 1,
++            "start_ns": 10,
++            "end_ns": 20,
++            "valid": True,
++            "direction": 1,
++            "travel": 245,
++        }])
++        with self.assertRaisesRegex(capture.CaptureError, "expected executable"):
++            capture.named_coasts(
++                self.coast_export(),
++                12,
++                "00112233-4455-6677-8899-AABBCCDDEEFF",
++            )
++        with self.assertRaisesRegex(capture.CaptureError, "Missing Suggestions coast"):
++            capture.named_coasts(self.coast_export(), 34, image)
++
++    def test_missing_coast_end_and_out_of_contract_payload_are_rejected(self):
++        raw = self.coast_export()
++        root = ET.fromstring(raw)
++        root.find("node").remove(root.find("node").findall("row")[-1])
++        with self.assertRaisesRegex(capture.CaptureError, "Missing Suggestions coast end"):
++            capture.named_coasts(
++                ET.tostring(root), 12, "AABBCCDD-1122-3344-5566-001122334455"
++            )
++        with self.assertRaisesRegex(capture.CaptureError, "measurement format"):
++            capture.named_coasts(
++                self.coast_export().replace(
++                    b"valid=1 direction=1 travel=245",
++                    b"valid=1 direction=1 identifier=private",
++                ),
++                12,
++                "AABBCCDD-1122-3344-5566-001122334455",
++            )
++
+     def test_scoped_marker_image_is_resolved_across_instruments_references(self):
+         image = "aabbccdd-1122-3344-5566-001122334455"
+         cols = ("time", "process", "event-type", "name", "subsystem", "category", "emit-location")
+--- /dev/null
++++ b/tools/live_suggestions_coast.py
+@@ -0,0 +1,370 @@
++#!/usr/bin/env python3
++"""Offline-grade target-scoped presentation lifetimes for three native Suggestions coasts.
++
++The capture host must already prove the physical target, PID, installed container
++and marker image. This module never derives a coast from elapsed time or an idle
++screen and never reads a normal-app file.
++"""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++import xml.etree.ElementTree as ET
++from pathlib import Path
++from typing import Any
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++
++from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # noqa: E402
++
++
++FORMAT_VERSION = 1
++EXPECTED_DIRECTIONS = (1, 1, -1)
++MIN_INTERVALS_PER_COAST = 300
++MAX_FRAME_FREE_NS = 100_000_000
++RELEASE_MATCH_TOLERANCE_NS = 50_000_000
++PRESENTATION_BUDGET_NS = 8_383_333
++
++
++class EvidenceError(Exception):
++    """A sanitized incomplete- or invalid-evidence result."""
++
++    def __init__(self, code: str):
++        super().__init__(code)
++        self.code = code
++
++
++def _read_text(directory: Path, name: str) -> str:
++    """Read one expected private capture file without exposing its path."""
++    try:
++        return (directory / name).read_text(encoding="utf-8")
++    except FileNotFoundError as error:
++        raise EvidenceError(f"missing-{name}") from error
++    except (OSError, UnicodeError) as error:
++        raise EvidenceError(f"unreadable-{name}") from error
++
++
++def _read_json(directory: Path, name: str) -> Any:
++    """Read one private JSON sidecar with a sanitized failure."""
++    try:
++        return json.loads(_read_text(directory, name))
++    except json.JSONDecodeError as error:
++        raise EvidenceError(f"invalid-{name}") from error
++
++
++def _read_trace(directory: Path, name: str) -> list[dict[str, str | None]]:
++    """Read one Instruments table with a sanitized failure."""
++    try:
++        return read_trace_table(_read_text(directory, name))
++    except (ET.ParseError, ValueError) as error:
++        raise EvidenceError(f"invalid-{name}") from error
++
++
++def _integer(value: Any) -> bool:
++    """Whether a value is a JSON integer, excluding booleans."""
++    return isinstance(value, int) and not isinstance(value, bool)
++
++
++def _gestures(directory: Path) -> list[dict[str, int | bool]]:
++    """Validate the runner's fixed three-contact receipt without adding page data."""
++    document = _read_json(directory, "gestures.json")
++    if (
++        not isinstance(document, dict)
++        or set(document) != {"version", "gestures"}
++        or document.get("version") != FORMAT_VERSION
++        or not isinstance(document.get("gestures"), list)
++        or len(document["gestures"]) != len(EXPECTED_DIRECTIONS)
++    ):
++        raise EvidenceError("invalid-gestures")
++    result = document["gestures"]
++    for index, gesture in enumerate(result, 1):
++        if (
++            not isinstance(gesture, dict)
++            or set(gesture) != {"index", "start_mach", "end_mach", "moved"}
++            or gesture.get("index") != index
++            or not _integer(gesture.get("start_mach"))
++            or not _integer(gesture.get("end_mach"))
++            or gesture["start_mach"] < 0
++            or gesture["start_mach"] >= gesture["end_mach"]
++            or gesture.get("moved") is not True
++        ):
++            raise EvidenceError("invalid-gestures")
++    return result
++
++
++def _coasts(directory: Path) -> list[dict[str, int | bool]]:
++    """Validate the exact marker-derived coast sidecar."""
++    document = _read_json(directory, "coasts.json")
++    if (
++        not isinstance(document, dict)
++        or set(document) != {"version", "coasts"}
++        or document.get("version") != FORMAT_VERSION
++        or not isinstance(document.get("coasts"), list)
++        or len(document["coasts"]) != len(EXPECTED_DIRECTIONS)
++    ):
++        raise EvidenceError("invalid-coast-marker-count")
++    result = document["coasts"]
++    for index, coast in enumerate(result, 1):
++        if (
++            not isinstance(coast, dict)
++            or set(coast) != {
++                "index", "start_ns", "end_ns", "valid", "direction", "travel"
++            }
++            or coast.get("index") != index
++            or not _integer(coast.get("start_ns"))
++            or not _integer(coast.get("end_ns"))
++            or coast["start_ns"] < 0
++            or coast["start_ns"] >= coast["end_ns"]
++            or not isinstance(coast.get("valid"), bool)
++            or not _integer(coast.get("direction"))
++            or not _integer(coast.get("travel"))
++            or abs(coast["travel"]) >= 1 << 31
++        ):
++            raise EvidenceError("invalid-coast-markers")
++    return result
++
++
++def _frames(directory: Path) -> list[dict]:
++    """Resolve unique target-attributed presentations and reject lossy ambiguity."""
++    rows = _read_trace(directory, "coreanimation-lifetime-interval.xml")
++    swap_ids = [row.get("swap-id") for row in rows if row.get("swap-id") is not None]
++    frames = frame_presentations(rows)
++    if not frames:
++        raise EvidenceError("no-presented-target-frames")
++    if len(swap_ids) != len(set(swap_ids)) or len(frames) != len(swap_ids):
++        raise EvidenceError("ambiguous-frame-lifetimes")
++    if any(
++        earlier["presented_ns"] >= later["presented_ns"]
++        for earlier, later in zip(frames, frames[1:])
++    ):
++        raise EvidenceError("unordered-frame-lifetimes")
++    return frames
++
++
++def _nearest_rank_ns(values: list[int], numerator: int, denominator: int = 100) -> int:
++    """Return one unrounded nearest-rank percentile for sorted integers."""
++    rank = (numerator * len(values) + denominator - 1) // denominator
++    return values[max(0, rank - 1)]
++
++
++def _limits() -> dict:
++    """Return the fixed qualification limits used by this grader."""
++    return {
++        "format_version": FORMAT_VERSION,
++        "expected_directions": list(EXPECTED_DIRECTIONS),
++        "minimum_intervals_per_coast": MIN_INTERVALS_PER_COAST,
++        "maximum_frame_free_ns": MAX_FRAME_FREE_NS,
++        "release_match_tolerance_ns": RELEASE_MATCH_TOLERANCE_NS,
++        "presentation_budget_ns": PRESENTATION_BUDGET_NS,
++        "percentile_method": "nearest-rank",
++    }
++
++
++def _empty_report(status: str, issues: list[str]) -> dict:
++    """Create an anonymous report when complete evidence is unavailable."""
++    return {
++        "status": status,
++        "limits": _limits(),
++        "aggregate": {
++            "complete_coast_count": 0,
++            "qualified_coast_count": 0,
++            "descriptive_coast_count": 0,
++            "frame_count": 0,
++            "interval_count": 0,
++            "worst_coast_p99_ns": None,
++            "worst_interval_ns": None,
++        },
++        "coasts": [],
++        "issues": issues,
++        "assumptions": [
++            "the host target-scoped frame lifetimes to the verified app PID and container",
++            "the host matched every coast signpost to the expected app image",
++            "native delegate begin/release/end markers, not elapsed time, bound each coast",
++        ],
++    }
++
++
++def _score_coast(
++    index: int,
++    gesture: dict[str, int | bool],
++    coast: dict[str, int | bool],
++    contact: tuple[int, int],
++    frames: list[dict],
++) -> dict:
++    """Describe and assess one complete marker-bounded coast."""
++    issues: list[str] = []
++    start_ns, end_ns = coast["start_ns"], coast["end_ns"]
++    gesture_start, gesture_end = contact
++    expected_direction = EXPECTED_DIRECTIONS[index - 1]
++
++    if not coast["valid"]:
++        issues.append("native-coast-invalid")
++    if coast["direction"] not in (-1, 1):
++        issues.append("missing-or-invalid-direction")
++    if coast["direction"] != expected_direction:
++        issues.append("unexpected-direction")
++    if coast["travel"] == 0 or (coast["direction"] * coast["travel"]) <= 0:
++        issues.append("no-motion-or-direction-mismatch")
++    if abs(coast["travel"]) < 8:
++        issues.append("insufficient-rounded-motion")
++    if not (
++        gesture_start <= start_ns <= gesture_end + RELEASE_MATCH_TOLERANCE_NS
++    ):
++        issues.append("release-marker-outside-its-contact")
++
++    window = [frame for frame in frames if start_ns <= frame["presented_ns"] < end_ns]
++    gaps = [
++        later["presented_ns"] - earlier["presented_ns"]
++        for earlier, later in zip(window, window[1:])
++    ]
++    leading = window[0]["presented_ns"] - start_ns if window else end_ns - start_ns
++    trailing = end_ns - window[-1]["presented_ns"] if window else end_ns - start_ns
++    maximum_gap = max([leading, trailing, *gaps], default=end_ns - start_ns)
++    if not window:
++        issues.append("no-presented-target-frames")
++    elif maximum_gap > MAX_FRAME_FREE_NS:
++        issues.append("frame-hole")
++
++    sorted_gaps = sorted(gaps)
++    p95 = _nearest_rank_ns(sorted_gaps, 95) if sorted_gaps else None
++    p99 = _nearest_rank_ns(sorted_gaps, 99) if sorted_gaps else None
++    descriptive = len(sorted_gaps) < MIN_INTERVALS_PER_COAST
++    if descriptive:
++        issues.append("too-few-presentation-intervals")
++
++    qualified = not issues
++    within_budget = p99 is not None and p99 <= PRESENTATION_BUDGET_NS
++    structural_issues = sorted(set(issues) - {"too-few-presentation-intervals"})
++    result = {
++        "index": index,
++        "window": "native-release-to-did-end-decelerating",
++        "direction": coast["direction"],
++        "rounded_travel_pt": coast["travel"],
++        "duration_ns": end_ns - start_ns,
++        "frame_source": "target-scoped-coreanimation-lifetime-interval",
++        "frame_count": len(window),
++        "interval_count": len(gaps),
++        "p95_ns": p95,
++        "p99_ns": p99,
++        "worst_ns": max(gaps, default=None),
++        "late_count": sum(gap > PRESENTATION_BUDGET_NS for gap in gaps),
++        "late_fraction": (
++            round(sum(gap > PRESENTATION_BUDGET_NS for gap in gaps) / len(gaps), 6)
++            if gaps else None
++        ),
++        "leading_frame_free_ns": leading,
++        "trailing_frame_free_ns": trailing,
++        "maximum_frame_free_ns": maximum_gap,
++        "qualified": qualified,
++        "sample_p99_within_budget": within_budget,
++        "measurement_status": (
++            "inconclusive" if structural_issues else (
++                "descriptive" if descriptive else (
++                    "pass" if within_budget else "miss"
++                )
++            )
++        ),
++        "issues": sorted(set(issues)),
++    }
++    return result
++
++
++def _score(directory: Path) -> dict:
++    """Grade one fully exported three-coast capture without consulting a device."""
++    directory = Path(directory)
++    gestures = _gestures(directory)
++    coasts = _coasts(directory)
++    frames = _frames(directory)
++    clock = _read_trace(directory, "time-info.xml")
++    contacts = []
++    for gesture in gestures:
++        try:
++            contacts.append(mach_window_ns(clock, gesture["start_mach"], gesture["end_mach"]))
++        except ValueError as error:
++            raise EvidenceError("invalid-time-calibration") from error
++
++    global_issues: list[str] = []
++    for index in range(1, len(coasts)):
++        if coasts[index]["start_ns"] <= coasts[index - 1]["end_ns"]:
++            global_issues.append("overlapping-native-coasts")
++        if contacts[index][0] < contacts[index - 1][1]:
++            global_issues.append("overlapping-contacts")
++        if coasts[index - 1]["end_ns"] >= contacts[index][0]:
++            global_issues.append("coast-not-settled-before-next-contact")
++    if frames[0]["presented_ns"] > coasts[0]["start_ns"] or frames[-1]["presented_ns"] < coasts[-1]["end_ns"]:
++        global_issues.append("coasts-outside-trace")
++
++    scored = [
++        _score_coast(index, gesture, coast, contact, frames)
++        for index, (gesture, coast, contact) in enumerate(
++            zip(gestures, coasts, contacts), 1
++        )
++    ]
++    if global_issues:
++        for coast in scored:
++            coast["qualified"] = False
++            coast["measurement_status"] = "inconclusive"
++            coast["issues"] = sorted(set(coast["issues"]) | set(global_issues))
++
++    if global_issues or any(
++        set(coast["issues"]) - {"too-few-presentation-intervals"} for coast in scored
++    ):
++        status = "inconclusive"
++    elif any(coast["interval_count"] < MIN_INTERVALS_PER_COAST for coast in scored):
++        status = "descriptive"
++    elif any(not coast["sample_p99_within_budget"] for coast in scored):
++        status = "miss"
++    else:
++        status = "pass"
++
++    report = {
++        "status": status,
++        "limits": _limits(),
++        "aggregate": {
++            "complete_coast_count": sum(coast["valid"] for coast in coasts),
++            "qualified_coast_count": sum(coast["qualified"] for coast in scored),
++            "descriptive_coast_count": sum(
++                coast["measurement_status"] == "descriptive" for coast in scored
++            ),
++            "frame_count": sum(coast["frame_count"] for coast in scored),
++            "interval_count": sum(coast["interval_count"] for coast in scored),
++            "worst_coast_p99_ns": max(
++                (coast["p99_ns"] for coast in scored if coast["p99_ns"] is not None),
++                default=None,
++            ),
++            "worst_interval_ns": max(
++                (coast["worst_ns"] for coast in scored if coast["worst_ns"] is not None),
++                default=None,
++            ),
++        },
++        "coasts": scored,
++        "issues": sorted(set(global_issues)),
++        "assumptions": _empty_report("inconclusive", [])["assumptions"],
++    }
++    return report
++
++
++def score(directory: Path) -> dict:
++    """Offline-grade one capture, returning inconclusive for malformed evidence."""
++    try:
++        return _score(Path(directory))
++    except EvidenceError as error:
++        return _empty_report("inconclusive", [error.code])
++    except (KeyError, TypeError, ValueError) as error:
++        return _empty_report("inconclusive", [f"invalid-trace-{type(error).__name__}"])
++
++
++def main(argv: list[str] | None = None) -> int:
++    """Print an anonymous report; exit 0 for pass, 1 for miss and 2 otherwise."""
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("directory", type=Path, help="validated offline capture directory")
++    args = parser.parse_args(argv)
++    report = score(args.directory)
++    print(json.dumps(report, indent=2, sort_keys=True))
++    return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[report["status"]]
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+--- /dev/null
++++ b/tools/tests/test_live_suggestions_coast.py
+@@ -0,0 +1,235 @@
++"""Synthetic offline tests for native Suggestions coasting."""
++
++from __future__ import annotations
++
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from tools.live_suggestions_coast import (
++    MAX_FRAME_FREE_NS,
++    MIN_INTERVALS_PER_COAST,
++    PRESENTATION_BUDGET_NS,
++    score,
++)
++
++
++def table(columns, rows):
++    """Create one simplified Instruments XML table."""
++    schema = "".join(f"<col><mnemonic>{column}</mnemonic></col>" for column in columns)
++    body = ""
++    for row in rows:
++        body += "<row>" + "".join(
++            f"<value>{value}</value>" if value is not None else "<sentinel/>"
++            for value in row
++        ) + "</row>"
++    return f'<trace-query-result><node><schema>{schema}</schema>{body}</node></trace-query-result>'
++
++
++def write_capture(
++    directory: Path,
++    *,
++    gap_lists: list[list[int]] | None = None,
++    coast_updates: dict[int, dict] | None = None,
++    duplicate_frame: bool = False,
++) -> list[dict]:
++    """Write a private synthetic capture with three release-to-rest intervals."""
++    if gap_lists is None:
++        gap_lists = [
++            [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST
++            for _ in range(3)
++        ]
++    if coast_updates is None:
++        coast_updates = {}
++    gesture_starts = [10_000_000_000, 20_000_000_000, 30_000_000_000]
++    gestures = {
++        "version": 1,
++        "gestures": [
++            {
++                "index": index,
++                "start_mach": start,
++                "end_mach": start + 20_000_000,
++                "moved": True,
++            }
++            for index, start in enumerate(gesture_starts, 1)
++        ],
++    }
++    directory.joinpath("gestures.json").write_text(json.dumps(gestures))
++    directory.joinpath("time-info.xml").write_text(table(
++        ("mabs-epoch", "timebase-info", "update-time"),
++        (("0", "1/1", "0"),),
++    ))
++
++    lifetime_rows = [(1_000_000_000, 1_000, 1, 1_000, 0, None)]
++    coasts = []
++    swap_id = 2
++    for index, (gesture_start, gaps) in enumerate(zip(gesture_starts, gap_lists), 1):
++        coast_start = gesture_start + 10_000_000
++        presented = coast_start + 1_000_000
++        for gap_index in range(len(gaps) + 1):
++            lifetime_rows.append((
++                presented - 1_000, 1_000, swap_id, 1_000, 0, None
++            ))
++            if gap_index < len(gaps):
++                presented += gaps[gap_index]
++            swap_id += 1
++        coast_end = presented + 1_000_000
++        direction = (1, 1, -1)[index - 1]
++        coast = {
++            "index": index,
++            "start_ns": coast_start,
++            "end_ns": coast_end,
++            "valid": True,
++            "direction": direction,
++            "travel": direction * 200,
++        }
++        coast.update(coast_updates.get(index, {}))
++        coasts.append(coast)
++    lifetime_rows.append((50_000_000_000, 1_000, swap_id, 1_000, 0, None))
++    if duplicate_frame:
++        lifetime_rows.append(lifetime_rows[-1])
++    directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
++        ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
++        lifetime_rows,
++    ))
++    directory.joinpath("coasts.json").write_text(json.dumps({
++        "version": 1, "coasts": coasts
++    }))
++    return coasts
++
++
++class LiveSuggestionsCoastTests(unittest.TestCase):
++    """Fail closed on synthetic false-pass edges without touching a device."""
++
++    def setUp(self):
++        self.temporary = tempfile.TemporaryDirectory()
++        self.directory = Path(self.temporary.name)
++
++    def tearDown(self):
++        self.temporary.cleanup()
++
++    def test_three_complete_raw_boundary_coasts_qualify(self):
++        write_capture(self.directory)
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "pass")
++        self.assertEqual(report["aggregate"]["qualified_coast_count"], 3)
++        self.assertTrue(all(
++            coast["p99_ns"] == PRESENTATION_BUDGET_NS for coast in report["coasts"]
++        ))
++        self.assertTrue(all(coast["direction"] in (-1, 1) for coast in report["coasts"]))
++
++    def test_one_nanosecond_nearest_rank_miss_is_not_rounded_away(self):
++        regular = PRESENTATION_BUDGET_NS
++        miss = [regular] * (MIN_INTERVALS_PER_COAST - 4) + [regular + 1] * 4
++        write_capture(self.directory, gap_lists=[
++            [regular] * MIN_INTERVALS_PER_COAST,
++            miss,
++            [regular] * MIN_INTERVALS_PER_COAST,
++        ])
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "miss")
++        self.assertEqual(report["coasts"][1]["p99_ns"], regular + 1)
++        self.assertEqual(report["coasts"][1]["late_count"], 4)
++
++    def test_short_fast_sample_remains_descriptive_not_qualified(self):
++        write_capture(self.directory, gap_lists=[
++            [PRESENTATION_BUDGET_NS] * 40,
++            [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST,
++            [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST,
++        ])
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "descriptive")
++        self.assertFalse(report["coasts"][0]["qualified"])
++        self.assertEqual(report["coasts"][0]["measurement_status"], "descriptive")
++        self.assertIn(
++            "too-few-presentation-intervals",
++            report["coasts"][0]["issues"],
++        )
++
++    def test_invalid_cancellation_zero_motion_and_missing_direction_are_inconclusive(self):
++        cases = (
++            {1: {"valid": False}},
++            {2: {"direction": 0}},
++            {3: {"travel": 0}},
++            {2: {"direction": -1, "travel": -200}},
++        )
++        for updates in cases:
++            with self.subTest(updates=updates):
++                with tempfile.TemporaryDirectory() as directory:
++                    write_capture(Path(directory), coast_updates=updates)
++                    report = score(Path(directory))
++                    self.assertEqual(report["status"], "inconclusive")
++
++    def test_missing_marker_end_is_not_treated_as_idle_or_timeout(self):
++        coasts = write_capture(self.directory)
++        document = {
++            "version": 1,
++            "coasts": coasts[:-1],
++        }
++        self.directory.joinpath("coasts.json").write_text(json.dumps(document))
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "inconclusive")
++        self.assertEqual(report["issues"], ["invalid-coast-marker-count"])
++
++    def test_internal_or_edge_frame_hole_rejects_the_coast(self):
++        gaps = [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST
++        gaps[100] = MAX_FRAME_FREE_NS + 1
++        write_capture(self.directory, gap_lists=[
++            gaps,
++            [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST,
++            [PRESENTATION_BUDGET_NS] * MIN_INTERVALS_PER_COAST,
++        ])
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "inconclusive")
++        self.assertIn("frame-hole", report["coasts"][0]["issues"])
++
++    def test_new_touch_or_page_change_cannot_overlap_an_active_coast(self):
++        coasts = write_capture(self.directory)
++        coasts[1]["start_ns"] = coasts[0]["end_ns"] - 1
++        self.directory.joinpath("coasts.json").write_text(json.dumps({
++            "version": 1, "coasts": coasts
++        }))
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "inconclusive")
++        self.assertIn("overlapping-native-coasts", report["coasts"][0]["issues"])
++
++    def test_release_marker_from_another_contact_is_rejected(self):
++        coasts = write_capture(self.directory)
++        coasts[0]["start_ns"] += 100_000_000
++        coasts[0]["end_ns"] += 100_000_000
++        self.directory.joinpath("coasts.json").write_text(json.dumps({
++            "version": 1, "coasts": coasts
++        }))
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "inconclusive")
++        self.assertIn(
++            "release-marker-outside-its-contact",
++            report["coasts"][0]["issues"],
++        )
++
++    def test_duplicate_target_frame_ids_are_not_a_silent_pass(self):
++        write_capture(self.directory, duplicate_frame=True)
++
++        report = score(self.directory)
++
++        self.assertEqual(report["status"], "inconclusive")
++        self.assertEqual(report["issues"], ["ambiguous-frame-lifetimes"])
++
++
++if __name__ == "__main__":
++    unittest.main()

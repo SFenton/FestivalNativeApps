@@ -1,0 +1,175 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 0f113787b63f417d4597f5be178b24c78eb0dd43..f5ad8882aa4c241dad2151a05556a734a9e5563d 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -150,6 +150,7 @@ final class UKSuggestionsViewController:
+     private var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
+     private var measuredAt: (width: CGFloat, traits: UITraitCollection)?
+     private var headings: [String: UIView] = [:]
++    private var pendingFirstHeadingLookups = Set<String>()
+     private var logicalIndices: [String: Int] = [:]
+     private var previousVisible: Set<Int> = []
+     private var previousDirection: SongsArtworkDirection?
+@@ -196,6 +197,7 @@ final class UKSuggestionsViewController:
+     private struct AmortizedAppendGeometry {
+         var heights: [Item: CGFloat] = [:]
+         var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
++        var fittedHeadings: [String: UIView] = [:]
+     }
+     private enum AmortizedAppendWork {
+         case heading(SuggestionCategory)
+@@ -206,6 +208,8 @@ final class UKSuggestionsViewController:
+     private var releasedEpoch: UInt?
+     private static let usesAmortizedFeedAppendTrial =
+         ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
++    private static let keepsFittedHeadings =
++        ProcessInfo.processInfo.environment["FST_TRIAL_KEEP_FITTED_HEADINGS"] == "1"
+     private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
+     private static let amortizedAppendItemsPerFrame = 12
+     private static let amortizedAppendMaximumFrames = 16
+@@ -583,7 +587,7 @@ final class UKSuggestionsViewController:
+         await viewModel.ensureLoaded(session: session)
+     }
+ 
+-    private func updateList() {
++    private func updateList(fittedHeadings: [String: UIView] = [:]) {
+         // A publication notification can precede its replacement catalogue. Do not fit the old
+         // mix against new score/artwork state and then fit the real replacement a second time.
+         if let renderedRevision, renderedRevision != session.publicationRevision,
+@@ -693,7 +697,8 @@ final class UKSuggestionsViewController:
+         let rows: [Item] = continuations.flatMap { category -> [Item] in
+             let items: [Item] = [.heading(category.id)] + category.songs.map { .song(category.id, $0.id) }
+             if inputsChanged || renderedCategories[category.id] != category {
+-                headings[category.id] = nil
++                headings[category.id] = !inputsChanged && renderedCategories[category.id] == nil
++                    ? fittedHeadings[category.id] : nil
+                 changed.append(contentsOf: items.filter(existing.contains))
+             }
+             return items
+@@ -970,7 +975,8 @@ final class UKSuggestionsViewController:
+         ContinuationFixtureStage.mark(
+             "amortized-commit", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
+         )
+-        updateList()
++        pendingFirstHeadingLookups = Set(appended.map(\.id))
++        updateList(fittedHeadings: geometry.fittedHeadings)
+     }
+ 
+     /// Measures one real compact item with the same helpers used by `sizeForItemAt`.
+@@ -982,6 +988,10 @@ final class UKSuggestionsViewController:
+             let heading = UKSuggestionCardView.makeHeading(for: category)
+             geometry.heights[.heading(category.id)] =
+                 Self.compactHeadingHeight(of: heading, width: width)
++            if Self.keepsFittedHeadings {
++                heading.accessibilityIdentifier = "fst.suggestions.category.\(category.id)"
++                geometry.fittedHeadings[category.id] = heading
++            }
+         case let .song(category, song, segment):
+             let key = UKSuggestionRowHeightKey(key: category.id, item: song)
+             let body: CGFloat
+@@ -1221,6 +1231,10 @@ final class UKSuggestionsViewController:
+     }
+ 
+     private func heading(for id: String) -> UIView {
++        if pendingFirstHeadingLookups.remove(id) != nil {
++            ContinuationFixtureStage.mark(headings[id] != nil ? "first-heading-reuse" : "first-heading-create",
++                                          viewModel.mixGeneration, viewModel.batchGeneration, pendingFirstHeadingLookups.count)
++        }
+         if let heading = headings[id] { return heading }
+         guard let category = renderedCategories[id] else { preconditionFailure("Missing Suggestions heading") }
+         let heading = UKSuggestionCardView.makeHeading(for: category)
+@@ -1486,6 +1500,7 @@ final class UKSuggestionsViewController:
+ 
+     /// Clears UI-owned reuse and continuation state after a mix or account change.
+     private func resetRenderedMix() {
++        pendingFirstHeadingLookups.removeAll()
+         cancelAmortizedAppend(applyFallback: false)
+         headings.removeAll()
+         heights.removeAll()
+diff --git a/capture.py b/capture.py
+index 58a7817d296668d54eeec27e85dcbbe0275c3982..25d4b98f341594f3fc895dafca4c4ea33898e079 100644
+--- a/capture.py
++++ b/capture.py
+@@ -73,7 +73,7 @@ def run(args):
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     for flag in args.flag:
+-        cap.require(flag == "FST_TRIAL_AMORTIZED_FEED_APPEND" and flag not in flags,
++        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_KEEP_FITTED_HEADINGS"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+diff --git a/exact_feed_grader.py b/exact_feed_grader.py
+index 4279669fb06e966f80d4826e55912d8ec6d53577..259d023a793fdb4f57ff515ca58116c91287a97e 100644
+--- a/exact_feed_grader.py
++++ b/exact_feed_grader.py
+@@ -16,7 +16,8 @@ EDGE_NS = 25_000_000
+ EPSILON = 1e-6
+ STAGES = ("claim", "task-enter", "actor-enter", "actor-exit", "model-ready",
+           "await-return", "before-apply", "after-apply",
+-          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback")
++          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback",
++          "first-heading-reuse", "first-heading-create")
+ 
+ 
+ def tsv(path, fields):
+diff --git a/grade_heading_reuse.py b/grade_heading_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a93f16349ff7263f137b23f2131bc3ce081d8af
+--- /dev/null
++++ b/grade_heading_reuse.py
+@@ -0,0 +1,54 @@
++"""Verify that the measured views actually reached collection cells; keep the full-coast gate distinct."""
++import csv
++import json
++import sys
++from pathlib import Path
++from capture import cap
++from exact_feed_grader import score, compare
++from work import diagnose
++
++
++def describe(directory, capture):
++    """Keep first lookups within the designated native coast, not later stationary layout."""
++    first = capture["first_10_to_20"]
++    cap.require(first.get("cross_during_coast") is True and first["triggering_gesture"] == 3,
++                "Missing unbroken third-flick append")
++    coast = capture["coasts"][2]
++    with (directory/"stages.tsv").open() as source:
++        rows = list(csv.DictReader(source, delimiter="\t"))
++    begin = int(coast["phase_markers"][1]["mach"])
++    end = int(coast["phase_markers"][2]["mach"])
++    names = [r["kind"] for r in rows if begin <= int(r["mach"]) <= end]
++    cap.require(names.count("amortized-commit") == 1, "The common prepared-append path was not exercised")
++    seen = [s for s in names if s.startswith("first-heading-")]
++    cap.require(0 < len(seen) <= 10, "No bounded first-use witnesses")
++    w = diagnose(directory)["coasts"][2]
++    geom = first["after_geometry"]
++    return {"first_heading_cache_hits":seen.count("first-heading-reuse"),"first_heading_builds":seen.count("first-heading-create"),
++            "expected_postappend_bottom":float(geom["max_y"]), "crossed_pt":first["observed_same_coast_travel_beyond_old_bottom_pt"],
++            "p99_ns":w["p99_ns"],"hitches":w["hitches"],"hitch_ns":w["hitch_ns"],"render_over":w["render_over_budget"],
++            "max_gap_ns":coast["frame_presentation"]["presentation_interval_max_ns"]}
++
++
++def compare_pair(left, right):
++    """Qualify geometry, input and actual crossing separately from any benefit in frame delivery."""
++    a,b=score(left),score(right)
++    cap.require(a["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == b["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == "1"
++                and b["launch"]["flags"].get("FST_TRIAL_KEEP_FITTED_HEADINGS") == "1","Not the declared experiment")
++    matched=compare(a,b,.15,100,.10)
++    cap.require(not matched["capture_issues"], "Capture identities do not match")
++    x,y=describe(left,a),describe(right,b)
++    cap.require(x["first_heading_cache_hits"] == y["first_heading_builds"] == 0
++                and x["first_heading_builds"] > 0 and y["first_heading_cache_hits"] > 0,
++                "Not a witnessed treatment versus stock fitting")
++    cap.require(abs(x["expected_postappend_bottom"]-y["expected_postappend_bottom"])<=1,
++                "Prepared views changed feed geometry")
++    equivalent=matched["pairs"][2]["latency_comparable"]
++    return {"control":x, "candidate":y, "third_pair":matched["pairs"][2],
++            "warrants_repeat":equivalent and y["p99_ns"] <= x["p99_ns"]+50_000
++            and y["hitches"] < x["hitches"] and y["hitch_ns"] < x["hitch_ns"]
++            and y["render_over"] <= x["render_over"] and y["max_gap_ns"] <= x["max_gap_ns"]+50_000}
++
++
++if __name__ == "__main__":
++    print(json.dumps(compare_pair(*(Path(p).resolve(strict=True) for p in sys.argv[1:])),indent=2,allow_nan=False))

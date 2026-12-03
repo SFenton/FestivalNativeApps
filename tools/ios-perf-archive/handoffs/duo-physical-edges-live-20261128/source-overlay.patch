@@ -1,0 +1,157 @@
+--- a/apple/Apps/iOS/Info.plist
++++ b/apple/Apps/iOS/Info.plist
+@@ -7,7 +7,7 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>FST</string>
++	<string>$(FST_COMPARISON_DISPLAY_NAME)</string>
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
+ 	<key>CFBundleIdentifier</key>
+@@ -24,6 +24,10 @@
+ 	<string>$(CURRENT_PROJECT_VERSION)</string>
+ 	<key>FSTGitSHA</key>
+ 	<string>$(FST_GIT_SHA)</string>
++	<key>FSTComparisonRoute</key>
++	<string>fullRankings:Solo_Guitar</string>
++	<key>FSTHideNativeScrollEdges</key>
++	<string>$(FST_COMPARISON_HIDE_NATIVE_SCROLL_EDGES)</string>
+ 	<key>ITSAppUsesNonExemptEncryption</key>
+ 	<false/>
+ 	<key>NSAppTransportSecurity</key>
+--- a/apple/Sources/FestivalUI/App/FestivalLaunch.swift
++++ b/apple/Sources/FestivalUI/App/FestivalLaunch.swift
+@@ -61,6 +61,18 @@
+         debugSelectedBand = debug.debugSelectedBand()
+         if debug.anonymous { selectionStorage = nil }
+         #endif
++        if let route = Bundle.main.object(forInfoDictionaryKey: "FSTComparisonRoute") as? String {
++            guard route == "fullRankings:Solo_Guitar" else {
++                fatalError("Unsupported live comparison route")
++            }
++            initialSection = .leaderboards
++            initialRoute = .fullRankings(
++                instrument: .lead, rankBy: RankingMetric.totalscore.rawValue
++            )
++            // This paired scratch comparison always launches anonymously and never
++            // persists a later profile choice into either separately installed app.
++            selectionStorage = nil
++        }
+         let session: FestivalSession
+         if let shared = processSession {
+             session = shared
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+@@ -54,6 +54,7 @@
+     /// The simulated Duo window readout (`UKDebugDuoWindowReadout`), Debug only.
+     var duoReadout: UIView?
+     var splitOpenSections: Set<FestivalSection> = []
++    private var comparisonLaunchReapplied = false
+     var refreshTask: Task<Void, Never>?
+     private var needsNotificationRefreshOnForeground = false
+     var openingApplied = false
+@@ -147,6 +148,7 @@
+         super.viewDidAppear(animated)
+         applyOpeningSheets()
+         Task { await applyWindowRoute() }
++        reapplyComparisonLaunchAfterRestoration()
+     }
+ 
+     deinit {
+@@ -203,6 +205,33 @@
+         syncTabSelection()
+     }
+ 
++    /// The physical-Duo comparison's initial tab/path can be replaced by native
++    /// layout or scene restoration. Apply the fixed launch destination once after
++    /// that sequence settles, without observing later user navigation.
++    private func reapplyComparisonLaunchAfterRestoration() {
++        guard !comparisonLaunchReapplied,
++              let raw = Bundle.main.object(forInfoDictionaryKey: "FSTComparisonRoute") as? String,
++              raw == "fullRankings:Solo_Guitar" else { return }
++        comparisonLaunchReapplied = true
++        Task { @MainActor [weak self] in
++            try? await Task.sleep(for: .seconds(2.5))
++            guard let self else { return }
++            let route = AppRoute.fullRankings(
++                instrument: .lead, rankBy: RankingMetric.totalscore.rawValue
++            )
++            searchActive = false
++            shellState.searchActive = false
++            selected = .leaderboards
++            shellState.selectedSection = .leaderboards
++            stackFor(.leaderboards)?.setPath([route], animated: false)
++            syncTabSelection()
++            refreshChrome()
++            updateFloatingTools()
++            updateEdgeSwipe()
++            drawerReload()
++        }
++    }
++
+     /// The sheets and drawer a launch asks to start with, once the window is on screen.
+     private func applyOpeningSheets() {
+         guard didApplyLaunch, !openingApplied else { return }
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift
+@@ -52,6 +52,15 @@
+     private var selectedRowHeight: CGFloat = 0
+     private var pager: UKRankingsPagerView?
+     private var coveredPosition: (key: RequestKey, viewport: CGSize, offset: CGPoint)?
++    private var hidesNativeScrollEdges: Bool {
++        guard let raw = Bundle.main.object(forInfoDictionaryKey: "FSTHideNativeScrollEdges") else {
++            return false
++        }
++        if let value = raw as? Bool { return value }
++        if let value = raw as? NSNumber { return value.boolValue }
++        let string = (raw as? String)?.lowercased()
++        return string == "yes" || string == "true" || string == "1"
++    }
+ 
+     /// Creates the screen for an instrument's board.
+     ///
+@@ -158,7 +167,14 @@
+         ukInstallAccountItems()
+         ukSetPageTitle(pageTitle, mode: .inline)
+         setContentScrollView(boardView.collectionView, for: .top)
+-        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
++        if hidesNativeScrollEdges {
++            if #available(iOS 26.0, *) {
++                boardView.collectionView.topEdgeEffect.isHidden = true
++                boardView.collectionView.bottomEdgeEffect.isHidden = true
++            }
++        } else {
++            pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
++        }
+         boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
+         #if DEBUG
+         if ProcessInfo.processInfo.environment["FST_DEBUG_RANKINGS_VIEWPORT"] == "1" {
+--- a/apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsRoutes.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsRoutes.swift
+@@ -74,6 +74,9 @@
+ 
+     /// Swaps in the lifecycle observers once.
+     static func install() {
++        if Bundle.main.object(forInfoDictionaryKey: "FSTComparisonRoute") != nil {
++            return
++        }
+         guard !installed else { return }
+         installed = true
+         swap(#selector(UIViewController.viewDidAppear(_:)), #selector(UIViewController.ukfrViewDidAppear(_:)))
+--- a/apple/project.yml
++++ b/apple/project.yml
+@@ -19,10 +19,12 @@
+       properties:
+         # Home Screen label: the full name truncates under the icon on iPhone/iPad, so
+         # use the PWA's short name (web manifest short_name "FST"). macOS keeps the full name.
+-        CFBundleDisplayName: FST
++        CFBundleDisplayName: $(FST_COMPARISON_DISPLAY_NAME)
+         CFBundleShortVersionString: $(MARKETING_VERSION)
+         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+         FSTGitSHA: $(FST_GIT_SHA)
++        FSTComparisonRoute: fullRankings:Solo_Guitar
++        FSTHideNativeScrollEdges: $(FST_COMPARISON_HIDE_NATIVE_SCROLL_EDGES)
+         UILaunchScreen:
+           UIColorName: FestivalLaunchBackground
+         CADisableMinimumFrameDurationOnPhone: true

@@ -1,0 +1,320 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -180,6 +180,32 @@
+     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
+     private var presentationGeneration = 0
+     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
++    private struct AmortizedAppendAttempt {
++        let id: UUID
++        let token: SuggestionsPaginationPolicy.Token
++        let accountID: String?
++        let publicationRevision: Int
++        let presentationGeneration: Int
++        let window: UIWindow
++        let gate: UKReloadGate
++        let width: CGFloat
++        let traits: UITraitCollection
++        let forwardOffset: CGFloat
++    }
++    private struct AmortizedAppendGeometry {
++        var heights: [Item: CGFloat] = [:]
++        var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
++    }
++    private enum AmortizedAppendWork {
++        case heading(SuggestionCategory)
++        case song(SuggestionCategory, SuggestionSongItem, FestivalGroupSegment)
++    }
++    private var amortizedAppendAttempt: AmortizedAppendAttempt?
++    private static let usesAmortizedFeedAppendTrial =
++        ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
++    private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
++    private static let amortizedAppendItemsPerFrame = 12
++    private static let amortizedAppendMaximumFrames = 16
+     private struct FooterState: Equatable {
+         let more: Bool
+         let loading: Bool
+@@ -333,6 +359,7 @@
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        cancelAmortizedAppend(applyFallback: true)
+         groupedDrag = nil
+         cancelCardWarmup()
+         artworkVisible = false
+@@ -432,6 +459,7 @@
+     // MARK: Build
+ 
+     override func build() {
++        cancelAmortizedAppend(applyFallback: false)
+         mode = nil
+         gate = nil
+         inner = nil
+@@ -554,6 +582,15 @@
+     }
+ 
+     private func updateList() {
++        _ = SuggestionsPaginationPolicy.Token(
++            mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration,
++            filter: viewModel.filter, visibleInstruments: visibleInstruments
++        )
++        _ = FooterState(more: viewModel.hasMore, loading: viewModel.isLoadingMore)
++        _ = viewModel.categories.count
++        _ = viewModel.loadState
++        _ = viewModel.currentSeason
++        guard amortizedAppendAttempt == nil else { return }
+         // A publication notification can precede its replacement catalogue. Do not fit the old
+         // mix against new score/artwork state and then fit the real replacement a second time.
+         if let renderedRevision, renderedRevision != session.publicationRevision,
+@@ -791,6 +828,187 @@
+         return card
+     }
+ 
++    // MARK: Amortized continuation sizing
++
++    /// Arms exact, fixture-only sizing for a continuation that is actually coasting forward.
++    private func armAmortizedAppend(for token: SuggestionsPaginationPolicy.Token) -> UUID? {
++        let width = max(1, collection.bounds.width - 32)
++        guard Self.usesAmortizedFeedAppendTrial,
++              mode == .list, artworkVisible, usesCompactRows, groupSize == desiredGroupSize,
++              visibleList.count >= groupSize,
++              collection.isDecelerating, !collection.isDragging, !collection.isTracking,
++              !collection.isScrollAnimating, !collection.ukScrollReflowIsActive,
++              artworkDirection == .forward, !collection.isHidden, inner == nil,
++              collection.window?.windowScene?.activationState == .foregroundActive,
++              !FestivalSheetCoverage.shared.isCovered,
++              gate?.contentView.isUserInteractionEnabled == true,
++              loadedAccountId == session.selectedPlayer?.accountId,
++              session.playerLoadState == .available,
++              renderedRevision == session.publicationRevision,
++              renderedBoundary == token, continuationClaims.latest == token,
++              viewModel.loadState == .loaded, !viewModel.isLoadingMore,
++              viewModel.mixGeneration == token.mixGeneration,
++              viewModel.batchGeneration == token.batchGeneration + 1,
++              viewModel.filter == token.filter, visibleInstruments == token.visibleInstruments,
++              renderedInstruments == token.visibleInstruments,
++              measuredAt?.width == width, measuredAt?.traits == collection.traitCollection,
++              let window = collection.window, let gate else {
++            return nil
++        }
++        let attempt = AmortizedAppendAttempt(
++            id: UUID(), token: token, accountID: loadedAccountId,
++            publicationRevision: session.publicationRevision,
++            presentationGeneration: presentationGeneration, window: window, gate: gate,
++            width: width, traits: collection.traitCollection,
++            forwardOffset: collection.contentOffset.y
++        )
++        amortizedAppendAttempt = attempt
++        ContinuationFixtureStage.mark(
++            "amortized-arm", token.mixGeneration, token.batchGeneration, visibleList.count
++        )
++        return attempt.id
++    }
++
++    /// Whether the exact candidate still describes the active page and forward coast.
++    private func amortizedAppendIsLive(_ id: UUID, completed: Bool) -> Bool {
++        guard let attempt = amortizedAppendAttempt, attempt.id == id,
++              mode == .list, artworkVisible,
++              viewIfLoaded?.window === attempt.window,
++              collection.window === attempt.window,
++              gate === attempt.gate,
++              collection.window?.windowScene?.activationState == .foregroundActive,
++              !FestivalSheetCoverage.shared.isCovered,
++              usesCompactRows, groupSize == desiredGroupSize,
++              visibleList.count >= groupSize,
++              gate?.contentView.isUserInteractionEnabled == true,
++              !collection.isHidden, inner == nil,
++              collection.isDecelerating, !collection.isDragging, !collection.isTracking,
++              !collection.isScrollAnimating, !collection.ukScrollReflowIsActive,
++              artworkDirection == .forward,
++              collection.contentOffset.y >= attempt.forwardOffset - 0.5,
++              presentationGeneration == attempt.presentationGeneration,
++              session.selectedPlayer?.accountId == attempt.accountID,
++              session.playerLoadState == .available,
++              session.publicationRevision == attempt.publicationRevision,
++              loadedAccountId == attempt.accountID,
++              renderedRevision == attempt.publicationRevision,
++              renderedBoundary == attempt.token,
++              continuationClaims.latest == attempt.token,
++              viewModel.loadState == .loaded, !viewModel.isLoadingMore,
++              viewModel.mixGeneration == attempt.token.mixGeneration,
++              viewModel.batchGeneration == attempt.token.batchGeneration + (completed ? 1 : 0),
++              viewModel.filter == attempt.token.filter,
++              visibleInstruments == attempt.token.visibleInstruments,
++              renderedInstruments == attempt.token.visibleInstruments,
++              max(1, collection.bounds.width - 32) == attempt.width,
++              collection.traitCollection == attempt.traits else {
++            return false
++        }
++        return true
++    }
++
++    /// Prepares exact continuation sizes off the snapshot and merges them only after the last guard.
++    private func prepareAmortizedAppend(_ id: UUID) async {
++        guard amortizedAppendIsLive(id, completed: true) else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        guard let attempt = amortizedAppendAttempt else { return }
++        let appendedIDs = viewModel.latestBatchIds
++        let appended = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments).filter {
++            appendedIDs.contains($0.id)
++        }
++        var work: [AmortizedAppendWork] = []
++        for category in appended {
++            work.append(.heading(category))
++            for (index, song) in category.songs.enumerated() {
++                work.append(.song(
++                    category, song, .position(index: index, count: category.songs.count, columns: 1)
++                ))
++            }
++        }
++        ContinuationFixtureStage.mark(
++            "amortized-prepare-begin", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
++        )
++        var geometry = AmortizedAppendGeometry()
++        var cursor = 0
++        var frames = 0
++        let frame = UKOpeningFrame()
++        while cursor < work.count, frames < Self.amortizedAppendMaximumFrames {
++            await frame.next()
++            guard !Task.isCancelled else {
++                cancelAmortizedAppend(id: id, applyFallback: false)
++                return
++            }
++            guard amortizedAppendIsLive(id, completed: true) else {
++                cancelAmortizedAppend(id: id, applyFallback: true)
++                return
++            }
++            frames += 1
++            let deadline = DispatchTime.now().uptimeNanoseconds + Self.amortizedAppendFrameBudgetNanoseconds
++            var items = 0
++            repeat {
++                prepareAmortizedHeight(work[cursor], width: attempt.width, into: &geometry)
++                cursor += 1
++                items += 1
++            } while cursor < work.count
++                    && items < Self.amortizedAppendItemsPerFrame
++                    && DispatchTime.now().uptimeNanoseconds < deadline
++        }
++        guard cursor == work.count,
++              !Task.isCancelled,
++              amortizedAppendIsLive(id, completed: true),
++              amortizedAppendAttempt?.id == id else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        amortizedAppendAttempt = nil
++        heights.merge(geometry.heights) { _, prepared in prepared }
++        rowHeights.merge(geometry.rowHeights) { _, prepared in prepared }
++        ContinuationFixtureStage.mark(
++            "amortized-commit", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
++        )
++        updateList()
++    }
++
++    /// Measures one real compact item with the same helpers used by `sizeForItemAt`.
++    private func prepareAmortizedHeight(
++        _ work: AmortizedAppendWork, width: CGFloat, into geometry: inout AmortizedAppendGeometry
++    ) {
++        switch work {
++        case let .heading(category):
++            let heading = UKSuggestionCardView.makeHeading(for: category)
++            geometry.heights[.heading(category.id)] =
++                Self.compactHeadingHeight(of: heading, width: width)
++        case let .song(category, song, segment):
++            let key = UKSuggestionRowHeightKey(key: category.id, item: song)
++            let body: CGFloat
++            if let key, let prepared = geometry.rowHeights[key] {
++                body = prepared
++            } else {
++                let row = UKSuggestionContinuationCell.makeRow(
++                    song, key: category.id, context: context, season: viewModel.currentSeason,
++                    instruments: renderedInstruments
++                )
++                body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
++                if let key { geometry.rowHeights[key] = body }
++            }
++            geometry.heights[.song(category.id, song.id)] =
++                Self.compactSongHeight(body: body, segment: segment)
++        }
++    }
++
++    /// Drops attempt-local views and falls back to the ordinary observation-backed result.
++    private func cancelAmortizedAppend(id: UUID? = nil, applyFallback: Bool) {
++        guard amortizedAppendAttempt != nil,
++              id == nil || amortizedAppendAttempt?.id == id else { return }
++        let mix = amortizedAppendAttempt?.token.mixGeneration ?? viewModel.mixGeneration
++        let batch = viewModel.batchGeneration
++        amortizedAppendAttempt = nil
++        ContinuationFixtureStage.mark("amortized-fallback", mix, batch, viewModel.categories.count)
++        if applyFallback { updateList() }
++    }
++
+     /// Builds a newly appended page before native recycling asks for it during a fast fling.
+     ///
+     /// One card is prepared per display-sized yield, while the data-source provider keeps
+@@ -978,7 +1196,7 @@
+                 return sum + view.fittedHeight(at: width, traits: collectionView.traitCollection)
+             }
+         case .heading(let id):
+-            height = 8 + UKSelfSizing.fittingHeight(of: heading(for: id), width: max(1, width - 8))
++            height = Self.compactHeadingHeight(of: heading(for: id), width: width)
+         case .song(let categoryID, let songID):
+             let (song, segment) = continuationSong(id: songID, categoryID: categoryID)
+             let key = UKSuggestionRowHeightKey(key: categoryID, item: song)
+@@ -990,8 +1208,7 @@
+                 body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
+                 if let key { rowHeights[key] = body }
+             }
+-            height = body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
+-                + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
++            height = Self.compactSongHeight(body: body, segment: segment)
+         case .footer:
+             let footer = UKSuggestionFooterCell()
+             footer.configure(hasMore: viewModel.hasMore, isLoadingMore: viewModel.isLoadingMore, startNewMix: {})
+@@ -1016,6 +1233,15 @@
+         return (category.songs[i], .position(index: i, count: category.songs.count, columns: 1))
+     }
+ 
++    private static func compactHeadingHeight(of heading: UIView, width: CGFloat) -> CGFloat {
++        8 + UKSelfSizing.fittingHeight(of: heading, width: max(1, width - 8))
++    }
++
++    private static func compactSongHeight(body: CGFloat, segment: FestivalGroupSegment) -> CGFloat {
++        body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
++            + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
++    }
++
+     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+         #if DEBUG
+         if indexPath.section == 0 {
+@@ -1254,6 +1480,7 @@
+ 
+     /// Clears UI-owned reuse and continuation state after a mix or account change.
+     private func resetRenderedMix() {
++        cancelAmortizedAppend(applyFallback: false)
+         headings.removeAll()
+         heights.removeAll()
+         rowHeights.removeAll()
+@@ -1293,8 +1520,10 @@
+                 filter: self.viewModel.filter,
+                 visibleInstruments: self.visibleInstruments
+             )
++            var amortizedAppendID: UUID?
+             defer {
+                 if current == token,
++                   amortizedAppendID == nil,
+                    ProcessInfo.processInfo.environment["FST_TRIAL_PROMPT_APPEND"] == "1",
+                    !Task.isCancelled,
+                    self.mode == .list,
+@@ -1324,6 +1553,10 @@
+             ContinuationFixtureStage.mark("task-enter", token.mixGeneration, token.batchGeneration, self.visibleList.count)
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+             ContinuationFixtureStage.mark("await-return", self.viewModel.mixGeneration, self.viewModel.batchGeneration, self.viewModel.categories.count)
++            amortizedAppendID = self.armAmortizedAppend(for: token)
++            if let amortizedAppendID {
++                await self.prepareAmortizedAppend(amortizedAppendID)
++            }
+         }
+     }
+ }

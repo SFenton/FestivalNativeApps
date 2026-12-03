@@ -1,0 +1,292 @@
+diff --git a/apple/Sources/FestivalUI/App/PagePresentationDemand.swift b/apple/Sources/FestivalUI/App/PagePresentationDemand.swift
+new file mode 100644
+index 000000000..573505235
+--- /dev/null
++++ b/apple/Sources/FestivalUI/App/PagePresentationDemand.swift
+@@ -0,0 +1,61 @@
++// MARK: - Page presentation demand
++
++/// Holds whether a page is lifecycle-live and genuinely presented, plus one coalesced
++/// update for work that may wait until the page can next be shown.
++struct PagePresentationDemand: Equatable {
++    /// The presentation change caused by one lifecycle or shell update.
++    enum VisibilityChange: Equatable {
++        case unchanged
++        case becameVisible
++        case becameHidden
++    }
++
++    private(set) var lifecycleVisible = false
++    private(set) var presentationVisible = true
++    private(set) var updatePending = false
++
++    /// Whether both UIKit lifecycle and shell presentation permit page work.
++    var isVisible: Bool { lifecycleVisible && presentationVisible }
++
++    /// Records the controller's appearance lifecycle.
++    ///
++    /// - Parameter visible: True from `viewWillAppear`, false from `viewWillDisappear`.
++    /// - Returns: Whether the page became visible or hidden.
++    @discardableResult
++    mutating func setLifecycleVisible(_ visible: Bool) -> VisibilityChange {
++        let before = isVisible
++        lifecycleVisible = visible
++        return change(from: before)
++    }
++
++    /// Records whether the shell owns this page as a genuinely visible pane.
++    ///
++    /// - Parameter visible: True only for the selected stack's uncovered visible pages.
++    /// - Returns: Whether the page became visible or hidden.
++    @discardableResult
++    mutating func setPresentationVisible(_ visible: Bool) -> VisibilityChange {
++        let before = isVisible
++        presentationVisible = visible
++        return change(from: before)
++    }
++
++    /// Requests one coalesced page update.
++    ///
++    /// - Returns: True when the update can run now. Hidden requests stay pending.
++    @discardableResult
++    mutating func requestUpdate() -> Bool {
++        guard isVisible else {
++            updatePending = true
++            return false
++        }
++        updatePending = false
++        return true
++    }
++
++    private mutating func change(from before: Bool) -> VisibilityChange {
++        let after = isVisible
++        if !before && after { return .becameVisible }
++        if before && !after { return .becameHidden }
++        return .unchanged
++    }
++}
+diff --git a/apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift b/apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift
+index d80d880ab..c7bc939db 100644
+--- a/apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift
+@@ -21,6 +21,17 @@ protocol UKSectionStackHost: AnyObject {
+     func stackDidChangePath(_ stack: UKSectionStack)
+ }
+ 
++// MARK: - Page presentation
++
++/// A page that defers presentation work while the shell covers it or selects another tab.
++@MainActor
++protocol UKPagePresentationObserving: AnyObject {
++    /// Records whether the selected shell presents this controller in a genuine visible pane.
++    ///
++    /// - Parameter visible: True for the selected stack's uncovered leading or trailing pages.
++    func ukPagePresentationDidChange(_ visible: Bool)
++}
++
+ // MARK: - Section stack
+ 
+ /// One section's navigation: a leading `UINavigationController` holding the section root
+diff --git a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+index 807705c5d..15e9c566c 100644
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+@@ -145,6 +145,7 @@ final class UKRootViewController: UIViewController {
+ 
+     override func viewDidAppear(_ animated: Bool) {
+         super.viewDidAppear(animated)
++        updatePagePresentations()
+         applyOpeningSheets()
+         Task { await applyWindowRoute() }
+     }
+@@ -158,6 +159,7 @@ final class UKRootViewController: UIViewController {
+ 
+     @objc private func sceneForeground(_ notification: Notification) {
+         session.acquireLiveUpdates(liveToken)
++        updatePagePresentations()
+         guard needsNotificationRefreshOnForeground,
+               let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+         needsNotificationRefreshOnForeground = false
+@@ -166,6 +168,7 @@ final class UKRootViewController: UIViewController {
+ 
+     @objc private func sceneBackground(_ notification: Notification) {
+         session.releaseLiveUpdates(liveToken)
++        updatePagePresentations()
+         guard let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+         needsNotificationRefreshOnForeground = true
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+index 5a98e3803..e49835763 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+@@ -312,6 +312,7 @@ extension UKSongsViewController {
+ 
+     /// Decides what the page shows from the session, settings and search, and applies it.
+     func recompute() {
++        guard presentationDemand.requestUpdate() else { return }
+         guard isViewLoaded, dataSource != nil else { return }
+         let pipeline = makePipeline()
+         var next = Presented.loading
+@@ -497,6 +498,10 @@ extension UKSongsViewController {
+ 
+     /// Re-binds the visible rows after the session or settings changed under them.
+     func reconfigureRows() {
++        guard isVisible else {
++            presentationDemand.requestUpdate()
++            return
++        }
+         guard dataSource != nil else { return }
+         var snapshot = dataSource.snapshot()
+         let songs = snapshot.itemIdentifiers.filter { if case .song = $0 { true } else { false } }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
+index 7a980f06a..8adaae58f 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
+@@ -23,7 +23,8 @@ enum UKSongsItem: Hashable {
+ /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
+ /// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
+ /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
+-final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding {
++final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding,
++    UKPagePresentationObserving {
+     // MARK: State
+ 
+     let context: UKContext
+@@ -72,7 +73,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+     var hasRefreshed = false
+     let refreshAnchor = UIView()
+     let refreshMarker = UIView()
+-    var isVisible = false
++    var presentationDemand = PagePresentationDemand()
++    var isVisible: Bool { presentationDemand.isVisible }
+     var presented = Presented.loading
+     var visibleSongs: [Song] = []
+     var groups: [SongsListGroup]?
+@@ -202,12 +204,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+ 
+     override func viewWillAppear(_ animated: Bool) {
+         super.viewWillAppear(animated)
+-        isVisible = true
+-        UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
++        let wasVisible = isVisible
++        presentationDemand.setLifecycleVisible(true)
++        presentationVisibilityChanged(from: wasVisible)
+         background.viewWillAppear()
+-        quickLinks?.didAppear()
+         artworkPolicyMayHaveChanged()
+-        restartTasks()
+         installFilterPlacement()
+         #if DEBUG || FST_PERF_PROBE
+         startDebugPush()
+@@ -216,11 +217,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+-        isVisible = false
+-        UKRefreshCommands.shared.unregister(self)
+-        quickLinks?.willDisappear()
+-        cancelSongArtworkPrefetches()
+-        cancelTasks()
++        let wasVisible = isVisible
++        presentationDemand.setLifecycleVisible(false)
++        presentationVisibilityChanged(from: wasVisible)
+     }
+ 
+     override func viewDidDisappear(_ animated: Bool) {
+@@ -230,6 +229,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+ 
+     override func viewDidLayoutSubviews() {
+         super.viewDidLayoutSubviews()
++        guard isVisible else { return }
+         layoutNavigationNotice(in: ukWindowLayout)
+         layoutChrome()
+         let width = collectionView.bounds.width
+@@ -354,6 +354,32 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+         recompute()
+     }
+ 
++    func ukPagePresentationDidChange(_ visible: Bool) {
++        let wasVisible = isVisible
++        presentationDemand.setPresentationVisible(visible)
++        presentationVisibilityChanged(from: wasVisible)
++    }
++
++    private func presentationVisibilityChanged(from wasVisible: Bool) {
++        guard isVisible != wasVisible else { return }
++        background.update(visible: isVisible)
++        if isVisible {
++            UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
++            quickLinks?.didAppear()
++            artworkPolicyMayHaveChanged()
++            installFilterPlacement()
++            restartTasks()
++            publicationMayHaveChanged()
++            if presentationDemand.updatePending { recompute() }
++            viewIfLoaded?.setNeedsLayout()
++        } else {
++            UKRefreshCommands.shared.unregister(self)
++            quickLinks?.willDisappear()
++            cancelSongArtworkPrefetches()
++            cancelTasks()
++        }
++    }
++
+     private func settingsMayHaveChanged() {
+         artworkPolicyMayHaveChanged()
+         refreshScrollChromePolicy()
+@@ -471,6 +497,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+     private func publicationMayHaveChanged() {
+         let revision = session.publicationRevision
+         guard revision != shownRevision, !refreshing else { return }
++        guard isVisible else {
++            presentationDemand.requestUpdate()
++            return
++        }
+         refreshing = true
+         hasRefreshed = true
+         recompute()
+@@ -517,7 +547,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+         do {
+             let updated = try await session.catalog()
+             try Task.checkCancellation()
+-            if prior == nil || publicationRefresh {
++            if (prior == nil || publicationRefresh) && isVisible {
+                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
+                 try Task.checkCancellation()
+             }
+diff --git a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift
+index 39e43cb8f..c869fcafa 100644
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift
+@@ -142,6 +142,7 @@ extension UKRootViewController {
+     /// Floats the front page's tools above the tab bar, or clears the row.
+     func updateFloatingTools() {
+         guard isViewLoaded else { return }
++        updatePagePresentations()
+         #if DEBUG
+         if let mirror = pageMenuMirror {
+             if drawer == nil { view.bringSubviewToFront(mirror) }
+@@ -162,6 +163,23 @@ extension UKRootViewController {
+         }
+     }
+ 
++    /// Updates demand pages from the shell's canonical visible-pane set.
++    func updatePagePresentations() {
++        guard isViewLoaded else { return }
++        let foreground = view.window?.windowScene?.activationState == .foregroundActive
++        let uncovered = foreground && !searchActive && drawer == nil && presentedViewController == nil
++            && !FestivalSheetCoverage.shared.isCovered
++        let visible = uncovered ? stacks[selected]?.chromePages ?? [] : []
++        let visibleIDs = Set(visible.map { ObjectIdentifier($0) })
++        for stack in stacks.values {
++            let pages = stack.leading.viewControllers + (stack.trailing?.viewControllers ?? [])
++            for page in pages {
++                (page as? UKPagePresentationObserving)?
++                    .ukPagePresentationDidChange(visibleIDs.contains(ObjectIdentifier(page)))
++            }
++        }
++    }
++
+     /// Keeps the floating tools in the active tab's content, before the system tab bar
+     /// in accessibility order. UIKit can temporarily detach the tab during an identity
+     /// change, so the constraints must live with the tool's host, not span to the shell.

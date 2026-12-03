@@ -1,0 +1,2170 @@
+--- /dev/null
++++ b/apple/Apps/iOS/DuoPerfFixture.swift
+@@ -0,0 +1,95 @@
++import Foundation
++import Network
++import CryptoKit
++
++/// Serves the immutable synthetic fixture responses only on the simulator's own loopback.
++final class DuoPerfFixture: Sendable {
++    static let expectedSHA256 = "f427e5fa80fc60284691313289d42cb026f84e03509445aa1e5e8f5e8a187897"
++
++    private struct Reply: Decodable, Sendable {
++        let status: Int
++        let headers: [String: String]
++        let body: Data
++    }
++
++    private let queue = DispatchQueue(label: "local-duo-perf-fixture")
++    private let replies: [String: Reply]
++    private let listener: NWListener
++    private let requests: FileHandle
++    private static let endOfHeaders = Data("\r\n\r\n".utf8)
++
++    init() throws {
++        let documents = URL.documentsDirectory
++        let bytes = try Data(contentsOf: documents.appending(path: "duo-perf-fixtures.json"))
++        let actual = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
++        guard actual == Self.expectedSHA256 else {
++            throw CocoaError(.fileReadCorruptFile)
++        }
++        replies = try JSONDecoder().decode([String: Reply].self, from: bytes)
++        let log = documents.appending(path: "duo-perf-requests.log")
++        try Data().write(to: log)
++        requests = try FileHandle(forWritingTo: log)
++        let params = NWParameters.tcp
++        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 18719)
++        listener = try NWListener(using: params)
++    }
++
++    func start() throws {
++        let ready = DispatchSemaphore(value: 0)
++        listener.stateUpdateHandler = { state in
++            if case .ready = state {
++                ready.signal()
++            } else if case let .failed(error) = state {
++                FileHandle.standardError.write(Data("Fixture listen failed: \(error)\n".utf8))
++            }
++        }
++        listener.newConnectionHandler = { [self] connection in
++            connection.start(queue: queue)
++            read(connection, prior: Data())
++        }
++        listener.start(queue: queue)
++        guard ready.wait(timeout: .now() + 2) == .success else {
++            throw CocoaError(.fileReadUnknown)
++        }
++    }
++
++    private func read(_ connection: NWConnection, prior: Data) {
++        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [self] data, _, complete, error in
++            var received = prior
++            if let data { received.append(data) }
++            if let boundary = received.range(of: Self.endOfHeaders) {
++                let header = String(decoding: received[..<boundary.lowerBound], as: UTF8.self)
++                answer(connection, header: header)
++            } else if complete || error != nil || received.count >= 16384 {
++                connection.cancel()
++            } else {
++                read(connection, prior: received)
++            }
++        }
++    }
++
++    private func answer(_ connection: NWConnection, header: String) {
++        let lines = header.components(separatedBy: "\r\n")
++        let request = lines.first?.split(separator: " ") ?? []
++        guard request.count == 3, request[0] == "GET", request[1].hasPrefix("/"),
++              !lines.dropFirst().contains(where: {
++                  let lower = $0.lowercased()
++                  return lower.hasPrefix("x-api-key:") || lower.hasPrefix("x-fst-selected-")
++              }) else {
++            connection.cancel()
++            return
++        }
++        let path = request[1].split(separator: "?", maxSplits: 1)
++        let query = path.count == 2 ? path[1].split(separator: "&").sorted().joined(separator: "&") : ""
++        let key = String(path[0]) + (query.isEmpty ? "" : "?" + query)
++        let reply = replies[key]
++        let status = reply?.status ?? 404
++        let body = reply?.body ?? Data()
++        requests.write(Data("\(reply == nil ? "MISS" : String(status)) \(key)\n".utf8))
++        let headers = reply?.headers.map { "\($0.key): \($0.value)\r\n" }.joined() ?? ""
++        var response = Data(("HTTP/1.1 \(status) \(status == 200 ? "OK" : "Fixture")\r\n\(headers)"
++            + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n").utf8)
++        response.append(body)
++        connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
++    }
++}
+--- a/apple/Apps/iOS/FestivalMobileAppDelegate.swift
++++ b/apple/Apps/iOS/FestivalMobileAppDelegate.swift
+@@ -6,10 +6,20 @@
+ /// The universal iOS app's UIKit entry point.
+ @main
+ final class FestivalMobileAppDelegate: UIResponder, UIApplicationDelegate {
++    private var perfFixture: DuoPerfFixture?
++
+     func application(
+         _ application: UIApplication,
+         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+     ) -> Bool {
++        do {
++            let fixture = try DuoPerfFixture()
++            try fixture.start()
++            perfFixture = fixture
++        } catch {
++            fatalError("Simulator A/B fixture unavailable: \(error)")
++        }
++        application.isIdleTimerDisabled = true
+         FestivalLaunchResets.applyIfRequested()
+         UKApp.didFinishLaunching()
+         NotificationCenter.default.addObserver(
+--- a/apple/Apps/iOS/Info.plist
++++ b/apple/Apps/iOS/Info.plist
+@@ -7,7 +7,7 @@
+ 	<key>CFBundleDevelopmentRegion</key>
+ 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+ 	<key>CFBundleDisplayName</key>
+-	<string>FST</string>
++	<string>FST Perf</string>
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
+ 	<key>CFBundleIdentifier</key>
+@@ -53,6 +53,8 @@
+ 		<key>UIColorName</key>
+ 		<string>FestivalLaunchBackground</string>
+ 	</dict>
++	<key>LSRequiresIPhoneOS</key>
++	<true/>
+ 	<key>UISupportedInterfaceOrientations</key>
+ 	<array>
+ 		<string>UIInterfaceOrientationPortrait</string>
+--- /dev/null
++++ b/apple/HomeSwipeTests/HomeSwipeTests.swift
+@@ -0,0 +1,44 @@
++import XCTest
++
++@MainActor
++final class HomeSwipeTests: XCTestCase {
++    func testNativeRankingsSwipes() throws {
++        continueAfterFailure = false
++        let env = ProcessInfo.processInfo.environment
++        let entrance = try XCTUnwrap(env["FST_HOME_ENTRANCE"])
++        let cycles = try XCTUnwrap(env["FST_HOME_CYCLES"].flatMap(Int.init))
++        XCTAssertTrue(["leaderboards", "compete"].contains(entrance) && [4, 8].contains(cycles))
++        let app = XCUIApplication(bundleIdentifier: "com.sfenton.festivalscoretracker.homeprobe")
++        // Instruments launches the isolated app; launching it here would replace the traced PID.
++        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 75))
++        let marker = app.descendants(matching: .any)["fst.home-study.state"]
++        XCTAssertTrue(marker.waitForExistence(timeout: 25))
++        XCTAssertEqual(app.windows.firstMatch.frame.size, CGSize(width: 951, height: 669))
++        let prefix = entrance == "compete" ? "fst.compete.leaderboard-card" : "fst.leaderboards.card"
++        let viewAll = app.buttons[prefix + ".Solo_Guitar.view-all"]
++        let list = app.collectionViews["fst.full-rankings.rows"]
++        for index in 1...cycles {
++            XCTAssertTrue(viewAll.waitForExistence(timeout: 10))
++            if !viewAll.isHittable { app.swipeUp() }
++            XCTAssertTrue(viewAll.isHittable)
++            viewAll.tap()
++            let settled = [2, 4, 5, 7].contains(index)
++            let phases = settled ? ["\(index):settled"] : ["\(index):hit", "\(index):settled"]
++            XCTAssertTrue(wait(marker, phases, seconds: 8), "board did not become hittable at cycle \(index)")
++            let row = list.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rankings.row.")).allElementsBoundByIndex
++            XCTAssertTrue(row.contains { $0.isHittable }, "no hittable ranked row")
++            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
++            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
++            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
++            XCTAssertTrue(wait(marker, ["\(index):done"], seconds: 5), "native scroll didn't finish")
++            app.buttons["fst.split.close"].tap()
++        }
++        app.terminate()
++    }
++
++    private func wait(_ marker: XCUIElement, _ values: [String], seconds: Double) -> Bool {
++        let condition = NSPredicate { _, _ in values.contains(marker.value as? String ?? "") }
++        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: condition, object: nil)],
++                              timeout: seconds) == .completed
++    }
++}
+--- a/apple/Sources/FestivalAppSupport/FestivalClientFactory.swift
++++ b/apple/Sources/FestivalAppSupport/FestivalClientFactory.swift
+@@ -8,11 +8,7 @@
+     /// - Returns: One keyless publication-aware client for the selected origin.
+     /// - Throws: Invalid service URLs, unsupported fixture scenarios or insecure origins.
+     package static func makeClient(environment: [String: String]) throws -> FestivalAPI {
+-        #if DEBUG
+-        let address = environment["FST_API_BASE_URL"] ?? "https://festivalscoretracker.com"
+-        #else
+-        let address = "https://festivalscoretracker.com"
+-        #endif
++        let address = "http://127.0.0.1:18719"
+         guard let url = URL(string: address) else {
+             throw FestivalAPIError.invalidResource
+         }
+--- /dev/null
++++ b/apple/Sources/FestivalUI/Diagnostics/DuoStressProbe.swift
+@@ -0,0 +1,241 @@
++#if DEBUG && os(iOS)
++import Darwin
++import FestivalAppSupport
++import QuartzCore
++import UIKit
++
++/// Private physical-Duo workload. The host gates the device and supplies only local fixtures.
++@MainActor
++enum DuoStressProbe {
++    private static let board: AppRoute = .fullRankings(instrument: .lead, rankBy: "totalscore")
++    private static let boardID = "fst.full-rankings.rows"
++
++    /// Starts a scripted workload once after the fixture-only app finishes launching.
++    static func startIfRequested() {
++        let environment = ProcessInfo.processInfo.environment
++        guard let mode = environment["FST_DUO_STRESS"],
++              ["selected", "anonymous"].contains(mode),
++              let marker = environment["FST_DUO_STRESS_TOKEN"].flatMap(UUID.init(uuidString:)) else { return }
++        let output = PerfOutput(path: URL.documentsDirectory.appending(path: "duo-stress.tsv").path)
++        output.reset()
++        Task { @MainActor in
++            do {
++                try await awaitRecorder(marker)
++                try await run(anonymous: mode == "anonymous", output: output)
++                output.finish()
++            } catch {
++                output.write(name: "suite", kind: "error", summary: String(describing: error))
++            }
++        }
++    }
++
++    private static func awaitRecorder(_ marker: UUID) async throws {
++        let markerPath = URL.documentsDirectory.appending(path: "duo-stress-\(marker.uuidString).start").path
++        let deadline = ContinuousClock.now + .seconds(75)
++        while !FileManager.default.fileExists(atPath: markerPath) {
++            guard ContinuousClock.now < deadline else { throw Failure("recorder did not start") }
++            try await Task.sleep(for: .milliseconds(120))
++        }
++    }
++
++    private static func run(anonymous: Bool, output: PerfOutput) async throws {
++        try await Task.sleep(for: .seconds(3))
++        guard let window = ScrollCostDriver.keyWindow(),
++              window.bounds.size == CGSize(width: 951, height: 669),
++              let root = window.rootViewController as? UKRootViewController,
++              (root.session.selectedPlayer == nil) == anonymous,
++              !UIAccessibility.isReduceMotionEnabled else { throw Failure("wrong window, profile, or motion") }
++        let artwork = root.session.backgroundCoordinator.carousel.state
++        let expectedMoving = !UKSettings.bool("fst.accessibility.disableAnimatedArtwork", default: false)
++        guard artwork.currentRaw != nil, artwork.animating == expectedMoving else {
++            throw Failure("unexpected artwork state art=\(artwork.currentRaw != nil) moving=\(artwork.animating)")
++        }
++        output.write(name: "suite", kind: "setup",
++                     summary: "width=951 height=669 moving=\(artwork.animating ? 1 : 0) panel_hz=\(window.screen.maximumFramesPerSecond)")
++
++        if !anonymous {
++            try await scroller("fst.songs.list", label: "Songs", output: output)
++            root.pressProfileButton()
++            try await scroller("fst.player.available", label: "Profile", output: output)
++            root.select(.songs)
++        }
++        let section: FestivalSection = anonymous ? .leaderboards : .compete
++        let label = anonymous ? "Leaderboards" : "Compete"
++        root.select(section)
++        guard await FrameTicker.wait(timeout: 3, until: { visible(root, section) }) != nil else {
++            throw Failure("no visible \(label) root; sections=\(root.sections.map(\.rawValue))")
++        }
++        root.selectDetail(board)
++        guard await FrameTicker.wait(timeout: 2, until: { boardVisible(root, section) }) != nil else {
++            throw Failure("wrong \(label) board pane")
++        }
++        try await scroller(boardID, label: label, output: output)
++        guard root.closeDetail() else { throw Failure("initial \(label) close failed") }
++        try await Task.sleep(for: .milliseconds(420))
++
++        for _ in 0..<12 {
++            try await navigate("\(label)-open", output: output, action: { root.selectDetail(board) },
++                               verify: { boardVisible(root, section) })
++            try await navigate("\(label)-close", output: output, action: { _ = root.closeDetail() },
++                               verify: { visible(root, section) && root.stacks[section]?.trailing == nil })
++        }
++
++        if !anonymous {
++            for _ in 0..<8 {
++                for destination: FestivalSection in [.songs, .settings, .compete] {
++                    try await navigate("tab-\(destination.rawValue)", duration: 280, output: output,
++                                       action: { root.select(destination) },
++                                       verify: { visible(root, destination) })
++                }
++            }
++        }
++
++        for _ in 0..<4 {
++            let begin = CACurrentMediaTime()
++            try await navigate("\(label)-mixed-open", output: output, action: { root.selectDetail(board) },
++                               verify: { boardVisible(root, section) })
++            let ready = await FrameTicker.wait(timeout: 3) {
++                ScrollCostDriver.frontScrollView(accessibilityIdentifier: boardID) != nil
++            }
++            guard let ready, let scroll = ScrollCostDriver.frontScrollView(accessibilityIdentifier: boardID) else {
++                throw Failure("no scrollable rows after rapid \(label) navigation")
++            }
++            output.write(name: label, kind: "ready", summary: "scrollable_ms=\((ready - begin) * 1000)")
++            try await fling(scroll, direction: 1, label: "\(label)-mixed-scroll", output: output)
++            try await navigate("\(label)-mixed-close", output: output, action: { _ = root.closeDetail() },
++                               verify: { visible(root, section) && root.stacks[section]?.trailing == nil })
++        }
++    }
++
++    private static func visible(_ root: UKRootViewController, _ section: FestivalSection) -> Bool {
++        root.selected == section && root.stacks[section]?.leading.topViewController?.viewIfLoaded?.window != nil
++    }
++
++    private static func boardVisible(_ root: UKRootViewController, _ section: FestivalSection) -> Bool {
++        guard visible(root, section), let stack = root.stacks[section],
++              stack.trailing?.topViewController is UKFullRankingsViewController,
++              stack.trailing?.viewIfLoaded?.window != nil, stack.openDetailRoute == board else { return false }
++        return section == .compete ? stack.leading.topViewController is UKCompeteViewController
++            : stack.leading.topViewController is UKLeaderboardsViewController
++    }
++
++    private static func scroller(_ id: String, label: String, output: PerfOutput) async throws {
++        guard await FrameTicker.wait(timeout: 7, until: {
++            ScrollCostDriver.frontScrollView(accessibilityIdentifier: id) != nil
++        }) != nil else { throw Failure("missing \(label) \(id)") }
++        try await Task.sleep(for: .milliseconds(600))
++        guard let scroll = ScrollCostDriver.frontScrollView(accessibilityIdentifier: id), let window = scroll.window,
++              scroll.contentSize.height - scroll.bounds.height > 200 else { throw Failure("empty \(label) \(id)") }
++        let frame = scroll.convert(scroll.bounds, to: window)
++        let isBoard = id == boardID
++        guard !isBoard || (frame.minX > 350 && frame.width < 600) else { throw Failure("not trailing: \(frame)") }
++        output.write(name: label, kind: "target", summary: "id=\(id) w=\(frame.width) x=\(frame.minX) "
++            + "range=\(scroll.contentSize.height - scroll.bounds.height)")
++        let inset = scroll.adjustedContentInset
++        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: -inset.top), animated: false)
++        try await Task.sleep(for: .milliseconds(200))
++        for i in 0..<8 {
++            try await fling(scroll, direction: i % 2 == 0 ? 1 : -1, label: label, output: output)
++            try await Task.sleep(for: .milliseconds(140))
++        }
++    }
++
++    private static func fling(
++        _ scroll: UIScrollView, direction: Double, label: String, output: PerfOutput
++    ) async throws {
++        let driver = FlingDriver(scroll: scroll, direction: direction)
++        let start = mach_absolute_time()
++        let report = await driver.run()
++        let end = mach_absolute_time()
++        guard report.travel > 180, report.tally.frames >= 2 else {
++            throw Failure("no valid fling for \(label): travel=\(report.travel) frames=\(report.tally.frames)")
++        }
++        output.write(name: label, kind: "fling",
++                     summary: "start=\(start) end=\(end) travelled=\(report.travel) frames=\(report.tally.frames) "
++                        + "callback_hitch_ms_s=\(report.tally.hitchRatio) cpu_ms=\(report.tally.workMs)")
++    }
++
++    private static func navigate(
++        _ label: String, duration: Int = 370, output: PerfOutput,
++        action: () -> Void, verify: @escaping @MainActor () -> Bool
++    ) async throws {
++        let clock = ContinuousClock()
++        let deadline = clock.now + .milliseconds(duration)
++        let t0 = CACurrentMediaTime()
++        let start = mach_absolute_time()
++        action()
++        guard let visibleTime = await FrameTicker.wait(timeout: 1.5, until: verify) else {
++            throw Failure("navigation not visible: \(label)")
++        }
++        try await clock.sleep(until: deadline)
++        let end = mach_absolute_time()
++        guard verify() else { throw Failure("navigation not stable: \(label)") }
++        output.write(name: label, kind: "nav",
++                     summary: "start=\(start) end=\(end) visible_ms=\((visibleTime - t0) * 1000)")
++    }
++
++    private struct Failure: Error, CustomStringConvertible {
++        let description: String
++        init(_ description: String) { self.description = description }
++    }
++}
++
++@MainActor
++private final class FlingDriver: NSObject {
++    private let scroll: UIScrollView
++    private var velocity: Double
++    private var previousTime: Double?
++    private var previousCPU: Double?
++    private var link: CADisplayLink?
++    private var tally = FrameBudgetTally()
++    private var travel: Double = 0
++    private var continuation: CheckedContinuation<(travel: Double, tally: FrameBudgetTally), Never>?
++
++    init(scroll: UIScrollView, direction: Double) {
++        self.scroll = scroll
++        velocity = ScrollFlingStress.velocity * direction
++    }
++
++    func run() async -> (travel: Double, tally: FrameBudgetTally) {
++        await withCheckedContinuation { continuation in
++            self.continuation = continuation
++            let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
++            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
++            link.add(to: .main, forMode: .common)
++            self.link = link
++        }
++    }
++
++    @objc private func frame(_ link: CADisplayLink) {
++        let nominal = max(1.0 / 240, link.targetTimestamp - link.timestamp)
++        let elapsed = previousTime.map { max(0, link.timestamp - $0) } ?? nominal
++        let cpu = Self.threadCPU()
++        if let previousCPU {
++            tally.record(intervalMs: elapsed * 1000, targetMs: nominal * 1000, workMs: max(0, cpu - previousCPU) * 1000)
++        }
++        previousTime = link.timestamp
++        previousCPU = cpu
++
++        let inset = scroll.adjustedContentInset
++        let top = Double(-inset.top)
++        let bottom = max(top, Double(scroll.contentSize.height + inset.bottom - scroll.bounds.height))
++        let old = Double(scroll.contentOffset.y)
++        let next = ScrollFlingStress.step(offset: old, velocity: velocity, seconds: elapsed, range: top...bottom)
++        scroll.contentOffset.y = next.offset
++        travel += abs(Double(scroll.contentOffset.y) - old)
++        velocity = next.velocity
++        if next.done || scroll.window == nil {
++            link.invalidate()
++            self.link = nil
++            continuation?.resume(returning: (travel, tally))
++            continuation = nil
++        }
++    }
++
++    private static func threadCPU() -> Double {
++        var time = timespec()
++        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
++        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
++    }
++}
++#endif
+--- /dev/null
++++ b/apple/Sources/FestivalUI/Diagnostics/HomeSwipeStudy.swift
+@@ -0,0 +1,250 @@
++#if os(iOS) && DEBUG
++import CryptoKit
++import Darwin
++import FestivalAppSupport
++import QuartzCore
++import UIKit
++import os
++
++/// Passive native drag/deceleration boundaries. No display link drives or accelerates the scroll.
++@MainActor
++enum HomeSwipeStudy {
++    static let enabled = ProcessInfo.processInfo.environment["FST_HOME_RECEIPT"] != nil
++    static let entrance = ProcessInfo.processInfo.environment["FST_HOME_ENTRANCE"] ?? ""
++    private static let token = ProcessInfo.processInfo.environment["FST_HOME_RECEIPT"] ?? ""
++    private static let log = OSLog(subsystem: "com.sfenton.festivalscoretracker.homeprobe", category: .pointsOfInterest)
++    private static weak var root: UKRootViewController?
++    private static var marker: UIView?
++    private static var file: FileHandle?
++    private static var buffered: [[String: Any]] = []
++    private static var sequence = 0
++    private static var opened: UInt64 = 0
++    private static var snapshot: SimulatorABCounterSnapshot?
++    private static var dragStart: UInt64 = 0
++    private static var dragCPU: UInt64 = 0
++    private static var dragSnapshot: SimulatorABCounterSnapshot?
++    private static weak var dragList: UIScrollView?
++    private static var previousY = 0.0, travel = 0.0
++    private static var dragID: OSSignpostID?
++    private static var observer: Task<Void, Never>?
++    private static var completed = false
++    static var filtered: Bool { [2, 3, 6, 7].contains(sequence) }
++    private static var waitsForSettle: Bool { [2, 4, 5, 7].contains(sequence) }
++
++    private static var board: UKFullRankingsViewController? {
++        guard let root, root.selected.rawValue == entrance else { return nil }
++        return root.stacks[root.selected]?.trailing?.topViewController as? UKFullRankingsViewController
++    }
++
++    static func start() {
++        guard enabled else { return }
++        precondition(UUID(uuidString: token) != nil && ["leaderboards", "compete"].contains(entrance))
++        let url = URL.documentsDirectory.appending(path: "native-actions.jsonl")
++        do {
++            try Data().write(to: url)
++            file = try FileHandle(forWritingTo: url)
++            let bytes = try Data(contentsOf: URL.documentsDirectory.appending(path: "duo-perf-fixtures.json"))
++            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
++            precondition(digest == "f427e5fa80fc60284691313289d42cb026f84e03509445aa1e5e8f5e8a187897")
++            emit("launch", ["pid": ProcessInfo.processInfo.processIdentifier, "fixture": digest])
++            flush()
++        } catch { fatalError("Fixture probe initialization: \(error)") }
++        Task { @MainActor in
++            let deadline = ContinuousClock.now + .seconds(18)
++            var lastWindow: [String: Any] = [:]
++            while ContinuousClock.now < deadline {
++                if let w = ScrollCostDriver.keyWindow(),
++                   w.windowScene?.activationState == .foregroundActive,
++                   let r = w.rootViewController as? UKRootViewController,
++                   let section = FestivalSection(rawValue: entrance), r.sections.contains(section),
++                   (r.session.selectedPlayer != nil) == (section == .compete),
++                   r.session.backgroundCoordinator.carousel.state.animating {
++                    lastWindow = ["width": w.bounds.width, "height": w.bounds.height,
++                                  "screenWidth": w.screen.bounds.width, "screenHeight": w.screen.bounds.height,
++                                  "motionReduced": UKAccessibility.reduceMotion, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
++                                  "max_hz": w.screen.maximumFramesPerSecond]
++                    guard w.bounds.size == CGSize(width: 951, height: 669),
++                          w.screen.maximumFramesPerSecond == 120, !UKAccessibility.reduceMotion,
++                          !ProcessInfo.processInfo.isLowPowerModeEnabled else {
++                        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
++                        continue
++                    }
++                    root = r
++                    r.select(section)
++                    let m = UIView(frame: CGRect(x: 1, y: 1, width: 2, height: 2))
++                    m.isUserInteractionEnabled = false
++                    m.isAccessibilityElement = true
++                    m.accessibilityIdentifier = "fst.home-study.state"
++                    m.accessibilityLabel = "Study state"
++                    m.accessibilityValue = "overview"
++                    r.view.addSubview(m)
++                    marker = m
++                    emit("setup", ["width": w.bounds.width, "height": w.bounds.height,
++                                   "max_hz": w.screen.maximumFramesPerSecond, "moving": true,
++                                   "low_power": false, "thermal": ProcessInfo.processInfo.thermalState.rawValue])
++                    flush()
++                    return
++                }
++                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
++            }
++            lastWindow["message"] = "Eligible physical window, real entrance or moving fixture artwork not ready"
++            emit("error", lastWindow)
++            flush()
++        }
++    }
++
++    static func open(_ caller: UKRootViewController) {
++        guard caller === root, caller.selected.rawValue == entrance else { return }
++        observer?.cancel()
++        sequence += 1
++        completed = false
++        snapshot = SimulatorABCounters.snapshot()
++        opened = mach_absolute_time()
++        marker?.accessibilityValue = "\(sequence):opening"
++        emit("open", ["start": opened])
++        os_signpost(.event, log: log, name: "OpenRankings", "%{public}d", sequence)
++        let this = sequence
++        observer = Task { @MainActor in
++            var consecutive = 0, recordedHit = false
++            let deadline = ContinuousClock.now + .seconds(8)
++            while !Task.isCancelled && sequence == this && !completed && ContinuousClock.now < deadline {
++                if let board, let w = board.simulatorABScrollView.window,
++                   board.simulatorABScrollView.convert(board.simulatorABScrollView.bounds, to: w).minX > 350 {
++                    let list = board.simulatorABScrollView
++                    let state = board.simulatorABPresentationState()
++                    let screenFrame = list.convert(list.bounds, to: w)
++                    let point = CGPoint(x: screenFrame.midX, y: screenFrame.minY + 0.62 * screenFrame.height)
++                    let hit = paintedRowAt(point, list: list, window: w, state: state)
++                    if hit && !recordedHit {
++                        recordedHit = true
++                        emit("firstHit", ["start": opened, "end": mach_absolute_time(), "gate": state.gateOpacity,
++                                          "calls": SimulatorABCounters.summary(since: snapshot!)])
++                        marker?.accessibilityValue = "\(sequence):hit"
++                    }
++                    consecutive = hit && state.settled ? consecutive + 1 : 0
++                    if consecutive >= 3 {
++                        emit("settled", ["start": opened, "end": mach_absolute_time(), "gate": state.gateOpacity,
++                                         "calls": SimulatorABCounters.summary(since: snapshot!)])
++                        if dragStart == 0 { marker?.accessibilityValue = "\(sequence):settled" }
++                        return
++                    }
++                }
++                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
++            }
++        }
++    }
++
++    private static func paintedRowAt(_ point: CGPoint, list: UICollectionView, window: UIWindow,
++                                     state: SimulatorABPresentationState) -> Bool {
++        guard state.ready, state.gateOpacity > 0.01, let target = window.hitTest(point, with: nil),
++              let index = list.indexPathForItem(at: list.convert(point, from: window)),
++              let cell = list.cellForItem(at: index) as? UKLeaderboardRowCell,
++              target === cell || target.isDescendant(of: cell) else { return false }
++        var alpha: Float = 1
++        var current: UIView? = cell
++        while let view = current {
++            guard !view.isHidden else { return false }
++            alpha *= view.layer.presentation()?.opacity ?? view.layer.opacity
++            if alpha <= 0.01 { return false }
++            if view === window { return true }
++            current = view.superview
++        }
++        return false
++    }
++
++    static func render(_ reason: String, rows: Int, retained: Int, equal: Int, skipped: Int) {
++        guard sequence > 0 else { return }
++        emit("render", ["reason": reason, "rows": rows, "retained": retained,
++                        "changedRetained": retained - equal, "equal": equal, "skipped": skipped])
++    }
++
++    static func timedRender(_ reason: String, body: () -> Void) {
++        guard enabled, sequence > 0 else { body(); return }
++        let start = mach_absolute_time(), cpu = threadCPU()
++        body()
++        let end = mach_absolute_time(), cost = threadCPU() - cpu
++        emit("renderCost", ["reason": reason, "start": start, "end": end, "mainCPU_ns": cost])
++    }
++
++    static func beginDrag(_ scroll: UIScrollView) {
++        guard let board, let w = scroll.window, scroll === board.simulatorABScrollView,
++              let list = scroll as? UICollectionView, dragStart == 0, !completed else { return }
++        let start = mach_absolute_time()
++        let state = board.simulatorABPresentationState()
++        let touch = scroll.panGestureRecognizer.location(in: w)
++        let touchBeganOnRow = paintedRowAt(touch, list: list, window: w, state: state)
++        let viewport = scroll.convert(scroll.bounds, to: w)
++        previousY = scroll.contentOffset.y
++        travel = 0
++        dragList = scroll
++        dragStart = start
++        dragCPU = threadCPU()
++        dragSnapshot = SimulatorABCounters.snapshot()
++        let id = OSSignpostID(log: log)
++        dragID = id
++        os_signpost(.begin, log: log, name: "NativeScroll", signpostID: id, "%{public}d", sequence)
++        emit("dragBegin", ["start": start, "settledAtTouch": state.settled, "gate": state.gateOpacity,
++                           "hitRow": touchBeganOnRow, "x": viewport.minX, "width": viewport.width,
++                           "height": viewport.height, "offsetY": previousY, "range": scroll.contentSize.height +
++                               scroll.adjustedContentInset.bottom + scroll.adjustedContentInset.top - viewport.height])
++    }
++
++    static func moved(_ scroll: UIScrollView) {
++        guard dragStart != 0, dragList === scroll else { return }
++        let y = scroll.contentOffset.y
++        travel += abs(y - previousY)
++        previousY = y
++    }
++
++    static func endDrag(_ scroll: UIScrollView) {
++        guard dragStart != 0, dragList === scroll, let dragSnapshot else { return }
++        let end = mach_absolute_time(), cpu = threadCPU() - dragCPU
++        moved(scroll)
++        if let id = dragID { os_signpost(.end, log: log, name: "NativeScroll", signpostID: id) }
++        emit("dragEnd", ["start": dragStart, "end": end, "travel": travel,
++                         "offsetY": scroll.contentOffset.y, "mainCPU_ns": cpu,
++                         "calls": SimulatorABCounters.summary(since: dragSnapshot),
++                         "thermal": ProcessInfo.processInfo.thermalState.rawValue,
++                         "low_power": ProcessInfo.processInfo.isLowPowerModeEnabled,
++                         "moving": root?.session.backgroundCoordinator.carousel.state.animating == true])
++        completed = true
++        self.dragSnapshot = nil
++        dragStart = 0
++        dragID = nil
++        dragList = nil
++        marker?.accessibilityValue = "\(sequence):done"
++        flush()
++    }
++
++    private static func threadCPU() -> UInt64 {
++        var t = timespec()
++        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
++        return UInt64(t.tv_sec) * 1_000_000_000 + UInt64(t.tv_nsec)
++    }
++
++    private static func emit(_ kind: String, _ fields: [String: Any]) {
++        var row = fields
++        row["kind"] = kind
++        row["seq"] = sequence
++        row["arm"] = filtered ? "changed" : "all"
++        row["instruction"] = waitsForSettle ? "settled" : "first-hit"
++        row["entrance"] = entrance
++        row["receipt"] = token
++        row["time"] = mach_absolute_time()
++        buffered.append(row)
++    }
++
++    private static func flush() {
++        guard let file else { preconditionFailure("no open probe file") }
++        do {
++            var data = Data()
++            for row in buffered {
++                data.append(try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]))
++                data.append(0x0a)
++            }
++            try file.write(contentsOf: data)
++            buffered.removeAll(keepingCapacity: true)
++        } catch { fatalError("Failed to write study result: \(error)") }
++    }
++}
++#endif
+--- a/apple/Sources/FestivalUI/Diagnostics/PerfConfig.swift
++++ b/apple/Sources/FestivalUI/Diagnostics/PerfConfig.swift
+@@ -43,7 +43,7 @@
+     init?(environment: [String: String]) {
+         guard let settle = environment["FST_PERF_AUTORUN"].flatMap(Double.init), settle >= 0 else { return nil }
+         self.settle = settle
+-        file = environment["FST_PERF_FILE"].flatMap { $0.isEmpty ? nil : $0 }
++        file = URL.documentsDirectory.appending(path: "duo-perf.tsv").path
+         name = environment["FST_PERF_NAME"].flatMap { $0.isEmpty ? nil : $0 } ?? "surface"
+         seconds = environment["FST_PERF_SECONDS"].flatMap(Double.init).map { max($0, 0.5) } ?? 8
+         speed = environment["FST_PERF_SPEED"].flatMap(Double.init) ?? 900
+--- a/apple/Sources/FestivalUI/Diagnostics/ScrollCostAutorun.swift
++++ b/apple/Sources/FestivalUI/Diagnostics/ScrollCostAutorun.swift
+@@ -38,9 +38,30 @@
+     private static func run(_ config: PerfConfig, probe: FirstContentProbe) async {
+         let output = PerfOutput(path: config.file)
+         output.reset()
+-        try? await Task.sleep(for: .seconds(config.settle))
++        if ProcessInfo.processInfo.environment["FST_PERF_STAGE_RANKINGS"] == "1",
++           let section = FestivalSection(rawValue: config.name), section == .leaderboards || section == .compete {
++            try? await Task.sleep(for: .seconds(2))
++            if let root = ScrollCostDriver.keyWindow()?.rootViewController as? UKRootViewController {
++                root.select(section)
++                try? await Task.sleep(for: .seconds(2))
++                if root.selected == section {
++                    root.selectDetail(.fullRankings(instrument: .lead, rankBy: "totalscore"))
++                }
++            }
++            try? await Task.sleep(for: .seconds(max(0, config.settle - 4)))
++        } else {
++            try? await Task.sleep(for: .seconds(config.settle))
++        }
+         probe.stop()
+-        output.write(name: config.name, kind: "launch", summary: launchSummary(probe))
++        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
++        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
++        let root = window?.rootViewController as? UKRootViewController
++        let stack = root.flatMap { $0.stacks[$0.selected] }
++        let leading = stack?.leading.topViewController.map { String(describing: type(of: $0)) } ?? "none"
++        let trailing = stack?.trailing?.topViewController.map { String(describing: type(of: $0)) } ?? "none"
++        let geometry = "window_w=\(window?.bounds.width ?? 0) window_h=\(window?.bounds.height ?? 0)"
++        output.write(name: config.name, kind: "launch",
++                     summary: "\(launchSummary(probe)) \(geometry) leading=\(leading) trailing=\(trailing)")
+         if config.navRoutes.isEmpty {
+             let driver = ScrollCostDriver(config: config)
+             for (kind, scrolling) in [("idle", false), ("scroll", true), ("scroll", true)] {
+--- /dev/null
++++ b/apple/Sources/FestivalUI/Diagnostics/SimulatorABProbe.swift
+@@ -0,0 +1,726 @@
++#if DEBUG && os(iOS)
++import Darwin
++import FestivalAppSupport
++import FestivalCore
++import OSLog
++import QuartzCore
++import UIKit
++
++// MARK: - Runtime arms
++
++/// Independent runtime comparisons in the simulator-only A/B binary.
++enum SimulatorABArm: String, CaseIterable {
++    case h1Default = "h1-default"
++    case h1Preferred120 = "h1-preferred-120"
++    case h2Baseline = "h2-baseline"
++    case h2Dedupe = "h2-dedupe"
++    case h3Immediate = "h3-immediate"
++    case h3Settled = "h3-settled"
++
++    var prefers120Hz: Bool {
++        switch self {
++        case .h1Default: false
++        default: true
++        }
++    }
++
++    var defersIdenticalMaskWrites: Bool { self == .h2Dedupe }
++    var waitsForSettlement: Bool { self == .h3Settled }
++
++    var experiment: String {
++        rawValue.split(separator: "-").first.map(String.init) ?? rawValue
++    }
++}
++
++/// Runtime switches shared by every probe arm; both sides of an experiment otherwise use
++/// the same fixed fixture, motion and workload.
++@MainActor
++enum SimulatorABSwitches {
++    static let arm = ProcessInfo.processInfo.environment["FST_SIM_AB_ARM"]
++        .flatMap(SimulatorABArm.init(rawValue:))
++    static let enabled = arm != nil || HomeSwipeStudy.enabled
++    static let prefer120 = arm?.prefers120Hz == true
++    static let deferIdenticalMaskWrites = arm?.defersIdenticalMaskWrites == true
++}
++
++// MARK: - In-memory instrumentation
++
++/// Exact source functions measured by an action. Counters stay in memory; only action
++/// boundaries are emitted, so a fling never produces a per-tick signpost stream.
++@MainActor
++enum SimulatorABFunction: String, CaseIterable {
++    case fullRankingsRender = "UKFullRankingsViewController.render"
++    case boardSetContent = "UKBoardView.setContent"
++    case boardLayout = "UKBoardView.layout"
++    case cellConfigure = "UKLeaderboardRowCell.configure"
++    case rankingRowApply = "UKRankingRowView.apply"
++    case bottomFadeUpdate = "UKBottomChromeFade.update"
++    case bottomFadeLayout = "UKBottomChromeFade.layout"
++    case edgeMaskApply = "UKEdgeFadeMask.apply"
++    case edgeMaskLayout = "UKEdgeFadeMask.layout"
++    case applyChrome = "UKFullRankingsViewController.applyChrome"
++    case spotlightCompletion = "spotlight.completion"
++    case focusActivation = "focus.activation"
++}
++
++/// One function's exact aggregate cost since the process started.
++@MainActor
++struct SimulatorABFunctionTally: Equatable, Sendable {
++    var calls = 0
++    var items = 0
++    var wallNanoseconds: UInt64 = 0
++    var cpuNanoseconds: UInt64 = 0
++}
++
++/// An immutable counter checkpoint used to isolate a navigation or fling action.
++@MainActor
++struct SimulatorABCounterSnapshot: Sendable {
++    let functions: [SimulatorABFunction: SimulatorABFunctionTally]
++    let metrics: [String: Int]
++}
++
++/// Thread-monotonic source counters shared by the probe and the instrumented source.
++@MainActor
++enum SimulatorABCounters {
++    private static var functions: [SimulatorABFunction: SimulatorABFunctionTally] = [:]
++    private static var metrics: [String: Int] = [:]
++    private static let signpostLog = OSLog(subsystem: "com.sfenton.festivalscoretracker.simab", category: .pointsOfInterest)
++
++    /// Records a significant function only while a probe arm is active.
++    ///
++    /// - Parameters:
++    ///   - function: The source function being measured.
++    ///   - items: Reconfigured/diffed item count, when meaningful.
++    ///   - body: The source implementation.
++    /// - Returns: The body's return value.
++    static func measure<T>(_ function: SimulatorABFunction, items: Int = 0, _ body: () -> T) -> T {
++        guard SimulatorABSwitches.enabled else { return body() }
++        let wall = Self.monotonicNanoseconds()
++        let cpu = Self.threadCPUNanoseconds()
++        let signposts = function == .fullRankingsRender || function == .boardSetContent || function == .applyChrome
++        let id = OSSignpostID(log: signpostLog)
++        if signposts {
++            os_signpost(.begin, log: signpostLog, name: "Source", signpostID: id, "%{public}s", function.rawValue)
++        }
++        let value = body()
++        if signposts {
++            os_signpost(.end, log: signpostLog, name: "Source", signpostID: id)
++        }
++        var tally = functions[function, default: SimulatorABFunctionTally()]
++        tally.calls += 1
++        tally.items += max(0, items)
++        tally.wallNanoseconds += Self.monotonicNanoseconds() - wall
++        tally.cpuNanoseconds += Self.threadCPUNanoseconds() - cpu
++        functions[function] = tally
++        return value
++    }
++
++    /// Records an exact, non-timed event such as spotlight completion.
++    ///
++    /// - Parameter function: The event's source label.
++    static func event(_ function: SimulatorABFunction) {
++        guard SimulatorABSwitches.enabled else { return }
++        var tally = functions[function, default: SimulatorABFunctionTally()]
++        tally.calls += 1
++        functions[function] = tally
++    }
++
++    /// Increments an integer metric used for mask write eligibility.
++    ///
++    /// - Parameters:
++    ///   - name: Stable metric name.
++    ///   - count: Positive amount to add.
++    static func increment(_ name: String, by count: Int = 1) {
++        guard SimulatorABSwitches.enabled else { return }
++        metrics[name, default: 0] += max(0, count)
++    }
++
++    /// Captures every counter at an action boundary.
++    static func snapshot() -> SimulatorABCounterSnapshot {
++        SimulatorABCounterSnapshot(functions: functions, metrics: metrics)
++    }
++
++    /// Formats the nonnegative counter delta from `snapshot`.
++    ///
++    /// - Parameter snapshot: Counters captured at the action's start.
++    /// - Returns: Stable `key=value` fields sorted by key.
++    static func summary(since snapshot: SimulatorABCounterSnapshot) -> String {
++        var fields: [String] = []
++        for function in SimulatorABFunction.allCases {
++            let current = functions[function, default: SimulatorABFunctionTally()]
++            let before = snapshot.functions[function, default: SimulatorABFunctionTally()]
++            let stem = "counter_" + function.rawValue
++                .replacingOccurrences(of: ".", with: "_")
++                .replacingOccurrences(of: "/", with: "_")
++            fields += [
++                "\(stem)_calls=\(current.calls - before.calls)",
++                "\(stem)_items=\(current.items - before.items)",
++                "\(stem)_wall_ns=\(current.wallNanoseconds - before.wallNanoseconds)",
++                "\(stem)_cpu_ns=\(current.cpuNanoseconds - before.cpuNanoseconds)",
++            ]
++        }
++        for name in Set(metrics.keys).union(snapshot.metrics.keys).sorted() {
++            fields.append("counter_\(name)=\(metrics[name, default: 0] - snapshot.metrics[name, default: 0])")
++        }
++        return fields.joined(separator: " ")
++    }
++
++    private static func monotonicNanoseconds() -> UInt64 {
++        var time = timespec()
++        clock_gettime(CLOCK_MONOTONIC_RAW, &time)
++        return UInt64(time.tv_sec) &* 1_000_000_000 &+ UInt64(time.tv_nsec)
++    }
++
++    private static func threadCPUNanoseconds() -> UInt64 {
++        var time = timespec()
++        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
++        return UInt64(time.tv_sec) &* 1_000_000_000 &+ UInt64(time.tv_nsec)
++    }
++}
++
++// MARK: - Settlement
++
++/// A numeric, content-free observation of the gate, visible ranking cells and their
++/// ancestors at one display frame.
++struct SimulatorABPresentationState: Sendable {
++    let ready: Bool
++    let settled: Bool
++    let gateOpacity: Double
++    let gateSettled: Bool
++    let visibleCells: Int
++    let unsettledCells: Int
++    let unsettledAncestors: Int
++    let navSettled: Bool
++    let minimumAncestorOpacity: Double
++
++    var summary: String {
++        "ready=\(ready ? 1 : 0) settled=\(settled ? 1 : 0) "
++            + "gate_opacity=\(PerfFormat.number(gateOpacity)) gate_settled=\(gateSettled ? 1 : 0) "
++            + "visible_cells=\(visibleCells) unsettled_cells=\(unsettledCells) "
++            + "unsettled_ancestors=\(unsettledAncestors) nav_settled=\(navSettled ? 1 : 0) "
++            + "minimum_ancestor_opacity=\(PerfFormat.number(minimumAncestorOpacity))"
++    }
++
++    /// Inspects UIKit model/presentation layers without triggering layout or snapshots.
++    @MainActor
++    static func capture(
++        gateContent: UIView, cells: [UIView], scroll: UIScrollView, owner: UIViewController
++    ) -> SimulatorABPresentationState {
++        let gate = layerState(gateContent)
++        var unsettledCells = 0
++        var unsettledAncestors = 0
++        var minimumOpacity = 1.0
++        var ancestors: [ObjectIdentifier: UIView] = [:]
++        for cell in cells {
++            let layer = layerState(cell)
++            if !layer.settled { unsettledCells += 1 }
++            minimumOpacity = min(minimumOpacity, layer.opacity)
++            var ancestor = cell.superview
++            while let view = ancestor {
++                ancestors[ObjectIdentifier(view)] = view
++                minimumOpacity = min(minimumOpacity, layerState(view).opacity)
++                ancestor = view.superview
++            }
++        }
++        for view in [owner.view, owner.navigationController?.view, scroll.window?.rootViewController?.view].compactMap({ $0 }) {
++            ancestors[ObjectIdentifier(view)] = view
++        }
++        ancestors.forEach { _, view in
++            if !layerIsSettled(view) { unsettledAncestors += 1 }
++        }
++        let coordinatorSettling = owner.transitionCoordinator != nil || owner.navigationController?.transitionCoordinator != nil
++        let windowSettled = (scroll.window?.alpha ?? 0) >= 0.999
++        let navSettled = !coordinatorSettling && windowSettled
++        let ready = visibleCells(cells) > 0
++            && scroll.contentSize.height - scroll.bounds.height > 200
++            && gateContent.window != nil
++        let settled = ready && gate.settled && unsettledCells == 0 && unsettledAncestors == 0 && navSettled
++        return SimulatorABPresentationState(
++            ready: ready, settled: settled, gateOpacity: gate.opacity, gateSettled: gate.settled,
++            visibleCells: visibleCells(cells), unsettledCells: unsettledCells,
++            unsettledAncestors: unsettledAncestors, navSettled: navSettled,
++            minimumAncestorOpacity: minimumOpacity
++        )
++    }
++
++    @MainActor
++    private static func visibleCells(_ cells: [UIView]) -> Int {
++        cells.filter { !$0.isHidden && $0.alpha > 0.001 && $0.window != nil }.count
++    }
++
++    @MainActor
++    private static func layerIsSettled(_ view: UIView) -> Bool {
++        layerState(view).settled
++    }
++
++    @MainActor
++    private static func layerState(_ view: UIView) -> (opacity: Double, settled: Bool) {
++        let presentation = view.layer.presentation()
++        let opacity = Double(presentation?.opacity ?? view.layer.opacity)
++        let transform = presentation?.transform ?? view.layer.transform
++        let moving = !(presentation?.animationKeys()?.isEmpty ?? true) || !(view.layer.animationKeys()?.isEmpty ?? true)
++        return (opacity, opacity >= 0.999 && CATransform3DIsIdentity(transform) && !moving)
++    }
++}
++
++// MARK: - Display-link samples
++
++/// One fling's callback, CPU and committed/presented-offset samples.
++@MainActor
++private struct SimulatorABFlingResult: Sendable {
++    let callbackDeltas: [UInt64]
++    let targetDeltas: [UInt64]
++    let cpuDeltas: [UInt64]
++    let frames: Int
++    let presentedChanges: Int
++    let committedTravel: Double
++    let presentedTravel: Double
++    let callbackSpanNanoseconds: UInt64
++
++    var summary: String {
++        let early = partition(0, frames / 2)
++        let mid = partition(frames / 2, frames)
++        return "callbacks=\(frames) presented_changes=\(presentedChanges) "
++            + "committed_travel_pt=\(PerfFormat.number(committedTravel)) "
++            + "presented_travel_pt=\(PerfFormat.number(presentedTravel)) "
++            + "callback_span_ns=\(callbackSpanNanoseconds) "
++            + "callback_deltas_ns=\(joined(callbackDeltas)) target_deltas_ns=\(joined(targetDeltas)) "
++            + "cpu_callback_ns=\(joined(cpuDeltas)) "
++            + "early_callbacks=\(early.count) early_callback_ns=\(early.actual) "
++            + "early_target_ns=\(early.target) early_cpu_ns=\(early.cpu) "
++            + "mid_callbacks=\(mid.count) mid_callback_ns=\(mid.actual) "
++            + "mid_target_ns=\(mid.target) mid_cpu_ns=\(mid.cpu)"
++    }
++
++    private func partition(_ start: Int, _ end: Int) -> (count: Int, actual: UInt64, target: UInt64, cpu: UInt64) {
++        guard end > start, start < frames else { return (0, 0, 0, 0) }
++        let safeEnd = min(end, frames)
++        let actual = callbackDeltas[start..<safeEnd].reduce(0, +)
++        let target = targetDeltas[start..<safeEnd].reduce(0, +)
++        let cpu = cpuDeltas[start..<safeEnd].reduce(0, +)
++        return (safeEnd - start, actual, target, cpu)
++    }
++
++    private func joined(_ values: [UInt64]) -> String {
++        values.map(String.init).joined(separator: ",")
++    }
++}
++
++/// Drives one physically plausible decelerating scroll and records only numeric samples.
++@MainActor
++private final class SimulatorABFlingDriver: NSObject {
++    private let scroll: UIScrollView
++    private var velocity: Double
++    private var previousTimestamp: CFTimeInterval?
++    private var previousCPU: UInt64?
++    private var previousPresented: Double?
++    private var link: CADisplayLink?
++    private var callbackDeltas: [UInt64] = []
++    private var targetDeltas: [UInt64] = []
++    private var cpuDeltas: [UInt64] = []
++    private var frames = 0
++    private var presentedChanges = 0
++    private var committedTravel = 0.0
++    private var presentedTravel = 0.0
++    private var firstTimestamp: Double?
++    private var lastTimestamp: Double?
++    private var continuation: CheckedContinuation<SimulatorABFlingResult, Never>?
++
++    init(scroll: UIScrollView, reverse: Bool) {
++        self.scroll = scroll
++        velocity = 2500 * (reverse ? -1 : 1)
++    }
++
++    func run() async -> SimulatorABFlingResult {
++        await withCheckedContinuation { continuation in
++            self.continuation = continuation
++            previousPresented = Double(scroll.layer.presentation()?.bounds.origin.y ?? scroll.layer.bounds.origin.y)
++            let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
++            if SimulatorABSwitches.prefer120 {
++                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
++            }
++            link.add(to: .main, forMode: .common)
++            self.link = link
++        }
++    }
++
++    @objc private func frame(_ link: CADisplayLink) {
++        let targetSeconds = max(1.0 / 240, link.targetTimestamp - link.timestamp)
++        let elapsed = previousTimestamp.map { max(0, link.timestamp - $0) } ?? targetSeconds
++        let cpu = Self.threadCPU()
++        if let previousCPU {
++            callbackDeltas.append(Self.secondsToNanoseconds(elapsed))
++            targetDeltas.append(Self.secondsToNanoseconds(targetSeconds))
++            cpuDeltas.append(cpu &- previousCPU)
++            frames += 1
++        }
++        firstTimestamp = firstTimestamp ?? link.timestamp
++        lastTimestamp = link.timestamp
++        previousTimestamp = link.timestamp
++        previousCPU = cpu
++
++        let insets = scroll.adjustedContentInset
++        let top = Double(-insets.top)
++        let bottom = max(top, Double(scroll.contentSize.height + insets.bottom - scroll.bounds.height))
++        let old = Double(scroll.contentOffset.y)
++        let next = ScrollFlingStress.step(offset: old, velocity: velocity, seconds: elapsed, range: top...bottom)
++        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: next.offset), animated: false)
++        let committed = abs(Double(scroll.contentOffset.y) - old)
++        committedTravel += committed
++        velocity = next.velocity
++
++        let presented = Double(scroll.layer.presentation()?.bounds.origin.y ?? scroll.layer.bounds.origin.y)
++        if let previousPresented, abs(presented - previousPresented) > 0.01 {
++            presentedChanges += 1
++            presentedTravel += abs(presented - previousPresented)
++        }
++        previousPresented = presented
++
++        if next.done || scroll.window == nil {
++            finish(link)
++        }
++    }
++
++    private func finish(_ link: CADisplayLink) {
++        link.invalidate()
++        self.link = nil
++        let span = firstTimestamp.flatMap { first in lastTimestamp.map { ($0 - first) * 1_000_000_000 } } ?? 0
++        continuation?.resume(returning: SimulatorABFlingResult(
++            callbackDeltas: callbackDeltas, targetDeltas: targetDeltas, cpuDeltas: cpuDeltas,
++            frames: frames, presentedChanges: presentedChanges, committedTravel: committedTravel,
++            presentedTravel: presentedTravel, callbackSpanNanoseconds: UInt64(max(0, span))
++        ))
++        continuation = nil
++    }
++
++    private static func threadCPU() -> UInt64 {
++        var time = timespec()
++        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
++        return UInt64(time.tv_sec) &* 1_000_000_000 &+ UInt64(time.tv_nsec)
++    }
++
++    private static func secondsToNanoseconds(_ value: Double) -> UInt64 {
++        UInt64(max(0, value * 1_000_000_000))
++    }
++}
++
++// MARK: - Probe
++
++/// Short, fail-closed Rankings workload for an already-running generic iOS Simulator.
++@MainActor
++enum SimulatorABProbe {
++    private static let boardID = "fst.full-rankings.rows"
++    private static let board: AppRoute = .fullRankings(
++        instrument: .lead, rankBy: "totalscore", page: 1, focusSelected: false
++    )
++    private static let signpostLog = OSLog(subsystem: "com.sfenton.festivalscoretracker.simab", category: .pointsOfInterest)
++
++    /// Starts once after a fixture listener and the UIKit root are available.
++    static func startIfRequested() {
++        guard let arm = SimulatorABSwitches.arm else { return }
++        let output = PerfOutput(path: URL.documentsDirectory.appending(path: "sim-ab-events.tsv").path)
++        output.reset()
++        Task { @MainActor in
++            do {
++                try await run(arm: arm, output: output)
++                output.finish()
++            } catch {
++                output.write(name: "suite", kind: "error", summary: String(describing: error))
++            }
++        }
++    }
++
++    private static func run(arm: SimulatorABArm, output: PerfOutput) async throws {
++        try await Task.sleep(for: .seconds(2))
++        guard let window = ScrollCostDriver.keyWindow(),
++              let root = window.rootViewController as? UKRootViewController,
++              !UKAccessibility.reduceMotion,
++              ProcessInfo.processInfo.environment["FST_DEBUG_KEEP_FADES"] == "1",
++              ProcessInfo.processInfo.environment["FST_DEBUG_STILL_BACKGROUND"] == "1" else {
++            throw Failure("wrong root or motion configuration")
++        }
++        try verifyPose(root: root, window: window)
++        guard root.session.selectedPlayer != nil else { throw Failure("selected fixture profile missing") }
++        let artwork = root.session.backgroundCoordinator.carousel.state
++        guard artwork.currentRaw != nil, !artwork.animating else { throw Failure("fixture artwork is missing or moving") }
++
++        let pose = ProcessInfo.processInfo.environment["FST_SIM_AB_POSE"] ?? "unknown"
++        output.write(
++            name: "suite", kind: "setup",
++            summary: "arm=\(arm.rawValue) experiment=\(arm.experiment) pose=\(pose) "
++                + "window_w=\(window.bounds.width) window_h=\(window.bounds.height) "
++                + "screen_max_fps=\(window.screen.maximumFramesPerSecond) "
++                + "cadence_request=\(arm.prefers120Hz ? "60-120-preferred120" : "default") "
++                + "preferred_120=\(arm.prefers120Hz ? 1 : 0) "
++                + "mask_dedupe=\(arm.defersIdenticalMaskWrites ? 1 : 0) focus_selected=0 "
++                + "initial_velocity_pt_s=2500 "
++                + "artwork_moving=0 fixture_sha256=f427e5fa80fc60284691313289d42cb026f84e03509445aa1e5e8f5e8a187897"
++        )
++
++        let reverse = ProcessInfo.processInfo.environment["FST_SIM_AB_ENTRANCE_ORDER"] == "reverse"
++        let allEntrances: [(FestivalSection, String)] = reverse
++            ? [(.compete, "Compete"), (.leaderboards, "Leaderboards")]
++            : [(.leaderboards, "Leaderboards"), (.compete, "Compete")]
++        let entranceFilter = ProcessInfo.processInfo.environment["FST_SIM_AB_ENTRANCE"]
++        let entrances = allEntrances.filter { entranceFilter == nil || $0.1 == entranceFilter }
++        guard !entrances.isEmpty else { throw Failure("unknown entrance filter") }
++        for (section, name) in entrances {
++            try await entrance(section: section, name: name, arm: arm, root: root, output: output)
++        }
++        output.write(name: "suite", kind: "complete", summary: "arm=\(arm.rawValue) entrances=\(entrances.count)")
++    }
++
++    private static func entrance(
++        section: FestivalSection, name: String, arm: SimulatorABArm, root: UKRootViewController, output: PerfOutput
++    ) async throws {
++        root.select(section)
++        guard await FrameTicker.wait(timeout: 3, until: {
++            root.selected == section && root.stacks[section]?.leading.topViewController?.viewIfLoaded?.window != nil
++        }) != nil else {
++            throw Failure("no visible \(name) entrance")
++        }
++
++        for repetition in 1...4 {
++            let cycle = "\(name)-open-\(repetition)"
++            if root.stacks[section]?.trailing != nil {
++                _ = root.closeDetail()
++                try await Task.sleep(for: .milliseconds(120))
++            }
++            let openSnapshot = SimulatorABCounters.snapshot()
++            let openStart = mach_absolute_time()
++            let signpost = beginSignpost(cycle + "-open")
++            root.selectDetail(board)
++            let ready = try await awaitBoard(section: section, root: root, settled: arm.waitsForSettlement)
++            let openEnd = mach_absolute_time()
++            endSignpost(signpost)
++            output.write(
++                name: name, kind: "open",
++                summary: "action_id=\(cycle) repetition=\(repetition) mach_start=\(openStart) mach_end=\(openEnd) "
++                    + "ready_ms=\(PerfFormat.oneDecimal(Double(ready.wallNanoseconds) / 1_000_000)) "
++                    + "settlement_frames=\(ready.settlementFrames) settlement_dwell_ns=\(ready.dwellNanoseconds) "
++                    + "settled_requested=\(arm.waitsForSettlement ? 1 : 0) immediate_overlap=\(arm == .h3Immediate && !ready.state.settled ? 1 : 0) "
++                    + ready.state.summary + " " + SimulatorABCounters.summary(since: openSnapshot)
++            )
++            try await fling(
++                section: section, name: name, actionID: cycle + "-fling", root: root, reverse: false,
++                expectedSettlement: arm.waitsForSettlement, output: output
++            )
++            guard root.closeDetail() else { throw Failure("\(name) close failed") }
++            try await Task.sleep(for: .milliseconds(120))
++        }
++
++        let reopen = "\(name)-steady-open"
++        root.selectDetail(board)
++        _ = try await awaitBoard(section: section, root: root, settled: true)
++        for set in 1...4 {
++            for reverse in [false, true] {
++                try await fling(
++                    section: section, name: name, actionID: "\(name)-steady-\(set)-\(reverse ? "reverse" : "forward")",
++                    root: root, reverse: reverse, expectedSettlement: true, output: output
++                )
++            }
++        }
++        guard root.closeDetail() else { throw Failure("\(reopen) close failed") }
++    }
++
++    private struct BoardReady {
++        let state: SimulatorABPresentationState
++        let wallNanoseconds: UInt64
++        let settlementFrames: Int
++        let dwellNanoseconds: UInt64
++    }
++
++    private static func awaitBoard(
++        section: FestivalSection, root: UKRootViewController, settled: Bool
++    ) async throws -> BoardReady {
++        let began = monotonicNanoseconds()
++        guard await FrameTicker.wait(timeout: 6, until: {
++            boardState(section: section, root: root)?.ready == true
++        }) != nil else {
++            throw Failure("no scrollable full Rankings rows")
++        }
++        let immediate = try state(section: section, root: root)
++        if !settled {
++            return BoardReady(
++                state: immediate, wallNanoseconds: monotonicNanoseconds() - began,
++                settlementFrames: 0, dwellNanoseconds: 0
++            )
++        }
++        let result = await consecutiveFrames(timeout: 7, required: 3) {
++            boardState(section: section, root: root)?.settled == true
++        }
++        guard let result else { throw Failure("Rankings presentation never settled for three frames") }
++        let stable = try state(section: section, root: root)
++        guard stable.settled else { throw Failure("settled Rankings state changed") }
++        return BoardReady(
++            state: stable, wallNanoseconds: monotonicNanoseconds() - began,
++            settlementFrames: result.frames, dwellNanoseconds: result.dwellNanoseconds
++        )
++    }
++
++    private static func fling(
++        section: FestivalSection, name: String, actionID: String, root: UKRootViewController,
++        reverse: Bool, expectedSettlement: Bool, output: PerfOutput
++    ) async throws {
++        guard let controller = boardController(section: section, root: root) else {
++            throw Failure("wrong pane or missing named scroller for \(actionID)")
++        }
++        let scroll = controller.simulatorABScrollView
++        guard scroll.accessibilityIdentifier == boardID,
++              scroll.isDescendant(of: controller.view),
++              let window = scroll.window else {
++            throw Failure("wrong pane or missing named scroller for \(actionID)")
++        }
++        try verifyTrailingPane(controller: controller, window: window)
++        let frame = scroll.convert(scroll.bounds, to: window)
++        guard frame.width > 300, frame.height > 200, frame.minX >= 200,
++              frame.intersection(window.bounds).width > 300,
++              frame.intersection(window.bounds).height > 200,
++              scroll.contentSize.height - scroll.bounds.height > 200 else {
++            throw Failure("wrong Rankings geometry for \(actionID): \(frame)")
++        }
++        if expectedSettlement {
++            guard await consecutiveFrames(timeout: 7, required: 3, condition: {
++                controller.simulatorABPresentationState().settled
++            }) != nil else {
++                throw Failure("Rankings did not settle before \(actionID)")
++            }
++        }
++        let before = controller.simulatorABPresentationState()
++        guard !expectedSettlement || before.settled else {
++            throw Failure("Rankings was not settled at start of \(actionID)")
++        }
++        let snapshot = SimulatorABCounters.snapshot()
++        let driver = SimulatorABFlingDriver(scroll: scroll, reverse: reverse)
++        let start = mach_absolute_time()
++        let monotonicStart = monotonicNanoseconds()
++        let signpost = beginSignpost(actionID)
++        let result = await driver.run()
++        let monotonicEnd = monotonicNanoseconds()
++        let end = mach_absolute_time()
++        endSignpost(signpost)
++        let after = controller.simulatorABPresentationState()
++        guard result.frames >= 2, result.committedTravel > 100 else {
++            throw Failure("no scroll for \(actionID): callbacks=\(result.frames) travel=\(result.committedTravel)")
++        }
++        output.write(
++            name: name, kind: "fling",
++            summary: "action_id=\(actionID) direction=\(reverse ? "reverse" : "forward") "
++                + "mach_start=\(start) mach_end=\(end) wall_ns=\(monotonicEnd - monotonicStart) "
++                + "screen_max_fps=\(window.screen.maximumFramesPerSecond) "
++                + "cadence_request=\(SimulatorABSwitches.prefer120 ? "60-120-preferred120" : "default") "
++                + "cadence_preferred_120=\(SimulatorABSwitches.prefer120 ? 1 : 0) "
++                + "expected_settlement=\(expectedSettlement ? 1 : 0) state_before_[\(before.summary)] state_after_[\(after.summary)] "
++                + result.summary + " " + SimulatorABCounters.summary(since: snapshot)
++        )
++    }
++
++    private static func boardState(
++        section: FestivalSection, root: UKRootViewController
++    ) -> SimulatorABPresentationState? {
++        boardController(section: section, root: root)?.simulatorABPresentationState()
++    }
++
++    private static func boardController(
++        section: FestivalSection, root: UKRootViewController
++    ) -> UKFullRankingsViewController? {
++        guard let stack = root.stacks[section],
++              root.selected == section,
++              stack.openDetailRoute == board else { return nil }
++        return stack.trailing?.topViewController as? UKFullRankingsViewController
++    }
++
++    private static func state(
++        section: FestivalSection, root: UKRootViewController
++    ) throws -> SimulatorABPresentationState {
++        guard let state = boardState(section: section, root: root) else { throw Failure("wrong Rankings pane") }
++        return state
++    }
++
++    private static func verifyPose(root: UKRootViewController, window: UIWindow) throws {
++        let pose = ProcessInfo.processInfo.environment["FST_SIM_AB_POSE"]
++        switch pose {
++        case "tablet-split":
++            guard UIDevice.current.userInterfaceIdiom == .pad,
++                  root.layout.usesRegularSectionSet,
++                  window.bounds.width >= 900 else {
++                throw Failure(
++                    "tablet-split requires an actual iPad simulator and a regular-width window: "
++                        + "idiom=\(UIDevice.current.userInterfaceIdiom.rawValue) "
++                        + "regular=\(root.layout.usesRegularSectionSet) bounds=\(window.bounds)"
++                )
++            }
++        case "simulated-duo":
++            guard DebugDuoWindowRemote.isEnabled,
++                  DebugDuoWindowRemote.shared.window == .unfoldedLandscape,
++                  root.layout.pose == .unfolded else {
++                throw Failure("simulated-duo requires the sanctioned unfolded-landscape debug window")
++            }
++        default:
++            throw Failure("unknown or missing FST_SIM_AB_POSE")
++        }
++    }
++
++    private static func verifyTrailingPane(
++        controller: UKFullRankingsViewController, window: UIWindow
++    ) throws {
++        let frame = controller.view.convert(controller.view.bounds, to: window)
++        guard controller.navigationController === controller.ukSectionStack?.trailing,
++              frame.width > 300, frame.minX >= 200, frame.maxX <= window.bounds.maxX + 1 else {
++            throw Failure("Full Rankings did not open in the trailing pane: \(frame)")
++        }
++    }
++
++    private static func consecutiveFrames(
++        timeout: Double, required: Int, condition: @escaping @MainActor () -> Bool
++    ) async -> (frames: Int, dwellNanoseconds: UInt64)? {
++        let ticker = FrameTicker()
++        return await withCheckedContinuation { continuation in
++            var streak = 0
++            var stableStart: UInt64?
++            var resumed = false
++            let deadline = CACurrentMediaTime() + timeout
++            ticker.start { _ in
++                guard !resumed else { return }
++                if condition() {
++                    streak += 1
++                    stableStart = stableStart ?? monotonicNanoseconds()
++                    if streak >= required {
++                        resumed = true
++                        let dwell = monotonicNanoseconds() - (stableStart ?? monotonicNanoseconds())
++                        continuation.resume(returning: (streak, dwell))
++                    }
++                } else {
++                    streak = 0
++                    stableStart = nil
++                }
++                if !resumed && CACurrentMediaTime() > deadline {
++                    resumed = true
++                    continuation.resume(returning: nil)
++                }
++            }
++        }
++    }
++
++    private static func beginSignpost(_ name: String) -> (String, OSSignpostID) {
++        let id = OSSignpostID(log: signpostLog)
++        os_signpost(.begin, log: signpostLog, name: "Action", signpostID: id, "%{public}s", name)
++        return (name, id)
++    }
++
++    private static func endSignpost(_ interval: (String, OSSignpostID)) {
++        os_signpost(.end, log: signpostLog, name: "Action", signpostID: interval.1, "%{public}s", interval.0)
++    }
++
++    private static func monotonicNanoseconds() -> UInt64 {
++        var time = timespec()
++        clock_gettime(CLOCK_MONOTONIC_RAW, &time)
++        return UInt64(time.tv_sec) &* 1_000_000_000 &+ UInt64(time.tv_nsec)
++    }
++
++    private struct Failure: Error, CustomStringConvertible {
++        let description: String
++        init(_ description: String) { self.description = description }
++    }
++}
++#endif
+--- a/apple/Sources/FestivalUI/UIKit/App/UKApp.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKApp.swift
+@@ -16,6 +16,9 @@
+         MainThreadStallMonitor.startIfRequested()
+         ScrollFlingStressRunner.startIfRequested()
+         ScrollCostAutorun.startIfRequested()
++        DuoStressProbe.startIfRequested()
++        SimulatorABProbe.startIfRequested()
++        HomeSwipeStudy.start()
+         #endif
+     }
+ 
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Navigation.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Navigation.swift
+@@ -226,7 +226,14 @@
+         presentSheet(sheet, detents: nil)
+     }
+ 
+-    func selectDetail(_ route: AppRoute) { stacks[selected]?.select(route) }
++    func selectDetail(_ route: AppRoute) {
++        #if DEBUG
++        if HomeSwipeStudy.enabled, route == .fullRankings(instrument: .lead, rankBy: "totalscore") {
++            HomeSwipeStudy.open(self)
++        }
++        #endif
++        stacks[selected]?.select(route)
++    }
+ 
+     @discardableResult func closeDetail() -> Bool { stacks[selected]?.closeDetail() ?? false }
+ 
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -128,6 +128,9 @@
+     private let gradient = CAGradientLayer()
+     private(set) weak var view: UIView?
+     private var stops: [Stop] = [(0, 1)]
++    private var lastFrame: CGRect?
++    private var lastLocations: [Double]?
++    private var lastColorAlphas: [Double]?
+ 
+     /// Masks `view`.
+     ///
+@@ -148,11 +151,31 @@
+ 
+     /// Resizes the mask to the view; call from `layoutSubviews` / `viewDidLayoutSubviews`.
+     func layout() {
++        #if DEBUG
++        SimulatorABCounters.measure(.edgeMaskLayout) { layoutMeasured() }
++        #else
++        layoutMeasured()
++        #endif
++    }
++
++    private func layoutMeasured() {
+         guard let view else { return }
++        #if DEBUG
++        SimulatorABCounters.increment("edge_mask_frame_eligible")
++        let distinct = lastFrame != view.bounds
++        if distinct { SimulatorABCounters.increment("edge_mask_frame_distinct") }
++        if SimulatorABSwitches.deferIdenticalMaskWrites && !distinct {
++            SimulatorABCounters.increment("edge_mask_frame_skipped")
++            apply(stops: stops)
++            return
++        }
++        SimulatorABCounters.increment("edge_mask_frame_written")
++        #endif
+         CATransaction.begin()
+         CATransaction.setDisableActions(true)
+         gradient.frame = view.bounds
+         CATransaction.commit()
++        lastFrame = view.bounds
+         apply(stops: stops)
+     }
+ 
+@@ -160,6 +183,14 @@
+     ///
+     /// - Parameter stops: Alpha stops; the last one extends to the bottom edge.
+     func apply(stops: [Stop]) {
++        #if DEBUG
++        SimulatorABCounters.measure(.edgeMaskApply) { applyMeasured(stops: stops) }
++        #else
++        applyMeasured(stops: stops)
++        #endif
++    }
++
++    private func applyMeasured(stops: [Stop]) {
+         self.stops = stops
+         let height = max(gradient.bounds.height, 1)
+         var previous: CGFloat = 0
+@@ -175,11 +206,43 @@
+             locations.append(1)
+             colors.append(UIColor.black.withAlphaComponent(min(max(last.alpha, 0), 1)).cgColor)
+         }
++        let resolvedLocations = locations.map(\.doubleValue)
++        let resolvedAlphas = stops.map { Double(min(max($0.alpha, 0), 1)) }
++            + (previous < 1 && stops.last != nil ? [Double(min(max(stops.last!.alpha, 0), 1))] : [])
++        #if DEBUG
++        SimulatorABCounters.increment("edge_mask_apply_attempts")
++        let locationsChanged = resolvedLocations != lastLocations
++        let colorsChanged = resolvedAlphas != lastColorAlphas
++        if locationsChanged || colorsChanged {
++            SimulatorABCounters.increment("edge_mask_resolved_distinct")
++        }
++        if locationsChanged { SimulatorABCounters.increment("edge_mask_locations_distinct") }
++        if colorsChanged { SimulatorABCounters.increment("edge_mask_colors_distinct") }
++        SimulatorABCounters.increment("edge_mask_locations_eligible")
++        SimulatorABCounters.increment("edge_mask_colors_eligible")
++        #endif
+         CATransaction.begin()
+         CATransaction.setDisableActions(true)
++        #if DEBUG
++        if !SimulatorABSwitches.deferIdenticalMaskWrites || locationsChanged {
++            SimulatorABCounters.increment("edge_mask_locations_written")
++            gradient.locations = locations
++        } else {
++            SimulatorABCounters.increment("edge_mask_locations_skipped")
++        }
++        if !SimulatorABSwitches.deferIdenticalMaskWrites || colorsChanged {
++            SimulatorABCounters.increment("edge_mask_colors_written")
++            gradient.colors = colors
++        } else {
++            SimulatorABCounters.increment("edge_mask_colors_skipped")
++        }
++        #else
+         gradient.locations = locations
+         gradient.colors = colors
++        #endif
+         CATransaction.commit()
++        lastLocations = resolvedLocations
++        lastColorAlphas = resolvedAlphas
+     }
+ }
+ 
+@@ -278,17 +341,39 @@
+ 
+     /// Recomputes the mask; call after layout.
+     func layout() {
++        #if DEBUG
++        SimulatorABCounters.measure(.bottomFadeLayout) { layoutMeasured() }
++        #else
++        layoutMeasured()
++        #endif
++    }
++
++    private func layoutMeasured() {
+         mask.layout()
+         update()
+     }
+ 
+     /// Recomputes the mask.
+     func update() {
++        #if DEBUG
++        SimulatorABCounters.measure(.bottomFadeUpdate) { updateMeasured() }
++        #else
++        updateMeasured()
++        #endif
++    }
++
++    private func updateMeasured() {
+         guard let view = mask.view, let scrollView else { return }
+         guard let chromeTop else {
++            #if DEBUG
++            SimulatorABCounters.increment("bottom_fade_chrome_nil")
++            #endif
+             mask.apply(stops: [(0, 1)])
+             return
+         }
++        #if DEBUG
++        SimulatorABCounters.increment("bottom_fade_chrome_active")
++        #endif
+         let overflow = ScrollEdgeFade.contentOverflow(
+             contentHeight: Double(scrollView.contentSize.height), offsetY: Double(scrollView.contentOffset.y),
+             containerHeight: Double(scrollView.bounds.height), bottomInset: Double(scrollView.adjustedContentInset.bottom)
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
+@@ -189,6 +189,8 @@
+ 
+     // MARK: Data
+ 
++    var homeUnchangedRows: Set<String> = []
++
+     private func configureDataSource() {
+         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
+             guard let self else { return nil }
+@@ -221,6 +223,27 @@
+         headViews: [(id: String, view: UIView)], rowItems: [(id: String, row: UKLeaderboardRow)],
+         tailViews: [(id: String, view: UIView)] = [], keepingHeadUnderBar: String? = nil
+     ) {
++        #if DEBUG
++        SimulatorABCounters.measure(
++            .boardSetContent, items: headViews.count + rowItems.count + tailViews.count
++        ) {
++            setContentMeasured(
++                headViews: headViews, rowItems: rowItems, tailViews: tailViews,
++                keepingHeadUnderBar: keepingHeadUnderBar
++            )
++        }
++        #else
++        setContentMeasured(
++            headViews: headViews, rowItems: rowItems, tailViews: tailViews,
++            keepingHeadUnderBar: keepingHeadUnderBar
++        )
++        #endif
++    }
++
++    private func setContentMeasured(
++        headViews: [(id: String, view: UIView)], rowItems: [(id: String, row: UKLeaderboardRow)],
++        tailViews: [(id: String, view: UIView)], keepingHeadUnderBar: String?
++    ) {
+         heads = Dictionary(uniqueKeysWithValues: (headViews + tailViews).map { ($0.id, $0.view) })
+         headOrder = headViews.map(\.id)
+         let tailIDs = tailViews.map(\.id)
+@@ -236,7 +259,13 @@
+         snapshot.appendItems(rowItemsList, toSection: .rows)
+         snapshot.appendItems(tailItems, toSection: .tail)
+         let existing = Set(dataSource.snapshot().itemIdentifiers)
+-        snapshot.reconfigureItems((headItems + rowItemsList + tailItems).filter { existing.contains($0) })
++        let reconfigured = (headItems + rowItemsList + tailItems).filter {
++            existing.contains($0) && !($0.isRow && homeUnchangedRows.contains($0.id))
++        }
++        #if DEBUG
++        SimulatorABCounters.increment("board_setContent_reconfigure_items", by: reconfigured.count)
++        #endif
++        snapshot.reconfigureItems(reconfigured)
+         // Diffing against estimated heights can clamp the old offset before the result fits.
+         restoringHeadOffset = keepingHeadUnderBar != nil
+         dataSource.apply(snapshot, animatingDifferences: false)
+@@ -337,6 +366,14 @@
+     }
+ 
+     override func layoutSubviews() {
++        #if DEBUG
++        SimulatorABCounters.measure(.boardLayout) { layoutMeasured() }
++        #else
++        layoutMeasured()
++        #endif
++    }
++
++    private func layoutMeasured() {
+         super.layoutSubviews()
+         let viewport = safeAreaLayoutGuide.layoutFrame.size
+         let keepsEnd = viewport != lastViewportSize && isRestingAtEnd
+@@ -399,7 +436,20 @@
+     // MARK: Delegate
+ 
+     func scrollViewDidScroll(_ scrollView: UIScrollView) {
++        if HomeSwipeStudy.enabled { HomeSwipeStudy.moved(scrollView) }
+         if !restoringHeadOffset { onScroll?(scrollView) }
++    }
++
++    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        if HomeSwipeStudy.enabled { HomeSwipeStudy.beginDrag(scrollView) }
++    }
++
++    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
++        if HomeSwipeStudy.enabled && !willDecelerate { HomeSwipeStudy.endDrag(scrollView) }
++    }
++
++    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        if HomeSwipeStudy.enabled { HomeSwipeStudy.endDrag(scrollView) }
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift
+@@ -334,7 +334,7 @@
+         lastSelectedID = .some(id)
+         if !first {
+             startSpotlight()
+-            render()
++            render("selection")
+         }
+     }
+ 
+@@ -344,7 +344,7 @@
+         loadTask?.cancel()
+         let requested = requestKey
+         state = .loading
+-        render()
++        render("load-start")
+         boardView.reserveChromeForLoading()
+         boardView.gate.update(key: requested, isLoading: true)
+         loadTask = Task { [weak self] in
+@@ -365,7 +365,7 @@
+                 shownEntries = payload.rankings.entries
+                 state = .loaded(payload)
+                 boardView.gate.update(key: requested, isLoading: false)
+-                render()
++                render("data")
+                 revealFocusIfNeeded(payload)
+             } catch is CancellationError {
+                 return
+@@ -375,7 +375,7 @@
+                 guard requested == requestKey else { return }
+                 state = .failed(ServiceIssue(error))
+                 boardView.gate.update(key: requested, isLoading: false)
+-                render()
++                render("error")
+             }
+         }
+     }
+@@ -398,7 +398,10 @@
+             } catch {
+                 spotlightState = .failed(ServiceIssue(error))
+             }
+-            render()
++            #if DEBUG
++            SimulatorABCounters.event(.spotlightCompletion)
++            #endif
++            render("spotlight")
+         }
+     }
+ 
+@@ -415,6 +418,9 @@
+             try? await Task.sleep(for: SelectedRowReveal.wait(staggerIndex: BoardCardEntrance.index, animates: animates))
+             guard let self, !Task.isCancelled else { return }
+             boardView.scrollToRow(id, animated: !UKAccessibility.reduceMotion)
++            #if DEBUG
++            SimulatorABCounters.event(.focusActivation)
++            #endif
+             focusPending = false
+         }
+     }
+@@ -462,7 +468,7 @@
+         let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)|\(usesInstrumentTitle)"
+         guard key != lastFitKey else { return }
+         lastFitKey = key
+-        if boardView.bounds.width > 0 { render() }
++        if boardView.bounds.width > 0 { render("layout") }
+     }
+ 
+     private func scrolled(_ scroll: UIScrollView) {
+@@ -502,7 +508,24 @@
+         slot.setShown(showsPinnedTitle, animated: true)
+     }
+ 
+-    private func render() {
++    private struct RowBinding: Equatable {
++        let model: UKRankingRowView.Model
++        let route: AppRoute
++    }
++    private var homeBindings: [String: RowBinding] = [:]
++    private var homeGeometry = ""
++
++    private func render(_ reason: String) {
++        #if DEBUG
++        HomeSwipeStudy.timedRender(reason) {
++            SimulatorABCounters.measure(.fullRankingsRender) { renderMeasured(reason) }
++        }
++        #else
++        renderMeasured(reason)
++        #endif
++    }
++
++    private func renderMeasured(_ reason: String) {
+         guard isViewLoaded else { return }
+         ukSetPageTitle(pageTitle, mode: .inline)
+         updatePinnedTitle()
+@@ -510,6 +533,7 @@
+         let metric = rankBy
+         var heads: [(id: String, view: UIView)] = []
+         var rows: [(id: String, row: UKLeaderboardRow)] = []
++        var bindings: [String: RowBinding] = [:]
+         var tails: [(id: String, view: UIView)] = []
+         var statusView: UIView?
+         switch state {
+@@ -549,6 +573,7 @@
+                     entry: entry, metric: metric, isSelected: isSelectedAccount(entry.accountId), columns: columns
+                 )
+                 let route = AccountRankingRow.route(entry)
++                if HomeSwipeStudy.enabled { bindings[entry.id] = RowBinding(model: model, route: route) }
+                 rows.append((entry.id, UKRankingRowModels.row(
+                     model, selectedBand: isSelectedAccount(entry.accountId),
+                     onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
+@@ -560,7 +585,20 @@
+         let footer = (shownEntries != nil && showsFooter(placement)) ? makeFooter(columns: columns) : nil
+         let pinned = footer.map { pins($0) } ?? true
+         if let footer, !pinned { tails.append(("footer", footer)) }
++        if HomeSwipeStudy.enabled {
++            let ids = rows.map(\.id)
++            let geometry = "\(boardView.bounds.size)|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory)|\(traitCollection.displayScale)|\(traitCollection.accessibilityContrast)|\(traitCollection.layoutDirection)|\(scope.id)|\(rankBy)|\(page)"
++            let retained = Set(ids).intersection(homeBindings.keys)
++            let equal = retained.filter { bindings[$0] == homeBindings[$0] }
++            let eligible = reason == "spotlight" && ids == boardView.rowIDs && geometry == homeGeometry
++            boardView.homeUnchangedRows = HomeSwipeStudy.filtered && eligible ? Set(equal) : []
++            HomeSwipeStudy.render(reason, rows: ids.count, retained: retained.count, equal: equal.count,
++                                  skipped: boardView.homeUnchangedRows.count)
++            homeBindings = bindings
++            homeGeometry = geometry
++        }
+         boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails)
++        boardView.homeUnchangedRows = []
+         applyStatus(statusView)
+         applyChrome(footer: pinned ? footer : nil)
+     }
+@@ -642,6 +680,14 @@
+     }
+ 
+     private func applyChrome(footer: UIView?) {
++        #if DEBUG
++        SimulatorABCounters.measure(.applyChrome) { applyChromeMeasured(footer: footer) }
++        #else
++        applyChromeMeasured(footer: footer)
++        #endif
++    }
++
++    private func applyChromeMeasured(footer: UIView?) {
+         let chrome = boardView.chrome
+         chrome.arrangedSubviews.forEach { chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
+         let hasFooter = footer != nil
+@@ -661,6 +707,23 @@
+         }
+         chrome.accessibilityElements = chrome.arrangedSubviews
+     }
++
++    #if DEBUG
++    /// The named collection owned by this exact controller for simulator diagnostics.
++    var simulatorABScrollView: UICollectionView { boardView.collectionView }
++
++    /// Captures this board's gate, visible cells and active ancestor presentation state.
++    @MainActor
++    func simulatorABPresentationState() -> SimulatorABPresentationState {
++        let cells = boardView.collectionView.indexPathsForVisibleItems.compactMap {
++            boardView.collectionView.cellForItem(at: $0)
++        }
++        return SimulatorABPresentationState.capture(
++            gateContent: boardView.gate.contentView, cells: cells,
++            scroll: boardView.collectionView, owner: self
++        )
++    }
++    #endif
+ }
+ 
+ #endif
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+@@ -267,6 +267,14 @@
+     ///   - row: The row's model.
+     ///   - segment: This row's place in its column's group card.
+     func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
++        #if DEBUG
++        SimulatorABCounters.measure(.cellConfigure) { configureMeasured(row, segment: segment) }
++        #else
++        configureMeasured(row, segment: segment)
++        #endif
++    }
++
++    private func configureMeasured(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
+         card.segment = segment
+         card.isHidden = row.bare
+         hairline.isHidden = segment.isFirst || row.bare
+@@ -302,7 +310,7 @@
+ /// text sizes. One element for VoiceOver: a button when it opens something.
+ final class UKRankingRowView: UIView {
+     /// What the row shows.
+-    struct Model {
++    struct Model: Equatable {
+         var rank: Int
+         var name: String
+         var songs: String
+@@ -391,6 +399,14 @@
+     ///
+     /// - Parameter model: The row's values.
+     func apply(_ model: Model) {
++        #if DEBUG
++        SimulatorABCounters.measure(.rankingRowApply) { applyMeasured(model) }
++        #else
++        applyMeasured(model)
++        #endif
++    }
++
++    private func applyMeasured(_ model: Model) {
+         self.model = model
+         let stacked = UKFont.isAccessibilitySize(traitCollection)
+         let hidesSongs = model.columns?.showsSongs == false && !stacked
+--- a/apple/project.yml
++++ b/apple/project.yml
+@@ -1,200 +1,44 @@
+-name: FestivalNativeApple
++name: DuoHomeStudy
+ options:
+-  createIntermediateGroups: true
++  deploymentTarget:
++    iOS: "17.0"
+ packages:
+   FestivalApple:
+     path: .
++settings:
++  SWIFT_VERSION: "6.0"
++  TARGETED_DEVICE_FAMILY: "1,2"
++  MARKETING_VERSION: "0.1.0"
++  CURRENT_PROJECT_VERSION: 1
++  FST_GIT_SHA: "9549699cf+native-swipe-probe"
+ targets:
+   FestivalMobile:
+     type: application
+     platform: iOS
+-    deploymentTarget: "17.0"
+-    sources:
+-      - path: Apps/iOS
++    sources: [Apps/iOS]
+     dependencies:
+       - package: FestivalApple
+         product: FestivalUI
+-    info:
+-      path: Apps/iOS/Info.plist
+-      properties:
+-        # Home Screen label: the full name truncates under the icon on iPhone/iPad, so
+-        # use the PWA's short name (web manifest short_name "FST"). macOS keeps the full name.
+-        CFBundleDisplayName: FST
+-        CFBundleShortVersionString: $(MARKETING_VERSION)
+-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+-        FSTGitSHA: $(FST_GIT_SHA)
+-        UILaunchScreen:
+-          UIColorName: FestivalLaunchBackground
+-        CADisableMinimumFrameDurationOnPhone: true
+-        NSAppTransportSecurity:
+-          NSAllowsLocalNetworking: true
+-        # One universal app (operator, 2026-10-02): iPhone stays portrait-locked; iPad runs
+-        # every orientation with no UIRequiresFullScreen, so Split View, Slide Over and
+-        # resizable windows work. The iPad shell is picked at run time by size class.
+-        UISupportedInterfaceOrientations:
+-          - UIInterfaceOrientationPortrait
+-        UISupportedInterfaceOrientations~ipad:
+-          - UIInterfaceOrientationPortrait
+-          - UIInterfaceOrientationPortraitUpsideDown
+-          - UIInterfaceOrientationLandscapeLeft
+-          - UIInterfaceOrientationLandscapeRight
+-        # iPad multiple windows (File › New Window, "Open in New Window"); iPhone shows
+-        # one window regardless (.agents/design/apple/ipados.md, Multiwindow).
+-        UIApplicationSceneManifest:
+-          UIApplicationSupportsMultipleScenes: true
+-          UISceneConfigurations:
+-            UIWindowSceneSessionRoleApplication:
+-              - UISceneConfigurationName: Default Configuration
+-                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).UKSceneDelegate
+-        ITSAppUsesNonExemptEncryption: false
+     settings:
+       base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.native
+-        MARKETING_VERSION: "0.1.0"
+-        CURRENT_PROJECT_VERSION: "1"
+-        FST_GIT_SHA: dev
+-        GENERATE_INFOPLIST_FILE: YES
+-        SWIFT_VERSION: "6.0"
+-        TARGETED_DEVICE_FAMILY: "1,2"
++        INFOPLIST_FILE: Apps/iOS/Info.plist
++        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.homeprobe
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+-        CODE_SIGNING_ALLOWED: NO
+-  FestivalDesktop:
+-    type: application
+-    platform: macOS
+-    deploymentTarget: "14.0"
+-    sources:
+-      - path: Apps/macOS
+-    dependencies:
+-      - package: FestivalApple
+-        product: FestivalUI
+-    info:
+-      path: Apps/macOS/Info.plist
+-      properties:
+-        CFBundleDisplayName: Festival Score Tracker
+-        CFBundleShortVersionString: $(MARKETING_VERSION)
+-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+-        FSTGitSHA: $(FST_GIT_SHA)
+-        NSAppTransportSecurity:
+-          NSAllowsLocalNetworking: true
+-    settings:
+-      base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.mac
+-        MARKETING_VERSION: "0.1.0"
+-        CURRENT_PROJECT_VERSION: "1"
+-        FST_GIT_SHA: dev
+-        GENERATE_INFOPLIST_FILE: YES
+-        SWIFT_VERSION: "6.0"
+-        CODE_SIGNING_ALLOWED: YES
+-        CODE_SIGN_IDENTITY: "-"
+-  FestivalMobileUITests:
++  HomeSwipeUITests:
+     type: bundle.ui-testing
+     platform: iOS
+-    deploymentTarget: "17.0"
+-    sources:
+-      - path: Apps/iOSUITests
++    sources: [HomeSwipeTests]
+     dependencies:
+       - target: FestivalMobile
+     settings:
+       base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.nativeuitests
++        TEST_TARGET_NAME: FestivalMobile
+         GENERATE_INFOPLIST_FILE: YES
+-        SWIFT_VERSION: "6.0"
+-        TEST_TARGET_NAME: FestivalMobile
+-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FST_UIKIT_PORT"
+-        CODE_SIGNING_ALLOWED: NO
+-  FestivalMobileIPadUITests:
+-    # iPad-only journeys against the universal FestivalMobile app (scheme FestivalMobileIPad),
+-    # kept out of the iPhone scheme so iPhone test runs are unchanged.
+-    type: bundle.ui-testing
+-    platform: iOS
+-    deploymentTarget: "17.0"
+-    sources:
+-      - path: Apps/iPadOSUITests
+-      # Shared launch helper and the `ios_sim.py drive` step driver.
+-      - path: Apps/iOSUITests/FestivalApp.swift
+-      - path: Apps/iOSUITests/DriverTests.swift
+-      - path: Apps/iOSUITests/HomeScreenNameJourneyTests.swift
+-      - path: Apps/iOSUITests/WindowResize.swift
+-      # Issue #362 drawer open/close sequence, run on the iPad flyout too.
+-      - path: Apps/iOSUITests/DrawerMotionJourneyTests.swift
+-      - path: Apps/iOSUITests/ButtonFillPixels.swift
+-      - path: Apps/iOSUITests/ShellUITestSupport.swift
+-      # Issue #311 avatar journey, run on iPad too (its Search page has the avatar).
+-      - path: Apps/iOSUITests/ProfileAvatarFillJourneyTests.swift
+-      - path: Apps/iOSUITests/ProfileAvatarPixels.swift
+-      # Issue #373 inline photo library and cross-app drop journeys.
+-      - path: Apps/iOSUITests/FeedbackMediaJourneyTests.swift
+-      # Issue #444 Rival Detail during a publish freeze, at regular width (and the
+-      # rendered-contrast helpers its audit handler measures with).
+-      - path: Apps/iOSUITests/RivalDetailFrozenAccessibilityJourneyTests.swift
+-      - path: Apps/iOSUITests/SongsUITestSupport.swift
+-      - path: Apps/iOSUITests/FeedbackUITestSupport.swift
+-      # Issue #565: a filed report closes its form, then the sent alert shows.
+-      - path: Apps/iOSUITests/FeedbackSentJourneyTests.swift
+-      # Issue #432 Songs Filter accessibility journey (no profile), run on iPad too.
+-      - path: Apps/iOSUITests/SongsFilterAccessibilityJourneyTests.swift
+-      # D22: independently painted Songs tools and native Clear in a filled window.
+-      - path: Apps/iOSUITests/PageToolsSearchFieldJourneyTests.swift
+-      - path: Apps/iOSUITests/SongsUITestSupport.swift
+-      # Issue #434 What's New at AX5, portrait and landscape, run on iPad too.
+-      - path: Apps/iOSUITests/WhatsNewAccessibilityJourneyTests.swift
+-      - path: Apps/iOSUITests/RecognizedText.swift
+-      # Issue #473 board footer fade at AX5, run on iPad too.
+-      - path: Apps/iOSUITests/BoardFooterFadeJourneyTests.swift
+-      # Issue #480: the split band and Close's 44 pt hit region, shared with the Duo journey.
+-      - path: Apps/iOSUITests/SplitBandUITestSupport.swift
+-      # D16/D17: reflow and accessibility beside the Rankings split.
+-      - path: Apps/iOSUITests/LeaderboardsJourneyTests.swift
+-      # Issue #649: the Paths audit checks the Karaoke notice follows the loaded chart.
+-      - path: Apps/iOSUITests/PathsUITestSupport.swift
+-    dependencies:
+-      - target: FestivalMobile
+-    settings:
+-      base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.nativeipaduitests
+-        GENERATE_INFOPLIST_FILE: YES
+-        SWIFT_VERSION: "6.0"
+-        TEST_TARGET_NAME: FestivalMobile
+-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FST_UIKIT_PORT"
+-        CODE_SIGNING_ALLOWED: NO
+-  FestivalDesktopUITests:
+-    type: bundle.ui-testing
+-    platform: macOS
+-    deploymentTarget: "14.0"
+-    sources:
+-      - path: Apps/macOSUITests
+-    dependencies:
+-      - target: FestivalDesktop
+-    settings:
+-      base:
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.macuitests
+-        GENERATE_INFOPLIST_FILE: YES
+-        SWIFT_VERSION: "6.0"
+-        TEST_TARGET_NAME: FestivalDesktop
+-        CODE_SIGNING_ALLOWED: YES
+-        CODE_SIGN_IDENTITY: "-"
++        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.homeprobe.tests
+ schemes:
+   FestivalMobile:
+     build:
+       targets:
+         FestivalMobile: all
+     test:
+-      gatherCoverageData: true
+-      targets:
+-        - name: FestivalMobileUITests
+-  FestivalMobileIPad:
+-    build:
+-      targets:
+-        FestivalMobile: all
+-    test:
+-      gatherCoverageData: true
+-      targets:
+-        - name: FestivalMobileIPadUITests
+-  FestivalDesktop:
+-    build:
+-      targets:
+-        FestivalDesktop: all
+-    test:
+-      gatherCoverageData: true
+-      targets:
+-        - name: FestivalDesktopUITests
++      targets: [HomeSwipeUITests]

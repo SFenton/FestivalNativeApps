@@ -1,0 +1,82 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift b/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
+index 8680f05d1..0e2c8e7bd 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift
+@@ -80,6 +80,10 @@ final class UKCardView: UIView {
+     var isCapsule: Bool { didSet { applyShape() } }
+     /// Clips ``contentView`` to the card's corners (flush rows in a group card).
+     var clipsContent = false { didSet { contentView.clipsToBounds = clipsContent; applyShape() } }
++    // EXPERIMENT (render-cost ablation, not for commit)
++    static let debugNoBlur = ProcessInfo.processInfo.environment["FST_DEBUG_CARD_BLUR"] == "off"
++    static let debugBoardGroup = ProcessInfo.processInfo.environment["FST_DEBUG_BOARD_GROUP"] == "1"
++    var drawsSurface = true { didSet { backdrop.isHidden = !drawsSurface; rim.isHidden = !drawsSurface } }
+ 
+     /// Creates a card.
+     ///
+@@ -179,6 +183,7 @@ final class UKCardView: UIView {
+             tint.backgroundColor = BrandUIColors.surfaceFrosted
+             rim.setColors(top: BrandUIColors.glassBorder, bottom: BrandUIColors.glassBorder)
+         }
++        if UKCardView.debugNoBlur { blur.effect = nil }
+     }
+ 
+     /// The iOS tint over the material (``RowCardStyle/tint(increasedContrast:)``).
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
+index 620842153..acefdc56e 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift
+@@ -344,6 +344,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
+         if let columnsProvider, bounds.width > 0 { setColumns(columnsProvider(bounds.width)) }
+         updateChromeInset()
+         onLayout?()
++        updateDebugGroupBackdrop()
+         // Measure the refitted rows before restoring the end, even if the chrome didn't resize.
+         if keepsEnd {
+             collectionView.layoutIfNeeded()
+@@ -393,6 +394,34 @@ final class UKBoardView: UIView, UICollectionViewDelegate {
+ 
+     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+         if !restoringHeadOffset { onScroll?(scrollView) }
++        updateDebugGroupBackdrop()
++    }
++
++    // EXPERIMENT (render-cost ablation, not for commit): one material behind every row.
++    private var debugGroupBackdrop: UKCardView?
++    private func updateDebugGroupBackdrop() {
++        guard UKCardView.debugBoardGroup, !separateCards else { return }
++        let count = collectionView.numberOfSections > 1 ? collectionView.numberOfItems(inSection: 1) : 0
++        guard count > 0,
++              let first = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)),
++              let last = collectionView.layoutAttributesForItem(at: IndexPath(item: count - 1, section: 1)) else {
++            debugGroupBackdrop?.isHidden = true
++            return
++        }
++        let backdrop: UKCardView
++        if let existing = debugGroupBackdrop {
++            backdrop = existing
++        } else {
++            backdrop = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
++            backdrop.translatesAutoresizingMaskIntoConstraints = true
++            backdrop.isUserInteractionEnabled = false
++            backdrop.layer.zPosition = -1
++            collectionView.insertSubview(backdrop, at: 0)
++            debugGroupBackdrop = backdrop
++        }
++        backdrop.isHidden = false
++        let frame = first.frame.union(last.frame)
++        if backdrop.frame != frame { backdrop.frame = frame }
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+index e6a845f41..dd6b0fa2f 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+@@ -269,6 +269,7 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
+     func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
+         card.segment = segment
+         card.isHidden = row.bare
++        card.drawsSurface = !UKCardView.debugBoardGroup
+         hairline.isHidden = segment.isFirst || row.bare
+         band.isHidden = !row.isSelectedBand
+         let container = row.bare ? contentView : card.contentView

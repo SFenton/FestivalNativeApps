@@ -1,0 +1,62 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 5dcdc6f5fcfe8605b13a72ed4fa52e9af908f957..4115c25d0eb8ed58c4ac9f126eda8abc174f527d 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -171,8 +171,6 @@ final class UKSuggestionsViewController:
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+     private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
+-    private var dragEpoch: UInt = 0
+-    private var releasedEpoch: UInt?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -336,7 +334,6 @@ final class UKSuggestionsViewController:
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+         groupedDrag = nil
+-        releasedEpoch = nil
+         cancelCardWarmup()
+         artworkVisible = false
+         cancelArtworkWindow()
+@@ -1059,8 +1056,6 @@ final class UKSuggestionsViewController:
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+-        dragEpoch &+= 1
+-        releasedEpoch = nil
+         groupedDrag = nil
+         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+            initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
+@@ -1091,14 +1086,12 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
+-        releasedEpoch = decelerate ? dragEpoch : nil
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
+         if !decelerate { prefetchSettledFirstBatch() }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
+-        releasedEpoch = nil
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+         prefetchSettledFirstBatch()
+     }
+@@ -1280,7 +1273,6 @@ final class UKSuggestionsViewController:
+ 
+     /// Generates the next category batch once for the current list boundary.
+     func requestContinuation(firstGroupInMotion: Bool = false) {
+-        let epoch = dragEpoch
+         let token = SuggestionsPaginationPolicy.Token(
+             mixGeneration: viewModel.mixGeneration,
+             batchGeneration: viewModel.batchGeneration,
+@@ -1303,7 +1295,7 @@ final class UKSuggestionsViewController:
+             )
+             defer {
+                 if current == token, firstGroupInMotion, self.usesLogicalPageLeadTrial,
+-                   self.releasedEpoch == epoch, self.collection.isDecelerating, !self.collection.isTracking,
++                   self.collection.isDecelerating, !self.collection.isDragging, !self.collection.isTracking,
+                    self.artworkDirection == .forward, !self.collection.ukScrollReflowIsActive,
+                    !Task.isCancelled,
+                    self.mode == .list,

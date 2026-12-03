@@ -1,0 +1,14 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+index a468f3c1a..00bdb2957 100644
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+@@ -105,6 +105,9 @@ final class UKRootViewController: UIViewController {
+         overrideUserInterfaceStyle = .dark
+         view.backgroundColor = BrandUIColors.appBackground
+         scrollReflow.installDebugTrace(in: view)
++        #if DEBUG
++        UKCaptureOnlyAxisSampler.shared.install(view)
++        #endif
+         addChild(tabs)
+         tabs.view.frame = view.bounds
+         tabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

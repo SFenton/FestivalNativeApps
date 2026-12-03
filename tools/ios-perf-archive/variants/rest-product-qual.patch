@@ -1,0 +1,222 @@
+diff --git a/append_frames.py b/append_frames.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1af3a94dd35196bc461ef8b1e526e689618ed776
+--- /dev/null
++++ b/append_frames.py
+@@ -0,0 +1,51 @@
++"""Attribute, but never silently remove, full-frame intervals overlapping local snapshot application."""
++import csv
++import json
++import sys
++from pathlib import Path
++from capture import cap
++from apple_perf import frame_presentations, mach_window_ns, read_trace_table
++from live_suggestions_score import _requested_cadence
++
++
++def report(directory):
++    p = Path(directory)
++    m = json.loads((p/"provenance.json").read_bytes())
++    cap.require(m["target_verified"], "Missing target proof")
++    def rows(name):
++        with (p/name).open() as f:
++            return list(csv.DictReader(f, delimiter="\t"))
++    def table(name):
++        return read_trace_table((p/(name+".xml")).read_text())
++    clk, swaps = table("time-info"), table("display-surface-swap")
++    lifetime = table("coreanimation-lifetime-interval")
++    frames = frame_presentations(lifetime)
++    interval = {r["swap-id"]:(int(r["start"]),int(r["start"])+int(r["duration"])) for r in lifetime
++                if r.get("swap-id") and r.get("start") and r.get("duration")}
++    def ns(row):
++        t = int(row["mach"])
++        return mach_window_ns(clk,t,t+1)[0]
++    geom, gestures = rows("append-geometry.tsv"), rows("pro18-native-gesture.tsv")
++    records=[]
++    for left,right in zip(geom,geom[1:]):
++        if (left["phase"],right["phase"])!=("before","after"): continue
++        begin,end=ns(left),ns(right)
++        overlapped=[(a,b) for a,b in zip(frames,frames[1:]) if a["presented_ns"]<end and b["presented_ns"]>begin]
++        fs=([overlapped[0][0]]+[b for _,b in overlapped]) if overlapped else []
++        ca=[f for f in frames if interval[f["swap_id"]][0] < end and interval[f["swap_id"]][1] > begin]
++        actual=[(b["presented_ns"]-a["presented_ns"])/1e6 for a,b in overlapped]
++        phase=next((x["kind"] for x,y in zip(gestures,gestures[1:]) if ns(x)<=begin<ns(y)),"outside")
++        records.append({"categories":int(left["count"]),"wall_ms":(end-begin)/1e6,"phase_at_start":phase,
++            "synchronous_offset_change":float(right["y"])-float(left["y"]),
++            "overlapping_presentation_gaps_ms":actual,"requested_diagnostic":_requested_cadence(fs,swaps),
++            "overlapping_lifetime_hitches":[{"ms":f["hitch_ms"],"type":f["hitch_type"]} for f in ca if f["hitch_ms"]>0],
++            "overlapping_max_render_ms":max((f["render_ms"] for f in ca if f["render_ms"] is not None),default=None)})
++    return records
++
++
++if __name__=="__main__":
++    for name in sys.argv[1:]:
++        p=Path(name);d=report(p);(p/"snapshot-frames.json").write_text(json.dumps(d,indent=2,allow_nan=False)+"\n")
++        print(p.name,[(r["categories"],round(r["wall_ms"],2),r["phase_at_start"],
++                       round(max(r["overlapping_presentation_gaps_ms"],default=0),2),
++                       r["requested_diagnostic"]["late_actual_over_request_count"],r["overlapping_lifetime_hitches"]) for r in d])
+diff --git a/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift b/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
+index f474d67c9911af5ffc030c5d90cfa90df2fecb65..bad3c3b89a8c2d13ffc09c5b38c552db78d282e5 100644
+--- a/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
++++ b/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
+@@ -63,6 +63,26 @@ enum SuggestionsPaginationPolicy {
+         let visibleInstruments: Set<Instrument>
+     }
+ 
++    /// Bounds speculative work for the grouped first cell to one upcoming card unless the reader is paging rapidly.
++    struct GroupedPrefetch {
++        private var previous: (token: Token, offset: CGFloat, viewport: CGSize, time: TimeInterval)?
++
++        /// Offer one visible window (at most three cards) only after two substantial forward gestures
++        /// in the same viewport, with no jump or reading pause between them.
++        mutating func lead(
++            token: Token, start: CGFloat, end: CGFloat, viewport: CGSize, visibleCount: Int,
++            began: TimeInterval, settled: TimeInterval
++        ) -> Int {
++            let last = previous
++            previous = nil
++            guard viewport.height > 0, end - start >= viewport.height / 2 else { return 1 }
++            previous = (token, end, viewport, settled)
++            guard let last, last.token == token, last.viewport == viewport, abs(last.offset - start) <= 1,
++                  (0...1).contains(began - last.time) else { return 1 }
++            return min(trailingCardCount, max(1, visibleCount))
++        }
++    }
++
+     /// Claims each generated boundary once; a new batch, filter, chart set or mix creates
+     /// a new token, while repeated prefetch and scroll callbacks do not.
+     struct Claims {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 38462b466da1bd1b6465177c98dc0849e40dac43..6dcf00df02f7d24772961c77113265f3e2fb2719 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -170,7 +170,9 @@ final class UKSuggestionsViewController:
+     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+-    private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
++    private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token, time: TimeInterval)?
++    private static let twoFlickWindow = ProcessInfo.processInfo.environment["FST_TRIAL_TWO_FLICK_WINDOW"] == "1"
++    private var groupedPrefetch = SuggestionsPaginationPolicy.GroupedPrefetch()
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -326,6 +328,7 @@ final class UKSuggestionsViewController:
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+         groupedDrag = nil
++        groupedPrefetch = .init()
+         cancelCardWarmup()
+         artworkVisible = false
+         cancelArtworkWindow()
+@@ -636,7 +639,13 @@ final class UKSuggestionsViewController:
+         let previousItems = dataSource.snapshot().itemIdentifiers
+         let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+-        let first = Array(visibleList.prefix(groupSize))
++        let first: [SuggestionCategory]
++        if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
++            let firstPageIDs = Set(viewModel.categories.prefix(groupSize).map(\.id))
++            first = Array(visibleList.prefix { firstPageIDs.contains($0.id) })
++        } else {
++            first = Array(visibleList.prefix(groupSize))
++        }
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
+         previousVisible.removeAll()
+@@ -1051,7 +1060,7 @@ final class UKSuggestionsViewController:
+         groupedDrag = nil
+         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+            initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
+-            groupedDrag = (collection.contentOffset.y, boundary)
++            groupedDrag = (collection.contentOffset.y, boundary, CACurrentMediaTime())
+         }
+         ProductionEventSignposts.suggestionsDragBegan()
+         CoastFixtureReceipt.mark("contact", scrollView, count: visibleList.count, route: "suggestions")
+@@ -1094,12 +1103,13 @@ final class UKSuggestionsViewController:
+         guard usesCompactRows, canWarmCards(), gate?.contentView.isUserInteractionEnabled == true,
+               drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
+               session.selectedPlayer?.accountId == loadedAccountId,
+-              visibleList.count == groupSize, collection.contentOffset.y > drag.start,
+-              let last = previousVisible.max(),
+-              SuggestionsPaginationPolicy.shouldContinue(
+-                  prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
+-              )
+-        else { return }
++              visibleList.count == groupSize, let last = previousVisible.max() else { return }
++        let y = collection.contentOffset.y
++        let lead = Self.twoFlickWindow ? groupedPrefetch.lead(token: drag.boundary, start: drag.start, end: y, viewport: collection.bounds.size,
++                                        visibleCount: previousVisible.count, began: drag.time, settled: CACurrentMediaTime()) : 1
++        guard y > drag.start, SuggestionsPaginationPolicy.shouldContinue(
++            prefetchedIndex: min(last + lead, visibleList.count - 1), itemCount: visibleList.count
++        ) else { return }
+         requestContinuation()
+     }
+ 
+diff --git a/capture.py b/capture.py
+index f6fcffc16461f7c94c0b1fdf7b89f693cc7b71d0..1e203b682241ff2e4585dfb9b167fc67c42f11c4 100644
+--- a/capture.py
++++ b/capture.py
+@@ -66,16 +66,24 @@ def run(args):
+     tenv["TEST_RUNNER_FST_NATIVE_CASE"] = args.route
+     if args.fast:
+         tenv["TEST_RUNNER_FST_COAST_FAST"] = "1"
++    if args.unprepared:
++        cap.require(args.fast, "The boundary workload must use the frozen fast setup")
++        tenv["TEST_RUNNER_FST_COAST_UNPREPARED"] = "1"
++    if args.reading_pause:
++        cap.require(args.unprepared, "Reading pause is defined only for the frozen fast-boundary workload")
++        tenv["TEST_RUNNER_FST_COAST_READING_PAUSE"] = "1"
+     flags = {"FST_COAST_CAPTURE": token, "FST_NATIVE_CASE": args.route,
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+-    if args.flag:
+-        cap.require(re.fullmatch(r"FST_TRIAL_[A-Z0-9_]+", args.flag), "Unknown trial flag namespace")
+-        flags[args.flag] = "1"
++    for flag in args.flag:
++        cap.require(flag == "FST_TRIAL_TWO_FLICK_WINDOW" and flag not in flags,
++                    "Unknown or duplicate experimental treatment")
++        flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+     plugin = runner_host / "PlugIns/LiveSuggestionsGestures.xctest/LiveSuggestionsGestures"
+     cap.checked(["codesign", "--verify", "--deep", "--strict", runner_host], "Input runner signature")
+-    save(out / "launch.json", {"route": args.route, "arm": args.arm, "fixture_sha256": FIXTURE, "fast": args.fast,
++    save(out / "launch.json", {"route": args.route, "arm": args.arm, "fixture_sha256": FIXTURE, "fast": args.fast, "unprepared": args.unprepared,
++                              "reading_pause":args.reading_pause,
+                               "driver_sha256": hashlib.sha256(plugin.read_bytes()).hexdigest(),
+                               "binary_sha256": sha, "binary_uuid": image, "bundle": BUNDLE, "flags": flags})
+     with (out / "runner.log").open("xb") as tl, (out / "record.log").open("xb") as rl:
+@@ -184,7 +192,9 @@ if __name__ == "__main__":
+     p.add_argument("label")
+     p.add_argument("route", choices=("songs", "suggestions"))
+     p.add_argument("arm", choices=("reference", "control", "candidate"))
+-    p.add_argument("--flag")
++    p.add_argument("--flag", action="append", default=[])
++    p.add_argument("--unprepared", action="store_true", help="Two shorter staged flicks then an 8500 pt/s-input native crossing probe")
++    p.add_argument("--reading-pause", action="store_true", help="Reader pauses after the first native flick")
+     p.add_argument("--fast", action="store_true", help="Separate fixture-only 2600 pt/s-input workload")
+     p.add_argument("--profile-append", action="store_true", help="Diagnostic CPU capture only; not a cadence acceptance run")
+     run(p.parse_args())
+diff --git a/runner/Sources/LiveSuggestionsGestureTests.swift b/runner/Sources/LiveSuggestionsGestureTests.swift
+index 28a5360a4392b8224358210d02ddec590cae052f..facfaf845b10bed4123f68770dd6bf8af86a8132 100644
+--- a/runner/Sources/LiveSuggestionsGestureTests.swift
++++ b/runner/Sources/LiveSuggestionsGestureTests.swift
+@@ -51,10 +51,17 @@ final class LiveSuggestionsGestureTests: XCTestCase {
+         let upper = origin.withOffset(.init(dx: gutter, dy: frame.minY + frame.height * 0.22))
+         var records: [[String: UInt64]] = []
+         for index in 0..<8 {
++            if env["FST_COAST_READING_PAUSE"] == "1", index == 1 { try await Task.sleep(for: .milliseconds(1300)) }
+             let forward = index != 5
++            let speed: XCUIGestureVelocity
++            if env["FST_COAST_UNPREPARED"] == "1", index < 2 { speed = .fast }
++            else if env["FST_COAST_UNPREPARED"] == "1", index == 2 { speed = XCUIGestureVelocity(rawValue: 8500) }
++            else if env["FST_COAST_BURST"] == "1", index == 1 { speed = .fast }
++            else if env["FST_COAST_BURST"] == "1", index == 2 { speed = XCUIGestureVelocity(rawValue: 5200) }
++            else { speed = velocity }
+             let start = mach_absolute_time()
+             (forward ? lower : upper).press(forDuration: 0.12, thenDragTo: forward ? upper : lower,
+-                                           withVelocity: velocity, thenHoldForDuration: 0)
++                                           withVelocity: speed, thenHoldForDuration: 0)
+             records.append(["index": UInt64(index + 1), "forward": forward ? 1 : 0,
+                             "start_mach": start, "end_mach": mach_absolute_time()])
+         }

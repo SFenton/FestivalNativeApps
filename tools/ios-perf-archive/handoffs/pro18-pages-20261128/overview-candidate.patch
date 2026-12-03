@@ -1,0 +1,14 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
+@@ -352,7 +352,9 @@
+     }
+ 
+     private func renderCards() {
+-        guard isViewLoaded, overviewWidth > 0 else { return }
++        // The initial gate covers all cards until loadAll publishes their states together.
++        guard isViewLoaded, overviewWidth > 0,
++              !instrumentStates.isEmpty || !bandStates.isEmpty else { return }
+         let width = overviewWidth
+         let columns = columnsCount
+         let cardWidth = columns == 2

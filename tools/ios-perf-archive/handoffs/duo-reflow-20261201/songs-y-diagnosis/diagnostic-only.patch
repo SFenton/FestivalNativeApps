@@ -1,0 +1,84 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift b/apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift
+index 5bec5ab1f..23208d80f 100644
+--- a/apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift
+@@ -362,6 +362,7 @@ final class UKScrollReflowCoordinator {
+         let complete = pass.restore(where: { $0.ownerView === owner && $0.scrollView === scrollView }) { snapshot in
+             #if DEBUG
+             snapshot.layoutSamples += 1
++            (owner as? UKSongsViewController)?.noteSongY("anchor-layout")
+             #endif
+             guard scrollView.window != nil,
+                   owner.navigationController?.topViewController == nil
+@@ -408,6 +409,7 @@ final class UKScrollReflowCoordinator {
+             #if DEBUG
+             let wanted = scrollView.contentOffset.y
+                 + currentY - snapshot.position.viewportY
++            (owner as? UKSongsViewController)?.noteSongY("anchor-correct:\(correction.delta)")
+             snapshot.clamped = abs(correction.offset - wanted) > 0.5
+             snapshot.restoreCount += 1
+             #endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+index 75e6c9028..b5dba9182 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+@@ -457,6 +457,19 @@ extension UKSongsViewController {
+         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
+             && !UIAccessibility.isReduceMotionEnabled
+         #if DEBUG
++        if ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_Y_ARM"] != nil {
++            noteSongY("swap-before:\(animates)")
++            if hadLayout, ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_Y_ARM"] == "inplace" {
++                collectionView.collectionViewLayout.invalidateLayout()
++                noteSongY("inplace-after")
++                return true
++            }
++            if ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_Y_ARM"] == "control" {
++                collectionView.setCollectionViewLayout(makeLayout(), animated: false)
++                noteSongY("swap-control-after")
++                return true
++            }
++        }
+         if animates,
+            let trace = songsReflowTrace,
+            let leading = songCell(songId: "fixture-orbit"),
+@@ -465,6 +478,7 @@ extension UKSongsViewController {
+             collectionView.setCollectionViewLayout(makeLayout(), animated: true) { [weak trace] completed in
+                 trace?.finish(generation: generation, completed: completed)
+             }
++            noteSongY("swap-animated-after")
+             return true
+         }
+         #endif
+@@ -473,8 +487,31 @@ extension UKSongsViewController {
+     }
+ 
+     #if DEBUG
++    func noteSongY(_ label: String) {
++        guard let probe = view.subviews.first(where: { $0.accessibilityIdentifier == "fst.diag.songs-y" }),
++              let window = view.window else { return }
++        let list = collectionView
++        let cell = songCell(songId: "fixture-pulse")
++        let model = cell.map { $0.convert($0.bounds, to: window) } ?? .zero
++        let painted = cell?.layer.presentation().flatMap { l in window.layer.presentation().map { l.convert(l.bounds, to: $0) } } ?? .zero
++        let values = [list.contentOffset.y, list.adjustedContentInset.top, list.contentSize.height, model.minX,
++                      model.minY, model.width, model.height, painted.minY, painted.height]
++            .map { String(format: "%.2f", Double($0)) }.joined(separator: ",")
++        let row = "\(String(format: "%.4f", CACurrentMediaTime())):\(label):\(ukLayout.pose):\(songColumns):\(values)"
++        let old = (probe.accessibilityValue ?? "").split(separator: "\n").suffix(64)
++        probe.accessibilityValue = old.joined(separator: "\n") + "\n" + row
++    }
++
+     /// Installs the one-element compositor probe only for its explicit Debug launch opt-in.
+     func installSongsReflowTraceIfEnabled() {
++        if ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_Y_ARM"] != nil {
++            let probe = UIView(frame: CGRect(x: 0, y: 1, width: 1, height: 1))
++            probe.isAccessibilityElement = true
++            probe.isUserInteractionEnabled = false
++            probe.accessibilityIdentifier = "fst.diag.songs-y"
++            probe.accessibilityLabel = "Diagnostic"
++            view.addSubview(probe)
++        }
+         guard songsReflowTrace == nil,
+               let trace = UKSongsReflowTraceView.makeIfEnabled() else { return }
+         view.addSubview(trace)

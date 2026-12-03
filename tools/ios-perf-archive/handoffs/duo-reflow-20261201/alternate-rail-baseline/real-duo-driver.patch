@@ -1,0 +1,67 @@
+diff --git a/apple/Apps/iOSUITests/DriverTests.swift b/apple/Apps/iOSUITests/DriverTests.swift
+index 4fd8a2410..245385e2e 100644
+--- a/apple/Apps/iOSUITests/DriverTests.swift
++++ b/apple/Apps/iOSUITests/DriverTests.swift
+@@ -346,6 +346,7 @@ final class DriverTests: XCTestCase {
+     /// Environment keys the driver itself consumes rather than forwarding to the app.
+     private static let controlKeys: Set<String> = [
+         "FST_DRIVER_STEPS", "FST_DRIVER_STEPS_FILE", "FST_DRIVER_CONTENT_SIZE", "FST_DRIVER_HOST_DIR",
++        "FST_DRIVER_REAL_DUO_EVIDENCE",
+     ]
+ 
+     /// A step script was neither inline nor found at the given file path.
+@@ -373,6 +374,23 @@ final class DriverTests: XCTestCase {
+         continueAfterFailure = false
+         let environment = ProcessInfo.processInfo.environment
+         let steps = try Self.loadSteps(environment: environment)
++        var restorePose: (() -> Void)?
++        defer { restorePose?() }
++        #if compiler(>=6.4.4) && targetEnvironment(simulator)
++        if environment["FST_DRIVER_REAL_DUO_EVIDENCE"] != nil {
++            guard #available(iOS 27.3, *) else { throw XCTSkip("Requires iOS 27.3") }
++            let device = XCUIDevice.shared
++            let hinge = try XCTUnwrap(device.hinge, "Requires a real Duo simulator hinge")
++            let angle = hinge.angle
++            let orientation = device.orientation
++            restorePose = {
++                device.orientation = orientation
++                hinge.angle = angle
++            }
++            device.orientation = .portrait
++            hinge.angle = .pi
++        }
++        #endif
+ 
+         var launchEnvironment: [String: String] = [:]
+         for (key, value) in environment
+@@ -393,8 +411,30 @@ final class DriverTests: XCTestCase {
+         if let contentSize = environment["FST_DRIVER_CONTENT_SIZE"], !contentSize.isEmpty {
+             app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
+         }
++        if environment["FST_DRIVER_REAL_DUO_EVIDENCE"] != nil {
++            app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
++        }
+         app.launch()
+ 
++        if let path = environment["FST_DRIVER_REAL_DUO_EVIDENCE"] {
++            #if compiler(>=6.4.4) && targetEnvironment(simulator)
++            guard #available(iOS 27.3, *) else { throw XCTSkip("Requires iOS 27.3") }
++            let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)
++            let window = app.windows.firstMatch
++            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
++                abs(window.frame.width - 951) < 1 && abs(window.frame.height - 669) < 1
++                    && abs(hinge.angle - .pi) < 0.05
++            }, "Expected the actual unfolded landscape Duo, got \(window.frame) at \(hinge.angle)")
++            let metadata = "window=\(window.frame)\nhingeAngle=\(hinge.angle)\n"
++                + "systemReduceMotion=\(UIAccessibility.isReduceMotionEnabled)\n"
++                + "appReduceMotionLaunchOverride=false\nforeground=\(app.state == .runningForeground)\n"
++            try metadata.write(toFile: path, atomically: true, encoding: .utf8)
++            #else
++            XCTFail("Real Duo evidence requires the simulator hinge API")
++            return
++            #endif
++        }
++
+         for (offset, raw) in steps.enumerated() {
+             let index = offset + 1
+             let step: DriverStep

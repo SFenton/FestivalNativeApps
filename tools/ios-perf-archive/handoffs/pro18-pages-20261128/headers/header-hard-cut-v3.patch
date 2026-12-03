@@ -1,0 +1,512 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -1,5 +1,6 @@
+ #if os(iOS)
+ import FestivalCore
++import FestivalDesign
+ import UIKit
+ 
+ /// Diagnostic policy for the paired physical-Duo viewport-edge comparison.
+@@ -99,6 +100,9 @@
+     typealias Stop = (y: CGFloat, alpha: CGFloat)
+ 
+     private var gradient: CAGradientLayer?
++    private var hardMask: CAShapeLayer?
++    private var hardBounds = CGRect.zero
++    private var hardCut: CGFloat = 0
+     private(set) weak var view: UIView?
+     private var stops: [Stop] = []
+     #if DEBUG
+@@ -114,7 +118,8 @@
+ 
+     /// Removes the mask.
+     func remove() {
+-        guard let gradient, view?.layer.mask === gradient else { return }
++        guard let attached = view?.layer.mask,
++              attached === gradient || attached === hardMask else { return }
+         view?.layer.mask = nil
+         #if DEBUG
+         debugLayerWriteCount += 1
+@@ -123,9 +128,12 @@
+ 
+     /// Resizes the mask to the view; call from `layoutSubviews` / `viewDidLayoutSubviews`.
+     func layout() {
+-        guard let view, let gradient, view.layer.mask === gradient,
+-              gradient.frame != view.bounds else { return }
+-        write(stops: stops, to: gradient, frame: view.bounds)
++        guard let view else { return }
++        if let gradient, view.layer.mask === gradient, gradient.frame != view.bounds {
++            write(stops: stops, to: gradient, frame: view.bounds)
++        } else if let hardMask, view.layer.mask === hardMask, hardBounds != view.bounds {
++            writeHardCut(top: hardCut, in: view.bounds)
++        }
+     }
+ 
+     /// Sets the stops, ascending in y.
+@@ -143,6 +151,23 @@
+         }
+         self.stops = stops
+         write(stops: stops, to: gradient, frame: view.bounds, attaching: view.layer.mask !== gradient)
++    }
++
++    /// Keeps only the portion of a view below a hard local cut.
++    ///
++    /// - Parameter top: The first visible y coordinate in the masked view.
++    func applyHardCut(top: CGFloat) {
++        guard let view else { return }
++        let y = min(max(top, 0), view.bounds.height)
++        guard let hardMask else {
++            makeHardMask()
++            applyHardCut(top: y)
++            return
++        }
++        guard view.layer.mask !== hardMask || hardBounds != view.bounds || hardCut != y else {
++            return
++        }
++        writeHardCut(top: y, in: view.bounds, attaching: view.layer.mask !== hardMask)
+     }
+ 
+     private func makeGradient() -> CAGradientLayer {
+@@ -152,6 +177,12 @@
+         made.endPoint = CGPoint(x: 0.5, y: 1)
+         gradient = made
+         return made
++    }
++
++    private func makeHardMask() {
++        let mask = CAShapeLayer()
++        mask.fillColor = UIColor.white.cgColor
++        hardMask = mask
+     }
+ 
+     private func write(
+@@ -187,6 +218,24 @@
+         guard lhs.count == rhs.count else { return false }
+         return zip(lhs, rhs).allSatisfy { $0.y == $1.y && $0.alpha == $1.alpha }
+     }
++
++    private func writeHardCut(top: CGFloat, in frame: CGRect, attaching: Bool = false) {
++        guard let hardMask else { return }
++        let y = min(max(top, 0), frame.height)
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        hardMask.frame = frame
++        hardMask.path = UIBezierPath(rect: CGRect(
++            x: 0, y: y, width: frame.width, height: max(0, frame.height - y)
++        )).cgPath
++        if attaching, let view { view.layer.mask = hardMask }
++        CATransaction.commit()
++        hardBounds = frame
++        hardCut = y
++        #if DEBUG
++        debugLayerWriteCount += 1
++        #endif
++    }
+ }
+ 
+ // MARK: - Pinned header fade
+@@ -203,6 +252,24 @@
+     /// - Parameter maskedView: The non-scrolling container that holds the list.
+     init(maskedView: UIView) {
+         mask = UKEdgeFadeMask(view: maskedView)
++    }
++
++    /// Whether a pinned section title needs an opaque accessibility backing.
++    ///
++    /// Normal decorated pages keep the backing clear for artwork. System and in-app
++    /// transparency or contrast modes retain a solid page surface.
++    nonisolated static func usesOpaqueHeaderBacking(
++        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
++        lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
++    ) -> Bool {
++        if !glassAvailable { return true }
++        return FestivalGlassSurface.resolve(
++            reduceTransparency: systemReduceTransparency,
++            increasedContrast: systemIncreasedContrast,
++            lessTransparency: lessTransparency,
++            moreContrast: moreContrast,
++            glassAvailable: glassAvailable
++        ) == .opaque
+     }
+ 
+     /// Recomputes the mask after layout.
+@@ -229,7 +296,16 @@
+     /// Applies the pinned ramp to a single row, including its separator.
+     func updateRow(top: CGFloat, edge: CGFloat?, depth: CGFloat, softGradient: Bool = !UKScrollFadePolicy.hidesSoftFades) {
+         guard softGradient else {
+-            mask.remove()
++            guard let edge, edge.isFinite, top.isFinite else {
++                mask.remove()
++                return
++            }
++            let cut = edge - top
++            guard cut > 0 else {
++                mask.remove()
++                return
++            }
++            mask.applyHardCut(top: cut)
+             return
+         }
+         guard let view = mask.view, let edge else {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift
+@@ -22,14 +22,13 @@
+         systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
+         lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
+     ) -> Bool {
+-        if !glassAvailable { return true }
+-        return FestivalGlassSurface.resolve(
+-            reduceTransparency: systemReduceTransparency,
+-            increasedContrast: systemIncreasedContrast,
++        UKPinnedHeaderEdgeFade.usesOpaqueHeaderBacking(
++            systemReduceTransparency: systemReduceTransparency,
++            systemIncreasedContrast: systemIncreasedContrast,
+             lessTransparency: lessTransparency,
+             moreContrast: moreContrast,
+             glassAvailable: glassAvailable
+-        ) == .opaque
++        )
+     }
+ }
+ 
+@@ -104,9 +103,6 @@
+             moreContrast: UKAccessibility.moreContrast,
+             glassAvailable: FestivalGlassSurface.glassAvailable
+         )
+-        if UKScrollFadePolicy.hidesSoftFades {
+-            backgroundColor = BrandUIColors.appBackground
+-        }
+     }
+ 
+     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift b/apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift
+@@ -299,14 +299,12 @@
+ final class UKNotificationHeader: UICollectionReusableView {
+     private let label = UKLabel(style: .subheadline, weight: .semibold, lines: 1)
+     private(set) var isFirst = false
++    private var appearanceObserver: UKAccessibilityObserver?
+ 
+     override init(frame: CGRect) {
+         super.init(frame: frame)
+         isAccessibilityElement = true
+         accessibilityTraits = [.header, .staticText]
+-        if UKScrollFadePolicy.hidesSoftFades {
+-            backgroundColor = BrandUIColors.cardBackground
+-        }
+         label.isAccessibilityElement = false
+         label.translatesAutoresizingMaskIntoConstraints = false
+         addSubview(label)
+@@ -314,6 +312,11 @@
+         NSLayoutConstraint.activate([
+             label.topAnchor.constraint(equalTo: topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+         ])
++        appearanceObserver = UKAccessibilityObserver { [weak self] in self?.refreshPaint() }
++        registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKNotificationHeader, _) in
++            self.refreshPaint()
++        }
++        refreshPaint()
+     }
+ 
+     @available(*, unavailable)
+@@ -329,6 +332,31 @@
+ 
+     /// Draws the first heading at its pin line without moving its layout band.
+     func setLift(_ lift: CGFloat) { label.transform = CGAffineTransform(translationX: 0, y: -lift) }
++
++    /// Applies the decorated or opaque paint for the active accessibility policy.
++    func applyPaint(
++        systemReduceTransparency: Bool, systemIncreasedContrast: Bool,
++        lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
++    ) {
++        let opaque = UKPinnedHeaderEdgeFade.usesOpaqueHeaderBacking(
++            systemReduceTransparency: systemReduceTransparency,
++            systemIncreasedContrast: systemIncreasedContrast,
++            lessTransparency: lessTransparency,
++            moreContrast: moreContrast,
++            glassAvailable: glassAvailable
++        )
++        backgroundColor = opaque ? BrandUIColors.appBackground : .clear
++    }
++
++    private func refreshPaint() {
++        applyPaint(
++            systemReduceTransparency: UKAccessibility.systemReduceTransparency,
++            systemIncreasedContrast: UKAccessibility.systemIncreasedContrast(traitCollection),
++            lessTransparency: UKAccessibility.lessTransparency,
++            moreContrast: UKAccessibility.moreContrast,
++            glassAvailable: FestivalGlassSurface.glassAvailable
++        )
++    }
+ }
+ 
+ // MARK: - Row
+diff --git a/apple/Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift b/apple/Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
+--- a/apple/Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
++++ b/apple/Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
+@@ -1,5 +1,6 @@
+ #if os(iOS)
+ import CoreGraphics
++import FestivalDesign
+ import Testing
+ import UIKit
+ @testable import FestivalUI
+@@ -7,6 +8,26 @@
+ @MainActor
+ @Suite("UIKit Songs row section fade")
+ struct UKSongsRowSectionFadeTests {
++    private struct Pixel: Equatable {
++        let red: Int
++        let green: Int
++        let blue: Int
++        let alpha: Int
++
++        static let artwork = Pixel(red: 0, green: 0, blue: 255, alpha: 255)
++        static let row = Pixel(red: 255, green: 0, blue: 0, alpha: 255)
++        static let nextRow = Pixel(red: 255, green: 255, blue: 0, alpha: 255)
++    }
++
++    private static let group = SongsListGroup(
++        id: "A",
++        label: "A",
++        spokenLabel: "A",
++        accessibilityID: "fst.songs.section.1",
++        quickLink: nil,
++        songs: []
++    )
++
+     @Test("The controller seam keeps the shared on-screen cut rule")
+     func controllerSeamUsesSharedCutRule() {
+         let cell = UKSongRowCell(frame: .zero)
+@@ -145,8 +166,8 @@
+         }
+     }
+ 
+-    @Test("A partial pinned-row overlap switches from an On gradient to an Off nil mask")
+-    func edgeOffRemovesPinnedGradientButKeepsPinningAndAccessibility() {
++    @Test("A partial pinned-row overlap switches from an On gradient to an Off hard cut")
++    func edgeOffUsesHardCutAndKeepsPinningAndAccessibility() {
+         let on = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+         let onFade = UKPinnedHeaderEdgeFade(maskedView: on)
+         onFade.updateRow(top: 90, edge: 100, depth: 20, softGradient: true)
+@@ -159,9 +180,18 @@
+             frame: off.frame, edge: 100, visibleTop: 0, fadeDepth: 20,
+             softGradient: false
+         )
+-        #expect(off.contentView.layer.mask == nil)
+-        #expect(off.debugSectionFadeLayerWriteCount == 0)
++        #expect(off.contentView.layer.mask != nil)
++        #expect(!(off.contentView.layer.mask is CAGradientLayer))
++        #expect(off.debugSectionFadeLayerWriteCount > 0)
+         #expect(!off.accessibilityElementsHidden, "a partly overlapping row remains readable")
++        #expect(off.point(inside: CGPoint(x: 160, y: 90), with: nil),
++                "the visible part of the row keeps its existing hit region")
++        let partialWrites = off.debugSectionFadeLayerWriteCount
++        off.updateSectionFade(
++            frame: off.frame, edge: 100, visibleTop: 0, fadeDepth: 20,
++            softGradient: false
++        )
++        #expect(off.debugSectionFadeLayerWriteCount == partialWrites, "the same cut performs no layer write")
+ 
+         off.updateSectionFade(
+             frame: CGRect(x: 0, y: 0, width: 320, height: 99),
+@@ -183,8 +213,9 @@
+             frame: notification.frame, edge: 100, visibleTop: 0, fadeDepth: 20,
+             softGradient: false
+         )
+-        #expect(notification.contentView.layer.mask == nil)
+-        #expect(notification.debugSectionFadeLayerWriteCount == 0)
++        #expect(notification.contentView.layer.mask != nil)
++        #expect(!(notification.contentView.layer.mask is CAGradientLayer))
++        #expect(notification.debugSectionFadeLayerWriteCount > 0)
+         notification.updateFade(
+             frame: CGRect(x: 0, y: 0, width: 320, height: 99),
+             edge: 100, visibleTop: 0, fadeDepth: 20, softGradient: false
+@@ -192,5 +223,184 @@
+         notification.prepareForReuse()
+         #expect(notification.contentView.layer.mask == nil)
+     }
++
++    @Test("An edge-off partial text area reveals artwork and leaves the next row untouched")
++    func hardCutRevealsArtworkWithoutPaintingOutgoingContent() throws {
++        let root = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 170))
++        root.backgroundColor = .blue
++
++        let outgoing = UIView(frame: CGRect(x: 0, y: 70, width: 320, height: 60))
++        outgoing.backgroundColor = .red
++        let text = UILabel(frame: CGRect(x: 20, y: 5, width: 280, height: 30))
++        text.text = "OUTGOING ROW TEXT"
++        text.font = .boldSystemFont(ofSize: 24)
++        text.textColor = .white
++        outgoing.addSubview(text)
++        root.addSubview(outgoing)
++
++        let next = UIView(frame: CGRect(x: 0, y: 135, width: 320, height: 30))
++        next.backgroundColor = .yellow
++        root.addSubview(next)
++
++        let heading = UKSongsSectionHeaderView(
++            frame: CGRect(x: 0, y: 70, width: 320, height: 30)
++        )
++        heading.configure(group: Self.group)
++        heading.applyPaint(
++            systemReduceTransparency: false, systemIncreasedContrast: false,
++            lessTransparency: false, moreContrast: false, glassAvailable: true
++        )
++        heading.setPinned(true)
++        root.addSubview(heading)
++
++        let outgoingFade = UKPinnedHeaderEdgeFade(maskedView: outgoing)
++        outgoingFade.updateRow(top: 70, edge: 100, depth: 20, softGradient: false)
++        let nextFade = UKPinnedHeaderEdgeFade(maskedView: next)
++        nextFade.updateRow(top: 135, edge: 100, depth: 20, softGradient: false)
++
++        #expect(!(outgoing.layer.mask is CAGradientLayer))
++        #expect(next.layer.mask == nil)
++        #expect(nextFade.debugLayerWriteCount == 0, "the unaffected next row performs zero layer work")
++
++        let image = try render(root, name: "songs-hard-cut-standard.png")
++        #expect(leakedPixels(in: image, x: 100..<300, y: 70..<100, against: .artwork) == 0)
++        #expect(pixel(image, x: 250, y: 110) == .row, "the visible part of the row remains")
++        #expect(pixel(image, x: 250, y: 150) == .nextRow, "the next row remains unmasked")
++        #expect(heading.backgroundColor == .clear)
++    }
++
++    @Test("Normal and AX heading paint preserve the shared hard cut")
++    func headerPaintNormalAndAccessibilityPreserveTheCut() throws {
++        for (name, opaque, makeHeader) in [
++            (
++                "songs", false,
++                { (opaque: Bool) -> UIView in
++                    let header = UKSongsSectionHeaderView(frame: CGRect(x: 0, y: 70, width: 320, height: 30))
++                    header.configure(group: Self.group)
++                    header.applyPaint(
++                        systemReduceTransparency: opaque, systemIncreasedContrast: false,
++                        lessTransparency: false, moreContrast: false, glassAvailable: true
++                    )
++                    header.setPinned(true)
++                    return header
++                }
++            ),
++            (
++                "notifications", false,
++                { (opaque: Bool) -> UIView in
++                    let header = UKNotificationHeader(frame: CGRect(x: 0, y: 70, width: 320, height: 30))
++                    header.configure(isFirst: true)
++                    header.applyPaint(
++                        systemReduceTransparency: opaque, systemIncreasedContrast: false,
++                        lessTransparency: false, moreContrast: false, glassAvailable: true
++                    )
++                    return header
++                }
++            ),
++            (
++                "songs", true,
++                { (opaque: Bool) -> UIView in
++                    let header = UKSongsSectionHeaderView(frame: CGRect(x: 0, y: 70, width: 320, height: 30))
++                    header.configure(group: Self.group)
++                    header.applyPaint(
++                        systemReduceTransparency: opaque, systemIncreasedContrast: false,
++                        lessTransparency: false, moreContrast: false, glassAvailable: true
++                    )
++                    header.setPinned(true)
++                    return header
++                }
++            ),
++            (
++                "notifications", true,
++                { (opaque: Bool) -> UIView in
++                    let header = UKNotificationHeader(frame: CGRect(x: 0, y: 70, width: 320, height: 30))
++                    header.configure(isFirst: true)
++                    header.applyPaint(
++                        systemReduceTransparency: opaque, systemIncreasedContrast: false,
++                        lessTransparency: false, moreContrast: false, glassAvailable: true
++                    )
++                    return header
++                }
++            ),
++        ] {
++            let root = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 130))
++            root.backgroundColor = .blue
++            let covered = UIView(frame: CGRect(x: 0, y: 40, width: 320, height: 60))
++            covered.backgroundColor = .red
++            let coveredSeparator = UIView(frame: CGRect(x: 20, y: 59, width: 300, height: 1))
++            coveredSeparator.backgroundColor = .yellow
++            covered.addSubview(coveredSeparator)
++            root.addSubview(covered)
++            let outgoing = UIView(frame: CGRect(x: 0, y: 70, width: 320, height: 60))
++            outgoing.backgroundColor = .red
++            let separator = UIView(frame: CGRect(x: 20, y: 59, width: 300, height: 1))
++            separator.backgroundColor = .yellow
++            outgoing.addSubview(separator)
++            root.addSubview(outgoing)
++            let header = makeHeader(opaque)
++            root.addSubview(header)
++
++            let coveredCut = UKPinnedHeaderEdgeFade(maskedView: covered)
++            coveredCut.updateRow(top: 40, edge: 100, depth: 20, softGradient: false)
++            let cut = UKPinnedHeaderEdgeFade(maskedView: outgoing)
++            cut.updateRow(top: 70, edge: 100, depth: 20, softGradient: false)
++            let image = try render(root, name: "\(name)-\(opaque ? "ax" : "standard")-heading.png")
++            let backing = opaque ? try renderColor(BrandUIColors.appBackground) : Pixel.artwork
++            #expect(leakedPixels(in: image, x: 100..<300, y: 70..<100, against: backing) == 0)
++            #expect(pixel(image, x: 150, y: 110) == .row)
++            #expect(pixel(image, x: 150, y: 129) != .artwork, "the separator below the edge remains painted")
++        }
++    }
++
++    private func render(_ view: UIView, name: String, attach: Bool = true) throws -> CGImage {
++        view.setNeedsLayout()
++        view.layoutIfNeeded()
++        CATransaction.flush()
++        let format = UIGraphicsImageRendererFormat.default()
++        format.scale = 1
++        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
++            view.layer.render(in: context.cgContext)
++        }
++        if attach { Attachment.record(image, named: name, as: .png) }
++        if let output = ProcessInfo.processInfo.environment["FST_HEADER_RENDER_OUT"] {
++            let directory = URL(fileURLWithPath: output, isDirectory: true)
++            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++            try #require(image.pngData()).write(to: directory.appendingPathComponent(name))
++        }
++        return try #require(image.cgImage)
++    }
++
++    private func renderColor(_ color: UIColor) throws -> Pixel {
++        let view = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
++        view.backgroundColor = color
++        return pixel(try render(view, name: "color-\(color.hashValue).png", attach: false), x: 0, y: 0)
++    }
++
++    private func pixel(_ image: CGImage, x: Int, y: Int) -> Pixel {
++        var bytes = [UInt8](repeating: 0, count: 4)
++        let context = CGContext(
++            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
++            space: CGColorSpaceCreateDeviceRGB(),
++            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
++        )!
++        let bitmapY = image.height - 1 - y
++        context.draw(
++            image,
++            in: CGRect(x: -x, y: -bitmapY, width: image.width, height: image.height)
++        )
++        return Pixel(red: Int(bytes[0]), green: Int(bytes[1]), blue: Int(bytes[2]), alpha: Int(bytes[3]))
++    }
++
++    private func leakedPixels(
++        in image: CGImage, x xs: Range<Int>, y ys: Range<Int>, against expected: Pixel
++    ) -> Int {
++        var leaks = 0
++        for y in ys {
++            for x in xs where pixel(image, x: x, y: y) != expected {
++                leaks += 1
++            }
++        }
++        return leaks
++    }
+ }
+ #endif

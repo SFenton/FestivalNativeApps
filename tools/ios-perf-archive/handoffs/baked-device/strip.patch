@@ -1,0 +1,70 @@
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift	2026-11-27 15:11:57
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift	2026-11-27 16:23:00
+@@ -204,6 +204,18 @@
+         #if DEBUG
+         // Device probe overlay (not for commit): on the physical Duo the launch section and route
+         // are reset to Songs after the first layouts, so apply them once more.
++        // Device probe overlay (not for commit): strip classes of layers to attribute GPU cost.
++        if let raw = ProcessInfo.processInfo.environment["FST_PROBE_STRIP"], !raw.isEmpty {
++            let parts = Set(raw.split(separator: ",").map(String.init))
++            Task { @MainActor in
++                while true {
++                    for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
++                        for window in scene.windows { UKProbeStrip.strip(window, parts: parts) }
++                    }
++                    try? await Task.sleep(for: .milliseconds(400))
++                }
++            }
++        }
+         if ProcessInfo.processInfo.environment["FST_PROBE_REAPPLY_LAUNCH"] == "1" {
+             Task { @MainActor [weak self] in
+                 try? await Task.sleep(for: .seconds(2.5))
+@@ -228,3 +240,48 @@
+ }
+ 
+ #endif
++
++#if os(iOS)
++/// Device probe overlay (not for commit).
++@MainActor
++enum UKProbeStrip {
++    static func strip(_ view: UIView, parts: Set<String>) {
++        let name = String(describing: type(of: view))
++        if parts.contains("glass"),
++           view is UIVisualEffectView || name.contains("Glass") || name.contains("Lens") || name.contains("Backdrop") {
++            if !view.isHidden { view.isHidden = true }
++            return
++        }
++        if parts.contains("edge") {
++            if name.contains("Pocket") || name.contains("ScrollEdge") {
++                if !view.isHidden { view.isHidden = true }
++                return
++            }
++            if let scroll = view as? UIScrollView, #available(iOS 26.0, *) {
++                if !scroll.topEdgeEffect.isHidden { scroll.topEdgeEffect.isHidden = true }
++                if !scroll.bottomEdgeEffect.isHidden { scroll.bottomEdgeEffect.isHidden = true }
++            }
++        }
++        if parts.contains("rims"), view is UKRimView {
++            if !view.isHidden { view.isHidden = true }
++            return
++        }
++        if parts.contains("tint"), view is UKCardView, let tint = view.subviews.first, !tint.isHidden {
++            tint.isHidden = true
++        }
++        if parts.contains("tiles"), view is UKArtworkTileView {
++            if !view.isHidden { view.isHidden = true }
++            return
++        }
++        if parts.contains("text"), view is UILabel || view is UKMarqueeLabel {
++            if !view.isHidden { view.isHidden = true }
++            return
++        }
++        if parts.contains("cells"), view is UICollectionViewCell || view is UICollectionReusableView {
++            if !view.isHidden { view.isHidden = true }
++            return
++        }
++        for sub in view.subviews { strip(sub, parts: parts) }
++    }
++}
++#endif

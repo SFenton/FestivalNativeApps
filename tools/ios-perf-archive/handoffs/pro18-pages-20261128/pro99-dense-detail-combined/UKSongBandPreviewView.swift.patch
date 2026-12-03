@@ -1,0 +1,32 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongBandPreviewView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongBandPreviewView.swift
+@@ -10,7 +10,7 @@
+ /// with the ranked-band total, then up to ten band cards in one group card (the selected
+ /// player's band highlighted, or appended when outside the top ten), ending with "View Full
+ /// Leaderboard". All three sections share the page's one band read.
+-final class UKSongBandPreviewView: UIView {
++final class UKSongBandPreviewView: UIView, UKScorePreviewPainting {
+     private let song: Song
+     private let bandType: BandType
+     private let context: UKContext
+@@ -20,6 +20,12 @@
+     private let header = UIView()
+     private let body = UIView()
+     private var currentBody: UIView?
++    private var painted = true
++    func setPreviewPainted(_ next: Bool) {
++        guard next != painted else { return }
++        painted = next
++        currentBody?.isHidden = !next
++    }
+ 
+     /// The shared band read's state; setting it redraws the section.
+     var state: SongBandPreviewState {
+@@ -122,6 +128,7 @@
+             next.topAnchor.constraint(equalTo: body.topAnchor), next.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+         ])
+         currentBody = next
++        next.isHidden = !painted
+     }
+ 
+     private func rows(_ preview: SongBandLeaderboardPreview) -> UIView {

@@ -1,0 +1,168 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 3c976bb1055db596e942bd1d57d23dd468e60510..9893436473b4155dc7e4315f6626c2767500146b 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -302,6 +302,7 @@ final class UKSuggestionsViewController:
+     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
+     #if FST_NATIVE_FIXTURE
+     private struct VisibleProofContext {
++        let installed: [SuggestionCategory]
+         let token: SuggestionsPaginationPolicy.Token
+         let window: UIWindow
+         let gate: UKReloadGate
+@@ -931,7 +932,7 @@ final class UKSuggestionsViewController:
+            previous.filter == token.filter, previous.visibleInstruments == token.visibleInstruments,
+            let window = collection.window, let gate {
+             visibleProofContext = VisibleProofContext(
+-                token: token, window: window, gate: gate, player: session.selectedPlayer?.accountId,
++                installed: visibleList, token: token, window: window, gate: gate, player: session.selectedPlayer?.accountId,
+                 revision: session.publicationRevision, presentation: presentationGeneration,
+                 width: collection.bounds.width, traits: collection.traitCollection
+             )
+@@ -1862,22 +1863,44 @@ final class UKSuggestionsViewController:
+             collection.window === $0.window && viewIfLoaded?.window === $0.window
+                 && $0.window.windowScene?.activationState == .foregroundActive && !$0.window.isHidden
+         } ?? false
+-        let contextOK = context.map {
++        let commonContext = context.map {
+             windowOK && gate === $0.gate && mode == .list && inner == nil && usesCompactRows
+                 && !FestivalSheetCoverage.shared.isCovered && artworkVisible
+                 && session.selectedPlayer?.accountId == $0.player && loadedAccountId == $0.player
+                 && session.playerLoadState == .available && session.publicationRevision == $0.revision
+                 && renderedRevision == $0.revision && presentationGeneration == $0.presentation
+                 && renderedBoundary == $0.token && viewModel.mixGeneration == $0.token.mixGeneration
+-                && viewModel.batchGeneration == $0.token.batchGeneration
+                 && viewModel.filter == $0.token.filter && visibleInstruments == $0.token.visibleInstruments
+                 && renderedInstruments == $0.token.visibleInstruments && collection.bounds.width == $0.width
+                 && collection.traitCollection == $0.traits && visibleList.count == 20
+         } ?? false
++        let contextOK = commonContext && context?.token.batchGeneration == viewModel.batchGeneration
+         if (kind == "witness" || kind == "span-hit") && !contextOK { return false }
+         let boundary = renderedBoundary
+         visibleProofLines += "\(mach_absolute_time())\t\(kind)\t\(gestureEpoch)\t\(boundary?.mixGeneration ?? -1)\t\(boundary?.batchGeneration ?? -1)\t\(presentationGeneration)\t\(session.publicationRevision)\t\(collection.bounds.width)\t\(visibleList.count)\t\(section)\t\(contextOK ? 1 : 0)\t\(windowOK ? 1 : 0)\t\(title ? 1 : 0)\t\(geometry ? 1 : 0)\t\(opacity ? 1 : 0)\t\(titleSize.width)\t\(titleSize.height)\t\(visibleSize.width)\t\(visibleSize.height)\t\(alpha)\n"
+         if kind == "span-hit" || kind == "span-miss" { return contextOK }
++        if kind == "settled", gestureEpoch == 3, let context,
++           ProcessInfo.processInfo.environment["FST_VISIBLE_PREFIX_PROOF"] == "1" {
++            let current = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments)
++            let anchor = context.installed
++            let installingSameRows = anchor == visibleList && renderedCategories.count == anchor.count
++                && anchor.allSatisfy { renderedCategories[$0.id] == $0 }
++            let samePrefix = current.starts(with: anchor)
++            let suffix = Set(current.dropFirst(anchor.count).map(\.id))
++            let successor = viewModel.batchGeneration == context.token.batchGeneration + 1
++                && suffix.count == 10 && suffix == viewModel.latestBatchIds
++                && suffix.isDisjoint(with: anchor.map(\.id))
++            let active = commonContext && context.window.isKeyWindow && context.gate.contentView.isUserInteractionEnabled
++                && !collection.isHidden && !collection.ukScrollReflowIsActive && viewModel.loadState == .loaded
++            let header = "mach\tepoch\trendered\tgenerated\tmodel_count\tactive\tinstalled_equal\tprefix_equal\texact_successor\n"
++            let line = "\(mach_absolute_time())\t\(gestureEpoch)\t\(context.token.batchGeneration)\t\(viewModel.batchGeneration)\t\(current.count)\t\(active ? 1 : 0)\t\(installingSameRows ? 1 : 0)\t\(samePrefix ? 1 : 0)\t\(successor ? 1 : 0)\n"
++            let report = Data((header + line).utf8)
++            let path = URL.documentsDirectory.appendingPathComponent("rendered-prefix-\(run.uuidString).tsv")
++            Self.visibleProofWriter.async {
++                do { try report.write(to: path, options: .atomic) }
++                catch { fatalError("Fixture rendered-prefix receipt failed: \(error)") }
++            }
++        }
+         let bytes = Data(visibleProofLines.utf8)
+         let file = URL.documentsDirectory.appendingPathComponent("visible-\(run.uuidString).tsv")
+         Self.visibleProofWriter.async {
+diff --git a/capture.py b/capture.py
+index df422544b3e34a9bf24d6f66eb589392e0118947..1e20c43d1cd367884987cc1121c0138e25233af9 100644
+--- a/capture.py
++++ b/capture.py
+@@ -77,6 +77,7 @@ def run(args):
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     if args.visible_proof:
+         flags["FST_VISIBLE_CROSSING_PROOF"] = "1"
++        flags["FST_VISIBLE_PREFIX_PROOF"] = "1"
+     for flag in args.flag:
+         cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+@@ -154,6 +155,7 @@ def run(args):
+                   (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
+     if args.visible_proof:
+         feed_files.append((f"visible-{token}.tsv", "visible-crossing.tsv"))
++        feed_files.append((f"rendered-prefix-{token}.tsv", "rendered-prefix.tsv"))
+     for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+diff --git a/check_visible.py b/check_visible.py
+index 09644e519b26f82d6856d8a9220e4ebc636a4f19..5acd975005a57351978b34eca72c28f7c3b77880 100644
+--- a/check_visible.py
++++ b/check_visible.py
+@@ -37,7 +37,30 @@ def finite(row, key):
+     return value
+ 
+ 
+-def grade(meta, launch, inputs, links, motion, feed, proof, clock):
++def check_rendered_prefix(prefix, stages, feed, anchor, settled, pc, clock):
++    """Prove the installed data and context separately from a strictly identified pending local append."""
++    require(len(prefix) == 1, "Missing or ambiguous rendered-prefix receipt")
++    p = prefix[0]
++    require(p["epoch"] == pc["epoch"] == "3" and p["rendered"] == anchor["batch"]
++            and all(p[k] == "1" for k in ("active", "installed_equal", "prefix_equal")),
++            "Rendered content, viewport, or account context changed")
++    require(0 <= exact.ns(clock, int(p["mach"])) - exact.ns(clock, int(settled["mach"])) <= 100_000_000,
++            "Prefix receipt not collected at settlement")
++    later = [r for r in feed if r["kind"] == "installed" and int(anchor["mach"]) < int(r["mach"]) <= int(p["mach"])]
++    require(not later, "Another snapshot was installed before settlement")
++    pending = int(p["generated"]) - int(p["rendered"])
++    ready = [r for r in stages if r["kind"] == "model-ready" and int(anchor["mach"]) < int(r["mach"]) < int(p["mach"])]
++    if pending == 0:
++        require(p["model_count"] == "20" and p["exact_successor"] == "0" and not ready and settled["context"] == "1",
++                "Unexplained state at unchanged generation")
++    else:
++        require(pending == 1 and p["model_count"] == "30" and p["exact_successor"] == "1" and settled["context"] == "0"
++                and len(ready) == 1 and (ready[0]["mix"], ready[0]["batch"], ready[0]["count"]) == (anchor["mix"], p["generated"], "30"),
++                "Unproven pending append or changed context")
++    return pending
++
++
++def grade(meta, launch, inputs, links, motion, feed, proof, clock, prefix, stages):
+     """Verify one appended, mounted title within the third native forward coast."""
+     flags = launch["flags"]
+     require(meta.get("target_verified") is True and meta.get("case") == "suggestions"
+@@ -93,8 +116,9 @@ def grade(meta, launch, inputs, links, motion, feed, proof, clock):
+     keys = ("mix", "batch", "presentation", "revision", "width", "count")
+     require(int(anchor["mix"]) >= 0 and int(anchor["batch"]) >= 0
+             and abs(finite(anchor, "width") - width) < 0.01, "Append generation or width mismatch")
+-    require(all(ps[k] == anchor[k] for k in keys) and ps["context"] == ps["window"] == "1",
+-            "Context changed before actual settlement")
++    require(all(ps[k] == anchor[k] for k in keys) and ps["window"] == "1",
++            "Installed generation or window changed before settlement")
++    pending = check_rendered_prefix(prefix, stages, feed, anchor, ps, pc, clock)
+     if int(anchor["mach"]) < int(pr["mach"]):
+         require(all(pr[k] == anchor[k] for k in keys) and pr["context"] == pr["window"] == "1",
+                 "Context changed at release")
+@@ -109,7 +133,8 @@ def grade(meta, launch, inputs, links, motion, feed, proof, clock):
+     require(8 <= tw <= width and 8 <= th <= finite(contact, "height")
+             and .9 * tw <= vw <= tw + .01 and .9 * th <= vh <= th + .01 and .95 <= alpha <= 1,
+             "Title geometry or opacity is not visible")
+-    return {"result": "mounted-title-presentation-witness", "gesture": 3,
++    return {"result": "rendered-prefix-mounted-title-witness", "gesture": 3,
++            "strict_model_generation_unchanged": not pending, "pending_generation_count": pending,
+             "section_ordinal": int(witness["section"]), "pixel_paint_verified": False}
+ 
+ 
+@@ -121,7 +146,9 @@ def read_capture(path):
+     environment = {e.get("key"): e.get("value") for e in ET.parse(path / "toc.xml").getroot()
+                    .findall("./run/info/target/environment/item")}
+     require(environment.get("FST_COAST_CAPTURE") == launch["flags"].get("FST_COAST_CAPTURE")
+-            and environment.get("FST_VISIBLE_CROSSING_PROOF") == "1", "Trace does not belong to diagnostic launch")
++            and environment.get("FST_VISIBLE_CROSSING_PROOF") == "1"
++            and environment.get("FST_VISIBLE_PREFIX_PROOF") == launch["flags"].get("FST_VISIBLE_PREFIX_PROOF") == "1",
++            "Trace does not belong to rendered-prefix diagnostic")
+     guard = set((path / "pro18-force-launch-guard.txt").read_text().splitlines())
+     require({"bundle=" + BUNDLE, "public_origin=blocked", "api_key=blocked", "selected_headers=blocked",
+              "public_socket=blocked", "fixture_socket=blocked", "loopback_origin=http://127.0.0.1:18723"} <= guard,
+@@ -133,7 +160,9 @@ def read_capture(path):
+                  json.loads((path / "input-links.json").read_text()),
+                  exact.tsv(path / "pro18-native-gesture.tsv", MOTION_FIELDS),
+                  exact.tsv(path / "feed-boundaries.tsv", FEED_FIELDS),
+-                 exact.tsv(path / "visible-crossing.tsv", PROOF_FIELDS), clock)
++                 exact.tsv(path / "visible-crossing.tsv", PROOF_FIELDS), clock,
++                 exact.tsv(path / "rendered-prefix.tsv", "mach epoch rendered generated model_count active installed_equal prefix_equal exact_successor".split()),
++                 exact.tsv(path / "stages.tsv", "mach kind mix batch count mode".split()))
+ 
+ 
+ if __name__ == "__main__":

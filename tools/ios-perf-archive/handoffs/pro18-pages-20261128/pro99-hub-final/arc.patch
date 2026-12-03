@@ -1,0 +1,23 @@
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift
+@@ -323,13 +323,15 @@
+     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
+ 
+     /// Creates an arc of a size.
+-    init(size: UKLoadingView.Size) {
++    init(size: UKLoadingView.Size, frameSized: Bool = false) {
+         metrics = size.metrics
+         super.init(frame: CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter))
+-        translatesAutoresizingMaskIntoConstraints = false
+-        NSLayoutConstraint.activate([
+-            widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
+-        ])
++        translatesAutoresizingMaskIntoConstraints = frameSized
++        if !frameSized {
++            NSLayoutConstraint.activate([
++                widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
++            ])
++        }
+         let inset = metrics.lineWidth / 2
+         let rect = CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter).insetBy(dx: inset, dy: inset)
+         let circle = UIBezierPath(ovalIn: rect)

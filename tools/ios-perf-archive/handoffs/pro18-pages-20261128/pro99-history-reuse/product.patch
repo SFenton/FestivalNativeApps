@@ -1,0 +1,443 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift b/apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift
+index c86ee5616..ca74de98e 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift
+@@ -127,6 +127,20 @@ final class UKAccuracyBadgeView: UIView {
+         return true
+     }
+ 
++    /// Rebinds Score History's fixed badge while preserving its percentage-only paint.
++    ///
++    /// - Parameters:
++    ///   - accuracy: Expanded accuracy (1,000,000 = 100 %).
++    ///   - fullCombo: Whether the score is a full combo.
++    func applyHistory(accuracy: Double, fullCombo: Bool) {
++        let tint = try? ScoreFormatting.accuracyTint(accuracy)
++        applyContent(
++            text: "\(ScoreFormatting.accuracy(accuracy))%", spoken: "", tint: fullCombo ? nil : tint,
++            fullCombo: fullCombo, identifier: nil
++        )
++        setNeedsLayout()
++    }
++
+     /// Draws just the percentage on a band card; the card speaks the full score description.
+     ///
+     /// - Parameters:
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+index ada73699f..e6e2d9c2f 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift
+@@ -135,8 +135,8 @@ func ukRowLabel(
+     return label
+ }
+ 
+-/// A row content view that hosts a shared, init-configured row view (rebuilt on every
+-/// ``apply``), so the boards draw the shared Common row parts instead of a second copy.
++/// A row content view that hosts a shared row, rebinding compatible contents and
++/// replacing only incompatible hierarchies, so boards never duplicate Common row parts.
+ class UKRowHostView: UIView {
+     private var hosted: UIView?
+ 
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBoardRows.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBoardRows.swift
+index 58626fea1..373fe5cd9 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBoardRows.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBoardRows.swift
+@@ -151,18 +151,27 @@ final class UKBoardScoreHistoryRowView: UKRowHostView {
+     }
+ 
+     private var model: Model?
++    private var row: UKScoreHistoryRowView?
+ 
+     /// Fills the row.
+     ///
+     /// - Parameter model: The row's values.
+     func apply(_ model: Model) {
+         self.model = model
+-        let row = UKScoreHistoryRowView(
+-            entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn, currentSeason: model.currentSeason,
+-            grouped: false, scoreTemplate: model.columns?.scoreLabel
+-        )
+-        row.accessibilityIdentifier = model.identifier
+-        host(row)
++        let reused = row?.updateIfCompatible(
++            entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn,
++            currentSeason: model.currentSeason, grouped: false, scoreTemplate: model.columns?.scoreLabel
++        ) == true
++        if !reused {
++            let replacement = UKScoreHistoryRowView(
++                entry: model.entry, isBest: model.isBest, seasonColumn: model.seasonColumn,
++                currentSeason: model.currentSeason, grouped: false, scoreTemplate: model.columns?.scoreLabel,
++                traits: traitCollection
++            )
++            row = replacement
++            host(replacement)
++        }
++        row?.accessibilityIdentifier = model.identifier
+     }
+ 
+     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKScoreHistoryRowView.swift b/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKScoreHistoryRowView.swift
+index dd332e2f6..9b677bc14 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKScoreHistoryRowView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKScoreHistoryRowView.swift
+@@ -8,8 +8,39 @@ import UIKit
+ /// inside the song page's group card (the best one a purple band), or its own card for the
+ /// tapped bar's detail row. Read-only text: one static-text element.
+ ///
+-/// At accessibility sizes the date, season, score and accuracy stack.
++/// At accessibility sizes the date, season, score and accuracy stack. Compatible values
++/// rebind this hierarchy in place; a changed content shape is rebuilt by the caller.
+ final class UKScoreHistoryRowView: UIView {
++    private enum SeasonShape: Equatable {
++        case none, pill, emptySlot
++    }
++
++    private enum AccuracyShape: Equatable {
++        case none, badge, emptySlot
++    }
++
++    private enum Surface: Equatable {
++        case grouped, card, highlighted
++    }
++
++    private struct Shape: Equatable {
++        var accessibilitySize: Bool
++        var surface: Surface
++        var season: SeasonShape
++        var accuracy: AccuracyShape
++        var scoreTemplate: String?
++    }
++
++    private struct Content {
++        var date: UKLabel
++        var score: UKLabel
++        var season: UKSeasonPillView?
++        var accuracy: UKAccuracyBadgeView?
++    }
++
++    private var shape: Shape?
++    private var content: Content?
++
+     /// Creates a row.
+     ///
+     /// - Parameters:
+@@ -19,95 +50,255 @@ final class UKScoreHistoryRowView: UIView {
+     ///   - currentSeason: The catalogue's current season, whose pill is inverted.
+     ///   - grouped: Inside the Score History group card (no card of its own).
+     ///   - scoreTemplate: The list's widest score, so scores line up (``LeaderboardRowColumns/scoreLabel``).
+-    init(entry: ScoreHistoryEntry, isBest: Bool, seasonColumn: Bool, currentSeason: Int?, grouped: Bool, scoreTemplate: String?) {
++    ///   - traits: Traits that determine Dynamic Type shape.
++    init(
++        entry: ScoreHistoryEntry, isBest: Bool, seasonColumn: Bool, currentSeason: Int?,
++        grouped: Bool, scoreTemplate: String?, traits: UITraitCollection = .current
++    ) {
+         super.init(frame: .zero)
+         translatesAutoresizingMaskIntoConstraints = false
+-        let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
+-        let season = seasonColumn ? entry.season.flatMap { $0 > 0 ? $0 : nil } : nil
+-        let dateText = entry.displayDate.map { $0.formatted(.dateTime.month(.abbreviated).day().year()) } ?? "\u{2014}"
++        heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
++        rebuild(
++            Model(
++                entry: entry, isBest: isBest, seasonColumn: seasonColumn,
++                currentSeason: currentSeason, grouped: grouped, scoreTemplate: scoreTemplate
++            ),
++            traits: traits
++        )
++    }
+ 
+-        // Surface
+-        let purple = UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75)
+-        if grouped {
+-            if isBest { backgroundColor = purple }
+-        } else if isBest {
+-            backgroundColor = purple
+-            layer.cornerRadius = 12
+-            layer.cornerCurve = .continuous
+-            layer.borderWidth = 1
+-            layer.borderColor = BrandUIColors.accentPurple.withAlphaComponent(0.5).cgColor
++    /// Rebinds this row when the replacement keeps the same hierarchy and presentation.
++    ///
++    /// - Parameters:
++    ///   - entry: The history row.
++    ///   - isBest: The list's best score.
++    ///   - seasonColumn: Show the season pill before the score.
++    ///   - currentSeason: The catalogue's current season, whose pill is inverted.
++    ///   - grouped: Inside the Score History group card.
++    ///   - scoreTemplate: The list's widest score.
++    /// - Returns: Whether the existing hierarchy was compatible.
++    @discardableResult
++    func updateIfCompatible(
++        entry: ScoreHistoryEntry, isBest: Bool, seasonColumn: Bool, currentSeason: Int?,
++        grouped: Bool, scoreTemplate: String?
++    ) -> Bool {
++        let model = Model(
++            entry: entry, isBest: isBest, seasonColumn: seasonColumn,
++            currentSeason: currentSeason, grouped: grouped, scoreTemplate: scoreTemplate
++        )
++        let next = Self.shape(model, traits: traitCollection)
++        guard shape == next, let content else { return false }
++        traitCollection.performAsCurrent {
++            bind(model, content: content, shape: next)
++        }
++        setNeedsLayout()
++        return true
++    }
++
++    @available(*, unavailable)
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
++
++    private struct Model {
++        var entry: ScoreHistoryEntry
++        var isBest: Bool
++        var seasonColumn: Bool
++        var currentSeason: Int?
++        var grouped: Bool
++        var scoreTemplate: String?
++    }
++
++    private static func season(_ entry: ScoreHistoryEntry, in model: Model) -> Int? {
++        model.seasonColumn ? entry.season.flatMap { $0 > 0 ? $0 : nil } : nil
++    }
++
++    private static func shape(_ model: Model, traits: UITraitCollection) -> Shape {
++        let accessibilitySize = UKFont.isAccessibilitySize(traits)
++        let season = Self.season(model.entry, in: model)
++        let seasonShape: SeasonShape = if accessibilitySize {
++            season == nil ? .none : .pill
++        } else if model.seasonColumn {
++            season == nil ? .emptySlot : .pill
+         } else {
++            .none
++        }
++        let accuracyShape: AccuracyShape = if model.entry.accuracy != nil {
++            .badge
++        } else if accessibilitySize {
++            .none
++        } else {
++            .emptySlot
++        }
++        return Shape(
++            accessibilitySize: accessibilitySize,
++            surface: model.grouped ? .grouped : (model.isBest ? .highlighted : .card),
++            season: seasonShape,
++            accuracy: accuracyShape,
++            scoreTemplate: accessibilitySize ? nil : model.scoreTemplate
++        )
++    }
++
++    private func rebuild(_ model: Model, traits: UITraitCollection) {
++        let next = Self.shape(model, traits: traits)
++        subviews.forEach { $0.removeFromSuperview() }
++        content = nil
++        backgroundColor = .clear
++        layer.cornerRadius = 0
++        layer.borderWidth = 0
++        layer.borderColor = nil
++
++        switch next.surface {
++        case .grouped:
++            break
++        case .card:
+             let card = UKCardView(cornerRadius: 12)
+             card.isUserInteractionEnabled = false
+             card.translatesAutoresizingMaskIntoConstraints = false
+             addSubview(card)
+             NSLayoutConstraint.activate([
+-                card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
+-                card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
++                card.leadingAnchor.constraint(equalTo: leadingAnchor),
++                card.trailingAnchor.constraint(equalTo: trailingAnchor),
++                card.topAnchor.constraint(equalTo: topAnchor),
++                card.bottomAnchor.constraint(equalTo: bottomAnchor),
+             ])
++        case .highlighted:
++            layer.cornerRadius = 12
++            layer.cornerCurve = .continuous
++            layer.borderWidth = 1
+         }
+ 
+-        // Content
+-        let date = UKLabel(dateText, style: .body, weight: isBest ? .bold : nil, lines: accessibilitySize ? 0 : 1)
+-        date.adjustsFontSizeToFitWidth = !accessibilitySize
+-        date.minimumScaleFactor = accessibilitySize ? 1 : 0.75
+-        let score = UKLabel(entry.newScore.formatted(), style: .body, weight: .semibold, monospacedDigit: true, lines: 1, alignment: .right)
+-        score.adjustsFontSizeToFitWidth = accessibilitySize
+-        score.minimumScaleFactor = accessibilitySize ? 0.5 : 1
++        let date = UKLabel(nil, style: .body, lines: next.accessibilitySize ? 0 : 1)
++        date.adjustsFontSizeToFitWidth = !next.accessibilitySize
++        date.minimumScaleFactor = next.accessibilitySize ? 1 : 0.75
++        let score = UKLabel(
++            nil, style: .body, weight: .semibold, monospacedDigit: true, lines: 1,
++            alignment: .right
++        )
++        score.adjustsFontSizeToFitWidth = next.accessibilitySize
++        score.minimumScaleFactor = next.accessibilitySize ? 0.5 : 1
+         score.setContentCompressionResistancePriority(.required, for: .horizontal)
+-        let scoreView: UIView = accessibilitySize ? score : UKLeaderboardColumnSlot(template: scoreTemplate, content: score)
+-        var badge: UIView?
+-        if let accuracy = entry.accuracy {
+-            let fullCombo = entry.isFullCombo == true
+-            let tint = try? ScoreFormatting.accuracyTint(accuracy)
+-            badge = UKAccuracyBadgeView(
+-                text: "\(ScoreFormatting.accuracy(accuracy))%", spoken: "", tint: fullCombo ? nil : tint, fullCombo: fullCombo,
+-                compact: !accessibilitySize, fixedSize: CGSize(width: 76, height: 24), skewsAlways: true, identifier: nil
++        let scoreView: UIView = next.accessibilitySize
++            ? score
++            : UKLeaderboardColumnSlot(template: next.scoreTemplate, content: score)
++
++        let season = Self.season(model.entry, in: model)
++        let seasonView: UKSeasonPillView? = switch next.season {
++        case .none:
++            nil
++        case .pill:
++            UKSeasonPillView(
++                season: season, current: season == model.currentSeason,
++                accessibilitySize: next.accessibilitySize
+             )
+-        } else if !accessibilitySize {
++        case .emptySlot:
++            UKSeasonPillView(season: nil, current: false, accessibilitySize: false)
++        }
++
++        var accuracyView: UKAccuracyBadgeView?
++        var accuracyColumn: UIView?
++        switch next.accuracy {
++        case .none:
++            break
++        case .badge:
++            if let accuracy = model.entry.accuracy {
++                let fullCombo = model.entry.isFullCombo == true
++                let tint = try? ScoreFormatting.accuracyTint(accuracy)
++                let badge = UKAccuracyBadgeView(
++                    text: "\(ScoreFormatting.accuracy(accuracy))%", spoken: "",
++                    tint: fullCombo ? nil : tint, fullCombo: fullCombo,
++                    compact: !next.accessibilitySize,
++                    fixedSize: CGSize(width: 76, height: 24), skewsAlways: true,
++                    identifier: nil
++                )
++                accuracyView = badge
++                accuracyColumn = badge
++            }
++        case .emptySlot:
+             let gap = UIView()
+             gap.translatesAutoresizingMaskIntoConstraints = false
+-            NSLayoutConstraint.activate([gap.widthAnchor.constraint(equalToConstant: 76), gap.heightAnchor.constraint(equalToConstant: 24)])
+-            badge = gap
++            NSLayoutConstraint.activate([
++                gap.widthAnchor.constraint(equalToConstant: 76),
++                gap.heightAnchor.constraint(equalToConstant: 24),
++            ])
++            accuracyColumn = gap
+         }
+-        let content = UIStackView()
+-        content.isUserInteractionEnabled = false
+-        content.translatesAutoresizingMaskIntoConstraints = false
+-        if accessibilitySize {
+-            content.axis = .vertical
+-            content.alignment = .leading
+-            content.spacing = 6
+-            content.addArrangedSubview(date)
+-            if let season { content.addArrangedSubview(UKSeasonPillView(season: season, current: season == currentSeason, accessibilitySize: true)) }
+-            content.addArrangedSubview(scoreView)
+-            if let badge { content.addArrangedSubview(badge) }
++
++        let stack = UIStackView()
++        stack.isUserInteractionEnabled = false
++        stack.translatesAutoresizingMaskIntoConstraints = false
++        if next.accessibilitySize {
++            stack.axis = .vertical
++            stack.alignment = .leading
++            stack.spacing = 6
++            stack.addArrangedSubview(date)
++            if let seasonView { stack.addArrangedSubview(seasonView) }
++            stack.addArrangedSubview(scoreView)
++            if let accuracyColumn { stack.addArrangedSubview(accuracyColumn) }
+         } else {
+-            content.axis = .horizontal
+-            content.alignment = .center
+-            content.spacing = 10
+-            content.addArrangedSubview(date)
+-            content.addArrangedSubview(UIView())
+-            if seasonColumn {
+-                content.addArrangedSubview(UKSeasonPillView(season: season, current: season != nil && season == currentSeason, accessibilitySize: false))
+-            }
+-            content.addArrangedSubview(scoreView)
+-            if let badge { content.addArrangedSubview(badge) }
++            stack.axis = .horizontal
++            stack.alignment = .center
++            stack.spacing = 10
++            stack.addArrangedSubview(date)
++            stack.addArrangedSubview(UIView())
++            if let seasonView { stack.addArrangedSubview(seasonView) }
++            stack.addArrangedSubview(scoreView)
++            if let accuracyColumn { stack.addArrangedSubview(accuracyColumn) }
+         }
+-        addSubview(content)
+-        let vertical: CGFloat = accessibilitySize ? 10 : 0
++        addSubview(stack)
++        let vertical: CGFloat = next.accessibilitySize ? 10 : 0
+         NSLayoutConstraint.activate([
+-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14), content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+-            content.topAnchor.constraint(equalTo: topAnchor, constant: vertical), content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -vertical),
+-            heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
++            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
++            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
++            stack.topAnchor.constraint(equalTo: topAnchor, constant: vertical),
++            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -vertical),
+         ])
++
++        let built = Content(
++            date: date, score: score,
++            season: next.season == .pill ? seasonView : nil,
++            accuracy: accuracyView
++        )
++        shape = next
++        content = built
++        traits.performAsCurrent {
++            bind(model, content: built, shape: next)
++        }
++    }
++
++    private func bind(_ model: Model, content: Content, shape: Shape) {
++        let entry = model.entry
++        let season = Self.season(entry, in: model)
++        let dateText = entry.displayDate.map {
++            $0.formatted(.dateTime.month(.abbreviated).day().year())
++        } ?? "\u{2014}"
++        content.date.text = dateText
++        content.date.font = UKFont.font(.body, weight: model.isBest ? .bold : nil)
++        content.score.text = entry.newScore.formatted()
++        if let season, let pill = content.season {
++            pill.apply(
++                season: season, current: season == model.currentSeason,
++                accessibilitySize: shape.accessibilitySize
++            )
++        }
++        if let accuracy = entry.accuracy, let badge = content.accuracy {
++            badge.applyHistory(accuracy: accuracy, fullCombo: entry.isFullCombo == true)
++        }
++
++        let purple = UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75)
++        switch shape.surface {
++        case .grouped:
++            backgroundColor = model.isBest ? purple : .clear
++        case .card:
++            backgroundColor = .clear
++        case .highlighted:
++            backgroundColor = purple
++            layer.borderColor = BrandUIColors.accentPurple.withAlphaComponent(0.5).cgColor
++        }
+         isAccessibilityElement = true
+         accessibilityTraits = .staticText
+         accessibilityLabel = SongScoreHistoryChartMath.spokenRow(
+-            dateText: dateText, season: season, currentSeason: currentSeason, entry: entry, isBest: isBest
++            dateText: dateText, season: season, currentSeason: model.currentSeason,
++            entry: entry, isBest: model.isBest
+         )
+     }
+-
+-    @available(*, unavailable)
+-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+ }
+ #endif

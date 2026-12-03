@@ -1,0 +1,172 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 7745902beb59987526679099e0c22a8d9c2bd880..2823c1ba335e1e579c67640abed13718a5e98e42 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -631,7 +631,8 @@ final class UKSuggestionsViewController:
+             heights.removeAll()
+             rowHeights.removeAll()
+         }
+-        let existing = Set(dataSource.snapshot().itemIdentifiers)
++        let previousItems = dataSource.snapshot().itemIdentifiers
++        let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+         let first = Array(visibleList.prefix(groupSize))
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+@@ -674,7 +675,30 @@ final class UKSuggestionsViewController:
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+         if appendedBatch { CoastFixtureReceipt.snapshot("before", list: collection, count: visibleList.count) }
+-        dataSource.apply(snapshot, animatingDifferences: false)
++        if #available(iOS 17.4, *), ProcessInfo.processInfo.environment["FST_TRIAL_RETAINED_APPEND"] == "1",
++           usesCompactRows, appendedBatch, !inputsChanged, changed.isEmpty,
++           let previous = renderedBoundary, continuationClaims.latest == previous,
++           previous.mixGeneration == token.mixGeneration, previous.filter == token.filter,
++           previous.visibleInstruments == token.visibleInstruments,
++           !collection.isTracking, !collection.isDragging, !collection.isDecelerating, !collection.isScrollAnimating,
++           !collection.ukScrollReflowIsActive, !collection.isHidden, collection.window != nil,
++           previousItems.last == .footer, snapshot.numberOfItems > previousItems.count,
++           snapshot.itemIdentifiers.starts(with: previousItems.dropLast()) {
++            // UIKit may keep the visible footer in place by scrolling by the full height of the appended rows.
++            // Restore the reader before the update is painted, never while a gesture or scroll animation is active.
++            let offset = collection.contentOffset
++            let height = collection.contentSize.height
++            UIView.performWithoutAnimation {
++                dataSource.apply(snapshot, animatingDifferences: false)
++                let growth = collection.contentSize.height - height
++                let displacement = collection.contentOffset.y - offset.y
++                if growth > 1, abs(displacement - growth) <= 1 {
++                    collection.setContentOffset(offset, animated: false)
++                }
++            }
++        } else {
++            dataSource.apply(snapshot, animatingDifferences: false)
++        }
+         if appendedBatch {
+             CoastFixtureReceipt.snapshot("after", list: collection, count: visibleList.count)
+             let count = visibleList.count
+diff --git a/movement.py b/movement.py
+deleted file mode 100644
+index 05a89d8e9eb2d45f14e7ed4cbafc59847128d96e..0000000000000000000000000000000000000000
+--- a/movement.py
++++ /dev/null
+@@ -1,58 +0,0 @@
+-"""Distinguish native content position changes from display/update callbacks and presented app frames."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from capture import cap
+-from apple_perf import read_trace_table, mach_window_ns
+-
+-
+-def report(p):
+-    def rows(name):
+-        with (p / name).open() as f:
+-            return list(csv.DictReader(f, delimiter="\t"))
+-    cap.require(json.loads((p / "provenance.json").read_bytes())["target_verified"], "Unattributed")
+-    samples = rows("moving-offsets.tsv")
+-    markers = rows("pro18-native-gesture.tsv")
+-    clocks = rows("clock-ticks.tsv") if (p / "clock-ticks.tsv").is_file() else []
+-    clock = read_trace_table((p / "time-info.xml").read_text())
+-    def ns(t):
+-        return mach_window_ns(clock, t, t+1)[0]
+-    ys = [(ns(int(r["mach"])), float(r["y"]), float(r["scale"])) for r in samples]
+-    ticks = [ns(int(r["mach"])) for r in clocks]
+-    data = []
+-    for l, r in zip(markers, markers[1:]):
+-        if (l["kind"], r["kind"]) != ("release", "settled"):
+-            continue
+-        start, end = ns(int(l["mach"])), ns(int(r["mach"]))
+-        points = [(start, float(l["offset"])), *[(t,y) for t,y,_ in ys if start<t<end], (end,float(r["offset"]))]
+-        moved = [points[0]]
+-        for t,y in points[1:]:
+-            if abs(y-moved[-1][1]) > 1e-5:
+-                moved.append((t,y))
+-        within = [t for t in ticks if start<=t<end]
+-        cuts = []
+-        prior_y = points[0][1]
+-        for i in range(1,5):
+-            bound = start + i*(end-start)//4
+-            last_y = next(y for t,y in reversed(points) if t <= bound)
+-            cuts.append(round(abs(last_y-prior_y),3))
+-            prior_y = last_y
+-        gaps = sorted(y[0]-x[0] for x,y in zip(moved,moved[1:]))
+-        clock_gaps = sorted(y-x for x,y in zip(within,within[1:]))
+-        def q99(v):
+-            return v[(99*len(v)+99)//100-1] if v else None
+-        data.append({"travel_pt":round(abs(points[-1][1]-points[0][1]),3),"moving_events":len(moved)-1,
+-                     "distinct_position_gap_p99_ns":q99(gaps),"native_quarter_travel_pt":cuts,
+-                     "clock_callbacks":len(within),"clock_gap_p99_ns":q99(clock_gaps),
+-                     "duration_ns":end-start,"trailing_stationary_ns":end-moved[-1][0]})
+-    return data
+-
+-
+-if __name__ == "__main__":
+-    for raw in sys.argv[1:]:
+-        p = Path(raw)
+-        d = report(p)
+-        (p/"position-vs-clock.json").write_text(json.dumps(d,indent=2)+"\n")
+-        print(p.name, [(e["moving_events"], e["clock_callbacks"], e["distinct_position_gap_p99_ns"],
+-                        e["clock_gap_p99_ns"], e["native_quarter_travel_pt"][-1]) for e in d])
+diff --git a/rate_events.py b/rate_events.py
+deleted file mode 100644
+index dd86cd193bd2fd08970c27026093f9a8847ca6b4..0000000000000000000000000000000000000000
+--- a/rate_events.py
++++ /dev/null
+@@ -1,56 +0,0 @@
+-"""Verify fixture-only rate ownership events against real gesture release and settlement."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from xml.etree import ElementTree as ET
+-
+-from capture import cap
+-from apple_perf import read_trace_table, mach_window_ns
+-
+-
+-def extract(p):
+-    """Export the target's static policy markers, without using them as a frame source."""
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    cap.require(m["target_verified"], "Unknown fixture")
+-    run = ET.parse(p / "toc.xml").getroot().find("run")
+-    tables = [t for t in run.findall("data/table") if t.get("schema") == "os-signpost" and t.get("target-pid") == "SINGLE"]
+-    events = set()
+-    for dynamic in {t.get("dynamic-tracing-enabled-subsystems") for t in tables}:
+-        scope = f"@dynamic-tracing-enabled-subsystems='{dynamic}'" if dynamic else "not(@dynamic-tracing-enabled-subsystems)"
+-        xpath = f'/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and @target-pid="SINGLE" and {scope}]'
+-        raw = cap.checked(["xcrun", "xctrace", "export", "--input", p / "fixture.trace", "--xpath", xpath], "Scoped fixture rate markers", 110)
+-        document = ET.fromstring(raw)
+-        for node in document.findall("node"):
+-            ids = {e.attrib["id"]: e for e in node.iter() if "id" in e.attrib}
+-            resolve = lambda e: ids[e.attrib["ref"]] if "ref" in e.attrib else e
+-            keys = [x.text for x in node.findall("schema/col/mnemonic")]
+-            for row in node.findall("row"):
+-                r = {k: resolve(v) for k, v in zip(keys, row)}
+-                if r["category"].text != "PassiveRate" or r["subsystem"].text != "com.sfenton.fst.page-scroll":
+-                    continue
+-                who = r["process"].find("pid")
+-                if who is None or resolve(who).text != str(m["pid"]):
+-                    continue
+-                name = r["name"].text
+-                cap.require(name in ("PassiveRateCoastArm", "PassiveRateContactArm", "PassiveRateDisarm"), "Unknown policy marker")
+-                events.add((int(r["time"].text), name))
+-    clock = read_trace_table((p / "time-info.xml").read_text())
+-    markers = list(csv.DictReader((p / "pro18-native-gesture.tsv").open(), delimiter="\t"))
+-    coasts = []
+-    for left, right in zip(markers, markers[1:]):
+-        if (left["kind"], right["kind"]) != ("release", "settled"):
+-            continue
+-        lo, hi = mach_window_ns(clock, int(left["mach"]), int(right["mach"]))
+-        near = [(t-lo, name) for t, name in sorted(events) if lo-3_000_000 <= t <= hi+3_000_000]
+-        coasts.append({"duration_ns": hi-lo, "policy_events_from_release_ns": near})
+-    return {"arm": m["arm"], "counts": {key: sum(v == key for _, v in events) for key in
+-            ("PassiveRateContactArm", "PassiveRateCoastArm", "PassiveRateDisarm")}, "coasts": coasts}
+-
+-
+-if __name__ == "__main__":
+-    for name in sys.argv[1:]:
+-        directory = Path(name)
+-        evidence = extract(directory)
+-        (directory / "rate-events.json").write_text(json.dumps(evidence, indent=2) + "\n")
+-        print(directory.name, evidence["counts"])

@@ -1,0 +1,342 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+index 9864baea0494ce919c2c38d61647d5e9019a4825..6ec550ae8ed7dbe71e70eaad7b8af79773ac9c00 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -1,6 +1,5 @@
+ #if os(iOS)
+ import FestivalCore
+-import OSLog
+ import UIKit
+ 
+ // MARK: - Passive native-drag rate
+@@ -12,7 +11,6 @@ enum UKPassiveNativeDragRatePolicy {
+         let maximumFramesPerSecond: Int
+         let gestureState: UIGestureRecognizer.State
+         let tracking: Bool
+-        var coasting = false
+         let attached: Bool
+         let visible: Bool
+         let sceneActive: Bool
+@@ -26,7 +24,8 @@ enum UKPassiveNativeDragRatePolicy {
+         guard context.attached, context.visible, context.sceneActive,
+               context.physicalDevice, context.maximumFramesPerSecond >= 120,
+               !context.lowPower, context.thermalState == .nominal, !context.reduceMotion,
+-              context.coasting || (context.tracking && (context.gestureState == .began || context.gestureState == .changed)) else {
++              context.tracking,
++              context.gestureState == .began || context.gestureState == .changed else {
+             return nil
+         }
+         let maximum = Float(context.maximumFramesPerSecond)
+@@ -48,28 +47,6 @@ private final class UKPassiveNativeDragRatePreference {
+     private var lifecycleObservers: [NSObjectProtocol] = []
+     private var accessibilityObserver: UKAccessibilityObserver?
+     private var armed = false
+-    private var coasting = false
+-    private static let trial = ProcessInfo.processInfo.environment["FST_TRIAL_COAST_CLOCK"] == "1"
+-    private var coastClock: CADisplayLink?
+-    private final class ClockGuard: NSObject {
+-        weak var list: UIScrollView?
+-        let expiry = CACurrentMediaTime() + 6
+-        init(_ list: UIScrollView) { self.list = list }
+-        @objc func tick(_ link: CADisplayLink) {
+-            if list?.isDecelerating != true || list?.window?.isKeyWindow != true || link.timestamp >= expiry {
+-                link.invalidate()
+-            }
+-        }
+-    }
+-    private static let trace = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: "PassiveRate")
+-
+-    static func coast(_ active: Bool, in list: UIScrollView) {
+-        guard trial, let owner = owners.object(forKey: list) else { return }
+-        owner.coasting = active
+-        owner.refresh()
+-        if active, owner.armed { os_signpost(.event, log: trace, name: "PassiveRateCoastArm") }
+-        if !active { os_signpost(.event, log: trace, name: "PassiveRateDisarm") }
+-    }
+     private var observedDrag: UKObservedPageDrag?
+ 
+     /// Share the preference when the same viewport owns both a top and a bottom edge.
+@@ -88,11 +65,8 @@ private final class UKPassiveNativeDragRatePreference {
+                 guard let self, !(self.armed && pan.state == .changed) else { return }
+                 if let list = self.scrollView {
+                     switch pan.state {
+-                    case .began:
+-                        self.coasting = false
+-                        self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
++                    case .began: self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
+                     case .ended, .cancelled, .failed:
+-                        if pan.state != .ended { self.coasting = false }
+                         self.observedDrag?.finish(scrollView: list, completed: pan.state == .ended)
+                         self.observedDrag = nil
+                     default: break
+@@ -107,10 +81,6 @@ private final class UKPassiveNativeDragRatePreference {
+             UIScene.didEnterBackgroundNotification,
+             UIWindow.didBecomeVisibleNotification,
+             UIWindow.didBecomeHiddenNotification,
+-            UIWindow.didResignKeyNotification,
+-            UIAccessibility.voiceOverStatusDidChangeNotification,
+-            UIAccessibility.switchControlStatusDidChangeNotification,
+-            UIAccessibility.assistiveTouchStatusDidChangeNotification,
+             .NSProcessInfoPowerStateDidChange,
+             Notification.Name("NSProcessInfoThermalStateDidChangeNotification"),
+         ]
+@@ -155,11 +125,7 @@ private final class UKPassiveNativeDragRatePreference {
+             return
+         }
+         let pan = scrollView.panGestureRecognizer
+-        if coasting, scrollView.window?.isKeyWindow != true || UIAccessibility.isVoiceOverRunning
+-            || UIAccessibility.isAssistiveTouchRunning || UIAccessibility.isSwitchControlRunning {
+-            coasting = false
+-        }
+-        guard coasting || pan.state == .began || pan.state == .changed else {
++        guard pan.state == .began || pan.state == .changed else {
+             disarm()
+             return
+         }
+@@ -174,7 +140,6 @@ private final class UKPassiveNativeDragRatePreference {
+             maximumFramesPerSecond: scrollView.window?.screen.maximumFramesPerSecond ?? 0,
+             gestureState: scrollView.panGestureRecognizer.state,
+             tracking: scrollView.isTracking,
+-            coasting: coasting,
+             attached: scrollView.window != nil,
+             visible: hierarchyVisible(scrollView),
+             sceneActive: scrollView.window?.windowScene?.activationState == .foregroundActive,
+@@ -184,18 +149,7 @@ private final class UKPassiveNativeDragRatePreference {
+         )
+         if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+             arm(scrollView: scrollView, range: range)
+-            if coasting, coastClock == nil {
+-                let link = CADisplayLink(target: ClockGuard(scrollView), selector: #selector(ClockGuard.tick(_:)))
+-                let maxHz = Float(context.maximumFramesPerSecond)
+-                link.preferredFrameRateRange = CAFrameRateRange(minimum: maxHz, maximum: maxHz, preferred: maxHz)
+-                coastClock = link
+-                link.add(to: .main, forMode: .common)
+-            } else if !coasting {
+-                coastClock?.invalidate()
+-                coastClock = nil
+-            }
+         } else {
+-            coasting = false
+             disarm()
+         }
+     }
+@@ -220,8 +174,6 @@ private final class UKPassiveNativeDragRatePreference {
+     }
+ 
+     private func disarm() {
+-        coastClock?.invalidate()
+-        coastClock = nil
+         guard armed, let updateLink else { return }
+         armed = false
+         updateLink.isEnabled = false
+@@ -236,10 +188,6 @@ private final class UKPassiveNativeDragRatePreference {
+ enum UKNativeDragRate {
+     private static var bindingKey: UInt8 = 0
+ 
+-    static func coast(_ active: Bool, in list: UIScrollView) {
+-        if #available(iOS 26.0, *) { UKPassiveNativeDragRatePreference.coast(active, in: list) }
+-    }
+-
+     static func bind(_ scrollView: UIScrollView?, to owner: NSObject) {
+         guard #available(iOS 26.0, *) else { return }
+         objc_setAssociatedObject(owner, &bindingKey, scrollView.map { UKPassiveNativeDragRatePreference.acquire(scrollView: $0) },
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 80b8fc341b3692a145c611f39b3277c836420c2f..7745902beb59987526679099e0c22a8d9c2bd880 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -1028,7 +1028,6 @@ final class UKSuggestionsViewController:
+     func scrollViewDidEndDragging(
+         _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+     ) {
+-        UKNativeDragRate.coast(decelerate, in: scrollView)
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
+@@ -1036,7 +1035,6 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+-        UKNativeDragRate.coast(false, in: scrollView)
+         guard scrollView === collection else { return }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+index c043b0749f5cbd1e731968c4755a9793cefdfae1..0e5b32d386eaa8174956dafa110fb9415d2a9436 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+@@ -711,13 +711,11 @@ extension UKSongsViewController {
+     }
+ 
+     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+-        UKNativeDragRate.coast(decelerate, in: scrollView)
+         guard scrollView === collectionView else { return }
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleSongs.count, route: "songs")
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+-        UKNativeDragRate.coast(false, in: scrollView)
+         guard scrollView === collectionView else { return }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleSongs.count, route: "songs")
+     }
+diff --git a/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift b/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+index 395a275b0c53e279d66a60613feea6cd1a8fba84..663e71435600607bd66070136b248baade05c5d6 100644
+--- a/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+@@ -72,15 +72,6 @@ struct UIKitNativeScrollEdgeTests {
+         #expect(passivePreferenceBlocked {
+             passiveContext(visible: false)
+         })
+-        #expect(passivePreferenceBlocked {
+-            passiveContext(
+-                gestureState: .ended,
+-                tracking: false,
+-                decelerating: true,
+-                carryIntoDeceleration: true,
+-                keyWindow: false
+-            )
+-        })
+         #expect(passivePreferenceBlocked {
+             passiveContext(sceneActive: false)
+         })
+@@ -95,42 +86,6 @@ struct UIKitNativeScrollEdgeTests {
+         })
+     }
+ 
+-    @Test("The trial carries the same preference through UIKit deceleration and releases it at settlement")
+-    func passivePreferenceCoastLifecycle() throws {
+-        let contact = try #require(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext()))
+-        let coast = try #require(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
+-            gestureState: .ended,
+-            tracking: false,
+-            decelerating: true,
+-            carryIntoDeceleration: true
+-        )))
+-        #expect(contact.minimum == coast.minimum)
+-        #expect(contact.maximum == coast.maximum)
+-        #expect(contact.preferred == coast.preferred)
+-        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
+-            accessibilityActive: true
+-        )) != nil)
+-        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
+-            gestureState: .ended,
+-            tracking: false,
+-            decelerating: false,
+-            carryIntoDeceleration: true
+-        )) == nil)
+-        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
+-            gestureState: .ended,
+-            tracking: false,
+-            decelerating: true,
+-            carryIntoDeceleration: false
+-        )) == nil)
+-        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
+-            gestureState: .ended,
+-            tracking: false,
+-            decelerating: true,
+-            carryIntoDeceleration: true,
+-            accessibilityActive: true
+-        )) == nil)
+-    }
+-
+     @Test("The Rankings pager owns the system edge, not a mask on the list")
+     func pagerOwnsNativeBottomEdge() throws {
+         guard #available(iOS 26.0, *) else { return }
+@@ -195,32 +150,24 @@ struct UIKitNativeScrollEdgeTests {
+         maximumFramesPerSecond: Int = 120,
+         gestureState: UIGestureRecognizer.State = .began,
+         tracking: Bool = true,
+-        decelerating: Bool = false,
+-        carryIntoDeceleration: Bool = false,
+         attached: Bool = true,
+         visible: Bool = true,
+-        keyWindow: Bool = true,
+         sceneActive: Bool = true,
+         lowPower: Bool = false,
+         thermalState: ProcessInfo.ThermalState = .nominal,
+-        reduceMotion: Bool = false,
+-        accessibilityActive: Bool = false
++        reduceMotion: Bool = false
+     ) -> UKPassiveNativeDragRatePolicy.Context {
+         UKPassiveNativeDragRatePolicy.Context(
+             physicalDevice: physicalDevice,
+             maximumFramesPerSecond: maximumFramesPerSecond,
+             gestureState: gestureState,
+             tracking: tracking,
+-            decelerating: decelerating,
+-            carryIntoDeceleration: carryIntoDeceleration,
+             attached: attached,
+             visible: visible,
+-            keyWindow: keyWindow,
+             sceneActive: sceneActive,
+             lowPower: lowPower,
+             thermalState: thermalState,
+-            reduceMotion: reduceMotion,
+-            accessibilityActive: accessibilityActive
++            reduceMotion: reduceMotion
+         )
+     }
+ 
+diff --git a/movement.py b/movement.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..05a89d8e9eb2d45f14e7ed4cbafc59847128d96e
+--- /dev/null
++++ b/movement.py
+@@ -0,0 +1,58 @@
++"""Distinguish native content position changes from display/update callbacks and presented app frames."""
++import csv
++import json
++import sys
++from pathlib import Path
++from capture import cap
++from apple_perf import read_trace_table, mach_window_ns
++
++
++def report(p):
++    def rows(name):
++        with (p / name).open() as f:
++            return list(csv.DictReader(f, delimiter="\t"))
++    cap.require(json.loads((p / "provenance.json").read_bytes())["target_verified"], "Unattributed")
++    samples = rows("moving-offsets.tsv")
++    markers = rows("pro18-native-gesture.tsv")
++    clocks = rows("clock-ticks.tsv") if (p / "clock-ticks.tsv").is_file() else []
++    clock = read_trace_table((p / "time-info.xml").read_text())
++    def ns(t):
++        return mach_window_ns(clock, t, t+1)[0]
++    ys = [(ns(int(r["mach"])), float(r["y"]), float(r["scale"])) for r in samples]
++    ticks = [ns(int(r["mach"])) for r in clocks]
++    data = []
++    for l, r in zip(markers, markers[1:]):
++        if (l["kind"], r["kind"]) != ("release", "settled"):
++            continue
++        start, end = ns(int(l["mach"])), ns(int(r["mach"]))
++        points = [(start, float(l["offset"])), *[(t,y) for t,y,_ in ys if start<t<end], (end,float(r["offset"]))]
++        moved = [points[0]]
++        for t,y in points[1:]:
++            if abs(y-moved[-1][1]) > 1e-5:
++                moved.append((t,y))
++        within = [t for t in ticks if start<=t<end]
++        cuts = []
++        prior_y = points[0][1]
++        for i in range(1,5):
++            bound = start + i*(end-start)//4
++            last_y = next(y for t,y in reversed(points) if t <= bound)
++            cuts.append(round(abs(last_y-prior_y),3))
++            prior_y = last_y
++        gaps = sorted(y[0]-x[0] for x,y in zip(moved,moved[1:]))
++        clock_gaps = sorted(y-x for x,y in zip(within,within[1:]))
++        def q99(v):
++            return v[(99*len(v)+99)//100-1] if v else None
++        data.append({"travel_pt":round(abs(points[-1][1]-points[0][1]),3),"moving_events":len(moved)-1,
++                     "distinct_position_gap_p99_ns":q99(gaps),"native_quarter_travel_pt":cuts,
++                     "clock_callbacks":len(within),"clock_gap_p99_ns":q99(clock_gaps),
++                     "duration_ns":end-start,"trailing_stationary_ns":end-moved[-1][0]})
++    return data
++
++
++if __name__ == "__main__":
++    for raw in sys.argv[1:]:
++        p = Path(raw)
++        d = report(p)
++        (p/"position-vs-clock.json").write_text(json.dumps(d,indent=2)+"\n")
++        print(p.name, [(e["moving_events"], e["clock_callbacks"], e["distinct_position_gap_p99_ns"],
++                        e["clock_gap_p99_ns"], e["native_quarter_travel_pt"][-1]) for e in d])

@@ -1,0 +1,233 @@
+diff --git a/verify_contract.py b/verify_contract.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0151e7853829bb46b00a92782e9805d1e7321fac
+--- /dev/null
++++ b/verify_contract.py
+@@ -0,0 +1,227 @@
++#!/usr/bin/env python3
++"""Verify the rectangular-middle fixture patch and optional physical-capture witness."""
++
++from __future__ import annotations
++
++import argparse
++import csv
++import hashlib
++import json
++import re
++import shutil
++import subprocess
++import tempfile
++from pathlib import Path
++
++
++HERE = Path(__file__).resolve().parent
++BENCHMARK = HERE.parent / "deadline-callback-physical"
++PATCH = HERE / "rectangular-middle.patch"
++EXPECTED_FILES = {
++    "capture.py",
++    "apple/Sources/FestivalUI/Design/GlassSection.swift",
++    "apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift",
++    "apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift",
++    "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift",
++    "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift",
++    "apple/Tests/FestivalUITests/BoardGroupCardTests.swift",
++    "apple/Tests/FestivalUITests/UKCardViewTests.swift",
++}
++
++
++def checked(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
++    """Run a contract command and fail with its captured output."""
++    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
++    if result.returncode:
++        raise AssertionError(f"{' '.join(map(str, command))}\n{result.stdout}")
++    return result
++
++
++def patch_files() -> set[str]:
++    """Return the files named by the one patch."""
++    return set(re.findall(r"^--- a/(.+)$", PATCH.read_text(), flags=re.MULTILINE))
++
++
++def apply_patch(root: Path) -> None:
++    """Apply the patch to a disposable copy of the sealed benchmark."""
++    checked(
++        [
++            "git",
++            "apply",
++            "--no-index",
++            "--unsafe-paths",
++            f"--directory={root}",
++            str(PATCH),
++        ]
++    )
++
++
++def exact_geometry() -> dict[str, object]:
++    """Prove the old and trial geometry are exact for middle, first and last."""
++    radius = 22
++
++    def resolve(first: bool, last: bool, trial: bool, clips: bool = True):
++        raw_tint = 0 if trial and not first and not last else radius
++        raw_content = raw_tint if clips else 0
++        tint = (
++            radius * first if first else 0,
++            radius * first if first else 0,
++            raw_tint * last if last else 0,
++            raw_tint * last if last else 0,
++        )
++        trial_tint = (
++            raw_tint if first else 0,
++            raw_tint if first else 0,
++            raw_tint if last else 0,
++            raw_tint if last else 0,
++        )
++        content = tuple(
++            raw_content if corner else 0
++            for corner in (first, first, last, last)
++        )
++        return (
++            first,
++            last,
++            raw_tint,
++            raw_content,
++            trial_tint,
++            tint if not trial else trial_tint,
++            content,
++        )
++
++    baseline_middle = resolve(False, False, False)
++    trial_middle = resolve(False, False, True)
++    assert baseline_middle[4] == trial_middle[4] == (0, 0, 0, 0)
++    assert baseline_middle[6] == trial_middle[6] == (0, 0, 0, 0)
++    assert trial_middle[2:4] == (0, 0)
++
++    transitions = []
++    for first, last, label in [(False, False, "middle"), (True, False, "first"), (False, True, "last")]:
++        baseline = resolve(first, last, False)
++        trial = resolve(first, last, True)
++        if label != "middle":
++            assert trial == baseline
++        transitions.append(
++            {
++                "segment": label,
++                "mask": [first, last],
++                "tint_geometry": list(trial[4]),
++                "content_geometry": list(trial[6]),
++            }
++        )
++    return {
++        "middle_exact_geometry": True,
++        "transition": transitions,
++    }
++
++
++def verify_source_and_patch() -> tuple[dict[str, object], str]:
++    """Apply the patch only to a temporary copy and verify its product scope."""
++    assert PATCH.is_file(), f"Missing patch: {PATCH}"
++    paths = patch_files()
++    assert paths == EXPECTED_FILES, f"Patch scope differs: {sorted(paths ^ EXPECTED_FILES)}"
++    before = {
++        relative: hashlib.sha256((BENCHMARK / relative).read_bytes()).hexdigest()
++        for relative in EXPECTED_FILES
++    }
++    checked(
++        [
++            "git",
++            "apply",
++            "--check",
++            "--no-index",
++            "--unsafe-paths",
++            f"--directory={BENCHMARK}",
++            str(PATCH),
++        ]
++    )
++    after = {
++        relative: hashlib.sha256((BENCHMARK / relative).read_bytes()).hexdigest()
++        for relative in EXPECTED_FILES
++    }
++    assert before == after, "Dry-run changed the sealed benchmark"
++
++    with tempfile.TemporaryDirectory(prefix=".verify-", dir=HERE) as temporary:
++        root = Path(temporary)
++        for relative in EXPECTED_FILES:
++            source = BENCHMARK / relative
++            destination = root / relative
++            destination.parent.mkdir(parents=True, exist_ok=True)
++            shutil.copy2(source, destination)
++        apply_patch(root)
++
++        continuation = (root / "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift").read_text()
++        capture = (root / "capture.py").read_text()
++        receipt = (root / "apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift").read_text()
++        card = (root / "apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift").read_text()
++        suggestions = (
++            root / "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift"
++        ).read_text()
++        tests = (root / "apple/Tests/FestivalUITests/UKCardViewTests.swift").read_text()
++
++        assert 'environment["FST_TRIAL_RECTANGULAR_MIDDLE"] == "1"' in continuation
++        assert '#if FST_NATIVE_FIXTURE' in continuation
++        assert 'rectangularMiddleSegments:' in continuation
++        assert "FST_TRIAL_RECTANGULAR_MIDDLE" not in card
++        assert "FST_TRIAL_RECTANGULAR_MIDDLE" not in suggestions
++        assert "rectangular_middle_layers" in receipt
++        assert "rectangularMiddleLayers: fixtureRectangularMiddleLayerCount()" in suggestions
++        assert "collection.visibleCells.reduce" in suggestions
++        assert 'args.route == "suggestions"' in capture
++        assert "rectangularMiddleFixtureReusesExactCardShape" in tests
++        assert "rendered(trial) == rendered(control)" in tests
++
++        changed = [
++            line
++            for line in PATCH.read_text().splitlines()
++            if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
++        ]
++        assert not any("rim." in line for line in changed), "Patch unexpectedly changes the rim"
++
++        compile_result = checked(["python3", "-m", "py_compile", "capture.py"], cwd=root)
++        assert not compile_result.stdout
++
++    report = exact_geometry()
++    report["patch_files"] = sorted(paths)
++    report["sealed_source_mutated"] = False
++    return report, PATCH.read_text()
++
++
++def verify_capture(capture: Path) -> dict[str, object]:
++    """Require a positive numeric treatment witness in the third real flick."""
++    capture = capture.resolve(strict=True)
++    launch = json.loads((capture / "launch.json").read_text())
++    assert launch["flags"].get("FST_TRIAL_RECTANGULAR_MIDDLE") == "1"
++    assert launch["route"] == "suggestions"
++    with (capture / "pro18-native-gesture.tsv").open() as source:
++        rows = list(csv.DictReader(source, delimiter="\t"))
++    assert rows and "rectangular_middle_layers" in rows[0]
++    contacts = [index for index, row in enumerate(rows) if row["kind"] == "contact"]
++    assert len(contacts) >= 3, "Third contact receipt is missing"
++    end = contacts[3] if len(contacts) > 3 else len(rows)
++    third = rows[contacts[2]:end]
++    values = [int(row["rectangular_middle_layers"]) for row in third]
++    assert all(value >= 0 and value % 2 == 0 for value in values)
++    assert max(values, default=0) >= 2, "Third flick has no treated middle layers"
++    return {
++        "capture": str(capture),
++        "third_flick_kinds": [row["kind"] for row in third],
++        "third_flick_treated_middle_layers": values,
++        "third_flick_max_treated_middle_layers": max(values),
++        "timing_claim": False,
++    }
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--capture", type=Path)
++    args = parser.parse_args()
++    source, patch = verify_source_and_patch()
++    report = {"source_contract": source, "patch_sha256": hashlib.sha256(patch.encode()).hexdigest()}
++    if args.capture:
++        report["capture_contract"] = verify_capture(args.capture)
++    print(json.dumps(report, indent=2))
++
++
++if __name__ == "__main__":
++    main()

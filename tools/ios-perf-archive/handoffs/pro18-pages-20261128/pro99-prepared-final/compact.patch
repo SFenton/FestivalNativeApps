@@ -1,0 +1,10 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBandLeaderboardViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKSongBandLeaderboardViewController.swift
+@@ -199,6 +199,7 @@
+                 }
+                 let viewport = boardView.bounds.height
+                 if shown == nil, requested.accountId == nil, focus == nil, boardView.columns == 1,
++                   !ukIsSplitSubPage, traitCollection.horizontalSizeClass == .compact,
+                    viewport > 0, CGFloat(payload.leaderboard.entries.count) * UKLeaderboardMetrics.minHeight > viewport,
+                    boardView.narrowestRowWidth > 0, view.window?.windowScene?.activationState == .foregroundActive,
+                    !traitCollection.preferredContentSizeCategory.isAccessibilityCategory,

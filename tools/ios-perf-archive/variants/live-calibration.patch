@@ -1,0 +1,1151 @@
+diff --git a/append_motion.py b/append_motion.py
+deleted file mode 100644
+index 95a75800612a0ebf3c68cf7407c43837b1e1be35..0000000000000000000000000000000000000000
+--- a/append_motion.py
++++ /dev/null
+@@ -1,52 +0,0 @@
+-"""Measure native offset discontinuities at a real feed append, independently of frame-rate grading."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-
+-from capture import cap
+-
+-
+-def observations(directory):
+-    p = Path(directory)
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    cap.require(m["target_verified"] and m["case"] == "suggestions" and m["low_power_verified"], "Wrong measurement target")
+-    def rows(name):
+-        with (p / name).open() as f:
+-            return list(csv.DictReader(f, delimiter="\t"))
+-    motion, geometry, changes = rows("pro18-native-gesture.tsv"), rows("append-geometry.tsv"), rows("feed-boundaries.tsv")
+-    output = []
+-    for i, prev in enumerate(geometry):
+-        if prev["phase"] != "before" or not i:
+-            continue
+-        after = geometry[i+1:i+3]
+-        cap.require(len(after) == 2 and [r["phase"] for r in after] == ["after", "next-turn"]
+-                    and all(r["count"] == prev["count"] for r in after), "Missing post-apply observation")
+-        lo, hi = int(prev["mach"]), int(after[-1]["mach"])
+-        cap.require(lo < int(after[0]["mach"]) < hi, "Ambiguous snapshot order")
+-        claims = [r for r in changes if r["kind"] == "claim" and int(r["mach"]) < lo]
+-        cap.require(claims and int(claims[-1]["categories"]) < int(prev["count"]), "Not a witnessed append")
+-        before_y, old_end = float(prev["y"]), float(prev["max_y"])
+-        end_y, new_end = float(after[-1]["y"]), float(after[-1]["max_y"])
+-        growth = new_end - old_end
+-        active = any(r[k] != "false" for r in [prev, *after] for k in ("tracking", "dragging", "decelerating"))
+-        surrounds = [r for r in motion if int(r["mach"]) <= lo]
+-        settled = surrounds[-1] if surrounds and surrounds[-1]["kind"] == "settled" else None
+-        uninterrupted = settled is not None and not any(lo <= int(r["mach"]) <= hi for r in motion)
+-        output.append({"old_count": int(claims[-1]["categories"]), "new_count": int(prev["count"]),
+-                       "post_settle": uninterrupted and not active, "settled_y": float(settled["offset"]) if settled else None,
+-                       "before_y": before_y, "immediate_y": float(after[0]["y"]), "next_turn_y": end_y,
+-                       "old_bottom": old_end, "new_bottom": new_end, "content_growth": growth,
+-                       "append_offset_delta": end_y - before_y, "at_old_end": abs(before_y-old_end) <= 1,
+-                       "pinned_to_new_end": growth > 100 and abs(end_y-new_end) <= 1,
+-                       "stationary_position_preserved": abs(end_y-before_y) <= 1 if uninterrupted and not active else None})
+-    return output
+-
+-
+-if __name__ == "__main__":
+-    for name in sys.argv[1:]:
+-        p = Path(name)
+-        report = observations(p)
+-        (p / "append-motion.json").write_text(json.dumps(report, indent=2) + "\n")
+-        print(p.name, [(e["old_count"], e["new_count"], e["post_settle"], round(e["append_offset_delta"], 1), e["at_old_end"])
+-                       for e in report])
+diff --git a/apple/Sources/FestivalCore/ProductionEventSignposts.swift b/apple/Sources/FestivalCore/ProductionEventSignposts.swift
+index 3b68c5194a1c3c01b1910a83f889f8c20cbe504e..36a23482e52631914420cfe6e8e7e47d83e0a87c 100644
+--- a/apple/Sources/FestivalCore/ProductionEventSignposts.swift
++++ b/apple/Sources/FestivalCore/ProductionEventSignposts.swift
+@@ -31,4 +31,23 @@ package enum ProductionEventSignposts {
+     package static func suggestionsDragEnded() {
+         os_signpost(.event, log: log, name: "SuggestionsDragEnded")
+     }
++
++    /// Begin the release-to-rest interval for one eligible populated Suggestions coast.
++    package static func suggestionsCoastBegan() -> OSSignpostID? {
++        guard log.signpostsEnabled else { return nil }
++        let id = OSSignpostID(log: log)
++        os_signpost(.begin, log: log, name: "SuggestionsCoast", signpostID: id)
++        return id
++    }
++
++    /// End one Suggestions coast with fixed anonymous numeric evidence only.
++    package static func suggestionsCoastEnded(
++        _ id: OSSignpostID, valid: Bool, direction: Int32, travel: Int32
++    ) {
++        os_signpost(
++            .end, log: log, name: "SuggestionsCoast", signpostID: id,
++            "valid=%{public}d direction=%{public}d travel=%{public}d",
++            valid ? 1 : 0, direction, travel
++        )
++    }
+ }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+index a105ad9b4bce168ba5f64779918ec26cdd0b324c..3408660ba9c153c641469edc617f9fd58e930b66 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+@@ -6,44 +6,6 @@ import UIKit
+ 
+ /// Refit delegated card and song sizes when the usable viewport resizes, not when it scrolls.
+ final class UKSuggestionCompactLayout: UICollectionViewFlowLayout {
+-    private var trialAppendTargetOffsetY: CGFloat?
+-
+-    /// Whether every retained item keeps its order and the next snapshot only grows after it.
+-    ///
+-    /// - Parameters:
+-    ///   - previous: Ordered item identifiers in the installed snapshot.
+-    ///   - next: Ordered item identifiers in the replacement snapshot.
+-    /// - Returns: True only when the new content is an append before the retained footer.
+-    static func isTrialAppend(previous: [String], next: [String]) -> Bool {
+-        guard previous.last == "footer", next.last == "footer" else { return false }
+-        let previousContent = previous.dropLast()
+-        let nextContent = next.dropLast()
+-        return nextContent.count > previousContent.count
+-            && nextContent.starts(with: previousContent)
+-    }
+-
+-    /// Arms the native layout-time offset once for the one opt-in Suggestions append.
+-    ///
+-    /// - Parameter offsetY: The captured pre-append content offset.
+-    func ukArmTrialAppendTarget(offsetY: CGFloat) {
+-        trialAppendTargetOffsetY = offsetY
+-    }
+-
+-    /// Releases an unconsumed one-shot target before another layout or reader-intent change.
+-    func ukCancelTrialAppendTarget() {
+-        trialAppendTargetOffsetY = nil
+-    }
+-
+-    override func targetContentOffset(
+-        forProposedContentOffset proposedContentOffset: CGPoint
+-    ) -> CGPoint {
+-        guard let target = trialAppendTargetOffsetY else {
+-            return super.targetContentOffset(forProposedContentOffset: proposedContentOffset)
+-        }
+-        trialAppendTargetOffsetY = nil
+-        return CGPoint(x: proposedContentOffset.x, y: target)
+-    }
+-
+     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+         newBounds.width != collectionView?.bounds.width || super.shouldInvalidateLayout(forBoundsChange: newBounds)
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 68f8240b38e54488dce330a550f1250b43e11fa0..d078360c503cc934a0a2542f4661cbb8a0f28601 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -1,8 +1,93 @@
+ #if os(iOS)
+ import FestivalCore
+ import FestivalDesign
++import OSLog
+ import UIKit
+ 
++// MARK: - Private passive coast witness
++
++/// Pairs the native release with the native end of deceleration without scheduling any work.
++@MainActor
++private final class UKSuggestionsCoastWitness {
++    private weak var originalCollection: UICollectionView?
++    private weak var originalController: UKSuggestionsViewController?
++    private weak var originalWindow: UIWindow?
++    private let signpostID: OSSignpostID
++    private let releaseOffset: CGFloat
++    private let viewport: CGSize
++    private let releaseRange: ClosedRange<CGFloat>
++    private var finished = false
++
++    private init(
++        _ collection: UICollectionView, controller: UKSuggestionsViewController,
++        signpostID: OSSignpostID, releaseOffset: CGFloat, viewport: CGSize,
++        releaseRange: ClosedRange<CGFloat>
++    ) {
++        originalCollection = collection
++        originalController = controller
++        originalWindow = collection.window
++        self.signpostID = signpostID
++        self.releaseOffset = releaseOffset
++        self.viewport = viewport
++        self.releaseRange = releaseRange
++    }
++
++    static func begin(
++        collection: UICollectionView, controller: UKSuggestionsViewController
++    ) -> UKSuggestionsCoastWitness? {
++        guard controller.ukDisplaysSuggestedRows(in: collection),
++              let window = collection.window, window.isKeyWindow,
++              window.windowScene?.activationState == .foregroundActive,
++              !collection.isZooming, !collection.bounds.isEmpty,
++              let range = scrollRange(of: collection),
++              range.contains(collection.contentOffset.y),
++              let signpostID = ProductionEventSignposts.suggestionsCoastBegan() else {
++            return nil
++        }
++        return UKSuggestionsCoastWitness(
++            collection, controller: controller, signpostID: signpostID,
++            releaseOffset: collection.contentOffset.y, viewport: collection.bounds.size,
++            releaseRange: range
++        )
++    }
++
++    func finish(collection: UICollectionView?, completed: Bool) {
++        guard !finished else { return }
++        finished = true
++        guard completed, let collection, collection === originalCollection,
++              collection.window === originalWindow,
++              let controller = originalController,
++              controller.ukDisplaysSuggestedRows(in: collection),
++              collection.bounds.size == viewport,
++              let endRange = Self.scrollRange(of: collection),
++              UKObservedPageDrag.provesTravel(
++                  from: releaseOffset, to: collection.contentOffset.y,
++                  was: releaseRange, now: endRange
++              ) else {
++            ProductionEventSignposts.suggestionsCoastEnded(
++                signpostID, valid: false, direction: 0, travel: 0
++            )
++            return
++        }
++        let delta = collection.contentOffset.y - releaseOffset
++        ProductionEventSignposts.suggestionsCoastEnded(
++            signpostID, valid: true, direction: delta > 0 ? 1 : -1,
++            travel: Int32(delta.rounded())
++        )
++    }
++
++    private static func scrollRange(of collection: UICollectionView) -> ClosedRange<CGFloat>? {
++        let inset = collection.adjustedContentInset
++        let lower = -inset.top
++        let upper = collection.contentSize.height - collection.bounds.height + inset.bottom
++        guard lower.isFinite, upper.isFinite, upper > lower + 1,
++              collection.contentSize.width + inset.left + inset.right <= collection.bounds.width + 1 else {
++            return nil
++        }
++        return lower...upper
++    }
++}
++
+ // MARK: - Cells
+ 
+ /// Hosts one category card in the Suggestions list.
+@@ -170,17 +255,6 @@ final class UKSuggestionsViewController:
+     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+-    private struct TrialAppendAnchor {
+-        let item: Item
+-        let viewportY: CGFloat
+-        let offsetY: CGFloat
+-        let width: CGFloat
+-        let boundary: SuggestionsPaginationPolicy.Token
+-        let publicationRevision: Int
+-    }
+-    private static let trialStableFeedAppendEnabled =
+-        ProcessInfo.processInfo.environment["FST_TRIAL_SYNC_FEED_APPEND"] == "1"
+-    private var trialContinuationRequest: SuggestionsPaginationPolicy.Token?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -189,6 +263,7 @@ final class UKSuggestionsViewController:
+     private var cardWarmInterruptionTask: Task<Void, Never>?
+     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
+     private var presentationGeneration = 0
++    private var observedCoast: UKSuggestionsCoastWitness?
+     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
+     private struct FooterState: Equatable {
+         let more: Bool
+@@ -333,100 +408,9 @@ final class UKSuggestionsViewController:
+         }
+     }
+ 
+-    /// Captures the one leading compact item for an opt-in, same-context pagination append.
+-    ///
+-    /// - Parameters:
+-    ///   - boundary: Installed pagination boundary before the append.
+-    ///   - nextBoundary: Boundary produced by the appended batch.
+-    ///   - snapshot: Replacement snapshot.
+-    ///   - previousItems: Ordered identifiers in the installed snapshot.
+-    ///   - changed: Retained items whose rendered values changed.
+-    ///   - inputsChanged: Whether instruments or publication changed.
+-    /// - Returns: A stable target and semantic anchor, or nil when stock behavior must remain.
+-    private func trialAppendAnchor(
+-        boundary: SuggestionsPaginationPolicy.Token?,
+-        nextBoundary: SuggestionsPaginationPolicy.Token,
+-        snapshot: NSDiffableDataSourceSnapshot<Section, Item>,
+-        previousItems: [Item],
+-        changed: [Item],
+-        inputsChanged: Bool
+-    ) -> TrialAppendAnchor? {
+-        guard Self.trialStableFeedAppendEnabled,
+-              trialContinuationRequest == boundary,
+-              let boundary,
+-              boundary.mixGeneration == nextBoundary.mixGeneration,
+-              boundary.batchGeneration != nextBoundary.batchGeneration,
+-              boundary.filter == nextBoundary.filter,
+-              boundary.visibleInstruments == nextBoundary.visibleInstruments,
+-              renderedRevision == session.publicationRevision,
+-              viewModel.loadState == .loaded,
+-              groupSize == desiredGroupSize,
+-              usesCompactRows,
+-              collection.collectionViewLayout is UKSuggestionCompactLayout,
+-              collection.window != nil, !collection.isHidden,
+-              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+-              !inputsChanged, changed.isEmpty else { return nil }
+-        let oldIdentifiers = previousItems.compactMap(scrollIdentifier)
+-        let nextIdentifiers = snapshot.itemIdentifiers.compactMap(scrollIdentifier)
+-        guard oldIdentifiers.count == previousItems.count,
+-              nextIdentifiers.count == snapshot.numberOfItems,
+-              UKSuggestionCompactLayout.isTrialAppend(
+-                  previous: oldIdentifiers, next: nextIdentifiers
+-              ),
+-              let position = ukScrollReflowPosition(in: collection),
+-              let item = previousItems.first(where: {
+-                  self.scrollIdentifier($0) == position.anchor.identifier
+-              }),
+-              item != .footer,
+-              snapshot.itemIdentifiers.contains(item) else { return nil }
+-        return TrialAppendAnchor(
+-            item: item,
+-            viewportY: position.viewportY,
+-            offsetY: collection.contentOffset.y,
+-            width: collection.bounds.width,
+-            boundary: nextBoundary,
+-            publicationRevision: session.publicationRevision
+-        )
+-    }
+-
+-    /// Applies one precise fallback correction only if the native append target was not honored.
+-    ///
+-    /// - Parameter anchor: Pre-append semantic position.
+-    private func finishTrialAppend(_ anchor: TrialAppendAnchor) {
+-        let layout = collection.collectionViewLayout as? UKSuggestionCompactLayout
+-        layout?.ukCancelTrialAppendTarget()
+-        let token = SuggestionsPaginationPolicy.Token(
+-            mixGeneration: viewModel.mixGeneration,
+-            batchGeneration: viewModel.batchGeneration,
+-            filter: viewModel.filter,
+-            visibleInstruments: visibleInstruments
+-        )
+-        guard Self.trialStableFeedAppendEnabled,
+-              token == anchor.boundary,
+-              renderedRevision == anchor.publicationRevision,
+-              collection.window != nil, !collection.isHidden,
+-              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+-              abs(collection.bounds.width - anchor.width) <= 0.5,
+-              let dataSource,
+-              let path = dataSource.indexPath(for: anchor.item) else { return }
+-        collection.layoutIfNeeded()
+-        guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { return }
+-        let minimum = -collection.adjustedContentInset.top
+-        let maximum = max(
+-            minimum,
+-            collection.contentSize.height - collection.bounds.height
+-                + collection.adjustedContentInset.bottom
+-        )
+-        let wanted = frame.minY - collection.adjustedContentInset.top - anchor.viewportY
+-        let target = min(max(wanted, minimum), maximum)
+-        guard abs(collection.contentOffset.y - target) > 0.5 else { return }
+-        collection.setContentOffset(
+-            CGPoint(x: collection.contentOffset.x, y: target), animated: false
+-        )
+-    }
+-
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        cancelObservedCoast()
+         cancelCardWarmup()
+         artworkVisible = false
+         cancelArtworkWindow()
+@@ -734,8 +718,7 @@ final class UKSuggestionsViewController:
+             heights.removeAll()
+             rowHeights.removeAll()
+         }
+-        let previousItems = dataSource.snapshot().itemIdentifiers
+-        let existing = Set(previousItems)
++        let existing = Set(dataSource.snapshot().itemIdentifiers)
+         groupSize = desiredGroupSize
+         let first = Array(visibleList.prefix(groupSize))
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+@@ -763,18 +746,6 @@ final class UKSuggestionsViewController:
+         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
+         snapshot.appendItems([.footer], toSection: .footer)
+-        let trialAnchor = trialAppendAnchor(
+-            boundary: renderedBoundary,
+-            nextBoundary: token,
+-            snapshot: snapshot,
+-            previousItems: previousItems,
+-            changed: changed,
+-            inputsChanged: inputsChanged
+-        )
+-        if trialContinuationRequest == renderedBoundary,
+-           token.batchGeneration != renderedBoundary?.batchGeneration {
+-            trialContinuationRequest = nil
+-        }
+         if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
+             collection.ukScrollReflowIntentDidChange()
+         }
+@@ -789,25 +760,7 @@ final class UKSuggestionsViewController:
+         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+-        if appendedBatch { CoastFixtureReceipt.snapshot("before", list: collection, count: visibleList.count) }
+-        if let trialAnchor {
+-            UIView.performWithoutAnimation {
+-                dataSource.apply(snapshot, animatingDifferences: false)
+-                if abs(collection.contentOffset.y - trialAnchor.offsetY) > 0.5 {
+-                    finishTrialAppend(trialAnchor)
+-                }
+-            }
+-        } else {
+-            dataSource.apply(snapshot, animatingDifferences: false)
+-        }
+-        if appendedBatch {
+-            CoastFixtureReceipt.snapshot("after", list: collection, count: visibleList.count)
+-            let count = visibleList.count
+-            DispatchQueue.main.async { [weak self] in
+-                if let self { CoastFixtureReceipt.snapshot("next-turn", list: self.collection, count: count) }
+-            }
+-        }
+-        if appendedBatch { CoastFixtureReceipt.boundary("installed", list: collection, count: visibleList.count) }
++        dataSource.apply(snapshot, animatingDifferences: false)
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
+@@ -1144,10 +1097,10 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        cancelObservedCoast()
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragBegan()
+-        CoastFixtureReceipt.mark("contact", scrollView, count: visibleList.count, route: "suggestions")
+     }
+ 
+     func scrollViewDidEndDragging(
+@@ -1156,12 +1109,30 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
+-        CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
++        if decelerate {
++            observedCoast = UKSuggestionsCoastWitness.begin(collection: collection, controller: self)
++        } else {
++            cancelObservedCoast()
++        }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        guard scrollView === collection else {
++            cancelObservedCoast()
++            return
++        }
++        observedCoast?.finish(collection: collection, completed: true)
++        observedCoast = nil
++    }
++
++    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
+-        CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
++        cancelObservedCoast()
++    }
++
++    private func cancelObservedCoast() {
++        observedCoast?.finish(collection: nil, completed: false)
++        observedCoast = nil
+     }
+ 
+     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+@@ -1285,10 +1256,6 @@ final class UKSuggestionsViewController:
+         headings.removeAll()
+         heights.removeAll()
+         rowHeights.removeAll()
+-        if Self.trialStableFeedAppendEnabled {
+-            trialContinuationRequest = nil
+-            (collection.collectionViewLayout as? UKSuggestionCompactLayout)?.ukCancelTrialAppendTarget()
+-        }
+         cancelCardWarmup()
+         renderedBoundary = nil
+         cancelArtworkWindow()
+@@ -1315,7 +1282,6 @@ final class UKSuggestionsViewController:
+             token, rendered: renderedBoundary,
+             canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+         ) else { return }
+-        CoastFixtureReceipt.boundary("claim", list: collection, count: visibleList.count)
+         runTask { [weak self] in
+             guard let self else { return }
+             let current = SuggestionsPaginationPolicy.Token(
+@@ -1325,9 +1291,6 @@ final class UKSuggestionsViewController:
+                 visibleInstruments: self.visibleInstruments
+             )
+             guard current == token, self.renderedBoundary == token else { return }
+-            if Self.trialStableFeedAppendEnabled {
+-                self.trialContinuationRequest = token
+-            }
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+         }
+     }
+diff --git a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+index dcc7bee135a8e65d5173cc4b6fdb4854766f5003..6fb40ad091a4e641b79541ad030db03c104a9f6c 100644
+--- a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+@@ -30,24 +30,6 @@ struct UIKitLayoutReuseTests {
+         var applications = 0
+     }
+ 
+-    @Test("Suggestions compact append keeps one pre-append layout target")
+-    func suggestionsCompactAppendTargetIsOneShot() {
+-        let layout = UKSuggestionCompactLayout()
+-        #expect(UKSuggestionCompactLayout.isTrialAppend(
+-            previous: ["categories:a,b", "footer"],
+-            next: ["categories:a,b", "heading:c", "song:c:d", "footer"]
+-        ))
+-        #expect(!UKSuggestionCompactLayout.isTrialAppend(
+-            previous: ["categories:a,b", "footer"],
+-            next: ["categories:b,a", "heading:c", "footer"]
+-        ))
+-        layout.ukArmTrialAppendTarget(offsetY: 3917)
+-        let retained = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
+-        let consumed = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
+-        #expect(retained == CGPoint(x: 0, y: 3917))
+-        #expect(consumed.y == 8118)
+-    }
+-
+     @MainActor
+     private final class StackReflowSource: UKScrollReflowSource {
+         let candidates: [(String, UIView)]
+diff --git a/capture.py b/capture.py
+deleted file mode 100644
+index c644ae7780e4b53d1e344edbb719cb46613bb20f..0000000000000000000000000000000000000000
+--- a/capture.py
++++ /dev/null
+@@ -1,183 +0,0 @@
+-"""Capture paired native flicks on the isolated physical fixture; never launch the normal app."""
+-import argparse
+-import csv
+-import hashlib
+-import json
+-import os
+-from pathlib import Path
+-import plistlib
+-import re
+-import subprocess
+-import sys
+-import time
+-import uuid
+-from xml.etree import ElementTree as ET
+-
+-H = Path(__file__).resolve().parent
+-REPO = H.parents[3].parent
+-SOURCE = REPO / "apple/build/deploy/duo-suggestions-header-20261201/source"
+-sys.path.insert(0, str(SOURCE / "tools"))
+-import live_suggestions_capture as cap
+-import live_scroll_observation as obs
+-
+-DEVICE = os.environ.get("FST_PERF_DEVICE_UDID", "")
+-BUNDLE = "com.sfenton.festivalscoretracker.pro18nativecheck"
+-FIXTURE = "5eb3f59f673b48071db09afc7ef55b6300c28f9178f92ee8a47caed2081d8876"
+-TEST = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testNativeCoasts"
+-
+-
+-def save(path, data):
+-    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+-
+-
+-def run(args):
+-    cap.require(bool(DEVICE), "Set FST_PERF_DEVICE_UDID to the authorized test target")
+-    cap.require_usb_pro(DEVICE)
+-    cap.require(re.fullmatch(r"[a-z0-9-]+", args.label), "Bad study label")
+-    out = H.parent / "captures" / args.label
+-    app = (H / "dd/Build/Products/Release-iphoneos/FestivalMobile.app").resolve(strict=True)
+-    info = plistlib.loads((app / "Info.plist").read_bytes())
+-    cap.require(info["CFBundleIdentifier"] == BUNDLE and info["FSTProbeOnly"] is True
+-                and int(info["FSTFixturePort"]) == 18723, "Unsealed probe")
+-    cap.require(hashlib.sha256((app / "dense-suggestions-large.json").read_bytes()).hexdigest() == FIXTURE, "Fixture changed")
+-    cap.checked(["codesign", "--verify", "--deep", "--strict", app], "Fixture signature")
+-    exe = app / info["CFBundleExecutable"]
+-    sha = hashlib.sha256(exe.read_bytes()).hexdigest()
+-    image = cap.checked(["xcrun", "dwarfdump", "--uuid", exe], "Fixture image").decode().split()[1]
+-    manifest, = (H / "runner/dd/Build/Products").glob("*.xctestrun")
+-    cap.checked([sys.executable, H / "runner/verify_xctestrun.py", manifest], "Standalone driver verification")
+-    out.mkdir(parents=True, exist_ok=False)
+-    token = str(uuid.uuid4()).upper()
+-    retail = cap.installed_app(DEVICE)
+-    cap.checked(["xcrun", "devicectl", "device", "install", "app", "--device", DEVICE, "--quiet",
+-                 "--timeout", "90", app], "Install checked isolated clone", 120)
+-    installed, = cap.device_info(DEVICE, "apps", "--filter", f'bundleIdentifier == "{BUNDLE}"')["apps"]
+-    base = cap.canonical_path(installed["url"])
+-    cap.require(installed["bundleIdentifier"] == BUNDLE and base.endswith("/FestivalMobile.app"), "Wrong installation")
+-    for proc in cap.device_info(DEVICE, "processes")["runningProcesses"]:
+-        if cap.canonical_path(proc.get("executable", "")) == base + "/FestivalMobile":
+-            cap.checked(["xcrun", "devicectl", "device", "process", "terminate", "--device", DEVICE, "--quiet",
+-                         "--pid", str(proc["processIdentifier"])], "Stop only this isolated fixture")
+-    options = out / "options.json"
+-    save(options, {"os_signpost": {"dynamicTracingEnabledSubsystems": [obs.SUBSYSTEM],
+-                                   "recordAllProcessesInSingleProcessMode": False}})
+-    trace, result = out / "fixture.trace", out / "fixture.xcresult"
+-    tenv = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
+-    tenv["TEST_RUNNER_FST_NATIVE_CASE"] = args.route
+-    if args.fast:
+-        tenv["TEST_RUNNER_FST_COAST_FAST"] = "1"
+-    flags = {"FST_COAST_CAPTURE": token, "FST_NATIVE_CASE": args.route,
+-             "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+-             "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+-    if args.flag:
+-        cap.require(re.fullmatch(r"FST_TRIAL_[A-Z0-9_]+", args.flag), "Unknown trial flag namespace")
+-        flags[args.flag] = "1"
+-    runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+-    plugin = runner_host / "PlugIns/LiveSuggestionsGestures.xctest/LiveSuggestionsGestures"
+-    cap.checked(["codesign", "--verify", "--deep", "--strict", runner_host], "Input runner signature")
+-    save(out / "launch.json", {"route": args.route, "arm": args.arm, "fixture_sha256": FIXTURE, "fast": args.fast,
+-                              "driver_sha256": hashlib.sha256(plugin.read_bytes()).hexdigest(),
+-                              "binary_sha256": sha, "binary_uuid": image, "bundle": BUNDLE, "flags": flags})
+-    with (out / "runner.log").open("xb") as tl, (out / "record.log").open("xb") as rl:
+-        test = subprocess.Popen(["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination",
+-                                 f"id={DEVICE}", "-destination-timeout", "18", "-only-testing:" + TEST,
+-                                 "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+-                                 "-enablePerformanceTestsDiagnostics", "NO", "-resultBundlePath", result],
+-                                env=tenv, stdout=tl, stderr=subprocess.STDOUT)
+-        recorder = None
+-        try:
+-            deadline = time.monotonic() + 55
+-            while test.poll() is None and time.monotonic() < deadline:
+-                if re.search(rb"Test Case .*testNativeCoasts.*started", (out / "runner.log").read_bytes()):
+-                    break
+-                time.sleep(.2)
+-            else:
+-                raise cap.CaptureError("Standalone runner did not reach foreground wait")
+-            cmd = ["xcrun", "xctrace", "record", "--device", DEVICE, "--no-prompt", "--time-limit", "75s", "--output", trace,
+-                   "--instrument", "Core Animation FPS", "--instrument", "Frame Lifetimes", "--instrument", "os_signpost",
+-                   "--recording-options", options]
+-            for key, value in flags.items():
+-                cmd.extend(["--env", f"{key}={value}"])
+-            recorder = subprocess.Popen([*cmd, "--launch", "--", BUNDLE], stdout=rl, stderr=subprocess.STDOUT)
+-            cap.require(test.wait(timeout=135) == 0, "Flick runner did not complete")
+-            cap.require(recorder.wait(timeout=95) == 0, "Recorder did not complete")
+-        finally:
+-            if test.poll() is None:
+-                test.terminate()
+-                test.wait(timeout=15)
+-            if recorder is not None and recorder.poll() is None:
+-                cap.finish_recording(recorder)
+-    summary = json.loads(cap.checked(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result], "XCTest summary"))
+-    cap.require((summary.get("passedTests"), summary.get("failedTests"), summary.get("skippedTests")) == (1, 0, 0),
+-                "Not one successful test")
+-    receipt = out / "receipt"
+-    cap.checked(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--filter", "coast-fixture-input*",
+-                 "--output-path", receipt], "Export named input receipt")
+-    entry, = [a for target in json.loads((receipt / "manifest.json").read_bytes()) for a in target["attachments"]]
+-    file = entry["exportedFileName"]
+-    cap.require(not entry["isAssociatedWithFailure"] and file == Path(file).name, "Invalid input attachment")
+-    inputs = json.loads((receipt / file).read_bytes())
+-    cap.require(len(inputs) == 8 and all(g["index"] == i and g["forward"] == int(i != 6)
+-                                        and g["end_mach"] > g["start_mach"] for i, g in enumerate(inputs, 1)), "Unverified gestures")
+-    save(out / "inputs.json", inputs)
+-    xp = ["xcrun", "xctrace", "export", "--input", trace]
+-    cap.checked([*xp, "--toc", "--output", out / "toc.xml"], "Trace attribution", 120)
+-    toc = ET.parse(out / "toc.xml").getroot()
+-    target = toc.find("./run/info/target/process")
+-    cap.require(target is not None and target.get("type") == "launched", "Missing launched physical app")
+-    pid = int(target.attrib["pid"])
+-    run = cap.check_target(toc, DEVICE, pid, installed["url"])
+-    for schema in ("coreanimation-lifetime-interval", "time-info", "display-surface-swap", "graphics-statistic"):
+-        if schema == "graphics-statistic" and not any(t.get("schema") == schema for t in run.findall("data/table")):
+-            continue
+-        cap.checked([*xp, "--xpath", cap.job_table(run, schema, pid), "--output", out / (schema + ".xml")], schema, 150)
+-    selector = ('/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and '
+-                f'@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems=\'"{obs.SUBSYSTEM}"\']')
+-    events = obs.decode_drags(cap.checked([*xp, "--xpath", selector], "Scoped page marker", 100), pid, image)
+-    page_id = obs.ROUTES.index(args.route) + 1
+-    cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+-    feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv")] if args.route == "suggestions" and args.arm != "reference" else []
+-    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), *feed_files,
+-                          *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+-        cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+-                     "--domain-identifier", BUNDLE, "--source", "Documents/" + remote, "--destination", out / local], remote, 45)
+-    cap.require(FIXTURE in (out / "pro18-fixture-port.txt").read_text() and
+-                len((out / "pro18-fixture-misses.tsv").read_text().splitlines()) == 1, "Fixture read missed or archive changed")
+-    guard = set((out / "pro18-force-launch-guard.txt").read_text().splitlines())
+-    cap.require({"bundle=" + BUNDLE, "public_origin=blocked", "api_key=blocked", "selected_headers=blocked",
+-                 "public_socket=blocked", "fixture_socket=blocked", "loopback_origin=http://127.0.0.1:18723"} <= guard,
+-                "Bad sealed transport")
+-    rows = list(csv.DictReader((out / "pro18-native-gesture.tsv").read_text().splitlines(), delimiter="\t"))
+-    cap.require(rows and all(r["route"] == args.route for r in rows), "Wrong motion receipt")
+-    linked = []
+-    for inp in inputs:
+-        group = [r for r in rows if inp["start_mach"] <= int(r["mach"]) <= inp["end_mach"]]
+-        kinds = [r["kind"] for r in group]
+-        valid = kinds == ["contact", "release", "settled"] and all(
+-            r["thermal"] == "0" and r["low_power"] == "0" for r in group
+-        )
+-        if valid:
+-            travel = float(group[2]["offset"]) - float(group[1]["offset"])
+-            valid = (travel if inp["forward"] else -travel) > 40
+-        linked.append({"index": inp["index"], "phases": kinds, "valid": valid})
+-    save(out / "input-links.json", linked)
+-    cap.require(cap.installed_app(DEVICE)["url"] == retail["url"], "Normal app unexpectedly changed")
+-    save(out / "provenance.json", {"target_verified": True, "app_bundle": BUNDLE, "bundle_url": installed["url"],
+-                                   "pid": pid, "fixture_sha256": FIXTURE, "app_sha256": sha, "image_uuid": image,
+-                                   "case": args.route, "arm": args.arm, "input_count": len(inputs), "expected_gestures": 8,
+-                                   "source": info["FSTGitSHA"], "app_page_contacts": events,
+-                                   "all_eight_inputs_verified": all(x["valid"] for x in linked),
+-                                   "low_power_verified": all(r["low_power"] == "0" for r in rows)})
+-    print(args.label, "verified phase records:", [r["kind"] for r in rows], flush=True)
+-
+-
+-if __name__ == "__main__":
+-    os.environ["DEVELOPER_DIR"] = cap.DEVELOPER
+-    os.umask(0o077)
+-    p = argparse.ArgumentParser()
+-    p.add_argument("label")
+-    p.add_argument("route", choices=("songs", "suggestions"))
+-    p.add_argument("arm", choices=("reference", "control", "candidate"))
+-    p.add_argument("--flag")
+-    p.add_argument("--fast", action="store_true", help="Separate fixture-only 2600 pt/s-input workload")
+-    run(p.parse_args())
+diff --git a/compare_runs.py b/compare_runs.py
+deleted file mode 100644
+index 9006b470d5b5927799b8f19bd77d98a1f2ad19be..0000000000000000000000000000000000000000
+--- a/compare_runs.py
++++ /dev/null
+@@ -1,48 +0,0 @@
+-"""Pair two fixture arms, verifying the binary, driver, runtime flags and actual release speeds."""
+-import csv
+-import json
+-import statistics
+-import sys
+-from pathlib import Path
+-from capture import cap
+-from grade_arm import manifest
+-from work import diagnose
+-
+-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scoring"))
+-from grader import compare, score
+-
+-
+-def paired(left, right):
+-    a, b = [json.loads((d / "launch.json").read_text()) for d in (left, right)]
+-    cap.require((a["arm"], b["arm"]) == ("control", "candidate"), "Arms reversed or not a formal pair")
+-    for k in ("binary_sha256", "binary_uuid", "fixture_sha256", "bundle", "driver_sha256", "route"):
+-        cap.require(a[k] == b[k], f"Unmatched {k}")
+-    delta = {k for k in a["flags"].keys() | b["flags"].keys() if k != "FST_COAST_CAPTURE"
+-             and a["flags"].get(k) != b["flags"].get(k)}
+-    cap.require(len(delta) == 1 and next(iter(delta)).startswith("FST_TRIAL_")
+-                and b["flags"][next(iter(delta))] == "1", "More than one treatment difference")
+-    result = [score(manifest(d)) for d in (left, right)]
+-    verdict = compare(*result, travel_fraction=.10, duration_fraction=.10)
+-    def speeds(d):
+-        with (d / "pro18-native-gesture.tsv").open() as f:
+-            return [abs(float(r["velocity"])) for r in csv.DictReader(f, delimiter="\t") if r["kind"] == "release"]
+-    for index, (v, w) in enumerate(zip(speeds(left), speeds(right))):
+-        if min(v, w) <= 0 or abs(v - w) > .15 * max(v, w):
+-            verdict["pairs"][index]["comparable"] = False
+-            verdict["pairs"][index]["issues"].append("different-release-speed")
+-            verdict["status"] = "inconclusive"
+-    diagnostics = []
+-    for directory in (left, right):
+-        work = diagnose(directory)
+-        gpu = [v for c in work["coasts"] for v in c["device_gpu_samples_pct"]]
+-        idle = work.get("post_settle_idle_device_gpu_pct", [])
+-        diagnostics.append({"name": directory.name, "whole_device_gpu_sample_count": len(gpu),
+-                            "median_whole_device_gpu_pct": statistics.median(gpu) if gpu else None,
+-                            "median_post_settle_idle_gpu_pct": statistics.median(idle) if idle else None,
+-                            "render_over_budget": sum(c["render_over_budget"] for c in work["coasts"]),
+-                            "verified_late_over_request": sum(c["requested"]["late_actual_over_request_count"] for c in work["coasts"])})
+-    return {"baseline": result[0], "candidate": result[1], "comparison": verdict, "work": diagnostics}
+-
+-
+-if __name__ == "__main__":
+-    print(json.dumps(paired(*(Path(p).resolve(strict=True) for p in sys.argv[1:])), indent=2, allow_nan=False))
+diff --git a/grade_arm.py b/grade_arm.py
+deleted file mode 100644
+index c71608e02ae5bd2d4649409fd00b291486a9eccf..0000000000000000000000000000000000000000
+--- a/grade_arm.py
++++ /dev/null
+@@ -1,71 +0,0 @@
+-"""Verify coast captures against the declared native workload and write a grader-compatible manifest."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from urllib.parse import unquote, urlsplit
+-from xml.etree import ElementTree as ET
+-
+-from capture import DEVICE, BUNDLE, FIXTURE, cap, save
+-from live_scroll_observation import recording_id
+-
+-
+-def manifest(directory):
+-    p = Path(directory).resolve(strict=True)
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    launch = json.loads((p / "launch.json").read_bytes())
+-    token = launch["flags"]["FST_COAST_CAPTURE"]
+-    route = m["case"]
+-    cap.require(m["target_verified"] and m["app_bundle"] == BUNDLE and m["fixture_sha256"] == FIXTURE
+-                and m["app_sha256"] == launch["binary_sha256"] and route == launch["route"], "Wrong source evidence")
+-    gestures = list(csv.DictReader((p / "pro18-native-gesture.tsv").read_text().splitlines(), delimiter="\t"))
+-    inputs = json.loads((p / "inputs.json").read_bytes())
+-    expected = ["forward"] * 5 + ["reverse", "forward", "forward"]
+-    cap.require(len(inputs) == len(expected) and bool(token), "Missing fresh input receipt")
+-    complete = True
+-    for i, g in enumerate(inputs):
+-        seq = [r for r in gestures if g["start_mach"] <= int(r["mach"]) <= g["end_mach"]]
+-        if [r["kind"] for r in seq] != ["contact", "release", "settled"] or g["index"] != i + 1:
+-            complete = False
+-        elif (float(seq[2]["offset"]) > float(seq[1]["offset"])) != (expected[i] == "forward"):
+-            complete = False
+-    groups = {r["route"] for r in gestures}
+-    sizes = {(r["width"], r["height"]) for r in gestures}
+-    cap.require(groups == {route} and len(sizes) == 1, "Route/viewport mismatch")
+-    toc = ET.parse(p / "toc.xml").getroot()
+-    run = cap.check_target(toc, DEVICE, int(m["pid"]), m["bundle_url"])
+-    dev = run.find("info/target/device")
+-    files = {"toc": p / "toc.xml", "lifetimes": p / "coreanimation-lifetime-interval.xml",
+-             "swaps": p / "display-surface-swap.xml", "time_info": p / "time-info.xml", "gestures": p / "pro18-native-gesture.tsv"}
+-    stable = []
+-    if (p / "feed-boundaries.tsv").exists():
+-        files["boundaries"] = p / "feed-boundaries.tsv"
+-        feed = list(csv.DictReader(files["boundaries"].read_text().splitlines(), delimiter="\t"))
+-        for i, row in enumerate(gestures):
+-            if row["kind"] != "contact" or i + 2 >= len(gestures) or gestures[i + 2]["kind"] != "settled":
+-                continue
+-            start, end = int(row["mach"]), int(gestures[i + 2]["mach"])
+-            before = [f for f in feed if int(f["mach"]) < start]
+-            if before and before[-1]["kind"] == "installed" and not any(start <= int(f["mach"]) <= end for f in feed):
+-                stable.append(i // 3 + 1)
+-    direction_proof = [e for e in m["app_page_contacts"] if e[3] == "End"]
+-    cap.require(len(direction_proof) == len(inputs) and all(e[4] and (e[5] > 0) == bool(g["forward"])
+-                for e, g in zip(direction_proof, inputs)), "Eight non-cancelled page-marker travels not proven")
+-    speed = "2600" if launch.get("fast") else "native-fast"
+-    conditions = f"settled-gutter-v1/{speed}/8-flicks/402x874/nominal/no-low-power/unchanged-large-fixture/80ms"
+-    cap.require(sizes == {("402.0", "874.0")}, "Not the predeclared viewport")
+-    return {"metadata": {"arm": "candidate" if m["arm"] == "candidate" else "baseline", "route": route,
+-                         "fixture_sha256": FIXTURE, "binary_sha256": m["app_sha256"], "source": m["source"],
+-                         "device_id": DEVICE, "device_model": dev.get("model"), "device_os": dev.get("os-version"),
+-                         "installed_app_path": unquote(urlsplit(m["bundle_url"]).path).rstrip("/"),
+-                         "capture_id": recording_id(run, m["image_uuid"], int(m["pid"])), "conditions": conditions},
+-            "expected_directions": expected, "stable_gestures": stable, "files": {k: str(v) for k, v in files.items()},
+-            "attestations": {"same_run_exports_and_markers": True, "binary_and_install_verified": True,
+-                             "fixture_and_route_verified": True, "gestures_completed_as_expected": complete,
+-                             "conditions_verified": m["low_power_verified"] and all(r["thermal"] == "0" for r in gestures)}}
+-
+-
+-if __name__ == "__main__":
+-    for value in sys.argv[1:]:
+-        p = Path(value)
+-        save(p / "grade-manifest.json", manifest(p))
+diff --git a/runner/LiveSuggestionsGestures.xctestplan b/runner/LiveSuggestionsGestures.xctestplan
+deleted file mode 100644
+index 047ad5d57d361e11f0da8aec20610d2d5d258b1d..0000000000000000000000000000000000000000
+--- a/runner/LiveSuggestionsGestures.xctestplan
++++ /dev/null
+@@ -1,35 +0,0 @@
+-{
+-  "configurations" : [
+-    {
+-      "id" : "76A84F90-7C4B-4E21-A934-57BFAD8D2B91",
+-      "name" : "Live gestures",
+-      "options" : {
+-        "captureScreenshotsAutomatically" : false,
+-        "codeCoverage" : false,
+-        "deleteScreenshotsWhenEachTestSucceeds" : true,
+-        "systemAttachmentLifetime" : "keepNever"
+-      }
+-    }
+-  ],
+-  "defaultOptions" : {
+-    "captureScreenshotsAutomatically" : false,
+-    "codeCoverage" : false,
+-    "deleteScreenshotsWhenEachTestSucceeds" : true,
+-    "systemAttachmentLifetime" : "keepNever",
+-    "testTimeoutsEnabled" : true
+-  },
+-  "testTargets" : [
+-    {
+-      "parallelizable" : false,
+-      "selectedTests" : [
+-        "LiveSuggestionsGestureTests/testNativeCoasts"
+-      ],
+-      "target" : {
+-        "containerPath" : "container:LiveSuggestionsDriver.xcodeproj",
+-        "identifier" : "1409852EB95851AF58B362E0",
+-        "name" : "LiveSuggestionsGestures"
+-      }
+-    }
+-  ],
+-  "version" : 1
+-}
+diff --git a/runner/Sources/LiveSuggestionsGestureTests.swift b/runner/Sources/LiveSuggestionsGestureTests.swift
+deleted file mode 100644
+index 28a5360a4392b8224358210d02ddec590cae052f..0000000000000000000000000000000000000000
+--- a/runner/Sources/LiveSuggestionsGestureTests.swift
++++ /dev/null
+@@ -1,66 +0,0 @@
+-import Darwin
+-import XCTest
+-
+-final class LiveSuggestionsGestureTests: XCTestCase {
+-    /// Performs the same eight real flicks on two verified fixture-only collections.
+-    @MainActor
+-    func testNativeCoasts() async throws {
+-        continueAfterFailure = false
+-        let env = ProcessInfo.processInfo.environment
+-        let route = try XCTUnwrap(env["FST_NATIVE_CASE"])
+-        XCTAssertTrue(["suggestions", "songs"].contains(route))
+-        let velocity: XCUIGestureVelocity = env["FST_COAST_FAST"] == "1"
+-            ? XCUIGestureVelocity(rawValue: 2600) : .fast
+-        let app = XCUIApplication(bundleIdentifier: "com.sfenton.festivalscoretracker.pro18nativecheck")
+-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
+-        let skip = app.buttons["fst.first-run.skip"]
+-        if skip.exists, skip.isHittable { skip.tap() }
+-        let dismiss = app.buttons["fst.whats-new.dismiss"]
+-        if dismiss.exists, dismiss.isHittable { dismiss.tap() }
+-        let tab = app.tabBars.buttons[route == "songs" ? "Songs" : "Suggestions"]
+-        if tab.exists, tab.isHittable, !tab.isSelected { tab.tap() }
+-        let list = app.descendants(matching: .any)["fst.\(route).list"].firstMatch
+-        guard list.waitForExistence(timeout: 15) else {
+-            func identifiers(_ node: XCUIElementSnapshot) -> [String] {
+-                let id = node.identifier
+-                let known = id.hasPrefix("fst.") ? [String(id.split(separator: ".").prefix(3).joined(separator: "."))] : []
+-                return known + node.children.flatMap(identifiers)
+-            }
+-            XCTFail("Fixture \(route) not ready: \(Set(identifiers(try app.snapshot())).sorted().prefix(40))")
+-            return
+-        }
+-        XCTAssertTrue(list.isHittable)
+-        let prefix = "fst.\(route).row."
+-        let rows = list.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 16))
+-        // A mounted collection can still be behind the initial reload gate. This is setup, not a discarded flick.
+-        try await Task.sleep(for: .seconds(2))
+-        let visible = try list.snapshot()
+-        let frame = list.frame.intersection(app.windows.firstMatch.frame)
+-        func containsVisibleRow(_ node: XCUIElementSnapshot) -> Bool {
+-            let center = CGPoint(x: node.frame.midX, y: node.frame.midY)
+-            return (node.identifier.hasPrefix(prefix) && frame.contains(center) && !node.frame.isEmpty)
+-                || node.children.contains(where: containsVisibleRow)
+-        }
+-        XCTAssertGreaterThan(frame.height, 400)
+-        XCTAssertTrue(containsVisibleRow(visible))
+-        let origin = app.coordinate(withNormalizedOffset: .zero)
+-        // Start on the 16 pt collection margin, not a row control or the Songs section index.
+-        let gutter = frame.minX + 10
+-        let lower = origin.withOffset(.init(dx: gutter, dy: min(frame.maxY - 80, frame.minY + frame.height * 0.85)))
+-        let upper = origin.withOffset(.init(dx: gutter, dy: frame.minY + frame.height * 0.22))
+-        var records: [[String: UInt64]] = []
+-        for index in 0..<8 {
+-            let forward = index != 5
+-            let start = mach_absolute_time()
+-            (forward ? lower : upper).press(forDuration: 0.12, thenDragTo: forward ? upper : lower,
+-                                           withVelocity: velocity, thenHoldForDuration: 0)
+-            records.append(["index": UInt64(index + 1), "forward": forward ? 1 : 0,
+-                            "start_mach": start, "end_mach": mach_absolute_time()])
+-        }
+-        let receipt = XCTAttachment(data: try JSONSerialization.data(withJSONObject: records), uniformTypeIdentifier: "public.json")
+-        receipt.name = "coast-fixture-input"
+-        receipt.lifetime = .keepAlways
+-        add(receipt)
+-    }
+-}
+diff --git a/runner/verify_xctestrun.py b/runner/verify_xctestrun.py
+deleted file mode 100644
+index 8fa54c7be0fc6408925a12e690985e9da758abd9..0000000000000000000000000000000000000000
+--- a/runner/verify_xctestrun.py
++++ /dev/null
+@@ -1,130 +0,0 @@
+-#!/usr/bin/env python3
+-"""Verify that a live Suggestions UI runner has no app-under-test dependency."""
+-
+-from __future__ import annotations
+-
+-import argparse
+-import json
+-import plistlib
+-from pathlib import Path
+-from typing import Any
+-
+-APP_IDENTIFIER = "com.sfenton.festivalscoretracker.native"
+-APP_PRODUCT = "FestivalMobile.app"
+-RUNNER_IDENTIFIER = "com.sfenton.pro18-native-check-gestures.xctrunner"
+-RUNNER_APP = "LiveSuggestionsGestures-Runner.app"
+-APP_TARGET_KEYS = {
+-    "AppBundleIdentifier",
+-    "ApplicationPath",
+-    "TargetApplicationBundleIdentifier",
+-    "TargetApplicationPath",
+-    "UITargetAppPath",
+-}
+-
+-
+-def all_values(value: Any):
+-    """Yield every scalar value in a nested plist value."""
+-    if isinstance(value, dict):
+-        for item in value.values():
+-            yield from all_values(item)
+-    elif isinstance(value, list):
+-        for item in value:
+-            yield from all_values(item)
+-    else:
+-        yield value
+-
+-
+-def verify(manifest: Path, prepare: bool = False) -> None:
+-    """Reject any manifest that hosts or installs the normal FST app."""
+-    with manifest.open("rb") as stream:
+-        document = plistlib.load(stream)
+-
+-    configurations = document.get("TestConfigurations")
+-    if not isinstance(configurations, list) or not configurations:
+-        raise ValueError("manifest has no TestConfigurations")
+-
+-    seen_targets = 0
+-    for configuration in configurations:
+-        targets = configuration.get("TestTargets", [])
+-        if not isinstance(targets, list):
+-            raise ValueError("TestTargets is not a list")
+-        for target in targets:
+-            seen_targets += 1
+-            if not isinstance(target, dict):
+-                raise ValueError("test target is not a dictionary")
+-            if not target.get("IsUITestBundle"):
+-                raise ValueError("test target is not an UI-test bundle")
+-            if target.get("IsAppHostedTestBundle"):
+-                raise ValueError("test target is app hosted")
+-            if not target.get("IsXCTRunnerHostedTestBundle"):
+-                raise ValueError("test target is not hosted by the XCTest runner")
+-            product = str(target.get("ProductModuleName") or target.get("BlueprintName") or "")
+-            if product != "LiveSuggestionsGestures":
+-                raise ValueError(f"unexpected runner product: {product or '<missing>'}")
+-
+-            if target.get("TestHostBundleIdentifier") != RUNNER_IDENTIFIER:
+-                raise ValueError("test host is not the runner's generated xctrunner")
+-            host = target.get("TestHostPath", "")
+-            if host not in {f"__TESTROOT__/{config}-{sdk}/{RUNNER_APP}"
+-                            for config in ("Debug", "Release") for sdk in ("iphoneos", "iphonesimulator")}:
+-                raise ValueError("test host path is not the generated xctrunner")
+-            plugin = "PlugIns/LiveSuggestionsGestures.xctest"
+-            if (set(target.get("DependentProductPaths", [])) != {host, f"{host}/{plugin}"}
+-                    or target.get("TestBundlePath") != f"__TESTHOST__/{plugin}"):
+-                raise ValueError("runner lists unexpected installable dependencies")
+-
+-            for key in APP_TARGET_KEYS:
+-                if target.get(key):
+-                    raise ValueError(f"forbidden app dependency key is present: {key}")
+-            privacy = {"SystemAttachmentLifetime": "keepNever", "UserAttachmentLifetime": "keepAlways",
+-                       "PreferredScreenCaptureFormat": "screenshots"}
+-            if prepare:
+-                target.update(privacy)
+-            elif any(target.get(key) != value for key, value in privacy.items()):
+-                raise ValueError("runner is not configured to disable video and discard system attachments")
+-
+-    if seen_targets != 1:
+-        raise ValueError(f"expected one test target, found {seen_targets}")
+-
+-    serialized = json.dumps(document, sort_keys=True)
+-    if APP_IDENTIFIER in serialized:
+-        raise ValueError("manifest references the normal FST application bundle")
+-    if APP_PRODUCT in serialized:
+-        raise ValueError("manifest references FestivalMobile.app")
+-
+-    scalar_strings = [value for value in all_values(document) if isinstance(value, str)]
+-    if any(value.endswith(".app") and RUNNER_APP not in value for value in scalar_strings):
+-        raise ValueError("manifest references an app product other than the generated XCTest runner")
+-
+-    if prepare:
+-        manifest.write_bytes(plistlib.dumps(document))
+-    print(
+-        json.dumps(
+-            {
+-                "manifest": str(manifest),
+-                "test_targets": seen_targets,
+-                "product": "LiveSuggestionsGestures",
+-                "runner_host": RUNNER_IDENTIFIER,
+-                "app_under_test": False,
+-            },
+-            sort_keys=True,
+-        )
+-    )
+-
+-
+-def parse_args() -> argparse.Namespace:
+-    """Parse command-line arguments."""
+-    parser = argparse.ArgumentParser()
+-    parser.add_argument("manifest", type=Path)
+-    parser.add_argument("--prepare", action="store_true", help="Enforce media policy on the generated manifest")
+-    return parser.parse_args()
+-
+-
+-def main() -> None:
+-    """Verify one generated xctestrun."""
+-    args = parse_args()
+-    verify(args.manifest.resolve(), args.prepare)
+-
+-
+-if __name__ == "__main__":
+-    main()
+diff --git a/work.py b/work.py
+deleted file mode 100644
+index 4cd6878ad30624f5eef8211a2bb16a17a27b14f9..0000000000000000000000000000000000000000
+--- a/work.py
++++ /dev/null
+@@ -1,56 +0,0 @@
+-"""Attribute requested intervals, render work and device GPU gauges to witnessed fixture coasts."""
+-import csv
+-import json
+-from pathlib import Path
+-import statistics
+-import sys
+-
+-from capture import cap
+-from apple_perf import read_trace_table, frame_presentations, mach_window_ns
+-from live_suggestions_score import native_drag_metrics
+-
+-
+-def diagnose(directory):
+-    """Keep energy/work diagnostics separate from the independent full-window acceptance grader."""
+-    meta = json.loads((directory / "provenance.json").read_bytes())
+-    cap.require(meta["target_verified"], "Missing target validation")
+-    def rows(name):
+-        return read_trace_table((directory / (name + ".xml")).read_text())
+-    frames = frame_presentations(rows("coreanimation-lifetime-interval"))
+-    swaps, clock = rows("display-surface-swap"), rows("time-info")
+-    gfx = rows("graphics-statistic") if (directory / "graphics-statistic.xml").is_file() else []
+-    gauges = [(int(r["timestamp"]), float(r["value"])) for r in gfx
+-              if r.get("stat") == "Device Utilization %" and r.get("driver") == "Built-In" and r.get("value") is not None]
+-    with (directory / "pro18-native-gesture.tsv").open() as file:
+-        markers = list(csv.DictReader(file, delimiter="\t"))
+-    data = {"case": meta["case"], "arm": meta["arm"], "gpu_scope": "whole-device GPU gauge, not app GPU or watts",
+-            "coasts": [], "missing_settlements": sum(r["kind"] == "release" for r in markers)}
+-    for left, right in zip(markers, markers[1:]):
+-        if (left["kind"], right["kind"]) != ("release", "settled"):
+-            continue
+-        data["missing_settlements"] -= 1
+-        lo, hi = mach_window_ns(clock, int(left["mach"]), int(right["mach"]))
+-        metrics = native_drag_metrics(frames, swaps, lo, hi)
+-        work = [f["render_ms"] for f in frames if lo <= f["presented_ns"] < hi and f["render_ms"] is not None]
+-        complete = [value for tick, value in gauges if lo + 1_000_000_000 <= tick < hi]
+-        data["coasts"].append({
+-            "duration_ns": hi - lo, "travel_pt": float(right["offset"]) - float(left["offset"]),
+-            "count_at_release": int(left["categories"]), "count_at_settle": int(right["categories"]),
+-            "intervals": metrics["interval_count"], "p99_ns": metrics.get("p99_ns"), "late": metrics["late_count"],
+-            "hitches": metrics["hitch_count"], "hitch_ns": metrics["hitch_ns"],
+-            "render_over_budget": metrics["render_over_budget"], "render_samples": len(work),
+-            "render_p50_ms": statistics.median(work) if work else None, "render_max_ms": max(work, default=None),
+-            "requested": metrics["requested_cadence"], "device_gpu_samples_pct": complete,
+-        })
+-    if markers:
+-        last, _ = mach_window_ns(clock, int(markers[-1]["mach"]), int(markers[-1]["mach"]) + 1)
+-        data["post_settle_idle_device_gpu_pct"] = [v for t, v in gauges if last + 2_000_000_000 <= t < last + 12_000_000_000]
+-    return data
+-
+-
+-if __name__ == "__main__":
+-    for value in sys.argv[1:]:
+-        directory = Path(value)
+-        result = diagnose(directory)
+-        (directory / "coast-work.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+-        print(directory.name, [(e["intervals"], e["p99_ns"], e["late"], e["render_over_budget"]) for e in result["coasts"]])

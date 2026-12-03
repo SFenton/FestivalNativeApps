@@ -1,0 +1,717 @@
+diff --git a/append_motion.py b/append_motion.py
+index 95a75800612a0ebf3c68cf7407c43837b1e1be35..0306e0d32c4603a0241e06548ec7ba23da272b7e 100644
+--- a/append_motion.py
++++ b/append_motion.py
+@@ -37,7 +37,9 @@ def observations(directory):
+                        "post_settle": uninterrupted and not active, "settled_y": float(settled["offset"]) if settled else None,
+                        "before_y": before_y, "immediate_y": float(after[0]["y"]), "next_turn_y": end_y,
+                        "old_bottom": old_end, "new_bottom": new_end, "content_growth": growth,
+-                       "append_offset_delta": end_y - before_y, "at_old_end": abs(before_y-old_end) <= 1,
++                       "append_offset_delta": end_y - before_y, "old_end_distance": old_end - before_y,
++                       "at_old_end": abs(before_y-old_end) <= 1,
++                       "immediately_followed_moved_footer": growth > 100 and abs((float(after[0]["y"]) - before_y) - growth) <= 1,
+                        "pinned_to_new_end": growth > 100 and abs(end_y-new_end) <= 1,
+                        "stationary_position_preserved": abs(end_y-before_y) <= 1 if uninterrupted and not active else None})
+     return output
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+index e1b7668e55b627b94597f04a46dfdcf040dccfd8..22f913e675e2f38093ac62202fd3d563d7f3c30c 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+@@ -9,10 +9,42 @@ enum CoastFixtureReceipt {
+     private static var feed = "mach\tkind\toffset\tcategories\n"
+     private static var geometry = "mach\tphase\tcount\ty\tmin_y\tmax_y\ttracking\tdragging\tdecelerating\n"
+     private static let run = ProcessInfo.processInfo.environment["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:))
++    private struct Position { let tick: UInt64; let y: CGFloat; let scale: CGFloat }
++    private static var observingCoast = false
++    private static var clocks: [UInt64] = []
++    static func clockTick() { clocks.append(mach_absolute_time()) }
++    private static var positions: [Position] = []
++
++    static func movement(_ list: UIScrollView) {
++        guard observingCoast else { return }
++        positions.append(Position(tick: mach_absolute_time(), y: list.contentOffset.y,
++                                  scale: list.traitCollection.displayScale))
++    }
+ 
+     static func mark(_ phase: String, _ list: UIScrollView, count: Int, route: String) {
+         let tick = mach_absolute_time()
+         guard let run, count > 0, list.window != nil, !list.isHidden else { return }
++        if phase == "release" {
++            clocks.reserveCapacity(3000)
++            positions.reserveCapacity(3000)
++            observingCoast = true
++            movement(list)
++        } else if phase == "settled" {
++            movement(list)
++            observingCoast = false
++            let samples = positions
++            let ticks = clocks
++            let file = URL.documentsDirectory.appendingPathComponent("motion-\(run.uuidString).tsv")
++            writer.async {
++                let text = "mach\ty\tscale\n" + samples.map { "\($0.tick)\t\($0.y)\t\($0.scale)\n" }.joined()
++                do {
++                    try Data(text.utf8).write(to: file, options: .atomic)
++                    let clockFile = URL.documentsDirectory.appendingPathComponent("clock-\(run.uuidString).tsv")
++                    try Data(("mach\n" + ticks.map { "\($0)\n" }.joined()).utf8).write(to: clockFile, options: .atomic)
++                }
++                catch { fatalError("Cannot write fixture motion samples: \(error)") }
++            }
++        } else { observingCoast = false }
+         let process = ProcessInfo.processInfo
+         let speed = list.panGestureRecognizer.velocity(in: list).y
+         let range = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom - list.bounds.height
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+index 6ec550ae8ed7dbe71e70eaad7b8af79773ac9c00..429fe418d854367b8a3a527431d0826b0ac5113c 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -1,5 +1,6 @@
+ #if os(iOS)
+ import FestivalCore
++import OSLog
+ import UIKit
+ 
+ // MARK: - Passive native-drag rate
+@@ -11,6 +12,7 @@ enum UKPassiveNativeDragRatePolicy {
+         let maximumFramesPerSecond: Int
+         let gestureState: UIGestureRecognizer.State
+         let tracking: Bool
++        var coasting = false
+         let attached: Bool
+         let visible: Bool
+         let sceneActive: Bool
+@@ -24,8 +26,7 @@ enum UKPassiveNativeDragRatePolicy {
+         guard context.attached, context.visible, context.sceneActive,
+               context.physicalDevice, context.maximumFramesPerSecond >= 120,
+               !context.lowPower, context.thermalState == .nominal, !context.reduceMotion,
+-              context.tracking,
+-              context.gestureState == .began || context.gestureState == .changed else {
++              context.coasting || (context.tracking && (context.gestureState == .began || context.gestureState == .changed)) else {
+             return nil
+         }
+         let maximum = Float(context.maximumFramesPerSecond)
+@@ -47,6 +48,30 @@ private final class UKPassiveNativeDragRatePreference {
+     private var lifecycleObservers: [NSObjectProtocol] = []
+     private var accessibilityObserver: UKAccessibilityObserver?
+     private var armed = false
++    private var coasting = false
++    private static let trial = ProcessInfo.processInfo.environment["FST_TRIAL_COAST_CLOCK"] == "1"
++    private static let useUpdateActions = ProcessInfo.processInfo.environment["FST_TRIAL_COAST_UPDATES"] == "1"
++    private var coastClock: CADisplayLink?
++    @MainActor private final class ClockGuard: NSObject {
++        weak var list: UIScrollView?
++        let expiry = CACurrentMediaTime() + 6
++        init(_ list: UIScrollView) { self.list = list }
++        @objc func tick(_ link: CADisplayLink) {
++            CoastFixtureReceipt.clockTick()
++            if list?.isDecelerating != true || list?.window?.isKeyWindow != true || link.timestamp >= expiry {
++                link.invalidate()
++            }
++        }
++    }
++    private static let trace = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: "PassiveRate")
++
++    static func coast(_ active: Bool, in list: UIScrollView) {
++        guard trial || useUpdateActions, let owner = owners.object(forKey: list) else { return }
++        owner.coasting = active
++        owner.refresh()
++        if active, owner.armed { os_signpost(.event, log: trace, name: "PassiveRateCoastArm") }
++        if !active { os_signpost(.event, log: trace, name: "PassiveRateDisarm") }
++    }
+     private var observedDrag: UKObservedPageDrag?
+ 
+     /// Share the preference when the same viewport owns both a top and a bottom edge.
+@@ -65,8 +90,11 @@ private final class UKPassiveNativeDragRatePreference {
+                 guard let self, !(self.armed && pan.state == .changed) else { return }
+                 if let list = self.scrollView {
+                     switch pan.state {
+-                    case .began: self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
++                    case .began:
++                        self.coasting = false
++                        self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
+                     case .ended, .cancelled, .failed:
++                        if pan.state != .ended { self.coasting = false }
+                         self.observedDrag?.finish(scrollView: list, completed: pan.state == .ended)
+                         self.observedDrag = nil
+                     default: break
+@@ -81,6 +109,10 @@ private final class UKPassiveNativeDragRatePreference {
+             UIScene.didEnterBackgroundNotification,
+             UIWindow.didBecomeVisibleNotification,
+             UIWindow.didBecomeHiddenNotification,
++            UIWindow.didResignKeyNotification,
++            UIAccessibility.voiceOverStatusDidChangeNotification,
++            UIAccessibility.switchControlStatusDidChangeNotification,
++            UIAccessibility.assistiveTouchStatusDidChangeNotification,
+             .NSProcessInfoPowerStateDidChange,
+             Notification.Name("NSProcessInfoThermalStateDidChangeNotification"),
+         ]
+@@ -125,7 +157,11 @@ private final class UKPassiveNativeDragRatePreference {
+             return
+         }
+         let pan = scrollView.panGestureRecognizer
+-        guard pan.state == .began || pan.state == .changed else {
++        if coasting, scrollView.window?.isKeyWindow != true || UIAccessibility.isVoiceOverRunning
++            || UIAccessibility.isAssistiveTouchRunning || UIAccessibility.isSwitchControlRunning {
++            coasting = false
++        }
++        guard coasting || pan.state == .began || pan.state == .changed else {
+             disarm()
+             return
+         }
+@@ -140,6 +176,7 @@ private final class UKPassiveNativeDragRatePreference {
+             maximumFramesPerSecond: scrollView.window?.screen.maximumFramesPerSecond ?? 0,
+             gestureState: scrollView.panGestureRecognizer.state,
+             tracking: scrollView.isTracking,
++            coasting: coasting,
+             attached: scrollView.window != nil,
+             visible: hierarchyVisible(scrollView),
+             sceneActive: scrollView.window?.windowScene?.activationState == .foregroundActive,
+@@ -149,7 +186,30 @@ private final class UKPassiveNativeDragRatePreference {
+         )
+         if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+             arm(scrollView: scrollView, range: range)
++            if Self.useUpdateActions, coasting, activeCoastUpdates == nil {
++                let link = UIUpdateLink(view: scrollView)
++                link.addAction(to: .afterCADisplayLinkDispatch) { _, _ in CoastFixtureReceipt.clockTick() }
++                link.requiresContinuousUpdates = true
++                let maxHz = Float(context.maximumFramesPerSecond)
++                link.preferredFrameRateRange = CAFrameRateRange(minimum: maxHz, maximum: maxHz, preferred: maxHz)
++                activeCoastUpdates = link
++                link.isEnabled = true
++            } else if !coasting {
++                activeCoastUpdates?.isEnabled = false
++                activeCoastUpdates = nil
++            }
++            if Self.trial, coasting, coastClock == nil {
++                let link = CADisplayLink(target: ClockGuard(scrollView), selector: #selector(ClockGuard.tick(_:)))
++                let maxHz = Float(context.maximumFramesPerSecond)
++                link.preferredFrameRateRange = CAFrameRateRange(minimum: maxHz, maximum: maxHz, preferred: maxHz)
++                coastClock = link
++                link.add(to: .main, forMode: .common)
++            } else if !coasting {
++                coastClock?.invalidate()
++                coastClock = nil
++            }
+         } else {
++            coasting = false
+             disarm()
+         }
+     }
+@@ -173,7 +233,12 @@ private final class UKPassiveNativeDragRatePreference {
+         link.isEnabled = true
+     }
+ 
++    private var activeCoastUpdates: UIUpdateLink?
+     private func disarm() {
++        activeCoastUpdates?.isEnabled = false
++        activeCoastUpdates = nil
++        coastClock?.invalidate()
++        coastClock = nil
+         guard armed, let updateLink else { return }
+         armed = false
+         updateLink.isEnabled = false
+@@ -188,6 +253,10 @@ private final class UKPassiveNativeDragRatePreference {
+ enum UKNativeDragRate {
+     private static var bindingKey: UInt8 = 0
+ 
++    static func coast(_ active: Bool, in list: UIScrollView) {
++        if #available(iOS 26.0, *) { UKPassiveNativeDragRatePreference.coast(active, in: list) }
++    }
++
+     static func bind(_ scrollView: UIScrollView?, to owner: NSObject) {
+         guard #available(iOS 26.0, *) else { return }
+         objc_setAssociatedObject(owner, &bindingKey, scrollView.map { UKPassiveNativeDragRatePreference.acquire(scrollView: $0) },
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+index a105ad9b4bce168ba5f64779918ec26cdd0b324c..3408660ba9c153c641469edc617f9fd58e930b66 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+@@ -6,44 +6,6 @@ import UIKit
+ 
+ /// Refit delegated card and song sizes when the usable viewport resizes, not when it scrolls.
+ final class UKSuggestionCompactLayout: UICollectionViewFlowLayout {
+-    private var trialAppendTargetOffsetY: CGFloat?
+-
+-    /// Whether every retained item keeps its order and the next snapshot only grows after it.
+-    ///
+-    /// - Parameters:
+-    ///   - previous: Ordered item identifiers in the installed snapshot.
+-    ///   - next: Ordered item identifiers in the replacement snapshot.
+-    /// - Returns: True only when the new content is an append before the retained footer.
+-    static func isTrialAppend(previous: [String], next: [String]) -> Bool {
+-        guard previous.last == "footer", next.last == "footer" else { return false }
+-        let previousContent = previous.dropLast()
+-        let nextContent = next.dropLast()
+-        return nextContent.count > previousContent.count
+-            && nextContent.starts(with: previousContent)
+-    }
+-
+-    /// Arms the native layout-time offset once for the one opt-in Suggestions append.
+-    ///
+-    /// - Parameter offsetY: The captured pre-append content offset.
+-    func ukArmTrialAppendTarget(offsetY: CGFloat) {
+-        trialAppendTargetOffsetY = offsetY
+-    }
+-
+-    /// Releases an unconsumed one-shot target before another layout or reader-intent change.
+-    func ukCancelTrialAppendTarget() {
+-        trialAppendTargetOffsetY = nil
+-    }
+-
+-    override func targetContentOffset(
+-        forProposedContentOffset proposedContentOffset: CGPoint
+-    ) -> CGPoint {
+-        guard let target = trialAppendTargetOffsetY else {
+-            return super.targetContentOffset(forProposedContentOffset: proposedContentOffset)
+-        }
+-        trialAppendTargetOffsetY = nil
+-        return CGPoint(x: proposedContentOffset.x, y: target)
+-    }
+-
+     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+         newBounds.width != collectionView?.bounds.width || super.shouldInvalidateLayout(forBoundsChange: newBounds)
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 68f8240b38e54488dce330a550f1250b43e11fa0..d46a4cf5590329517aab6494a5948756a2b424a7 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -170,17 +170,6 @@ final class UKSuggestionsViewController:
+     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+-    private struct TrialAppendAnchor {
+-        let item: Item
+-        let viewportY: CGFloat
+-        let offsetY: CGFloat
+-        let width: CGFloat
+-        let boundary: SuggestionsPaginationPolicy.Token
+-        let publicationRevision: Int
+-    }
+-    private static let trialStableFeedAppendEnabled =
+-        ProcessInfo.processInfo.environment["FST_TRIAL_SYNC_FEED_APPEND"] == "1"
+-    private var trialContinuationRequest: SuggestionsPaginationPolicy.Token?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -333,98 +322,6 @@ final class UKSuggestionsViewController:
+         }
+     }
+ 
+-    /// Captures the one leading compact item for an opt-in, same-context pagination append.
+-    ///
+-    /// - Parameters:
+-    ///   - boundary: Installed pagination boundary before the append.
+-    ///   - nextBoundary: Boundary produced by the appended batch.
+-    ///   - snapshot: Replacement snapshot.
+-    ///   - previousItems: Ordered identifiers in the installed snapshot.
+-    ///   - changed: Retained items whose rendered values changed.
+-    ///   - inputsChanged: Whether instruments or publication changed.
+-    /// - Returns: A stable target and semantic anchor, or nil when stock behavior must remain.
+-    private func trialAppendAnchor(
+-        boundary: SuggestionsPaginationPolicy.Token?,
+-        nextBoundary: SuggestionsPaginationPolicy.Token,
+-        snapshot: NSDiffableDataSourceSnapshot<Section, Item>,
+-        previousItems: [Item],
+-        changed: [Item],
+-        inputsChanged: Bool
+-    ) -> TrialAppendAnchor? {
+-        guard Self.trialStableFeedAppendEnabled,
+-              trialContinuationRequest == boundary,
+-              let boundary,
+-              boundary.mixGeneration == nextBoundary.mixGeneration,
+-              boundary.batchGeneration != nextBoundary.batchGeneration,
+-              boundary.filter == nextBoundary.filter,
+-              boundary.visibleInstruments == nextBoundary.visibleInstruments,
+-              renderedRevision == session.publicationRevision,
+-              viewModel.loadState == .loaded,
+-              groupSize == desiredGroupSize,
+-              usesCompactRows,
+-              collection.collectionViewLayout is UKSuggestionCompactLayout,
+-              collection.window != nil, !collection.isHidden,
+-              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+-              !inputsChanged, changed.isEmpty else { return nil }
+-        let oldIdentifiers = previousItems.compactMap(scrollIdentifier)
+-        let nextIdentifiers = snapshot.itemIdentifiers.compactMap(scrollIdentifier)
+-        guard oldIdentifiers.count == previousItems.count,
+-              nextIdentifiers.count == snapshot.numberOfItems,
+-              UKSuggestionCompactLayout.isTrialAppend(
+-                  previous: oldIdentifiers, next: nextIdentifiers
+-              ),
+-              let position = ukScrollReflowPosition(in: collection),
+-              let item = previousItems.first(where: {
+-                  self.scrollIdentifier($0) == position.anchor.identifier
+-              }),
+-              item != .footer,
+-              snapshot.itemIdentifiers.contains(item) else { return nil }
+-        return TrialAppendAnchor(
+-            item: item,
+-            viewportY: position.viewportY,
+-            offsetY: collection.contentOffset.y,
+-            width: collection.bounds.width,
+-            boundary: nextBoundary,
+-            publicationRevision: session.publicationRevision
+-        )
+-    }
+-
+-    /// Applies one precise fallback correction only if the native append target was not honored.
+-    ///
+-    /// - Parameter anchor: Pre-append semantic position.
+-    private func finishTrialAppend(_ anchor: TrialAppendAnchor) {
+-        let layout = collection.collectionViewLayout as? UKSuggestionCompactLayout
+-        layout?.ukCancelTrialAppendTarget()
+-        let token = SuggestionsPaginationPolicy.Token(
+-            mixGeneration: viewModel.mixGeneration,
+-            batchGeneration: viewModel.batchGeneration,
+-            filter: viewModel.filter,
+-            visibleInstruments: visibleInstruments
+-        )
+-        guard Self.trialStableFeedAppendEnabled,
+-              token == anchor.boundary,
+-              renderedRevision == anchor.publicationRevision,
+-              collection.window != nil, !collection.isHidden,
+-              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
+-              abs(collection.bounds.width - anchor.width) <= 0.5,
+-              let dataSource,
+-              let path = dataSource.indexPath(for: anchor.item) else { return }
+-        collection.layoutIfNeeded()
+-        guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { return }
+-        let minimum = -collection.adjustedContentInset.top
+-        let maximum = max(
+-            minimum,
+-            collection.contentSize.height - collection.bounds.height
+-                + collection.adjustedContentInset.bottom
+-        )
+-        let wanted = frame.minY - collection.adjustedContentInset.top - anchor.viewportY
+-        let target = min(max(wanted, minimum), maximum)
+-        guard abs(collection.contentOffset.y - target) > 0.5 else { return }
+-        collection.setContentOffset(
+-            CGPoint(x: collection.contentOffset.x, y: target), animated: false
+-        )
+-    }
+-
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+         cancelCardWarmup()
+@@ -734,8 +631,7 @@ final class UKSuggestionsViewController:
+             heights.removeAll()
+             rowHeights.removeAll()
+         }
+-        let previousItems = dataSource.snapshot().itemIdentifiers
+-        let existing = Set(previousItems)
++        let existing = Set(dataSource.snapshot().itemIdentifiers)
+         groupSize = desiredGroupSize
+         let first = Array(visibleList.prefix(groupSize))
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+@@ -763,18 +659,6 @@ final class UKSuggestionsViewController:
+         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
+         snapshot.appendItems([.footer], toSection: .footer)
+-        let trialAnchor = trialAppendAnchor(
+-            boundary: renderedBoundary,
+-            nextBoundary: token,
+-            snapshot: snapshot,
+-            previousItems: previousItems,
+-            changed: changed,
+-            inputsChanged: inputsChanged
+-        )
+-        if trialContinuationRequest == renderedBoundary,
+-           token.batchGeneration != renderedBoundary?.batchGeneration {
+-            trialContinuationRequest = nil
+-        }
+         if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
+             collection.ukScrollReflowIntentDidChange()
+         }
+@@ -790,16 +674,7 @@ final class UKSuggestionsViewController:
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+         if appendedBatch { CoastFixtureReceipt.snapshot("before", list: collection, count: visibleList.count) }
+-        if let trialAnchor {
+-            UIView.performWithoutAnimation {
+-                dataSource.apply(snapshot, animatingDifferences: false)
+-                if abs(collection.contentOffset.y - trialAnchor.offsetY) > 0.5 {
+-                    finishTrialAppend(trialAnchor)
+-                }
+-            }
+-        } else {
+-            dataSource.apply(snapshot, animatingDifferences: false)
+-        }
++        dataSource.apply(snapshot, animatingDifferences: false)
+         if appendedBatch {
+             CoastFixtureReceipt.snapshot("after", list: collection, count: visibleList.count)
+             let count = visibleList.count
+@@ -1153,6 +1028,7 @@ final class UKSuggestionsViewController:
+     func scrollViewDidEndDragging(
+         _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+     ) {
++        UKNativeDragRate.coast(decelerate, in: scrollView)
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
+@@ -1160,11 +1036,13 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        UKNativeDragRate.coast(false, in: scrollView)
+         guard scrollView === collection else { return }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+     }
+ 
+     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
++        if scrollView === collection { CoastFixtureReceipt.movement(scrollView) }
+         guard scrollView === collection else {
+             super.scrollViewDidScroll(scrollView)
+             return
+@@ -1285,10 +1163,6 @@ final class UKSuggestionsViewController:
+         headings.removeAll()
+         heights.removeAll()
+         rowHeights.removeAll()
+-        if Self.trialStableFeedAppendEnabled {
+-            trialContinuationRequest = nil
+-            (collection.collectionViewLayout as? UKSuggestionCompactLayout)?.ukCancelTrialAppendTarget()
+-        }
+         cancelCardWarmup()
+         renderedBoundary = nil
+         cancelArtworkWindow()
+@@ -1325,9 +1199,6 @@ final class UKSuggestionsViewController:
+                 visibleInstruments: self.visibleInstruments
+             )
+             guard current == token, self.renderedBoundary == token else { return }
+-            if Self.trialStableFeedAppendEnabled {
+-                self.trialContinuationRequest = token
+-            }
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+         }
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+index 0e5b32d386eaa8174956dafa110fb9415d2a9436..c043b0749f5cbd1e731968c4755a9793cefdfae1 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+@@ -711,11 +711,13 @@ extension UKSongsViewController {
+     }
+ 
+     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
++        UKNativeDragRate.coast(decelerate, in: scrollView)
+         guard scrollView === collectionView else { return }
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleSongs.count, route: "songs")
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        UKNativeDragRate.coast(false, in: scrollView)
+         guard scrollView === collectionView else { return }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleSongs.count, route: "songs")
+     }
+diff --git a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+index dcc7bee135a8e65d5173cc4b6fdb4854766f5003..6fb40ad091a4e641b79541ad030db03c104a9f6c 100644
+--- a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+@@ -30,24 +30,6 @@ struct UIKitLayoutReuseTests {
+         var applications = 0
+     }
+ 
+-    @Test("Suggestions compact append keeps one pre-append layout target")
+-    func suggestionsCompactAppendTargetIsOneShot() {
+-        let layout = UKSuggestionCompactLayout()
+-        #expect(UKSuggestionCompactLayout.isTrialAppend(
+-            previous: ["categories:a,b", "footer"],
+-            next: ["categories:a,b", "heading:c", "song:c:d", "footer"]
+-        ))
+-        #expect(!UKSuggestionCompactLayout.isTrialAppend(
+-            previous: ["categories:a,b", "footer"],
+-            next: ["categories:b,a", "heading:c", "footer"]
+-        ))
+-        layout.ukArmTrialAppendTarget(offsetY: 3917)
+-        let retained = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
+-        let consumed = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
+-        #expect(retained == CGPoint(x: 0, y: 3917))
+-        #expect(consumed.y == 8118)
+-    }
+-
+     @MainActor
+     private final class StackReflowSource: UKScrollReflowSource {
+         let candidates: [(String, UIView)]
+diff --git a/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift b/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+index 663e71435600607bd66070136b248baade05c5d6..395a275b0c53e279d66a60613feea6cd1a8fba84 100644
+--- a/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+@@ -72,6 +72,15 @@ struct UIKitNativeScrollEdgeTests {
+         #expect(passivePreferenceBlocked {
+             passiveContext(visible: false)
+         })
++        #expect(passivePreferenceBlocked {
++            passiveContext(
++                gestureState: .ended,
++                tracking: false,
++                decelerating: true,
++                carryIntoDeceleration: true,
++                keyWindow: false
++            )
++        })
+         #expect(passivePreferenceBlocked {
+             passiveContext(sceneActive: false)
+         })
+@@ -86,6 +95,42 @@ struct UIKitNativeScrollEdgeTests {
+         })
+     }
+ 
++    @Test("The trial carries the same preference through UIKit deceleration and releases it at settlement")
++    func passivePreferenceCoastLifecycle() throws {
++        let contact = try #require(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext()))
++        let coast = try #require(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
++            gestureState: .ended,
++            tracking: false,
++            decelerating: true,
++            carryIntoDeceleration: true
++        )))
++        #expect(contact.minimum == coast.minimum)
++        #expect(contact.maximum == coast.maximum)
++        #expect(contact.preferred == coast.preferred)
++        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
++            accessibilityActive: true
++        )) != nil)
++        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
++            gestureState: .ended,
++            tracking: false,
++            decelerating: false,
++            carryIntoDeceleration: true
++        )) == nil)
++        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
++            gestureState: .ended,
++            tracking: false,
++            decelerating: true,
++            carryIntoDeceleration: false
++        )) == nil)
++        #expect(UKPassiveNativeDragRatePolicy.preferredRange(passiveContext(
++            gestureState: .ended,
++            tracking: false,
++            decelerating: true,
++            carryIntoDeceleration: true,
++            accessibilityActive: true
++        )) == nil)
++    }
++
+     @Test("The Rankings pager owns the system edge, not a mask on the list")
+     func pagerOwnsNativeBottomEdge() throws {
+         guard #available(iOS 26.0, *) else { return }
+@@ -150,24 +195,32 @@ struct UIKitNativeScrollEdgeTests {
+         maximumFramesPerSecond: Int = 120,
+         gestureState: UIGestureRecognizer.State = .began,
+         tracking: Bool = true,
++        decelerating: Bool = false,
++        carryIntoDeceleration: Bool = false,
+         attached: Bool = true,
+         visible: Bool = true,
++        keyWindow: Bool = true,
+         sceneActive: Bool = true,
+         lowPower: Bool = false,
+         thermalState: ProcessInfo.ThermalState = .nominal,
+-        reduceMotion: Bool = false
++        reduceMotion: Bool = false,
++        accessibilityActive: Bool = false
+     ) -> UKPassiveNativeDragRatePolicy.Context {
+         UKPassiveNativeDragRatePolicy.Context(
+             physicalDevice: physicalDevice,
+             maximumFramesPerSecond: maximumFramesPerSecond,
+             gestureState: gestureState,
+             tracking: tracking,
++            decelerating: decelerating,
++            carryIntoDeceleration: carryIntoDeceleration,
+             attached: attached,
+             visible: visible,
++            keyWindow: keyWindow,
+             sceneActive: sceneActive,
+             lowPower: lowPower,
+             thermalState: thermalState,
+-            reduceMotion: reduceMotion
++            reduceMotion: reduceMotion,
++            accessibilityActive: accessibilityActive
+         )
+     }
+ 
+diff --git a/capture.py b/capture.py
+index c644ae7780e4b53d1e344edbb719cb46613bb20f..eea3a6fb7bc019cb4481469fc92f5f9a4d2df1aa 100644
+--- a/capture.py
++++ b/capture.py
+@@ -106,7 +106,12 @@ def run(args):
+                 test.terminate()
+                 test.wait(timeout=15)
+             if recorder is not None and recorder.poll() is None:
+-                cap.finish_recording(recorder)
++                try:
++                    cap.finish_recording(recorder)
++                except subprocess.TimeoutExpired:
++                    recorder.kill()
++                    recorder.wait(timeout=10)
++                    raise
+     summary = json.loads(cap.checked(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result], "XCTest summary"))
+     cap.require((summary.get("passedTests"), summary.get("failedTests"), summary.get("skippedTests")) == (1, 0, 0),
+                 "Not one successful test")
+@@ -137,7 +142,8 @@ def run(args):
+     page_id = obs.ROUTES.index(args.route) + 1
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv")] if args.route == "suggestions" and args.arm != "reference" else []
+-    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), *feed_files,
++    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"),
++                          (f"clock-{token}.tsv", "clock-ticks.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+                      "--domain-identifier", BUNDLE, "--source", "Documents/" + remote, "--destination", out / local], remote, 45)
+diff --git a/rate_events.py b/rate_events.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd86cd193bd2fd08970c27026093f9a8847ca6b4
+--- /dev/null
++++ b/rate_events.py
+@@ -0,0 +1,56 @@
++"""Verify fixture-only rate ownership events against real gesture release and settlement."""
++import csv
++import json
++import sys
++from pathlib import Path
++from xml.etree import ElementTree as ET
++
++from capture import cap
++from apple_perf import read_trace_table, mach_window_ns
++
++
++def extract(p):
++    """Export the target's static policy markers, without using them as a frame source."""
++    m = json.loads((p / "provenance.json").read_bytes())
++    cap.require(m["target_verified"], "Unknown fixture")
++    run = ET.parse(p / "toc.xml").getroot().find("run")
++    tables = [t for t in run.findall("data/table") if t.get("schema") == "os-signpost" and t.get("target-pid") == "SINGLE"]
++    events = set()
++    for dynamic in {t.get("dynamic-tracing-enabled-subsystems") for t in tables}:
++        scope = f"@dynamic-tracing-enabled-subsystems='{dynamic}'" if dynamic else "not(@dynamic-tracing-enabled-subsystems)"
++        xpath = f'/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and @target-pid="SINGLE" and {scope}]'
++        raw = cap.checked(["xcrun", "xctrace", "export", "--input", p / "fixture.trace", "--xpath", xpath], "Scoped fixture rate markers", 110)
++        document = ET.fromstring(raw)
++        for node in document.findall("node"):
++            ids = {e.attrib["id"]: e for e in node.iter() if "id" in e.attrib}
++            resolve = lambda e: ids[e.attrib["ref"]] if "ref" in e.attrib else e
++            keys = [x.text for x in node.findall("schema/col/mnemonic")]
++            for row in node.findall("row"):
++                r = {k: resolve(v) for k, v in zip(keys, row)}
++                if r["category"].text != "PassiveRate" or r["subsystem"].text != "com.sfenton.fst.page-scroll":
++                    continue
++                who = r["process"].find("pid")
++                if who is None or resolve(who).text != str(m["pid"]):
++                    continue
++                name = r["name"].text
++                cap.require(name in ("PassiveRateCoastArm", "PassiveRateContactArm", "PassiveRateDisarm"), "Unknown policy marker")
++                events.add((int(r["time"].text), name))
++    clock = read_trace_table((p / "time-info.xml").read_text())
++    markers = list(csv.DictReader((p / "pro18-native-gesture.tsv").open(), delimiter="\t"))
++    coasts = []
++    for left, right in zip(markers, markers[1:]):
++        if (left["kind"], right["kind"]) != ("release", "settled"):
++            continue
++        lo, hi = mach_window_ns(clock, int(left["mach"]), int(right["mach"]))
++        near = [(t-lo, name) for t, name in sorted(events) if lo-3_000_000 <= t <= hi+3_000_000]
++        coasts.append({"duration_ns": hi-lo, "policy_events_from_release_ns": near})
++    return {"arm": m["arm"], "counts": {key: sum(v == key for _, v in events) for key in
++            ("PassiveRateContactArm", "PassiveRateCoastArm", "PassiveRateDisarm")}, "coasts": coasts}
++
++
++if __name__ == "__main__":
++    for name in sys.argv[1:]:
++        directory = Path(name)
++        evidence = extract(directory)
++        (directory / "rate-events.json").write_text(json.dumps(evidence, indent=2) + "\n")
++        print(directory.name, evidence["counts"])

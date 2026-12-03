@@ -1,0 +1,1317 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift b/apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift
+index fc381b3f9a07d2218050deb5674853f943e2d722..5fb0630c1494070c6c5834b09d471afadcf14cd1 100644
+--- a/apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift
+@@ -146,6 +146,10 @@ final class UKArtworkTileView: UIView {
+     }
+ 
+     private func show(image: CGImage) {
++        #if FST_NATIVE_FIXTURE
++        let begin = RunwayRowActivity.start(self)
++        defer { RunwayRowActivity.record(begin, kind: 6) }
++        #endif
+         imageView.image = UIImage(cgImage: image)
+         imageView.isHidden = false
+         placeholder.isHidden = true
+@@ -161,6 +165,10 @@ final class UKArtworkTileView: UIView {
+     }
+ 
+     private func showLoading() {
++        #if FST_NATIVE_FIXTURE
++        let begin = RunwayRowActivity.start(self)
++        defer { RunwayRowActivity.record(begin, kind: 7) }
++        #endif
+         imageView.image = nil
+         imageView.isHidden = true
+         placeholder.isHidden = true
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/RunwayRowActivity.swift b/apple/Sources/FestivalUI/UIKit/Common/RunwayRowActivity.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..71cc8ef708e6d68f6bda181c6fc77fab032841d5
+--- /dev/null
++++ b/apple/Sources/FestivalUI/UIKit/Common/RunwayRowActivity.swift
+@@ -0,0 +1,51 @@
++#if os(iOS) && FST_NATIVE_FIXTURE
++import UIKit
++
++/// Numeric callback intervals only. This probe neither schedules frames nor requests layout or images.
++@MainActor
++enum RunwayRowActivity {
++    private static let token: UUID? = {
++        let env = ProcessInfo.processInfo.environment
++        guard env["FST_ROW_BIND_WITNESS"] == "1", env["FST_NATIVE_CASE"] == "suggestions" else { return nil }
++        return env["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:))
++    }()
++    private static weak var viewport: UIScrollView?
++    private static var samples: [(UInt64, UInt64, Int, Int)] = []
++    private static var dropped = 0
++
++    static func begin(_ scroll: UIScrollView) {
++        guard token != nil else { return }
++        viewport = scroll
++        samples.reserveCapacity(512)
++        let now = mach_absolute_time()
++        samples.append((now, now, 0, 0))
++    }
++
++    static func start(_ attached: UIView? = nil) -> UInt64 {
++        guard let viewport else { return 0 }
++        if let attached, !attached.isDescendant(of: viewport) { return 0 }
++        return mach_absolute_time()
++    }
++
++    static func record(_ start: UInt64, kind: Int, segment: Int = 0) {
++        guard start != 0, viewport != nil else { return }
++        let end = mach_absolute_time()
++        guard samples.count < 512 else { dropped += 1; return }
++        samples.append((start, end, kind, segment))
++    }
++
++    static func finish() {
++        guard let token, viewport != nil else { return }
++        viewport = nil
++        let end = mach_absolute_time()
++        samples.append((end, end, 9, dropped))
++        let saved = samples
++        let target = URL.documentsDirectory.appendingPathComponent("row-work-\(token.uuidString).tsv")
++        DispatchQueue.global(qos: .utility).async {
++            let rows = saved.map { "\($0.0)\t\($0.1)\t\($0.2)\t\($0.3)\n" }.joined()
++            do { try Data(("start\tend\tkind\tsegment\n" + rows).utf8).write(to: target, options: .atomic) }
++            catch { fatalError("Fixture row-work receipt failed: \(error)") }
++        }
++    }
++}
++#endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index eb939a00860543f1bace863c7726bc568f420d60..6528267b18e366929126b3bc1bed4ccd3bcbc769 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -2,6 +2,129 @@
+ import FestivalCore
+ import FestivalDesign
+ import UIKit
++#if FST_NATIVE_FIXTURE
++import CryptoKit
++#endif
++
++// MARK: - Deadline prefit gate
++
++// deadline-prefit-policy-begin
++struct UKDeadlinePrefitGate {
++    static let maximumUpdateTurns = 16
++    static let maximumItemsPerTurn = 12
++    static let maximumWallNanoseconds: UInt64 = 300_000_000
++    static let workGrantNanoseconds: Int64 = 2_000_000
++    static let applyGrantNanoseconds: Int64 = 5_000_000
++    static let completionReserveNanoseconds: Int64 = 500_000
++
++    enum Cancellation: Int, Equatable {
++        case absoluteTimeout = 1
++        case updateTurnLimit = 2
++        case stateChanged = 3
++        case newGesture = 4
++        case deadlineOverrun = 5
++        case invalidClock = 6
++    }
++
++    enum Decision: Equatable {
++        case fit(maxItems: Int)
++        case commit
++        case skip(headroomNanoseconds: Int64)
++        case cancel(Cancellation)
++    }
++
++    static func headroomNanoseconds(deadline: TimeInterval, now: TimeInterval) -> Int64 {
++        guard deadline.isFinite, now.isFinite else { return 0 }
++        let value = (deadline - now) * 1_000_000_000
++        guard value > 0 else { return 0 }
++        return value >= Double(Int64.max) ? Int64.max : Int64(value.rounded())
++    }
++
++    static func decision(
++        currentCallback: Bool, deadline: TimeInterval?, now: TimeInterval,
++        startedAt: TimeInterval, updateTurn: Int, cursor: Int, workCount: Int
++    ) -> Decision {
++        guard now.isFinite, startedAt.isFinite, now >= startedAt else {
++            return .cancel(.invalidClock)
++        }
++        let elapsedNanoseconds = (now - startedAt) * 1_000_000_000
++        guard elapsedNanoseconds < Double(maximumWallNanoseconds) else {
++            return .cancel(.absoluteTimeout)
++        }
++        guard updateTurn <= maximumUpdateTurns else {
++            return .cancel(.updateTurnLimit)
++        }
++        guard cursor >= 0, workCount >= cursor else {
++            return .cancel(.stateChanged)
++        }
++        guard currentCallback, let deadline else {
++            return .skip(headroomNanoseconds: 0)
++        }
++        let headroom = headroomNanoseconds(deadline: deadline, now: now)
++        if cursor == workCount {
++            return headroom >= applyGrantNanoseconds + completionReserveNanoseconds
++                ? .commit : .skip(headroomNanoseconds: headroom)
++        }
++        return headroom >= workGrantNanoseconds + completionReserveNanoseconds
++            ? .fit(maxItems: min(maximumItemsPerTurn, workCount - cursor))
++            : .skip(headroomNanoseconds: headroom)
++    }
++}
++// deadline-prefit-policy-end
++
++private struct UKDeadlinePrefitUpdate {
++    let completionDeadlineTime: TimeInterval?
++    let lookupKind: Int
++}
++
++@MainActor
++private protocol UKDeadlinePrefitUpdateObserverHandle: AnyObject {
++    func start()
++    func cancel()
++}
++
++@available(iOS 18.0, *)
++@MainActor
++private final class UKDeadlinePrefitUpdateObserver: UKDeadlinePrefitUpdateObserverHandle {
++    private let updateLink: UIUpdateLink
++    private var handler: (@MainActor (UKDeadlinePrefitUpdate) -> Void)?
++
++    init(
++        view: UIView,
++        handler: @escaping @MainActor (UKDeadlinePrefitUpdate) -> Void
++    ) {
++        let updateLink = UIUpdateLink(view: view)
++        self.updateLink = updateLink
++        self.handler = handler
++        updateLink.addAction(to: .afterUpdateComplete) { [weak self] updateLink, updateInfo in
++            guard let self, updateLink === self.updateLink, updateLink.isEnabled else { return }
++            let current = updateLink.currentUpdateInfo()
++            let kind: Int
++            if let current {
++                if current === updateInfo { kind = 1 }
++                else if current.modelTime == updateInfo.modelTime && current.completionDeadlineTime == updateInfo.completionDeadlineTime { kind = 2 }
++                else { kind = 4 }
++            } else { kind = 3 }
++            // This handler uses the phase argument synchronously; it never reuses a saved update.
++            let deadline = updateInfo.completionDeadlineTime
++            self.handler?(UKDeadlinePrefitUpdate(completionDeadlineTime: deadline.isFinite && kind != 4 ? deadline : nil,
++                                                 lookupKind: kind))
++        }
++    }
++
++    func start() {
++        updateLink.isEnabled = true
++    }
++
++    func cancel() {
++        updateLink.isEnabled = false
++        handler = nil
++    }
++
++    isolated deinit {
++        updateLink.isEnabled = false
++    }
++}
+ 
+ // MARK: - Cells
+ 
+@@ -201,11 +324,28 @@ final class UKSuggestionsViewController:
+         case heading(SuggestionCategory)
+         case song(SuggestionCategory, SuggestionSongItem, FestivalGroupSegment)
+     }
++    private struct DeadlinePrefitState {
++        let id: UUID
++        let startedAt: TimeInterval
++        let work: [AmortizedAppendWork]
++        var geometry: AmortizedAppendGeometry
++        var cursor = 0
++        var updateTurn = 0
++    }
+     private var amortizedAppendAttempt: AmortizedAppendAttempt?
++    private var deadlinePrefitState: DeadlinePrefitState?
++    private var deadlinePrefitObserver: (any UKDeadlinePrefitUpdateObserverHandle)?
++    private var deadlinePrefitTimeoutTask: Task<Void, Never>?
+     private var gestureEpoch: UInt = 0
+     private var releasedEpoch: UInt?
+     private static let usesAmortizedFeedAppendTrial =
+         ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
++    private static let usesDeadlinePrefitTrial =
++        ProcessInfo.processInfo.environment["FST_TRIAL_DEADLINE_PREFIT"] == "1"
++    #if FST_NATIVE_FIXTURE
++    private static let preinstallsRunway = ProcessInfo.processInfo.environment["FST_TRIAL_PREINSTALLED_RUNWAY"] == "1"
++    private var runwayPage: [SuggestionCategory]?
++    #endif
+     private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
+     private static let amortizedAppendItemsPerFrame = 12
+     private static let amortizedAppendMaximumFrames = 16
+@@ -217,9 +357,8 @@ final class UKSuggestionsViewController:
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
+-    private let usesLogicalPageLeadTrial = true
+     private var isLogicalPageLeadTrialEligible: Bool {
+-        usesLogicalPageLeadTrial && usesCompactRows && mode == .list && inner == nil
++        Self.usesAmortizedFeedAppendTrial && usesCompactRows && mode == .list && inner == nil
+             && viewModel.loadState == .loaded
+             && visibleList.count == SuggestionsViewModel.pageSize
+             && viewModel.categories.count == SuggestionsViewModel.pageSize
+@@ -257,10 +396,15 @@ final class UKSuggestionsViewController:
+     override func viewDidLoad() {
+         super.viewDidLoad()
+         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) {
+-            (page: UKSuggestionsViewController, _) in page.collection.collectionViewLayout.invalidateLayout()
++            (page: UKSuggestionsViewController, _) in
++            page.cancelDeadlinePrefitForStateChange()
++            page.collection.collectionViewLayout.invalidateLayout()
+         }
+         observations.observe { [weak self] in
+             _ = FestivalSheetCoverage.shared.count
++            if FestivalSheetCoverage.shared.isCovered {
++                self?.cancelDeadlinePrefitForStateChange()
++            }
+             self?.updateArtworkWindow()
+             self?.viewIfLoaded?.setNeedsLayout()
+         }
+@@ -675,7 +819,13 @@ final class UKSuggestionsViewController:
+         let previousItems = dataSource.snapshot().itemIdentifiers
+         let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+-        let first = Array(visibleList.prefix(groupSize))
++        let first: [SuggestionCategory]
++        if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
++            let firstPageIDs = Set(viewModel.categories.prefix(groupSize).map(\.id))
++            first = Array(visibleList.prefix { firstPageIDs.contains($0.id) })
++        } else {
++            first = Array(visibleList.prefix(groupSize))
++        }
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
+         previousVisible.removeAll()
+@@ -752,6 +902,9 @@ final class UKSuggestionsViewController:
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
++        #if FST_NATIVE_FIXTURE
++        if appendedBatch, visibleList.count == 20, runwayPage == nil { runwayPage = visibleList }
++        #endif
+         updateArtworkWindow()
+     }
+ 
+@@ -774,14 +927,20 @@ final class UKSuggestionsViewController:
+             guard let self else { return nil }
+             switch item {
+             case let .heading(id):
++                let begin = RunwayRowActivity.start()
+                 let cell = collection.dequeueReusableCell(withReuseIdentifier: "suggestions.heading", for: indexPath) as! UKSuggestionHeadingCell
+                 cell.show(self.heading(for: id))
++                RunwayRowActivity.record(begin, kind: 3)
+                 return cell
+             case let .song(id, songID):
++                let begin = RunwayRowActivity.start()
+                 let (song, segment) = self.continuationSong(id: songID, categoryID: id)
+                 let reuse = "suggestions.row.\(SuggestionRowLayout.forCategory(id))"
+                 let cell = collection.dequeueReusableCell(withReuseIdentifier: reuse, for: indexPath) as! UKSuggestionContinuationCell
++                let hadRow = cell.row != nil
+                 cell.bind(song, key: id, segment: segment, context: self.context, season: self.viewModel.currentSeason, instruments: self.renderedInstruments)
++                RunwayRowActivity.record(begin, kind: hadRow ? 2 : 1,
++                                         segment: (segment.isFirst ? 1 : 0) | (segment.isLast ? 2 : 0))
+                 return cell
+             case let .categories(ids):
+                 if ids.count > 1 {
+@@ -902,26 +1061,32 @@ final class UKSuggestionsViewController:
+         return true
+     }
+ 
+-    /// Prepares exact continuation sizes off the snapshot and merges them only after the last guard.
+-    private func prepareAmortizedAppend(_ id: UUID) async {
+-        guard amortizedAppendIsLive(id, completed: true) else {
+-            cancelAmortizedAppend(id: id, applyFallback: true)
+-            return
+-        }
+-        guard let attempt = amortizedAppendAttempt else { return }
++    private func makeAmortizedAppendWork() -> [AmortizedAppendWork] {
+         let appendedIDs = viewModel.latestBatchIds
+-        let appended = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments).filter {
+-            appendedIDs.contains($0.id)
+-        }
++        let appended = viewModel.visibleCategories(
++            appVisibleInstruments: visibleInstruments
++        ).filter { appendedIDs.contains($0.id) }
+         var work: [AmortizedAppendWork] = []
+         for category in appended {
+             work.append(.heading(category))
+             for (index, song) in category.songs.enumerated() {
+                 work.append(.song(
+-                    category, song, .position(index: index, count: category.songs.count, columns: 1)
++                    category, song,
++                    .position(index: index, count: category.songs.count, columns: 1)
+                 ))
+             }
+         }
++        return work
++    }
++
++    /// Prepares exact continuation sizes off the snapshot and merges them only after the last guard.
++    private func prepareAmortizedAppend(_ id: UUID) async {
++        guard amortizedAppendIsLive(id, completed: true) else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        guard let attempt = amortizedAppendAttempt else { return }
++        let work = makeAmortizedAppendWork()
+         ContinuationFixtureStage.mark(
+             "amortized-prepare-begin", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
+         )
+@@ -968,6 +1133,233 @@ final class UKSuggestionsViewController:
+         updateList()
+     }
+ 
++    /// Passively fits on already-scheduled iOS 18+ UI updates that still have deadline headroom.
++    @available(iOS 18.0, *)
++    private func prepareAmortizedAppendAtDeadline(_ id: UUID) {
++        guard amortizedAppendIsLive(id, completed: true),
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        let work = makeAmortizedAppendWork()
++        let startedAt = CACurrentMediaTime()
++        guard (1...43).contains(work.count) else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        deadlinePrefitState = DeadlinePrefitState(
++            id: id,
++            startedAt: startedAt,
++            work: work,
++            geometry: AmortizedAppendGeometry(rowHeights: rowHeights)
++        )
++        ContinuationFixtureStage.mark(
++            "amortized-prepare-begin",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            work.count
++        )
++        let observer = UKDeadlinePrefitUpdateObserver(view: collection) { [weak self] update in
++            self?.consumeDeadlinePrefitUpdate(update, id: id)
++        }
++        deadlinePrefitObserver = observer
++        deadlinePrefitTimeoutTask = Task { @MainActor [weak self] in
++            do {
++                try await Task.sleep(
++                    nanoseconds: UKDeadlinePrefitGate.maximumWallNanoseconds
++                )
++            } catch is CancellationError {
++                return
++            } catch {
++                preconditionFailure("Unexpected fixture timeout error: \(error)")
++            }
++            guard let self, !Task.isCancelled else { return }
++            self.cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .absoluteTimeout
++            )
++        }
++        observer.start()
++    }
++
++    private func consumeDeadlinePrefitUpdate(
++        _ update: UKDeadlinePrefitUpdate, id: UUID
++    ) {
++        guard var state = deadlinePrefitState,
++              state.id == id,
++              amortizedAppendAttempt?.id == id else { return }
++        guard amortizedAppendIsLive(id, completed: true),
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        state.updateTurn += 1
++        if state.updateTurn == 1 {
++            ContinuationFixtureStage.mark("deadline-prefit-clock-source", attempt.token.mixGeneration, viewModel.batchGeneration, update.lookupKind)
++        }
++        let now = CACurrentMediaTime()
++        let decision = UKDeadlinePrefitGate.decision(
++            currentCallback: update.completionDeadlineTime != nil,
++            deadline: update.completionDeadlineTime,
++            now: now,
++            startedAt: state.startedAt,
++            updateTurn: state.updateTurn,
++            cursor: state.cursor,
++            workCount: state.work.count
++        )
++        switch decision {
++        case let .cancel(reason):
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: reason
++            )
++        case let .skip(headroomNanoseconds):
++            deadlinePrefitState = state
++            ContinuationFixtureStage.mark(
++                update.completionDeadlineTime == nil ? "deadline-prefit-no-current" : "deadline-prefit-skipped",
++                attempt.token.mixGeneration,
++                viewModel.batchGeneration,
++                Int(headroomNanoseconds / 1_000)
++            )
++        case .commit:
++            if let deadline = update.completionDeadlineTime {
++                commitDeadlinePrefit(id, state: state, deadline: deadline)
++            }
++        case let .fit(maxItems):
++            guard let deadline = update.completionDeadlineTime else {
++                deadlinePrefitState = state
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-skipped",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    0
++                )
++                return
++            }
++            var items = 0
++            while state.cursor < state.work.count, items < maxItems {
++                let current = CACurrentMediaTime()
++                guard UKDeadlinePrefitGate.headroomNanoseconds(
++                    deadline: deadline, now: current
++                ) >= UKDeadlinePrefitGate.workGrantNanoseconds
++                    + UKDeadlinePrefitGate.completionReserveNanoseconds else {
++                    break
++                }
++                guard amortizedAppendIsLive(id, completed: true) else {
++                    cancelAmortizedAppend(
++                        id: id,
++                        applyFallback: true,
++                        deadlineCancellation: .stateChanged
++                    )
++                    return
++                }
++                attempt.traits.performAsCurrent {
++                    prepareAmortizedHeight(
++                        state.work[state.cursor],
++                        width: attempt.width,
++                        into: &state.geometry
++                    )
++                }
++                state.cursor += 1
++                items += 1
++                if CACurrentMediaTime() > deadline
++                    - Double(UKDeadlinePrefitGate.completionReserveNanoseconds) / 1_000_000_000 {
++                    ContinuationFixtureStage.mark(
++                        "deadline-prefit-work",
++                        attempt.token.mixGeneration,
++                        viewModel.batchGeneration,
++                        items
++                    )
++                    cancelAmortizedAppend(
++                        id: id,
++                        applyFallback: true,
++                        deadlineCancellation: .deadlineOverrun
++                    )
++                    return
++                }
++            }
++            deadlinePrefitState = state
++            if items > 0 {
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-work",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    items
++                )
++            } else {
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-skipped",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    Int(UKDeadlinePrefitGate.headroomNanoseconds(
++                        deadline: deadline, now: CACurrentMediaTime()
++                    ) / 1_000)
++                )
++            }
++            let completion = UKDeadlinePrefitGate.decision(
++                currentCallback: true,
++                deadline: deadline,
++                now: CACurrentMediaTime(),
++                startedAt: state.startedAt,
++                updateTurn: state.updateTurn,
++                cursor: state.cursor,
++                workCount: state.work.count
++            )
++            if case .commit = completion {
++                commitDeadlinePrefit(id, state: state, deadline: deadline)
++            }
++        }
++    }
++
++    private func commitDeadlinePrefit(_ id: UUID, state: DeadlinePrefitState, deadline: TimeInterval) {
++        guard amortizedAppendIsLive(id, completed: true),
++              amortizedAppendAttempt?.id == id,
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        let headroom = UKDeadlinePrefitGate.headroomNanoseconds(deadline: deadline, now: CACurrentMediaTime())
++        guard headroom >= UKDeadlinePrefitGate.applyGrantNanoseconds + UKDeadlinePrefitGate.completionReserveNanoseconds else {
++            deadlinePrefitState = state
++            ContinuationFixtureStage.mark("deadline-prefit-skipped", attempt.token.mixGeneration, viewModel.batchGeneration, Int(headroom / 1_000))
++            return
++        }
++        stopDeadlinePrefitResources()
++        deadlinePrefitState = nil
++        amortizedAppendAttempt = nil
++        heights.merge(state.geometry.heights) { _, prepared in prepared }
++        rowHeights.merge(state.geometry.rowHeights) { _, prepared in prepared }
++        ContinuationFixtureStage.mark(
++            "amortized-commit",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            state.work.count
++        )
++        updateList()
++        let remaining = Int(((deadline - CACurrentMediaTime()) * 1_000_000).rounded(.down))
++        ContinuationFixtureStage.mark("deadline-prefit-apply-headroom-us", attempt.token.mixGeneration, viewModel.batchGeneration, remaining)
++        ContinuationFixtureStage.mark(
++            "deadline-prefit-success",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            state.work.count
++        )
++    }
++
+     /// Measures one real compact item with the same helpers used by `sizeForItemAt`.
+     private func prepareAmortizedHeight(
+         _ work: AmortizedAppendWork, width: CGFloat, into geometry: inout AmortizedAppendGeometry
+@@ -996,16 +1388,47 @@ final class UKSuggestionsViewController:
+     }
+ 
+     /// Drops attempt-local views and falls back to the ordinary observation-backed result.
+-    private func cancelAmortizedAppend(id: UUID? = nil, applyFallback: Bool) {
+-        guard amortizedAppendAttempt != nil,
+-              id == nil || amortizedAppendAttempt?.id == id else { return }
++    private func cancelAmortizedAppend(
++        id: UUID? = nil,
++        applyFallback: Bool,
++        deadlineCancellation: UKDeadlinePrefitGate.Cancellation = .stateChanged
++    ) {
++        guard amortizedAppendAttempt != nil || deadlinePrefitState != nil,
++              id == nil || amortizedAppendAttempt?.id == id || deadlinePrefitState?.id == id else {
++            return
++        }
+         let mix = amortizedAppendAttempt?.token.mixGeneration ?? viewModel.mixGeneration
+         let batch = viewModel.batchGeneration
++        if deadlinePrefitState != nil {
++            ContinuationFixtureStage.mark(
++                "deadline-prefit-cancelled",
++                mix,
++                batch,
++                deadlineCancellation.rawValue
++            )
++        }
++        stopDeadlinePrefitResources()
++        deadlinePrefitState = nil
+         amortizedAppendAttempt = nil
+         ContinuationFixtureStage.mark("amortized-fallback", mix, batch, viewModel.categories.count)
+         // The ordinary observer is never blocked. Obsolete work must not force another apply.
+     }
+ 
++    private func stopDeadlinePrefitResources() {
++        deadlinePrefitObserver?.cancel()
++        deadlinePrefitObserver = nil
++        deadlinePrefitTimeoutTask?.cancel()
++        deadlinePrefitTimeoutTask = nil
++    }
++
++    private func cancelDeadlinePrefitForStateChange() {
++        guard deadlinePrefitState != nil else { return }
++        cancelAmortizedAppend(
++            applyFallback: false,
++            deadlineCancellation: .stateChanged
++        )
++    }
++
+     /// Builds a newly appended page before native recycling asks for it during a fast fling.
+     ///
+     /// One card is prepared per display-sized yield, while the data-source provider keeps
+@@ -1240,6 +1663,11 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
++        let begin = RunwayRowActivity.start()
++        defer {
++            if cell is UKSuggestionContinuationCell { RunwayRowActivity.record(begin, kind: 4) }
++            else if cell is UKSuggestionHeadingCell { RunwayRowActivity.record(begin, kind: 5) }
++        }
+         #if DEBUG
+         if indexPath.section == 0 {
+             FirstContentProbe.markFirstContent()
+@@ -1277,6 +1705,12 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        if scrollView === collection, Self.usesDeadlinePrefitTrial {
++            cancelAmortizedAppend(
++                applyFallback: false,
++                deadlineCancellation: .newGesture
++            )
++        }
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         gestureEpoch &+= 1
+@@ -1313,14 +1747,47 @@ final class UKSuggestionsViewController:
+         ProductionEventSignposts.suggestionsDragEnded()
+         releasedEpoch = decelerate ? gestureEpoch : nil
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
++        if decelerate, gestureEpoch == 3 { RunwayRowActivity.begin(scrollView) }
+         if !decelerate { prefetchSettledFirstBatch() }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
+         releasedEpoch = nil
++        if Self.usesDeadlinePrefitTrial {
++            cancelAmortizedAppend(
++                applyFallback: false,
++                deadlineCancellation: .stateChanged
++            )
++        }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
++        if gestureEpoch == 3 { RunwayRowActivity.finish() }
+         prefetchSettledFirstBatch()
++        #if FST_NATIVE_FIXTURE
++        if gestureEpoch == 8, let page = runwayPage,
++           let token = ProcessInfo.processInfo.environment["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:)) {
++            runwayPage = nil
++            let url = URL.documentsDirectory.appendingPathComponent("runway-\(token.uuidString).txt")
++            DispatchQueue.global(qos: .utility).async {
++                var fields: [[String?]] = []
++                for category in page {
++                    fields.append(["category", category.id, category.title, category.description,
++                                   category.type.rawValue, category.instrument?.rawValue])
++                    for row in category.songs {
++                        fields.append(["row", row.id, row.song.title, row.song.artist, row.song.albumArt,
++                                       row.song.year.map { String($0) }, row.instrument?.rawValue])
++                        fields.append([row.stars.map { String($0) }, row.percent.map { String($0.bitPattern) },
++                                       row.fullCombo.map { String($0) }, row.percentileDisplay, row.rivalName,
++                                       row.rivalAccountId, row.rivalRankDelta.map { String($0) }])
++                    }
++                }
++                do {
++                    let digest = SHA256.hash(data: try JSONEncoder().encode(fields))
++                    try Data(digest.map { String(format: "%02x", $0) }.joined().utf8).write(to: url, options: .atomic)
++                } catch { fatalError("Fixture content digest failed: \(error)") }
++            }
++        }
++        #endif
+     }
+ 
+     private func prefetchSettledFirstBatch() {
+@@ -1330,11 +1797,17 @@ final class UKSuggestionsViewController:
+               drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
+               session.selectedPlayer?.accountId == loadedAccountId,
+               visibleList.count == groupSize, collection.contentOffset.y > drag.start,
+-              let last = previousVisible.max(),
+-              SuggestionsPaginationPolicy.shouldContinue(
+-                  prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
+-              )
+-        else { return }
++              let last = previousVisible.max() else { return }
++        #if FST_NATIVE_FIXTURE
++        if Self.preinstallsRunway, gestureEpoch == 2, visibleList.count == 10, Self.usesAmortizedFeedAppendTrial {
++            ContinuationFixtureStage.mark("runway-second-rest", drag.boundary.mixGeneration, drag.boundary.batchGeneration, visibleList.count)
++            requestContinuation()
++            return
++        }
++        #endif
++        guard SuggestionsPaginationPolicy.shouldContinue(
++            prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
++        ) else { return }
+         requestContinuation()
+     }
+ 
+@@ -1522,46 +1995,21 @@ final class UKSuggestionsViewController:
+                 filter: self.viewModel.filter,
+                 visibleInstruments: self.visibleInstruments
+             )
+-            var amortizedAppendID: UUID?
+-            defer {
+-                if current == token,
+-                   amortizedAppendID == nil,
+-                   !Self.usesAmortizedFeedAppendTrial,
+-                   self.releasedEpoch == claimedGesture, self.collection.isDecelerating, !self.collection.isTracking,
+-                   self.initialBatch?.batch == token.batchGeneration, self.artworkDirection == .forward,
+-                   !Task.isCancelled,
+-                   self.mode == .list,
+-                   self.artworkVisible,
+-                   self.collection.window?.windowScene?.activationState == .foregroundActive,
+-                   !FestivalSheetCoverage.shared.isCovered,
+-                   self.usesCompactRows,
+-                   self.groupSize == self.desiredGroupSize,
+-                   self.gate?.contentView.isUserInteractionEnabled == true,
+-                   !self.collection.isHidden,
+-                   self.inner == nil,
+-                   self.loadedAccountId == self.session.selectedPlayer?.accountId,
+-                   self.session.playerLoadState == .available,
+-                   self.renderedRevision == self.session.publicationRevision,
+-                   self.renderedBoundary == token,
+-                   self.continuationClaims.latest == token,
+-                   self.viewModel.loadState == .loaded,
+-                   !self.viewModel.isLoadingMore,
+-                   self.viewModel.mixGeneration == token.mixGeneration,
+-                   self.viewModel.batchGeneration == token.batchGeneration + 1,
+-                   self.viewModel.filter == token.filter,
+-                   self.visibleInstruments == token.visibleInstruments {
+-                    self.updateList()
+-                }
+-            }
+             guard current == token, self.renderedBoundary == token else { return }
+             ContinuationFixtureStage.mark("task-enter", token.mixGeneration, token.batchGeneration, self.visibleList.count)
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+             ContinuationFixtureStage.mark("await-return", self.viewModel.mixGeneration, self.viewModel.batchGeneration, self.viewModel.categories.count)
+-            if self.initialBatch?.batch == token.batchGeneration {
+-                amortizedAppendID = self.armAmortizedAppend(for: token, gesture: claimedGesture)
+-            }
+-            if let amortizedAppendID {
+-                await self.prepareAmortizedAppend(amortizedAppendID)
++            if Self.usesAmortizedFeedAppendTrial, self.initialBatch?.batch == token.batchGeneration,
++               let amortizedAppendID = self.armAmortizedAppend(for: token, gesture: claimedGesture) {
++                if Self.usesDeadlinePrefitTrial {
++                    if #available(iOS 18.0, *) {
++                        self.prepareAmortizedAppendAtDeadline(amortizedAppendID)
++                    } else {
++                        await self.prepareAmortizedAppend(amortizedAppendID)
++                    }
++                } else {
++                    await self.prepareAmortizedAppend(amortizedAppendID)
++                }
+             }
+         }
+     }
+diff --git a/cadence_transitions.py b/cadence_transitions.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c62c953ec21e215830c99f40a6c73ebf7f54b803
+--- /dev/null
++++ b/cadence_transitions.py
+@@ -0,0 +1,56 @@
++"""Associate lifetime hitch labels with *observed* changes of requested interval, not with a presumed cause."""
++import csv
++import json
++import sys
++from collections import defaultdict
++from pathlib import Path
++from capture import cap
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from exact_feed_grader import score
++from live_suggestions_score import _requested_cadence, REQUESTED_INTERVAL_TOLERANCE_NS
++
++
++def transition(previous, incoming):
++    """Without two consecutive verified requested periods, a cadence change is unknown."""
++    if previous is None or incoming is None: return "unknown"
++    delta=incoming-previous
++    if abs(delta)<=REQUESTED_INTERVAL_TOLERANCE_NS: return "steady"
++    return "longer" if delta>0 else "shorter"
++
++
++def report(path):
++    """Classify every presented frame in the designated third coast, including non-hitch denominators."""
++    arm=score(path)
++    coast=arm["coasts"][2]
++    cap.require(len(arm["coasts"])==8 and all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]),
++                "Incomplete physical inputs")
++    _,release,rest=[int(r["mach"]) for r in coast["phase_markers"]]
++    table=lambda name:read_trace_table((path/(name+".xml")).read_text())
++    lo,hi=mach_window_ns(table("time-info"),release,rest)
++    frames=[f for f in frame_presentations(table("coreanimation-lifetime-interval")) if lo<=f["presented_ns"]<hi]
++    by_id=defaultdict(list)
++    for r in table("display-surface-swap"):
++        if r.get("swap-id"): by_id[r["swap-id"]].append(r)
++    periods=[None]
++    for a,b in zip(frames,frames[1:]):
++        l,r=by_id[a["swap_id"]],by_id[b["swap_id"]]
++        check=_requested_cadence([a,b],l+r)
++        periods.append(None if check["unknown_count"] else int(r[0]["desired-presentation-time"])-int(l[0]["desired-presentation-time"]))
++    counts={k:{"all_presentations":0,"hitch_presentations":0} for k in ("shorter","steady","longer","unknown")}
++    events=[]
++    for i,f in enumerate(frames):
++        key=transition(periods[i-1] if i>0 else None,periods[i])
++        counts[key]["all_presentations"]+=1
++        if f["hitch_type"] or f["hitch_ms"]>0:
++            counts[key]["hitch_presentations"]+=1
++            window=[periods[j] if 0<=j<len(periods) else None for j in (i-1,i,i+1)]
++            events.append({"since_release_ms":(f["presented_ns"]-lo)/1e6,"type":f["hitch_type"],"hitch_ms":f["hitch_ms"],
++                           "incoming_period_change":key,"previous_incoming_next_desired_ms":[x/1e6 if x else None for x in window]})
++    cap.require(len(events)==coast["frame_presentation"]["instrument_hitch_frame_count"],
++                "Hitch count disagrees with independent complete-coast grader")
++    return {"target":path.name,"third_coast":True,"counts":counts,"hitches":events,
++            "scope":"Temporal association only; a matching desired interval is not proof of GPU or software causality."}
++
++
++if __name__=="__main__":
++    print(json.dumps([report(Path(p).resolve(strict=True)) for p in sys.argv[1:]],indent=2,allow_nan=False))
+diff --git a/capture.py b/capture.py
+index c8b6fd4c87a69679520afd0478f1958f6f4c83b3..6fa5e45fb4b761d0e9d66751883f7b78f5612779 100644
+--- a/capture.py
++++ b/capture.py
+@@ -66,14 +66,15 @@ def run(args):
+     tenv["TEST_RUNNER_FST_NATIVE_CASE"] = args.route
+     if args.fast:
+         tenv["TEST_RUNNER_FST_COAST_FAST"] = "1"
++    cap.require(args.route == "suggestions" and args.fast and args.unprepared, "Row-work diagnostic requires the frozen crossing workload")
+     if args.unprepared:
+         cap.require(args.fast, "The boundary workload must use the frozen fast setup")
+         tenv["TEST_RUNNER_FST_COAST_UNPREPARED"] = "1"
+     flags = {"FST_COAST_CAPTURE": token, "FST_NATIVE_CASE": args.route,
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+-             "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
++             "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0", "FST_ROW_BIND_WITNESS": "1"}
+     for flag in args.flag:
+-        cap.require(flag == "FST_TRIAL_AMORTIZED_FEED_APPEND" and flag not in flags,
++        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT", "FST_TRIAL_PREINSTALLED_RUNWAY"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+@@ -90,7 +91,7 @@ def run(args):
+                                 env=tenv, stdout=tl, stderr=subprocess.STDOUT)
+         recorder = None
+         try:
+-            deadline = time.monotonic() + 55
++            deadline = time.monotonic() + (90 if args.profile_append else 55)
+             while test.poll() is None and time.monotonic() < deadline:
+                 if re.search(rb"Test Case .*testNativeCoasts.*started", (out / "runner.log").read_bytes()):
+                     break
+@@ -148,6 +149,8 @@ def run(args):
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv"),
+                   (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
+     for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
++                          (f"runway-{token}.txt", "runway-content.sha256"),
++                          (f"row-work-{token}.tsv", "row-work.tsv"),
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+                      "--domain-identifier", BUNDLE, "--source", "Documents/" + remote, "--destination", out / local], remote, 45)
+diff --git a/compare_deadline.py b/compare_deadline.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b255589454111d7ac8a3198c5ee4b4c41f2bad2
+--- /dev/null
++++ b/compare_deadline.py
+@@ -0,0 +1,55 @@
++"""Predeclared timing comparison for two exact-fit schedulers. A faster final apply alone is not a win."""
++import json
++import sys
++from pathlib import Path
++
++from capture import cap
++from exact_feed_grader import compare, score
++from grade_preparation import describe
++
++COMMON = "FST_TRIAL_AMORTIZED_FEED_APPEND"
++TREATMENT = "FST_TRIAL_DEADLINE_PREFIT"
++BUDGET_NS = 8_383_333
++JITTER_NS = 50_000
++
++
++def summary(root, arm):
++    """Include the full preparation, nearest old-end crossing, and all eight complete-coast p99s."""
++    data = describe(arm, root, True)
++    gate = arm["first_10_to_20"]
++    cap.require(all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]) and len(arm["coasts"]) == 8,
++                "Unverified fixture gesture")
++    p99 = [c["frame_presentation"]["presentation_interval_p99_ns"] for c in arm["coasts"]]
++    return {"preparation":data,"full_workload_each_p99_ns":p99,
++            "all_full_coast_samples_in_budget":all(x <= BUDGET_NS for x in p99),
++            "old_bottom":float(gate["before_geometry"]["max_y"]),"new_bottom":float(gate["after_geometry"]["max_y"]),
++            "first_synchronous_jump":gate["synchronous_apply_offset_change_pt"]}
++
++
++def comparison(left, right):
++    """Return descriptive evidence even for a rejected ordered comparison; do not strip unmatched flicks."""
++    a,b=score(left),score(right)
++    cap.require(a["launch"]["flags"].get(COMMON)==b["launch"]["flags"].get(COMMON)=="1"
++                and TREATMENT not in a["launch"]["flags"] and b["launch"]["flags"].get(TREATMENT)=="1",
++                "Both arms must prefit; only the second may select the deadline scheduler")
++    cohort=compare(a,b,.15,100,.10)
++    cap.require(not cohort["capture_issues"], f"Different signed fixture conditions: {cohort['capture_issues']}")
++    base,trial=summary(left,a),summary(right,b)
++    cap.require(all(abs(base[k]-trial[k])<=1 for k in ("old_bottom","new_bottom"))
++                and abs(base["first_synchronous_jump"]) < 1e-6 and abs(trial["first_synchronous_jump"]) < 1e-6,
++                "Changed geometry or synchronous offset")
++    x,y=base["preparation"],trial["preparation"]
++    def hitch_ns(v):
++        return sum(round(h["ms"]*1e6) for h in v["overlapping_hitches"])
++    cx,cy=x["third_coast"],y["third_coast"]
++    whole_ok=all(cy[k]<=cx[k]+JITTER_NS for k in ("presentation_interval_p99_ns","presentation_interval_max_ns","instrument_hitch_duration_ns"))
++    interval_better=round((x["max_intersecting_presentation_gap_ms"]-y["max_intersecting_presentation_gap_ms"])*1e6)>JITTER_NS
++    prep_ok=hitch_ns(y)<=hitch_ns(x)+JITTER_NS and y["max_intersecting_presentation_gap_ms"]<=x["max_intersecting_presentation_gap_ms"]+JITTER_NS/1e6
++    benefit=interval_better or hitch_ns(x)-hitch_ns(y)>JITTER_NS
++    return {"control":base,"candidate":trial,"input_pairs":cohort["pairs"],
++            "third_flick_timing_supports_repeat":cohort["pairs"][2]["latency_comparable"] and whole_ok and prep_ok and benefit,
++            "strictly_distinct": "Timing only. Actual deadline callback work and fallback receipts must also be verified. No production or optical qualification."}
++
++
++if __name__=="__main__":
++    print(json.dumps(comparison(*(Path(v).resolve(strict=True) for v in sys.argv[1:])),indent=2,allow_nan=False))
+diff --git a/compare_runway.py b/compare_runway.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3882a0ad2b2851cc9324dde1370cba2689fe4335
+--- /dev/null
++++ b/compare_runway.py
+@@ -0,0 +1,106 @@
++"""Compare the same native crossing with the first continuation installed at rest or during the flick."""
++import csv
++import json
++import re
++import sys
++from pathlib import Path
++
++from capture import cap
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from exact_feed_grader import score, compare
++from live_suggestions_score import native_drag_metrics
++
++READY = "FST_TRIAL_PREINSTALLED_RUNWAY"
++COMMON = ("FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT")
++
++
++def describe(directory, arm, preinstalled):
++    """Witness preparation, content, crossing and elapsed work independently of the flag or outcome."""
++    digest=(directory/"runway-content.sha256").read_text().strip()
++    cap.require(re.fullmatch(r"[a-f0-9]{64}",digest),"Missing ordered first-20 content digest")
++    cap.require(len(arm["coasts"])==8 and all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]),
++                "Unverified gesture")
++    def rows(name):
++        with (directory/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    def table(name):
++        return read_trace_table((directory/(name+".xml")).read_text())
++    clock=table("time-info")
++    ns=lambda tick:mach_window_ns(clock,int(tick),int(tick)+1)[0]
++    c=arm["coasts"][2]
++    contact,release,rest=[int(r["mach"]) for r in c["phase_markers"]]
++    second_rest=int(arm["coasts"][1]["phase_markers"][-1]["mach"])
++    stages=rows("stages.tsv")
++    first=arm["first_10_to_20"]
++    first_claim,installed=first["claim_mach"],first["installed_mach"]
++    before,after,following=[first[k] for k in ("before_geometry","after_geometry","next_turn_geometry")]
++    cap.require(before and after and following and abs(first["synchronous_apply_offset_change_pt"]) < .000001,
++                "Missing geometry or append moved the reader")
++    old,new=float(before["max_y"]),float(after["max_y"])
++    cap.require(new>old and float(c["phase_markers"][1]["offset"])<old<float(c["phase_markers"][2]["offset"])-40,
++                "Third release and rest do not straddle the original bottom")
++    early=[int(r["mach"]) for r in stages if r["kind"]=="runway-second-rest"]
++    if preinstalled:
++        cap.require(len(early)==1 and second_rest<=early[0]<=first_claim<installed<contact
++                    and int(following["mach"])<contact and abs(float(before["y"])-float(following["y"]))<=1
++                    and all(int(r["categories"])==20 for r in c["phase_markers"]),
++                    "Page was not stably in place before third contact")
++        cap.require(not any(r["kind"]=="deadline-prefit-work" for r in stages),"Unexpected active sizing in ready arm")
++    else:
++        cap.require(not early and first["cross_during_coast"] is True and first["triggering_gesture"]==3
++                    and release<installed<rest and sum(r["kind"]=="deadline-prefit-success" for r in stages)==1,
++                    "Missing in-coast deadline install")
++    points=[(int(r["mach"]),float(r["y"])) for r in rows("moving-offsets.tsv") if release<=int(r["mach"])<=rest]
++    crossings=[(a,b) for a,b in zip(points,points[1:]) if a[1]<=old<b[1]]
++    cap.require(len(crossings)==1,"No unique native crossing")
++    left,right=crossings[0]
++    cap.require(ns(right[0])-ns(left[0])<=25_000_000 and 0<right[1]-left[1]<=120,
++                "Sparse or discontinuous crossing")
++    boundary_events=rows("feed-boundaries.tsv")
++    cap.require(not any(r["kind"]=="installed" and int(r["categories"])>20 and contact<=int(r["mach"])<=rest
++                        for r in boundary_events),"Another page installed in the designated flick")
++    frames=frame_presentations(table("coreanimation-lifetime-interval"))
++    swaps=table("display-surface-swap")
++    post=native_drag_metrics(frames,swaps,ns(right[0]),ns(rest))
++    nearby=[r for r in stages if right[0]<=int(r["mach"])<=rest and r["kind"] in ("claim","actor-enter","actor-exit","model-ready","before-apply","after-apply")]
++    return {"role":"installed-before-contact" if preinstalled else "installed-during-coast","content_sha256":digest,
++            "old_bottom_pt":old,"new_bottom_pt":new,"settled_beyond_old_pt":float(c["phase_markers"][2]["offset"])-old,
++            "preceding_quiet_ms":(ns(contact)-ns(second_rest))/1e6,"installed_before_contact_ms":(ns(contact)-ns(installed))/1e6,
++            "post_cross_duration_ms":(ns(rest)-ns(right[0]))/1e6,"cross_bracket_ms":(ns(right[0])-ns(left[0]))/1e6,
++            "post_cross_stages":[{"kind":r["kind"],"ms":(ns(r["mach"])-ns(right[0]))/1e6} for r in nearby],
++            "post_cross":{"p99_ns":post["p99_ns"],"hitches":post["hitch_count"],"hitch_ns":post["hitch_ns"],
++                          "intervals":post["interval_count"],"render_over":post["render_over_budget"],
++                          "edge_gap_ns":max(post["leading_frame_free_ns"],post["trailing_frame_free_ns"]),
++                          "verified_late":post["requested_cadence"]["late_actual_over_request_count"],
++                          "unknown_requests":post["requested_cadence"]["unknown_count"]},
++            "third_full_coast":c["frame_presentation"],
++            "each_full_coast_p99_ms":[g["frame_presentation"]["presentation_interval_p99_ns"]/1e6 for g in arm["coasts"]]}
++
++
++def pair(left,right):
++    """Keep the original workload classification; the diagnostic compares motion, not identical app work."""
++    a,b=score(left),score(right)
++    cap.require(all(a["launch"]["flags"].get(k)==b["launch"]["flags"].get(k)=="1" for k in COMMON)
++                and READY not in a["launch"]["flags"] and b["launch"]["flags"].get(READY)=="1", "Unexpected flags")
++    original=compare(a,b,.15,100,.10)
++    cap.require(not original["capture_issues"],"Mismatched fixture or binary")
++    x,y=describe(left,a,False),describe(right,b,True)
++    cap.require(x["content_sha256"]==y["content_sha256"] and all(abs(x[k]-y[k])<=1 for k in ("old_bottom_pt","new_bottom_pt")),
++                "Different ordered content or scroll geometry")
++    reasons=list(original["pairs"][2]["issues"])
++    for k in ("contact_travel_pt","coast_duration_ns","net_coast_offset_change_pt"):
++        u,v=(abs(t["coasts"][2][k]) for t in (a,b))
++        if min(u,v)<=0 or abs(u-v)>.10*max(u,v): reasons.append(k)
++    for k in ("post_cross_duration_ms","settled_beyond_old_pt"):
++        u,v=x[k],y[k]
++        if abs(u-v)>.10*max(u,v): reasons.append(k)
++    if max(x["preceding_quiet_ms"],y["preceding_quiet_ms"])>1000 or abs(x["preceding_quiet_ms"]-y["preceding_quiet_ms"])>250:
++        reasons.append("pre-contact quiet interval")
++    if any(v["third_full_coast"]["coverage"]!="complete-edges" or v["third_full_coast"]["sample_sufficiency"]!="qualified"
++           or v["post_cross"]["edge_gap_ns"]>25_000_000 for v in (x,y)): reasons.append("frame coverage")
++    return {"during":x,"ready":y,"original_third_pair":original["pairs"][2],"motion_comparison_issues":reasons,
++            "meaning":"Moving the install also moves preparation, cache warming and possible next-batch prefetch. Persistent hitches do not prove a specific row or GPU operation caused them."}
++
++
++if __name__=="__main__":
++    print(json.dumps(pair(*(Path(v).resolve(strict=True) for v in sys.argv[1:])),indent=2,allow_nan=False))
+diff --git a/exact_feed_grader.py b/exact_feed_grader.py
+index 4279669fb06e966f80d4826e55912d8ec6d53577..2d81fe790f23e2227fbf626599e1f45683a581e3 100644
+--- a/exact_feed_grader.py
++++ b/exact_feed_grader.py
+@@ -16,7 +16,10 @@ EDGE_NS = 25_000_000
+ EPSILON = 1e-6
+ STAGES = ("claim", "task-enter", "actor-enter", "actor-exit", "model-ready",
+           "await-return", "before-apply", "after-apply",
+-          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback")
++          "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback",
++          "deadline-prefit-work", "deadline-prefit-skipped", "deadline-prefit-no-current",
++          "deadline-prefit-success", "deadline-prefit-cancelled", "deadline-prefit-apply-headroom-us", "deadline-prefit-clock-source",
++          "runway-second-rest")
+ 
+ 
+ def tsv(path, fields):
+diff --git a/grade_row_work.py b/grade_row_work.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f87367a2f9ba1b8ea3dfe54ac53c18d120e3aed8
+--- /dev/null
++++ b/grade_row_work.py
+@@ -0,0 +1,82 @@
++"""Attribute third-coast target frame lifetimes to observed UIKit work, with non-hitch denominators."""
++import csv
++import json
++import sys
++from pathlib import Path
++from collections import Counter
++
++from capture import cap
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from exact_feed_grader import score
++from compare_runway import describe, READY
++
++KINDS={1:"dequeue_and_bind_without_old_row",2:"dequeue_and_bind_with_old_row",3:"dequeue_and_bind_heading",
++       4:"row_will_display",5:"heading_will_display",6:"attached_image_assignment",7:"attached_show_loading"}
++
++
++def overlaps(start,end,a,b):
++    """Use half-open windows: an event starting at presentation cannot explain that displayed frame."""
++    return a < end and start < b
++
++
++def report(path):
++    """Report temporal co-occurrence, not a causal breakdown or an estimate of GPU execution time."""
++    a=score(path)
++    cap.require(a["launch"]["flags"].get("FST_ROW_BIND_WITNESS")=="1","Not a dedicated callback diagnostic")
++    runway=describe(path,a,READY in a["launch"]["flags"])
++    third=a["coasts"][2]
++    def rows(name):
++        with (path/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    tab=lambda name:read_trace_table((path/(name+".xml")).read_text())
++    clock=tab("time-info"); ns=lambda t:mach_window_ns(clock,int(t),int(t)+1)[0]
++    _,release,rest=[ns(v["mach"]) for v in third["phase_markers"]]
++    raw=rows("row-work.tsv")
++    cap.require(raw and list(raw[0])==["start","end","kind","segment"],"Unexpected receipt shape")
++    events=[(ns(r["start"]),ns(r["end"]),int(r["kind"]),int(r["segment"])) for r in raw]
++    cap.require(events[0][2:]==(0,0) and events[-1][2:]==(9,0) and 2<len(events)<=513,
++                "Incomplete or overflowing callback receipt")
++    cap.require(0<=events[0][0]-release<=5_000_000 and 0<=events[-1][1]-rest<=5_000_000,
++                "Callback diagnostic did not bracket the native coast")
++    work=events[1:-1]
++    cap.require(all(release<=s<=e<=rest and k in KINDS and (m in (0,1,2,3) if k in (1,2) else m==0)
++                    for s,e,k,m in work),"Work outside the named coast or invalid role")
++    moves=[(ns(v["mach"]),float(v["y"])) for v in rows("moving-offsets.tsv") if release<=ns(v["mach"])<=rest]
++    crossed=next(t for t,y in moves if y>runway["old_bottom_pt"])
++    life=tab("coreanimation-lifetime-interval");frames=frame_presentations(life)
++    life_start={r["swap-id"]:int(r["start"]) for r in life if r.get("swap-id")}
++    def group(k):
++        if k<=3: return "provider"
++        return "will_display" if k<=5 else "attached_art"
++    cooccurrence={name:{"all_frames":0,"hitch_frames":0} for name in ("provider","will_display","attached_art","any","none")}
++    hitches=[]
++    total_frames=0
++    for frame in frames:
++        end=frame["presented_ns"]
++        if not crossed<=end<rest: continue
++        begin=life_start[frame["swap_id"]]
++        involved=[(s,e,k,m) for s,e,k,m in work if overlaps(begin,end,s,e)]
++        groups={group(k) for _,_,k,_ in involved}
++        groups.add("any" if involved else "none")
++        hitch=bool(frame["hitch_type"] or frame["hitch_ms"]>0)
++        total_frames+=1
++        for g in groups:
++            cooccurrence[g]["all_frames"]+=1
++            cooccurrence[g]["hitch_frames"]+=int(hitch)
++        if hitch:
++            hitches.append({"type":frame["hitch_type"],"hitch_ms":frame["hitch_ms"],"after_cross_ms":(end-crossed)/1e6,
++                            "events":dict(Counter(KINDS[k] for _,_,k,_ in involved))})
++    cap.require(total_frames==runway["post_cross"]["intervals"]+1 and len(hitches)==runway["post_cross"]["hitches"],
++                "Frame attribution disagrees with the independent post-cross window")
++    counts={}
++    for k,name in KINDS.items():
++        values=[(e-s)/1e6 for s,e,kind,_ in work if kind==k]
++        counts[name]={"calls":len(values),"summed_wall_ms":sum(values),"max_wall_ms":max(values,default=None)}
++    return {"role":runway["role"],"content_sha256":runway["content_sha256"],"third_coast_activity":counts,
++            "third_coast_bind_segment_counts":dict(Counter(str(m) for _,_,k,m in work if k in (1,2))),
++            "post_cross_frames":total_frames,"overlaps":cooccurrence,"post_cross_hitches":hitches,
++            "limit":"Frame lifetimes overlap one another. Callback times may nest. No optical, exclusive CPU, per-operation GPU, or causality claim."}
++
++
++if __name__=="__main__":
++    print(json.dumps([report(Path(p).resolve(strict=True)) for p in sys.argv[1:]],indent=2,allow_nan=False))
+diff --git a/profile_preparation.py b/profile_preparation.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..08c96a5cee0b8fcf6ade476078d7dcea340e3bba
+--- /dev/null
++++ b/profile_preparation.py
+@@ -0,0 +1,50 @@
++"""Attribute target main-thread CPU samples to prefit and final apply separately (diagnostic runs only)."""
++import csv
++import json
++import sys
++from pathlib import Path
++
++from capture import cap
++from apple_perf import read_trace_table, mach_window_ns, profile_window
++from exact_feed_grader import score
++
++
++def report(path):
++    """Keep elapsed time, sample weight and inclusive stack attribution distinct."""
++    arm = score(path)
++    first = arm["first_10_to_20"]
++    cap.require(arm["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == "1"
++                and first["cross_during_coast"] is True, "Missing prepared native crossing")
++    clock = read_trace_table((path/"time-info.xml").read_text())
++    with (path/"stages.tsv").open() as source:
++        rows = [r for r in csv.DictReader(source, delimiter="\t")
++                if first["claim_mach"] <= int(r["mach"]) <= first["installed_mach"]]
++
++    def at(kind):
++        hits = [int(r["mach"]) for r in rows if r["kind"] == kind]
++        cap.require(len(hits) == 1, f"Expected exactly one {kind}")
++        return mach_window_ns(clock, hits[0], hits[0]+1)[0]
++
++    stacks = (path/"time-profile.xml").read_text()
++    result = {}
++    for label, left, right in [("prefit", "amortized-prepare-begin", "amortized-commit"),
++                               ("apply", "before-apply", "after-apply")]:
++        begin, end = at(left), at(right)
++        try:
++            data = profile_window(stacks, arm["capture_pid"], begin, end, True, 500)
++        except ValueError as error:
++            if str(error) != "No running samples in that PID, thread scope and time window.":
++                raise
++            result[label] = {"elapsed_ms": (end-begin)/1e6, "CPU": "no running samples in this interval"}
++            continue
++        terms = ("Amortized", "amortized", "fittedBody", "makeRow", "compactHeadingHeight",
++                 "makeHeading", "sizeForItemAt", "systemLayoutSizeFitting", "UKSelfSizing")
++        result[label] = {"elapsed_ms": (end-begin)/1e6, "main_thread_sampled_ms": data["sampled_cpu_ms"],
++                         "samples": data["samples"], "top_self": data["self"][:8],
++                         "inclusive_selected_not_additive": [v for v in data["inclusive"]
++                                                             if any(term in v["symbol"] for term in terms)][:18]}
++    return result
++
++
++if __name__ == "__main__":
++    print(json.dumps(report(Path(sys.argv[1]).resolve(strict=True)), indent=2, allow_nan=False))
+diff --git a/verify_scheduler.py b/verify_scheduler.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..df979e38118d6900da2d7c72634e4d9a08f0af51
+--- /dev/null
++++ b/verify_scheduler.py
+@@ -0,0 +1,73 @@
++"""Verify first-continuation work, cancellation, and post-apply submission headroom independently of cadence."""
++import csv
++import json
++import sys
++from pathlib import Path
++from capture import cap
++from exact_feed_grader import score
++
++
++def verify(rows, treatment, install):
++    """Return a witnessed completion or a witnessed cancellation; absence can never stand in for either."""
++    events=[(r["kind"],int(r["count"]),int(r["mach"])) for r in rows]
++    ns=[e for e in events if e[0].startswith("deadline-prefit-")]
++    cap.require(len([x for x in events if x[0]=="amortized-arm"])==1,"Missing or ambiguous exact-preparation arm")
++    begin=[e for e in events if e[0]=="amortized-prepare-begin"]
++    cap.require(len(begin)==1 and begin[0][1]==43,"Wrong exact fixture item set")
++    commit=[e for e in events if e[0]=="amortized-commit"]
++    fallback=[e for e in events if e[0]=="amortized-fallback"]
++    if not treatment:
++        cap.require(not ns and len(commit)==1 and commit[0][1]==43 and commit[0][2]<install and not fallback,
++                    "Unverified fixed-frame control")
++        return {"scheduler":"fixed-frame","exact_items":43}
++    work=[e for e in ns if e[0]=="deadline-prefit-work"]
++    skipped=[e for e in ns if e[0]=="deadline-prefit-skipped"]
++    stale=[e for e in ns if e[0]=="deadline-prefit-no-current"]
++    success=[e for e in ns if e[0]=="deadline-prefit-success"]
++    cancelled=[e for e in ns if e[0]=="deadline-prefit-cancelled"]
++    head=[e for e in ns if e[0]=="deadline-prefit-apply-headroom-us"]
++    cap.require(all(1<=n<=12 for _,n,_ in work) and all(n>=0 for _,n,_ in skipped)
++                and all(n==0 for _,n,_ in stale),"Invalid counts or deadline slack")
++    count=sum(n for _,n,_ in work)
++    cap.require(count<=43 and 0<=len(work)<=16,"Unbounded exact work")
++    lookup=[e for e in ns if e[0]=="deadline-prefit-clock-source"]
++    sources={1:"same object",2:"distinct objects with equal clock values",3:"no separate lookup",4:"conflicting clock values"}
++    cap.require(len(lookup)==1 and lookup[0][1] in sources, "Missing first-callback clock comparison")
++    report={"scheduler":"afterUpdateComplete","first_callback_lookup":sources[lookup[0][1]],"items_fitted":count,"items_by_turn":[n for _,n,_ in work],
++            "skipped_headroom_us":[n for _,n,_ in skipped],"no_current_update":len(stale)}
++    if cancelled:
++        reasons={1:"timeout",2:"turn limit",3:"state changed",4:"new gesture",5:"item overran reserve",6:"invalid clock"}
++        cap.require(len(cancelled)==len(fallback)==1 and cancelled[0][1] in reasons and not commit and not success and not head,
++                    "Missing fallback or contradictory success after cancellation")
++        cap.require(begin[0][2]<=cancelled[0][2]<=fallback[0][2] and all(e[2]<=cancelled[0][2] for e in work),
++                    "Out-of-order fallback")
++        return {**report,"outcome":"cancelled","reason":reasons[cancelled[0][1]]}
++    cap.require(len(success)==len(head)==len(commit)==1 and not fallback and success[0][1]==commit[0][1]==count==43,
++                "Incomplete or unproven successful scheduler")
++    cap.require(begin[0][2]<=work[0][2]<=work[-1][2]<=commit[0][2]<install<=head[0][2]<=success[0][2],
++                "Deadline work not correlated with actual installed snapshot")
++    return {**report,"outcome":"committed","post_apply_headroom_us":head[0][1],
++            "retained_500us_reserve_after_apply":head[0][1]>=500}
++
++
++def describe(root):
++    """Associate the numeric stages with one real claim/install; do not aggregate later batch activity."""
++    arm=score(root)
++    first=arm["first_10_to_20"]
++    cap.require(arm["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND")=="1"
++                and first.get("triggering_gesture")==3 and all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]),
++                "Not the verified fast fixture workload")
++    claim=first["claim_mach"]
++    with (root/"stages.tsv").open() as source:
++        rows=list(csv.DictReader(source,delimiter="\t"))
++    claims=[int(r["mach"]) for r in rows if r["kind"]=="claim" and r["count"]=="10" and int(r["mach"])>=claim]
++    cap.require(len(claims)==1,"Ambiguous first local claim")
++    next_claim=next((int(r["mach"]) for r in rows if r["kind"]=="claim" and int(r["mach"])>claims[0]),None)
++    scope=[r for r in rows if int(r["mach"])>=claims[0] and (next_claim is None or int(r["mach"])<next_claim)]
++    return {**verify(scope,"FST_TRIAL_DEADLINE_PREFIT" in arm["launch"]["flags"],first["installed_mach"]),
++            "crossed_during_coast":first["cross_during_coast"],"synchronous_jump_pt":first["synchronous_apply_offset_change_pt"],
++            "eight_coast_p99_ms":[c["frame_presentation"]["presentation_interval_p99_ns"]/1e6 for c in arm["coasts"]]}
++
++
++if __name__=="__main__":
++    print(json.dumps({Path(v).name:describe(Path(v).resolve(strict=True)) for v in sys.argv[1:]},indent=2,allow_nan=False))

@@ -1,0 +1,19 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
+index 2d2099422..3ac901d67 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift
+@@ -45,6 +45,14 @@ final class UKCardRowControl: UIControl {
+     override var isHighlighted: Bool {
+         didSet { alpha = isHighlighted ? 0.55 : 1 }
+     }
++
++    override func accessibilityActivate() -> Bool {
++        guard isAccessibilityElement, isEnabled, isUserInteractionEnabled, let onTap else {
++            return super.accessibilityActivate()
++        }
++        onTap()
++        return true
++    }
+ }
+ 
+ // MARK: - Leaderboards

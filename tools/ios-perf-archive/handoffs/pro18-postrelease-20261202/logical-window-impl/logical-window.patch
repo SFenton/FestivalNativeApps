@@ -1,0 +1,167 @@
+diff --git a/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift b/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
+index 4f8574f80..55e7cf512 100644
+--- a/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
++++ b/apple/Sources/FestivalUI/App/FestivalSession+Suggestions.swift
+@@ -55,6 +55,33 @@ enum SuggestionsPaginationPolicy {
+         return prefetchedIndex >= max(0, itemCount - trailingCardCount)
+     }
+ 
++    /// Whether native forward motion reached the lead in the grouped, initial compact page.
++    ///
++    /// A filtered or already-continued list must retain the existing prefetch and viewport
++    /// fallbacks rather than cascade from the stationary grouped cell on each appended batch.
++    ///
++    /// - Parameters:
++    ///   - groupedVisibleIndex: Furthest actually visible logical category in the grouped cell.
++    ///   - visibleItemCount: Categories currently eligible after filtering.
++    ///   - generatedItemCount: Categories generated for the current mix.
++    ///   - pageSize: One generated Suggestions page.
++    ///   - movingForward: Whether the collection advanced under native forward motion.
++    /// - Returns: True when the grouped first page reached its normal trailing threshold.
++    static func shouldContinue(
++        groupedVisibleIndex: Int?,
++        visibleItemCount: Int,
++        generatedItemCount: Int,
++        pageSize: Int,
++        movingForward: Bool
++    ) -> Bool {
++        guard movingForward, pageSize > 0,
++              visibleItemCount == pageSize, generatedItemCount == pageSize,
++              let groupedVisibleIndex else {
++            return false
++        }
++        return shouldContinue(prefetchedIndex: groupedVisibleIndex, itemCount: visibleItemCount)
++    }
++
+     /// Identity of one scheduled local continuation request.
+     struct Token: Equatable, Sendable {
+         let mixGeneration: Int
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 5f0c2afd1..9f94df114 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -187,6 +187,14 @@ final class UKSuggestionsViewController:
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
++    private let usesLogicalPageLeadTrial =
++        ProcessInfo.processInfo.environment["FST_TRIAL_LOGICAL_PAGE_LEAD"] == "1"
++    private var isLogicalPageLeadTrialEligible: Bool {
++        usesLogicalPageLeadTrial && usesCompactRows && mode == .list && inner == nil
++            && viewModel.loadState == .loaded
++            && visibleList.count == SuggestionsViewModel.pageSize
++            && viewModel.categories.count == SuggestionsViewModel.pageSize
++    }
+     #if DEBUG
+     private let drivesPerfContinuation =
+         ProcessInfo.processInfo.environment["FST_PERF_PROBE_CONTINUATION"] == "1"
+@@ -1053,17 +1061,25 @@ final class UKSuggestionsViewController:
+         }
+         entranceScopes.values.forEach { $0.noteContentOffset(scrollView.contentOffset.y) }
+         let offset = scrollView.contentOffset.y
+-        if let lastArtworkOffset, let next = SongsArtworkDirection.changed(from: lastArtworkOffset, to: offset), next != artworkDirection {
+-            artworkDirection = next
++        let motion = lastArtworkOffset.flatMap { SongsArtworkDirection.changed(from: $0, to: offset) }
++        if let motion, motion != artworkDirection {
++            artworkDirection = motion
+             updateArtworkWindow()
+         }
+         lastArtworkOffset = offset
+-        if groupSize > 1 { refreshVisibleBatch() }
++        if groupSize > 1 {
++            refreshVisibleBatch(
++                movingForward: motion == .forward
++                    && (scrollView.isDragging || scrollView.isDecelerating)
++            )
++        }
+         #if DEBUG
+         let drivesContinuation = drivesPerfContinuation
+         #else
+         let drivesContinuation = false
+         #endif
++        // This trial replaces the distance heuristic only for the grouped full first page.
++        if isLogicalPageLeadTrialEligible { return }
+         guard scrollView.isDragging || scrollView.isDecelerating || drivesContinuation else { return }
+         let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+         let remaining = scrollView.contentSize.height - visibleBottom
+@@ -1076,7 +1092,7 @@ final class UKSuggestionsViewController:
+     // MARK: Entrances
+ 
+     /// Starts covers and entrances only for cards that intersect the real scrolling viewport.
+-    private func refreshVisibleBatch() {
++    private func refreshVisibleBatch(movingForward: Bool = false) {
+         #if DEBUG
+         let measurement = UIKitLayoutCostProbe.begin(.suggestionVisibleScan)
+         defer { UIKitLayoutCostProbe.end(measurement) }
+@@ -1084,6 +1100,7 @@ final class UKSuggestionsViewController:
+         guard artworkVisible, !collection.isHidden, collection.window?.windowScene?.activationState == .foregroundActive,
+               !FestivalSheetCoverage.shared.isCovered, let dataSource else { return }
+         var visible: Set<Int> = []
++        var groupedVisibleIndex: Int?
+         for cell in collection.visibleCells {
+             guard let path = collection.indexPath(for: cell), let item = dataSource.itemIdentifier(for: path) else { continue }
+             if let id = item.continuationCategory, let index = logicalIndices[id] {
+@@ -1094,7 +1111,10 @@ final class UKSuggestionsViewController:
+             if let batch = cell as? UKSuggestionInitialBatchCell {
+                 let viewport = collection.convert(collection.bounds, to: batch.contentView)
+                 for (id, card) in zip(ids, batch.cards) where !card.frame.isEmpty && viewport.intersects(card.frame) {
+-                    if let index = logicalIndices[id] { visible.insert(index) }
++                    if let index = logicalIndices[id] {
++                        visible.insert(index)
++                        groupedVisibleIndex = max(groupedVisibleIndex ?? index, index)
++                    }
+                     card.beginDeferredArtwork()
+                     enterCard(id, view: card)
+                 }
+@@ -1105,6 +1125,17 @@ final class UKSuggestionsViewController:
+             previousDirection = artworkDirection
+             updateArtworkWindow()
+         }
++        guard isLogicalPageLeadTrialEligible,
++              SuggestionsPaginationPolicy.shouldContinue(
++                  groupedVisibleIndex: groupedVisibleIndex,
++                  visibleItemCount: visibleList.count,
++                  generatedItemCount: viewModel.categories.count,
++                  pageSize: SuggestionsViewModel.pageSize,
++                  movingForward: movingForward
++              ) else {
++            return
++        }
++        requestContinuation()
+     }
+ 
+     /// Opens the entrance window for the initial batch of the current mix.
+diff --git a/apple/Tests/FestivalUITests/SuggestionsRenderTests.swift b/apple/Tests/FestivalUITests/SuggestionsRenderTests.swift
+index c4b16a0e4..2b80e4566 100644
+--- a/apple/Tests/FestivalUITests/SuggestionsRenderTests.swift
++++ b/apple/Tests/FestivalUITests/SuggestionsRenderTests.swift
+@@ -468,6 +468,29 @@ struct SuggestionsPaginationPolicyTests {
+         #expect(!SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 0, itemCount: 0))
+     }
+ 
++    @Test func groupedFirstPageLeadRequiresActualForwardDemand() {
++        #expect(!SuggestionsPaginationPolicy.shouldContinue(
++            groupedVisibleIndex: 7, visibleItemCount: 10, generatedItemCount: 10,
++            pageSize: 10, movingForward: false
++        ))
++        #expect(!SuggestionsPaginationPolicy.shouldContinue(
++            groupedVisibleIndex: 6, visibleItemCount: 10, generatedItemCount: 10,
++            pageSize: 10, movingForward: true
++        ))
++        #expect(SuggestionsPaginationPolicy.shouldContinue(
++            groupedVisibleIndex: 7, visibleItemCount: 10, generatedItemCount: 10,
++            pageSize: 10, movingForward: true
++        ))
++        #expect(!SuggestionsPaginationPolicy.shouldContinue(
++            groupedVisibleIndex: 6, visibleItemCount: 7, generatedItemCount: 10,
++            pageSize: 10, movingForward: true
++        ))
++        #expect(!SuggestionsPaginationPolicy.shouldContinue(
++            groupedVisibleIndex: 9, visibleItemCount: 10, generatedItemCount: 20,
++            pageSize: 10, movingForward: true
++        ))
++    }
++
+     /// Repeated scroll/prefetch callbacks do not duplicate a batch. A new batch, filter or
+     /// mix gets a fresh request; no provider observation alone changes the token.
+     @Test func continuationClaimsRejectDuplicatesAndStaleGenerations() {

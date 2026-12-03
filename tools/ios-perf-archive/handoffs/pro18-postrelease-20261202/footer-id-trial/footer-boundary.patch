@@ -1,0 +1,197 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -105,6 +105,27 @@
+ 
+ // MARK: - Suggestions
+ 
++/// The compact Suggestions footer's installed feed boundary.
++struct UKSuggestionFooterBoundary: Hashable {
++    let mixGeneration: Int
++    let batchGeneration: Int
++
++    /// Resolves the footer's opt-in compact snapshot identity.
++    ///
++    /// - Parameters:
++    ///   - enabled: Whether the launch opted into the candidate.
++    ///   - compactRows: Whether this page is rendering its compact phone rows.
++    ///   - mixGeneration: The currently rendered Suggestions mix.
++    ///   - batchGeneration: The currently rendered local pagination batch.
++    /// - Returns: A feed-boundary identity, or `nil` when the original footer identity applies.
++    static func trial(
++        enabled: Bool, compactRows: Bool, mixGeneration: Int, batchGeneration: Int
++    ) -> Self? {
++        guard enabled, compactRows else { return nil }
++        return Self(mixGeneration: mixGeneration, batchGeneration: batchGeneration)
++    }
++}
++
+ /// `/suggestions`: score-driven song suggestions for the selected player
+ /// (``SuggestionsScreen``). One titled card per generated category, ten categories a page,
+ /// the next page loaded as the player nears the end, a Filter sheet for instrument and
+@@ -120,11 +141,19 @@
+         case heading(String)
+         case song(String, String)
+         case footer
++        case trialFooter(UKSuggestionFooterBoundary)
++
++        var isFooter: Bool {
++            switch self {
++            case .footer, .trialFooter: true
++            case .categories, .heading, .song: false
++            }
++        }
+ 
+         var continuationCategory: String? {
+             switch self {
+             case .heading(let id), .song(let id, _): id
+-            case .categories, .footer: nil
++            case .categories, .footer, .trialFooter: nil
+             }
+         }
+     }
+@@ -187,6 +216,8 @@
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
++    private let trialFooterBoundaryIdentity =
++        ProcessInfo.processInfo.environment["FST_TRIAL_FOOTER_BOUNDARY"] == "1"
+     #if DEBUG
+     private let drivesPerfContinuation =
+         ProcessInfo.processInfo.environment["FST_PERF_PROBE_CONTINUATION"] == "1"
+@@ -318,8 +349,19 @@
+         case let .categories(ids): "categories:\(ids.joined(separator: ","))"
+         case let .heading(id): "heading:\(id)"
+         case let .song(category, song): "song:\(category):\(song)"
+-        case .footer: "footer"
++        case .footer, .trialFooter: "footer"
+         }
++    }
++
++    /// Resolves the footer identifier used by the next diffable snapshot.
++    private func snapshotFooterItem() -> Item {
++        if let boundary = UKSuggestionFooterBoundary.trial(
++            enabled: trialFooterBoundaryIdentity, compactRows: usesCompactRows,
++            mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration
++        ) {
++            return .trialFooter(boundary)
++        }
++        return .footer
+     }
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+@@ -558,20 +600,22 @@
+         if renderedBoundary == token, renderedRevision == session.publicationRevision,
+            groupSize == desiredGroupSize, usesCompactRows, !collection.isHidden, inner == nil,
+            viewModel.loadState == .loaded, let dataSource {
+-            if footer != renderedFooter {
+-                if renderedFooter?.more != footer.more {
+-                    heights[.footer] = nil
+-                    collection.collectionViewLayout.invalidateLayout()
+-                }
+-                if let path = dataSource.indexPath(for: .footer),
+-                   let cell = collection.cellForItem(at: path) as? UKSuggestionFooterCell {
+-                    cell.configure(hasMore: footer.more, isLoadingMore: footer.loading) { [weak self] in
+-                        Task { @MainActor in await self?.refresh() }
++            if let installedFooter = dataSource.snapshot().itemIdentifiers.first(where: \.isFooter) {
++                if footer != renderedFooter {
++                    if renderedFooter?.more != footer.more {
++                        heights[installedFooter] = nil
++                        collection.collectionViewLayout.invalidateLayout()
+                     }
++                    if let path = dataSource.indexPath(for: installedFooter),
++                       let cell = collection.cellForItem(at: path) as? UKSuggestionFooterCell {
++                        cell.configure(hasMore: footer.more, isLoadingMore: footer.loading) { [weak self] in
++                            Task { @MainActor in await self?.refresh() }
++                        }
++                    }
++                    renderedFooter = footer
+                 }
+-                renderedFooter = footer
++                return
+             }
+-            return
+         }
+         cancelCardWarmup()
+         #if DEBUG
+@@ -658,18 +702,22 @@
+         snapshot.appendSections(usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
+         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
+-        snapshot.appendItems([.footer], toSection: .footer)
+-        if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
++        let footerItem = snapshotFooterItem()
++        snapshot.appendItems([footerItem], toSection: .footer)
++        let nextItems = Set(snapshot.itemIdentifiers)
++        if inputsChanged || nextItems != existing {
+             collection.ukScrollReflowIntentDidChange()
+         }
+-        snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
+-        for removed in existing.subtracting(snapshot.itemIdentifiers) {
++        snapshot.reconfigureItems(
++            (changed + [footerItem]).filter { existing.contains($0) && nextItems.contains($0) }
++        )
++        for removed in existing.subtracting(nextItems) {
+             heights[removed] = nil
+             if case let .heading(id) = removed { headings[id] = nil }
+         }
+         compactItems = usesCompactRows ? snapshot.sectionIdentifiers.map { snapshot.itemIdentifiers(inSection: $0) } : []
+         for id in changed { heights[id] = nil }
+-        heights[.footer] = nil
++        heights[footerItem] = nil
+         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+@@ -724,7 +772,7 @@
+                     card.beginDeferredArtwork()
+                 }
+                 return cell
+-            case .footer:
++            case .footer, .trialFooter:
+                 let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionFooterCell.reuse, for: indexPath) as! UKSuggestionFooterCell
+                 cell.configure(hasMore: self.viewModel.hasMore, isLoadingMore: self.viewModel.isLoadingMore) { [weak self] in
+                     Task { @MainActor in await self?.refresh() }
+@@ -948,7 +996,7 @@
+             }
+             height = body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
+                 + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
+-        case .footer:
++        case .footer, .trialFooter:
+             let footer = UKSuggestionFooterCell()
+             footer.configure(hasMore: viewModel.hasMore, isLoadingMore: viewModel.isLoadingMore, startNewMix: {})
+             height = UKSelfSizing.fittingHeight(of: footer.contentView, width: width)
+--- a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+@@ -46,6 +46,33 @@
+         }
+     }
+ 
++    @Test("Suggestions compact footer identity advances only at an opted-in feed boundary")
++    func suggestionsCompactFooterIdentityAdvancesAtFeedBoundary() throws {
++        #expect(UKSuggestionFooterBoundary.trial(
++            enabled: false, compactRows: true, mixGeneration: 1, batchGeneration: 1
++        ) == nil)
++        #expect(UKSuggestionFooterBoundary.trial(
++            enabled: true, compactRows: false, mixGeneration: 1, batchGeneration: 1
++        ) == nil)
++
++        let first = try #require(UKSuggestionFooterBoundary.trial(
++            enabled: true, compactRows: true, mixGeneration: 1, batchGeneration: 1
++        ))
++        let unchanged = try #require(UKSuggestionFooterBoundary.trial(
++            enabled: true, compactRows: true, mixGeneration: 1, batchGeneration: 1
++        ))
++        let nextBatch = try #require(UKSuggestionFooterBoundary.trial(
++            enabled: true, compactRows: true, mixGeneration: 1, batchGeneration: 2
++        ))
++        let nextMix = try #require(UKSuggestionFooterBoundary.trial(
++            enabled: true, compactRows: true, mixGeneration: 2, batchGeneration: 2
++        ))
++
++        #expect(first == unchanged)
++        #expect(first != nextBatch)
++        #expect(nextBatch != nextMix)
++    }
++
+     @Test("Two native boards recover independent recycled rows after their offsets clamp")
+     func twoBoardsRecoverRecycledReflowAnchors() throws {
+         let host = UIViewController()

@@ -1,0 +1,125 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift
+@@ -29,7 +29,10 @@
+ /// section, owner #596). One button element, spoken as its members and shared song count.
+ final class UKPlayerBandRowView: UIControl {
+-    private let entry: PlayerBandEntry
++    private var entry: PlayerBandEntry
+     private let card: UKCardView?
+-    private let onOpen: (AppRoute) -> Void
++    private let identifierOverride: String?
++    private var onOpen: (AppRoute) -> Void
++    private var names: [UKRowLabel] = []
++    private let countLabel = UKLabel(style: .caption1)
+ 
+     /// Creates the row.
+@@ -47,13 +50,13 @@
+         self.entry = entry
+         self.onOpen = onOpen
++        identifierOverride = identifier
+         card = grouped ? nil : UKCardView(cornerRadius: UKProfileMetrics.rowCornerRadius)
+         super.init(frame: .zero)
+         translatesAutoresizingMaskIntoConstraints = false
+         build(cardInsets: cardInsets)
++        updateValues()
+         isAccessibilityElement = true
+-        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
+         accessibilityHint = "Opens band"
+         accessibilityTraits = .button
+-        accessibilityIdentifier = identifier ?? "fst.player-bands.row.\(entry.id)"
+         addAction(UIAction { [weak self] _ in
+             guard let self else { return }
+@@ -68,4 +71,26 @@
+     private var route: AppRoute {
+         .band(bandId: entry.bandId, name: entry.membersLabel, bandType: entry.bandType, teamKey: entry.teamKey)
++    }
++
++    /// Rebinds a card whose member lines have the same instrument artwork in the same order.
++    ///
++    /// - Parameters:
++    ///   - next: The band whose values and destination replace the previous band's.
++    ///   - onOpen: The current navigation action.
++    /// - Returns: False if the caller needs a new member hierarchy.
++    func updateIfCompatible(_ next: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) -> Bool {
++        guard next.members.count == entry.members.count,
++              zip(next.members, entry.members).allSatisfy({ $0.instruments == $1.instruments }) else { return false }
++        entry = next
++        self.onOpen = onOpen
++        updateValues()
++        return true
++    }
++
++    private func updateValues() {
++        for (name, member) in zip(names, entry.members) { name.text = member.resolvedName }
++        countLabel.text = "\(entry.appearanceCount.formatted()) songs together"
++        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
++        accessibilityIdentifier = identifierOverride ?? "fst.player-bands.row.\(entry.id)"
+     }
+ 
+@@ -84,5 +109,6 @@
+         details.isUserInteractionEnabled = false
+         for member in entry.members {
+-            let name = UKRowLabel(member.resolvedName)
++            let name = UKRowLabel()
++            names.append(name)
+             let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
+                 UKInstrumentIconView($0, size: 22, hidesFromAccessibility: true)
+@@ -96,5 +122,5 @@
+             details.addArrangedSubview(row)
+         }
+-        details.addArrangedSubview(UKLabel("\(entry.appearanceCount.formatted()) songs together", style: .caption1))
++        details.addArrangedSubview(countLabel)
+         let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
+         chevron.tintColor = BrandUIColors.textMuted
+--- a/apple/Sources/FestivalUI/UIKit/Features/Profile/UKPlayerBandsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Profile/UKPlayerBandsViewController.swift
+@@ -285,4 +285,5 @@
+     ///   - onOpen: Opens the band's page.
+     func configure(entry: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) {
++        if row?.updateIfCompatible(entry, onOpen: onOpen) == true { return }
+         row?.removeFromSuperview()
+         let next = UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
+--- a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+@@ -13,4 +13,41 @@
+         var page = 1
+         var applications = 0
++    }
++
++    @Test("Player Bands rebinds member names, count and destination without keeping the old band")
++    func playerBandReuseUpdatesValuesAndNavigation() throws {
++        func entry(_ id: String, count: Int, firstInstrument: Instrument) -> PlayerBandEntry {
++            let members = [firstInstrument, .bass].enumerated().map { index, instrument in
++                BandMember(accountId: "\(id)-\(index)", displayName: "\(id) \(index)", instruments: [instrument.rawValue],
++                           score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)
++            }
++            return PlayerBandEntry(bandId: id, teamKey: "team-\(id)", bandType: "Band_Duets", appearanceCount: count, members: members)
++        }
++        let cell = UKPlayerBandCell()
++        var oldActionCalled = false
++        let first = entry("first", count: 2, firstInstrument: .lead)
++        cell.configure(entry: first) { _ in oldActionCalled = true }
++        let row = try #require(descendants(of: UKPlayerBandRowView.self, in: cell).first)
++        let tree = viewTreeIdentifiers(row)
++
++        var openedTeam: String?
++        let second = entry("second", count: 9, firstInstrument: .lead)
++        cell.prepareForReuse()
++        cell.configure(entry: second) { route in
++            if case let .band(_, _, _, teamKey) = route { openedTeam = teamKey }
++        }
++        #expect(descendants(of: UKPlayerBandRowView.self, in: cell).first === row)
++        #expect(viewTreeIdentifiers(row) == tree)
++        #expect(row.accessibilityIdentifier == "fst.player-bands.row.second")
++        #expect(row.accessibilityLabel == "second 0 + second 1, 9 songs together")
++        #expect(descendants(of: UKRowLabel.self, in: row).contains { $0.text == "second 0" })
++        #expect(descendants(of: UKLabel.self, in: row).contains { $0.text == "9 songs together" })
++        row.sendActions(for: .touchUpInside)
++        #expect(!oldActionCalled && openedTeam == "team-second")
++
++        cell.configure(entry: entry("third", count: 3, firstInstrument: .drums)) { _ in }
++        let replacement = try #require(descendants(of: UKPlayerBandRowView.self, in: cell).first)
++        #expect(replacement !== row)
++        #expect(descendants(of: UKInstrumentIconView.self, in: replacement).contains { $0.instrument == .drums })
+     }
+ 

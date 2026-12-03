@@ -1,0 +1,51 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 5f0c2afd1..4512e1939 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -171,4 +171,5 @@ final class UKSuggestionsViewController:
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
++    private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+@@ -325,4 +326,5 @@ final class UKSuggestionsViewController:
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        groupedDrag = nil
+         cancelCardWarmup()
+         artworkVisible = false
+@@ -1036,4 +1038,9 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
++        groupedDrag = nil
++        if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
++           initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
++            groupedDrag = (collection.contentOffset.y, boundary)
++        }
+         ProductionEventSignposts.suggestionsDragBegan()
+     }
+@@ -1045,4 +1052,24 @@ final class UKSuggestionsViewController:
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
++        if !decelerate { prefetchSettledFirstBatch() }
++    }
++
++    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        if scrollView === collection { prefetchSettledFirstBatch() }
++    }
++
++    /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
++    /// Apply the existing trailing-card rule once the reader finishes a forward gesture.
++    private func prefetchSettledFirstBatch() {
++        guard let drag = groupedDrag else { return }
++        groupedDrag = nil
++        guard usesCompactRows, canWarmCards(), gate?.contentView.isUserInteractionEnabled == true,
++              drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
++              session.selectedPlayer?.accountId == loadedAccountId,
++              visibleList.count == groupSize, collection.contentOffset.y > drag.start,
++              let last = previousVisible.max(),
++              SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: last, itemCount: visibleList.count)
++        else { return }
++        requestContinuation()
+     }
+ 

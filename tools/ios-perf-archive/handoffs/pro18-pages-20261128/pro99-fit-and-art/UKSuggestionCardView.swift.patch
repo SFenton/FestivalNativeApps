@@ -1,0 +1,64 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift
+@@ -487,6 +487,9 @@
+ /// the title, description and (for a single-instrument category) its instrument icon above
+ /// the card, the song rows flat inside it.
+ final class UKSuggestionCardView: UIView {
++    private let topHolder = UIView()
++    private var songRows: [UKSuggestionSongRowView] = []
++    private static let headerGap: CGFloat = 8
+     /// One actual cell measurement belongs to this immutable category; stale widths
+     /// and traits never share a fit, and accessibility text always measures afresh.
+     var measuredCell: (width: CGFloat, traits: UITraitCollection, height: CGFloat)?
+@@ -533,7 +536,6 @@
+         if let categoryInstrument {
+             top.addArrangedSubview(UKInstrumentIconView(categoryInstrument, size: 36, hidesFromAccessibility: true))
+         }
+-        let topHolder = UIView()
+         top.translatesAutoresizingMaskIntoConstraints = false
+         topHolder.addSubview(top)
+         NSLayoutConstraint.activate([
+@@ -541,7 +543,7 @@
+             top.topAnchor.constraint(equalTo: topHolder.topAnchor), top.bottomAnchor.constraint(equalTo: topHolder.bottomAnchor),
+         ])
+         let group = UKGroupSectionView(rows: .flush(separatorInset: FestivalGroupRows.padded.separatorInset))
+-        group.setRows(category.songs.map { item in
++        songRows = category.songs.map { item in
+             let row = UKSuggestionSongRowView(
+                 item: item, session: session, categoryKey: category.key, categoryInstrument: categoryInstrument,
+                 currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation,
+@@ -552,10 +554,11 @@
+             )
+             if let onSelect { row.onSelect = { onSelect(item.song) } }
+             return row
+-        })
++        }
++        group.setRows(songRows)
+         let stack = UIStackView(arrangedSubviews: [topHolder, group])
+         stack.axis = .vertical
+-        stack.spacing = 8
++        stack.spacing = Self.headerGap
+         stack.translatesAutoresizingMaskIntoConstraints = false
+         addSubview(stack)
+         stack.ukPin(to: self)
+@@ -569,5 +572,20 @@
+ 
+     @available(*, unavailable)
+     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
++
++    func boundedHeight(at width: CGFloat) -> CGFloat? {
++        guard !songRows.isEmpty else { return nil }
++        var height = CGFloat(songRows.count - 1) * FestivalLeadingHairline.height
++        for row in songRows {
++            let h = row.intrinsicContentSize.height
++            guard h > 0 else { return nil }
++            height += max(44, h)
++        }
++        let header = topHolder.systemLayoutSizeFitting(
++            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
++            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
++        )
++        return ceil(header.height + Self.headerGap + height)
++    }
+ }
+ #endif

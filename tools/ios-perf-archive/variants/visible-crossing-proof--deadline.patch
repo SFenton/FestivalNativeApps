@@ -1,0 +1,1720 @@
+diff --git a/append_frames.py b/append_frames.py
+deleted file mode 100644
+index 1af3a94dd35196bc461ef8b1e526e689618ed776..0000000000000000000000000000000000000000
+--- a/append_frames.py
++++ /dev/null
+@@ -1,51 +0,0 @@
+-"""Attribute, but never silently remove, full-frame intervals overlapping local snapshot application."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from capture import cap
+-from apple_perf import frame_presentations, mach_window_ns, read_trace_table
+-from live_suggestions_score import _requested_cadence
+-
+-
+-def report(directory):
+-    p = Path(directory)
+-    m = json.loads((p/"provenance.json").read_bytes())
+-    cap.require(m["target_verified"], "Missing target proof")
+-    def rows(name):
+-        with (p/name).open() as f:
+-            return list(csv.DictReader(f, delimiter="\t"))
+-    def table(name):
+-        return read_trace_table((p/(name+".xml")).read_text())
+-    clk, swaps = table("time-info"), table("display-surface-swap")
+-    lifetime = table("coreanimation-lifetime-interval")
+-    frames = frame_presentations(lifetime)
+-    interval = {r["swap-id"]:(int(r["start"]),int(r["start"])+int(r["duration"])) for r in lifetime
+-                if r.get("swap-id") and r.get("start") and r.get("duration")}
+-    def ns(row):
+-        t = int(row["mach"])
+-        return mach_window_ns(clk,t,t+1)[0]
+-    geom, gestures = rows("append-geometry.tsv"), rows("pro18-native-gesture.tsv")
+-    records=[]
+-    for left,right in zip(geom,geom[1:]):
+-        if (left["phase"],right["phase"])!=("before","after"): continue
+-        begin,end=ns(left),ns(right)
+-        overlapped=[(a,b) for a,b in zip(frames,frames[1:]) if a["presented_ns"]<end and b["presented_ns"]>begin]
+-        fs=([overlapped[0][0]]+[b for _,b in overlapped]) if overlapped else []
+-        ca=[f for f in frames if interval[f["swap_id"]][0] < end and interval[f["swap_id"]][1] > begin]
+-        actual=[(b["presented_ns"]-a["presented_ns"])/1e6 for a,b in overlapped]
+-        phase=next((x["kind"] for x,y in zip(gestures,gestures[1:]) if ns(x)<=begin<ns(y)),"outside")
+-        records.append({"categories":int(left["count"]),"wall_ms":(end-begin)/1e6,"phase_at_start":phase,
+-            "synchronous_offset_change":float(right["y"])-float(left["y"]),
+-            "overlapping_presentation_gaps_ms":actual,"requested_diagnostic":_requested_cadence(fs,swaps),
+-            "overlapping_lifetime_hitches":[{"ms":f["hitch_ms"],"type":f["hitch_type"]} for f in ca if f["hitch_ms"]>0],
+-            "overlapping_max_render_ms":max((f["render_ms"] for f in ca if f["render_ms"] is not None),default=None)})
+-    return records
+-
+-
+-if __name__=="__main__":
+-    for name in sys.argv[1:]:
+-        p=Path(name);d=report(p);(p/"snapshot-frames.json").write_text(json.dumps(d,indent=2,allow_nan=False)+"\n")
+-        print(p.name,[(r["categories"],round(r["wall_ms"],2),r["phase_at_start"],
+-                       round(max(r["overlapping_presentation_gaps_ms"],default=0),2),
+-                       r["requested_diagnostic"]["late_actual_over_request_count"],r["overlapping_lifetime_hitches"]) for r in d])
+diff --git a/append_motion.py b/append_motion.py
+deleted file mode 100644
+index 0306e0d32c4603a0241e06548ec7ba23da272b7e..0000000000000000000000000000000000000000
+--- a/append_motion.py
++++ /dev/null
+@@ -1,54 +0,0 @@
+-"""Measure native offset discontinuities at a real feed append, independently of frame-rate grading."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-
+-from capture import cap
+-
+-
+-def observations(directory):
+-    p = Path(directory)
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    cap.require(m["target_verified"] and m["case"] == "suggestions" and m["low_power_verified"], "Wrong measurement target")
+-    def rows(name):
+-        with (p / name).open() as f:
+-            return list(csv.DictReader(f, delimiter="\t"))
+-    motion, geometry, changes = rows("pro18-native-gesture.tsv"), rows("append-geometry.tsv"), rows("feed-boundaries.tsv")
+-    output = []
+-    for i, prev in enumerate(geometry):
+-        if prev["phase"] != "before" or not i:
+-            continue
+-        after = geometry[i+1:i+3]
+-        cap.require(len(after) == 2 and [r["phase"] for r in after] == ["after", "next-turn"]
+-                    and all(r["count"] == prev["count"] for r in after), "Missing post-apply observation")
+-        lo, hi = int(prev["mach"]), int(after[-1]["mach"])
+-        cap.require(lo < int(after[0]["mach"]) < hi, "Ambiguous snapshot order")
+-        claims = [r for r in changes if r["kind"] == "claim" and int(r["mach"]) < lo]
+-        cap.require(claims and int(claims[-1]["categories"]) < int(prev["count"]), "Not a witnessed append")
+-        before_y, old_end = float(prev["y"]), float(prev["max_y"])
+-        end_y, new_end = float(after[-1]["y"]), float(after[-1]["max_y"])
+-        growth = new_end - old_end
+-        active = any(r[k] != "false" for r in [prev, *after] for k in ("tracking", "dragging", "decelerating"))
+-        surrounds = [r for r in motion if int(r["mach"]) <= lo]
+-        settled = surrounds[-1] if surrounds and surrounds[-1]["kind"] == "settled" else None
+-        uninterrupted = settled is not None and not any(lo <= int(r["mach"]) <= hi for r in motion)
+-        output.append({"old_count": int(claims[-1]["categories"]), "new_count": int(prev["count"]),
+-                       "post_settle": uninterrupted and not active, "settled_y": float(settled["offset"]) if settled else None,
+-                       "before_y": before_y, "immediate_y": float(after[0]["y"]), "next_turn_y": end_y,
+-                       "old_bottom": old_end, "new_bottom": new_end, "content_growth": growth,
+-                       "append_offset_delta": end_y - before_y, "old_end_distance": old_end - before_y,
+-                       "at_old_end": abs(before_y-old_end) <= 1,
+-                       "immediately_followed_moved_footer": growth > 100 and abs((float(after[0]["y"]) - before_y) - growth) <= 1,
+-                       "pinned_to_new_end": growth > 100 and abs(end_y-new_end) <= 1,
+-                       "stationary_position_preserved": abs(end_y-before_y) <= 1 if uninterrupted and not active else None})
+-    return output
+-
+-
+-if __name__ == "__main__":
+-    for name in sys.argv[1:]:
+-        p = Path(name)
+-        report = observations(p)
+-        (p / "append-motion.json").write_text(json.dumps(report, indent=2) + "\n")
+-        print(p.name, [(e["old_count"], e["new_count"], e["post_settle"], round(e["append_offset_delta"], 1), e["at_old_end"])
+-                       for e in report])
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift
+index bd801ac9f21375630ed6ce7f5987829f293c52d3..7d8af9e0bae5ffdf7633288111251032a78a227a 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionCardView.swift
+@@ -177,6 +177,16 @@ final class UKSuggestionSongRowView: UIControl {
+     private var content: UIView?
+     private typealias Info = (art: UKArtworkTileView, title: UKRowLabel, artist: UKRowLabel)
+     private var compactInfo: Info?
++    #if FST_NATIVE_FIXTURE
++    /// The already-mounted compact title; never creates or lays out a view.
++    var fixtureMountedTitle: UILabel? { compactInfo?.title }
++
++    /// Confirms the reused row and its mounted title still match the installed item.
++    func fixtureMatches(category: String, song: String) -> Bool {
++        categoryKey == category && item.id == song && !item.song.title.isEmpty
++            && compactInfo?.title.text == item.song.title
++    }
++    #endif
+     private var compactMetadata: UIView?
+     private var metaSize: CGSize = .zero
+     private var stacksMetadata = false
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 03ae54bceacb1b2295d3ec127eccb865abe37b3d..3c976bb1055db596e942bd1d57d23dd468e60510 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -3,6 +3,126 @@ import FestivalCore
+ import FestivalDesign
+ import UIKit
+ 
++// MARK: - Deadline prefit gate
++
++// deadline-prefit-policy-begin
++struct UKDeadlinePrefitGate {
++    static let maximumUpdateTurns = 16
++    static let maximumItemsPerTurn = 12
++    static let maximumWallNanoseconds: UInt64 = 300_000_000
++    static let workGrantNanoseconds: Int64 = 2_000_000
++    static let applyGrantNanoseconds: Int64 = 5_000_000
++    static let completionReserveNanoseconds: Int64 = 500_000
++
++    enum Cancellation: Int, Equatable {
++        case absoluteTimeout = 1
++        case updateTurnLimit = 2
++        case stateChanged = 3
++        case newGesture = 4
++        case deadlineOverrun = 5
++        case invalidClock = 6
++    }
++
++    enum Decision: Equatable {
++        case fit(maxItems: Int)
++        case commit
++        case skip(headroomNanoseconds: Int64)
++        case cancel(Cancellation)
++    }
++
++    static func headroomNanoseconds(deadline: TimeInterval, now: TimeInterval) -> Int64 {
++        guard deadline.isFinite, now.isFinite else { return 0 }
++        let value = (deadline - now) * 1_000_000_000
++        guard value > 0 else { return 0 }
++        return value >= Double(Int64.max) ? Int64.max : Int64(value.rounded())
++    }
++
++    static func decision(
++        currentCallback: Bool, deadline: TimeInterval?, now: TimeInterval,
++        startedAt: TimeInterval, updateTurn: Int, cursor: Int, workCount: Int
++    ) -> Decision {
++        guard now.isFinite, startedAt.isFinite, now >= startedAt else {
++            return .cancel(.invalidClock)
++        }
++        let elapsedNanoseconds = (now - startedAt) * 1_000_000_000
++        guard elapsedNanoseconds < Double(maximumWallNanoseconds) else {
++            return .cancel(.absoluteTimeout)
++        }
++        guard updateTurn <= maximumUpdateTurns else {
++            return .cancel(.updateTurnLimit)
++        }
++        guard cursor >= 0, workCount >= cursor else {
++            return .cancel(.stateChanged)
++        }
++        guard currentCallback, let deadline else {
++            return .skip(headroomNanoseconds: 0)
++        }
++        let headroom = headroomNanoseconds(deadline: deadline, now: now)
++        if cursor == workCount {
++            return headroom >= applyGrantNanoseconds + completionReserveNanoseconds
++                ? .commit : .skip(headroomNanoseconds: headroom)
++        }
++        return headroom >= workGrantNanoseconds + completionReserveNanoseconds
++            ? .fit(maxItems: min(maximumItemsPerTurn, workCount - cursor))
++            : .skip(headroomNanoseconds: headroom)
++    }
++}
++// deadline-prefit-policy-end
++
++private struct UKDeadlinePrefitUpdate {
++    let completionDeadlineTime: TimeInterval?
++    let lookupKind: Int
++}
++
++@MainActor
++private protocol UKDeadlinePrefitUpdateObserverHandle: AnyObject {
++    func start()
++    func cancel()
++}
++
++@available(iOS 18.0, *)
++@MainActor
++private final class UKDeadlinePrefitUpdateObserver: UKDeadlinePrefitUpdateObserverHandle {
++    private let updateLink: UIUpdateLink
++    private var handler: (@MainActor (UKDeadlinePrefitUpdate) -> Void)?
++
++    init(
++        view: UIView,
++        handler: @escaping @MainActor (UKDeadlinePrefitUpdate) -> Void
++    ) {
++        let updateLink = UIUpdateLink(view: view)
++        self.updateLink = updateLink
++        self.handler = handler
++        updateLink.addAction(to: .afterUpdateComplete) { [weak self] updateLink, updateInfo in
++            guard let self, updateLink === self.updateLink, updateLink.isEnabled else { return }
++            let current = updateLink.currentUpdateInfo()
++            let kind: Int
++            if let current {
++                if current === updateInfo { kind = 1 }
++                else if current.modelTime == updateInfo.modelTime && current.completionDeadlineTime == updateInfo.completionDeadlineTime { kind = 2 }
++                else { kind = 4 }
++            } else { kind = 3 }
++            // This handler uses the phase argument synchronously; it never reuses a saved update.
++            let deadline = updateInfo.completionDeadlineTime
++            self.handler?(UKDeadlinePrefitUpdate(completionDeadlineTime: deadline.isFinite && kind != 4 ? deadline : nil,
++                                                 lookupKind: kind))
++        }
++    }
++
++    func start() {
++        updateLink.isEnabled = true
++    }
++
++    func cancel() {
++        updateLink.isEnabled = false
++        handler = nil
++    }
++
++    isolated deinit {
++        updateLink.isEnabled = false
++    }
++}
++
+ // MARK: - Cells
+ 
+ /// Hosts one category card in the Suggestions list.
+@@ -180,6 +300,72 @@ final class UKSuggestionsViewController:
+     private var cardWarmToken: SuggestionCardWarmupPolicy.Token?
+     private var presentationGeneration = 0
+     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
++    #if FST_NATIVE_FIXTURE
++    private struct VisibleProofContext {
++        let token: SuggestionsPaginationPolicy.Token
++        let window: UIWindow
++        let gate: UKReloadGate
++        let player: String?
++        let revision: Int
++        let presentation: Int
++        let width: CGFloat
++        let traits: UITraitCollection
++    }
++    private static let visibleProofRun: UUID? = {
++        let env = ProcessInfo.processInfo.environment
++        guard env["FST_VISIBLE_CROSSING_PROOF"] == "1" else { return nil }
++        return env["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:))
++    }()
++    private static let visibleProofWriter = DispatchQueue(label: "fixture.visible-crossing")
++    private var visibleProofContext: VisibleProofContext?
++    private var visibleProofReleaseY: CGFloat?
++    private var visibleProofLines = "mach\tkind\tepoch\tmix\tbatch\tpresentation\trevision\twidth\tcount\tsection\tcontext\twindow\ttitle\tgeometry\topacity\ttitle_w\ttitle_h\tvisible_w\tvisible_h\talpha\n"
++    private var visibleProofWitnessedEpoch: UInt?
++    private var visibleProofOldBottom: CGFloat?
++    private var visibleProofSpanCount = 0
++    #endif
++    private struct AmortizedAppendAttempt {
++        let id: UUID
++        let gesture: UInt
++        let token: SuggestionsPaginationPolicy.Token
++        let accountID: String?
++        let publicationRevision: Int
++        let presentationGeneration: Int
++        let window: UIWindow
++        let gate: UKReloadGate
++        let width: CGFloat
++        let traits: UITraitCollection
++        let forwardOffset: CGFloat
++    }
++    private struct AmortizedAppendGeometry {
++        var heights: [Item: CGFloat] = [:]
++        var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
++    }
++    private enum AmortizedAppendWork {
++        case heading(SuggestionCategory)
++        case song(SuggestionCategory, SuggestionSongItem, FestivalGroupSegment)
++    }
++    private struct DeadlinePrefitState {
++        let id: UUID
++        let startedAt: TimeInterval
++        let work: [AmortizedAppendWork]
++        var geometry: AmortizedAppendGeometry
++        var cursor = 0
++        var updateTurn = 0
++    }
++    private var amortizedAppendAttempt: AmortizedAppendAttempt?
++    private var deadlinePrefitState: DeadlinePrefitState?
++    private var deadlinePrefitObserver: (any UKDeadlinePrefitUpdateObserverHandle)?
++    private var deadlinePrefitTimeoutTask: Task<Void, Never>?
++    private var gestureEpoch: UInt = 0
++    private var releasedEpoch: UInt?
++    private static let usesAmortizedFeedAppendTrial =
++        ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
++    private static let usesDeadlinePrefitTrial =
++        ProcessInfo.processInfo.environment["FST_TRIAL_DEADLINE_PREFIT"] == "1"
++    private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
++    private static let amortizedAppendItemsPerFrame = 12
++    private static let amortizedAppendMaximumFrames = 16
+     private struct FooterState: Equatable {
+         let more: Bool
+         let loading: Bool
+@@ -188,10 +374,8 @@ final class UKSuggestionsViewController:
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
+-    private let usesLogicalPageLeadTrial =
+-        ProcessInfo.processInfo.environment["FST_TRIAL_LOGICAL_PAGE_LEAD"] == "1"
+     private var isLogicalPageLeadTrialEligible: Bool {
+-        usesLogicalPageLeadTrial && usesCompactRows && mode == .list && inner == nil
++        Self.usesAmortizedFeedAppendTrial && usesCompactRows && mode == .list && inner == nil
+             && viewModel.loadState == .loaded
+             && visibleList.count == SuggestionsViewModel.pageSize
+             && viewModel.categories.count == SuggestionsViewModel.pageSize
+@@ -229,10 +413,15 @@ final class UKSuggestionsViewController:
+     override func viewDidLoad() {
+         super.viewDidLoad()
+         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) {
+-            (page: UKSuggestionsViewController, _) in page.collection.collectionViewLayout.invalidateLayout()
++            (page: UKSuggestionsViewController, _) in
++            page.cancelDeadlinePrefitForStateChange()
++            page.collection.collectionViewLayout.invalidateLayout()
+         }
+         observations.observe { [weak self] in
+             _ = FestivalSheetCoverage.shared.count
++            if FestivalSheetCoverage.shared.isCovered {
++                self?.cancelDeadlinePrefitForStateChange()
++            }
+             self?.updateArtworkWindow()
+             self?.viewIfLoaded?.setNeedsLayout()
+         }
+@@ -333,6 +522,8 @@ final class UKSuggestionsViewController:
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        releasedEpoch = nil
++        cancelAmortizedAppend(applyFallback: false)
+         groupedDrag = nil
+         cancelCardWarmup()
+         artworkVisible = false
+@@ -432,6 +623,7 @@ final class UKSuggestionsViewController:
+     // MARK: Build
+ 
+     override func build() {
++        cancelAmortizedAppend(applyFallback: false)
+         mode = nil
+         gate = nil
+         inner = nil
+@@ -591,6 +783,10 @@ final class UKSuggestionsViewController:
+         gate?.update(key: session.selectedPlayer?.accountId ?? "", isLoading: isFirstPageLoading)
+         inner?.removeFromSuperview()
+         inner = nil
++        #if FST_NATIVE_FIXTURE
++        let proofPrevious = renderedBoundary
++        let proofPreviousIDs = visibleList.map(\.id)
++        #endif
+         visibleList = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments)
+         var showsCollection = false
+         switch viewModel.loadState {
+@@ -644,7 +840,13 @@ final class UKSuggestionsViewController:
+         let previousItems = dataSource.snapshot().itemIdentifiers
+         let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+-        let first = Array(visibleList.prefix(groupSize))
++        let first: [SuggestionCategory]
++        if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
++            let firstPageIDs = Set(viewModel.categories.prefix(groupSize).map(\.id))
++            first = Array(visibleList.prefix { firstPageIDs.contains($0.id) })
++        } else {
++            first = Array(visibleList.prefix(groupSize))
++        }
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
+         previousVisible.removeAll()
+@@ -721,6 +923,21 @@ final class UKSuggestionsViewController:
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
++        #if FST_NATIVE_FIXTURE
++        if Self.visibleProofRun != nil, let previous = proofPrevious, proofPreviousIDs.count == 10,
++           visibleList.count == 20, Array(visibleList.prefix(10).map(\.id)) == proofPreviousIDs,
++           Set(visibleList.dropFirst(10).map(\.id)) == viewModel.latestBatchIds,
++           previous.mixGeneration == token.mixGeneration, previous.batchGeneration + 1 == token.batchGeneration,
++           previous.filter == token.filter, previous.visibleInstruments == token.visibleInstruments,
++           let window = collection.window, let gate {
++            visibleProofContext = VisibleProofContext(
++                token: token, window: window, gate: gate, player: session.selectedPlayer?.accountId,
++                revision: session.publicationRevision, presentation: presentationGeneration,
++                width: collection.bounds.width, traits: collection.traitCollection
++            )
++            visibleProofRecord("append", section: -1, title: false, geometry: false, opacity: false)
++        }
++        #endif
+         updateArtworkWindow()
+     }
+ 
+@@ -791,6 +1008,454 @@ final class UKSuggestionsViewController:
+         return card
+     }
+ 
++    // MARK: Amortized continuation sizing
++
++    /// Arms exact, fixture-only sizing for a continuation that is actually coasting forward.
++    private func armAmortizedAppend(for token: SuggestionsPaginationPolicy.Token, gesture: UInt) -> UUID? {
++        let width = max(1, collection.bounds.width - 32)
++        guard #available(iOS 17.4, *), Self.usesAmortizedFeedAppendTrial, releasedEpoch == gesture,
++              mode == .list, artworkVisible, usesCompactRows, groupSize == desiredGroupSize,
++              visibleList.count >= groupSize,
++              collection.isDecelerating, !collection.isTracking,
++              !collection.isScrollAnimating, !collection.ukScrollReflowIsActive,
++              artworkDirection == .forward, !collection.isHidden, inner == nil,
++              collection.window?.windowScene?.activationState == .foregroundActive,
++              !FestivalSheetCoverage.shared.isCovered,
++              gate?.contentView.isUserInteractionEnabled == true,
++              loadedAccountId == session.selectedPlayer?.accountId,
++              session.playerLoadState == .available,
++              renderedRevision == session.publicationRevision,
++              renderedBoundary == token, continuationClaims.latest == token,
++              viewModel.loadState == .loaded, !viewModel.isLoadingMore,
++              viewModel.mixGeneration == token.mixGeneration,
++              viewModel.batchGeneration == token.batchGeneration + 1,
++              viewModel.filter == token.filter, visibleInstruments == token.visibleInstruments,
++              renderedInstruments == token.visibleInstruments,
++              measuredAt?.width == width, measuredAt?.traits == collection.traitCollection,
++              let window = collection.window, let gate else {
++            return nil
++        }
++        let attempt = AmortizedAppendAttempt(
++            id: UUID(), gesture: gesture, token: token, accountID: loadedAccountId,
++            publicationRevision: session.publicationRevision,
++            presentationGeneration: presentationGeneration, window: window, gate: gate,
++            width: width, traits: collection.traitCollection,
++            forwardOffset: collection.contentOffset.y
++        )
++        amortizedAppendAttempt = attempt
++        ContinuationFixtureStage.mark(
++            "amortized-arm", token.mixGeneration, token.batchGeneration, visibleList.count
++        )
++        return attempt.id
++    }
++
++    /// Whether the exact candidate still describes the active page and forward coast.
++    private func amortizedAppendIsLive(_ id: UUID, completed: Bool) -> Bool {
++        guard #available(iOS 17.4, *), let attempt = amortizedAppendAttempt, attempt.id == id,
++              releasedEpoch == attempt.gesture,
++              mode == .list, artworkVisible,
++              viewIfLoaded?.window === attempt.window,
++              collection.window === attempt.window,
++              gate === attempt.gate,
++              collection.window?.windowScene?.activationState == .foregroundActive,
++              !FestivalSheetCoverage.shared.isCovered,
++              usesCompactRows, groupSize == desiredGroupSize,
++              visibleList.count >= groupSize,
++              gate?.contentView.isUserInteractionEnabled == true,
++              !collection.isHidden, inner == nil,
++              collection.isDecelerating, !collection.isTracking,
++              !collection.isScrollAnimating, !collection.ukScrollReflowIsActive,
++              artworkDirection == .forward,
++              collection.contentOffset.y >= attempt.forwardOffset - 0.5,
++              presentationGeneration == attempt.presentationGeneration,
++              session.selectedPlayer?.accountId == attempt.accountID,
++              session.playerLoadState == .available,
++              session.publicationRevision == attempt.publicationRevision,
++              loadedAccountId == attempt.accountID,
++              renderedRevision == attempt.publicationRevision,
++              renderedBoundary == attempt.token,
++              continuationClaims.latest == attempt.token,
++              viewModel.loadState == .loaded, !viewModel.isLoadingMore,
++              viewModel.mixGeneration == attempt.token.mixGeneration,
++              viewModel.batchGeneration == attempt.token.batchGeneration + (completed ? 1 : 0),
++              viewModel.filter == attempt.token.filter,
++              visibleInstruments == attempt.token.visibleInstruments,
++              renderedInstruments == attempt.token.visibleInstruments,
++              max(1, collection.bounds.width - 32) == attempt.width,
++              collection.traitCollection == attempt.traits else {
++            return false
++        }
++        return true
++    }
++
++    private func makeAmortizedAppendWork() -> [AmortizedAppendWork] {
++        let appendedIDs = viewModel.latestBatchIds
++        let appended = viewModel.visibleCategories(
++            appVisibleInstruments: visibleInstruments
++        ).filter { appendedIDs.contains($0.id) }
++        var work: [AmortizedAppendWork] = []
++        for category in appended {
++            work.append(.heading(category))
++            for (index, song) in category.songs.enumerated() {
++                work.append(.song(
++                    category, song,
++                    .position(index: index, count: category.songs.count, columns: 1)
++                ))
++            }
++        }
++        return work
++    }
++
++    /// Prepares exact continuation sizes off the snapshot and merges them only after the last guard.
++    private func prepareAmortizedAppend(_ id: UUID) async {
++        guard amortizedAppendIsLive(id, completed: true) else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        guard let attempt = amortizedAppendAttempt else { return }
++        let work = makeAmortizedAppendWork()
++        ContinuationFixtureStage.mark(
++            "amortized-prepare-begin", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
++        )
++        var geometry = AmortizedAppendGeometry(rowHeights: rowHeights)
++        var cursor = 0
++        var frames = 0
++        let frame = UKOpeningFrame()
++        while cursor < work.count, frames < Self.amortizedAppendMaximumFrames {
++            await frame.next()
++            guard !Task.isCancelled else {
++                cancelAmortizedAppend(id: id, applyFallback: false)
++                return
++            }
++            guard amortizedAppendIsLive(id, completed: true) else {
++                cancelAmortizedAppend(id: id, applyFallback: true)
++                return
++            }
++            frames += 1
++            let deadline = DispatchTime.now().uptimeNanoseconds + Self.amortizedAppendFrameBudgetNanoseconds
++            var items = 0
++            repeat {
++                attempt.traits.performAsCurrent {
++                    prepareAmortizedHeight(work[cursor], width: attempt.width, into: &geometry)
++                }
++                cursor += 1
++                items += 1
++            } while cursor < work.count
++                    && items < Self.amortizedAppendItemsPerFrame
++                    && DispatchTime.now().uptimeNanoseconds < deadline
++        }
++        guard cursor == work.count,
++              !Task.isCancelled,
++              amortizedAppendIsLive(id, completed: true),
++              amortizedAppendAttempt?.id == id else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        amortizedAppendAttempt = nil
++        heights.merge(geometry.heights) { _, prepared in prepared }
++        rowHeights.merge(geometry.rowHeights) { _, prepared in prepared }
++        ContinuationFixtureStage.mark(
++            "amortized-commit", attempt.token.mixGeneration, viewModel.batchGeneration, work.count
++        )
++        updateList()
++    }
++
++    /// Passively fits on already-scheduled iOS 18+ UI updates that still have deadline headroom.
++    @available(iOS 18.0, *)
++    private func prepareAmortizedAppendAtDeadline(_ id: UUID) {
++        guard amortizedAppendIsLive(id, completed: true),
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        let work = makeAmortizedAppendWork()
++        let startedAt = CACurrentMediaTime()
++        guard (1...43).contains(work.count) else {
++            cancelAmortizedAppend(id: id, applyFallback: true)
++            return
++        }
++        deadlinePrefitState = DeadlinePrefitState(
++            id: id,
++            startedAt: startedAt,
++            work: work,
++            geometry: AmortizedAppendGeometry(rowHeights: rowHeights)
++        )
++        ContinuationFixtureStage.mark(
++            "amortized-prepare-begin",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            work.count
++        )
++        let observer = UKDeadlinePrefitUpdateObserver(view: collection) { [weak self] update in
++            self?.consumeDeadlinePrefitUpdate(update, id: id)
++        }
++        deadlinePrefitObserver = observer
++        deadlinePrefitTimeoutTask = Task { @MainActor [weak self] in
++            do {
++                try await Task.sleep(
++                    nanoseconds: UKDeadlinePrefitGate.maximumWallNanoseconds
++                )
++            } catch is CancellationError {
++                return
++            } catch {
++                preconditionFailure("Unexpected fixture timeout error: \(error)")
++            }
++            guard let self, !Task.isCancelled else { return }
++            self.cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .absoluteTimeout
++            )
++        }
++        observer.start()
++    }
++
++    private func consumeDeadlinePrefitUpdate(
++        _ update: UKDeadlinePrefitUpdate, id: UUID
++    ) {
++        guard var state = deadlinePrefitState,
++              state.id == id,
++              amortizedAppendAttempt?.id == id else { return }
++        guard amortizedAppendIsLive(id, completed: true),
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        state.updateTurn += 1
++        if state.updateTurn == 1 {
++            ContinuationFixtureStage.mark("deadline-prefit-clock-source", attempt.token.mixGeneration, viewModel.batchGeneration, update.lookupKind)
++        }
++        let now = CACurrentMediaTime()
++        let decision = UKDeadlinePrefitGate.decision(
++            currentCallback: update.completionDeadlineTime != nil,
++            deadline: update.completionDeadlineTime,
++            now: now,
++            startedAt: state.startedAt,
++            updateTurn: state.updateTurn,
++            cursor: state.cursor,
++            workCount: state.work.count
++        )
++        switch decision {
++        case let .cancel(reason):
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: reason
++            )
++        case let .skip(headroomNanoseconds):
++            deadlinePrefitState = state
++            ContinuationFixtureStage.mark(
++                update.completionDeadlineTime == nil ? "deadline-prefit-no-current" : "deadline-prefit-skipped",
++                attempt.token.mixGeneration,
++                viewModel.batchGeneration,
++                Int(headroomNanoseconds / 1_000)
++            )
++        case .commit:
++            if let deadline = update.completionDeadlineTime {
++                commitDeadlinePrefit(id, state: state, deadline: deadline)
++            }
++        case let .fit(maxItems):
++            guard let deadline = update.completionDeadlineTime else {
++                deadlinePrefitState = state
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-skipped",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    0
++                )
++                return
++            }
++            var items = 0
++            while state.cursor < state.work.count, items < maxItems {
++                let current = CACurrentMediaTime()
++                guard UKDeadlinePrefitGate.headroomNanoseconds(
++                    deadline: deadline, now: current
++                ) >= UKDeadlinePrefitGate.workGrantNanoseconds
++                    + UKDeadlinePrefitGate.completionReserveNanoseconds else {
++                    break
++                }
++                guard amortizedAppendIsLive(id, completed: true) else {
++                    cancelAmortizedAppend(
++                        id: id,
++                        applyFallback: true,
++                        deadlineCancellation: .stateChanged
++                    )
++                    return
++                }
++                attempt.traits.performAsCurrent {
++                    prepareAmortizedHeight(
++                        state.work[state.cursor],
++                        width: attempt.width,
++                        into: &state.geometry
++                    )
++                }
++                state.cursor += 1
++                items += 1
++                if CACurrentMediaTime() > deadline
++                    - Double(UKDeadlinePrefitGate.completionReserveNanoseconds) / 1_000_000_000 {
++                    ContinuationFixtureStage.mark(
++                        "deadline-prefit-work",
++                        attempt.token.mixGeneration,
++                        viewModel.batchGeneration,
++                        items
++                    )
++                    cancelAmortizedAppend(
++                        id: id,
++                        applyFallback: true,
++                        deadlineCancellation: .deadlineOverrun
++                    )
++                    return
++                }
++            }
++            deadlinePrefitState = state
++            if items > 0 {
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-work",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    items
++                )
++            } else {
++                ContinuationFixtureStage.mark(
++                    "deadline-prefit-skipped",
++                    attempt.token.mixGeneration,
++                    viewModel.batchGeneration,
++                    Int(UKDeadlinePrefitGate.headroomNanoseconds(
++                        deadline: deadline, now: CACurrentMediaTime()
++                    ) / 1_000)
++                )
++            }
++            let completion = UKDeadlinePrefitGate.decision(
++                currentCallback: true,
++                deadline: deadline,
++                now: CACurrentMediaTime(),
++                startedAt: state.startedAt,
++                updateTurn: state.updateTurn,
++                cursor: state.cursor,
++                workCount: state.work.count
++            )
++            if case .commit = completion {
++                commitDeadlinePrefit(id, state: state, deadline: deadline)
++            }
++        }
++    }
++
++    private func commitDeadlinePrefit(_ id: UUID, state: DeadlinePrefitState, deadline: TimeInterval) {
++        guard amortizedAppendIsLive(id, completed: true),
++              amortizedAppendAttempt?.id == id,
++              let attempt = amortizedAppendAttempt else {
++            cancelAmortizedAppend(
++                id: id,
++                applyFallback: true,
++                deadlineCancellation: .stateChanged
++            )
++            return
++        }
++        let headroom = UKDeadlinePrefitGate.headroomNanoseconds(deadline: deadline, now: CACurrentMediaTime())
++        guard headroom >= UKDeadlinePrefitGate.applyGrantNanoseconds + UKDeadlinePrefitGate.completionReserveNanoseconds else {
++            deadlinePrefitState = state
++            ContinuationFixtureStage.mark("deadline-prefit-skipped", attempt.token.mixGeneration, viewModel.batchGeneration, Int(headroom / 1_000))
++            return
++        }
++        stopDeadlinePrefitResources()
++        deadlinePrefitState = nil
++        amortizedAppendAttempt = nil
++        heights.merge(state.geometry.heights) { _, prepared in prepared }
++        rowHeights.merge(state.geometry.rowHeights) { _, prepared in prepared }
++        ContinuationFixtureStage.mark(
++            "amortized-commit",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            state.work.count
++        )
++        updateList()
++        let remaining = Int(((deadline - CACurrentMediaTime()) * 1_000_000).rounded(.down))
++        ContinuationFixtureStage.mark("deadline-prefit-apply-headroom-us", attempt.token.mixGeneration, viewModel.batchGeneration, remaining)
++        ContinuationFixtureStage.mark(
++            "deadline-prefit-success",
++            attempt.token.mixGeneration,
++            viewModel.batchGeneration,
++            state.work.count
++        )
++    }
++
++    /// Measures one real compact item with the same helpers used by `sizeForItemAt`.
++    private func prepareAmortizedHeight(
++        _ work: AmortizedAppendWork, width: CGFloat, into geometry: inout AmortizedAppendGeometry
++    ) {
++        switch work {
++        case let .heading(category):
++            let heading = UKSuggestionCardView.makeHeading(for: category)
++            geometry.heights[.heading(category.id)] =
++                Self.compactHeadingHeight(of: heading, width: width)
++        case let .song(category, song, segment):
++            let key = UKSuggestionRowHeightKey(key: category.id, item: song)
++            let body: CGFloat
++            if let key, let prepared = geometry.rowHeights[key] {
++                body = prepared
++            } else {
++                let row = UKSuggestionContinuationCell.makeRow(
++                    song, key: category.id, context: context, season: viewModel.currentSeason,
++                    instruments: renderedInstruments
++                )
++                body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
++                if let key { geometry.rowHeights[key] = body }
++            }
++            geometry.heights[.song(category.id, song.id)] =
++                Self.compactSongHeight(body: body, segment: segment)
++        }
++    }
++
++    /// Drops attempt-local views and falls back to the ordinary observation-backed result.
++    private func cancelAmortizedAppend(
++        id: UUID? = nil,
++        applyFallback: Bool,
++        deadlineCancellation: UKDeadlinePrefitGate.Cancellation = .stateChanged
++    ) {
++        guard amortizedAppendAttempt != nil || deadlinePrefitState != nil,
++              id == nil || amortizedAppendAttempt?.id == id || deadlinePrefitState?.id == id else {
++            return
++        }
++        let mix = amortizedAppendAttempt?.token.mixGeneration ?? viewModel.mixGeneration
++        let batch = viewModel.batchGeneration
++        if deadlinePrefitState != nil {
++            ContinuationFixtureStage.mark(
++                "deadline-prefit-cancelled",
++                mix,
++                batch,
++                deadlineCancellation.rawValue
++            )
++        }
++        stopDeadlinePrefitResources()
++        deadlinePrefitState = nil
++        amortizedAppendAttempt = nil
++        ContinuationFixtureStage.mark("amortized-fallback", mix, batch, viewModel.categories.count)
++        // The ordinary observer is never blocked. Obsolete work must not force another apply.
++    }
++
++    private func stopDeadlinePrefitResources() {
++        deadlinePrefitObserver?.cancel()
++        deadlinePrefitObserver = nil
++        deadlinePrefitTimeoutTask?.cancel()
++        deadlinePrefitTimeoutTask = nil
++    }
++
++    private func cancelDeadlinePrefitForStateChange() {
++        guard deadlinePrefitState != nil else { return }
++        cancelAmortizedAppend(
++            applyFallback: false,
++            deadlineCancellation: .stateChanged
++        )
++    }
++
+     /// Builds a newly appended page before native recycling asks for it during a fast fling.
+     ///
+     /// One card is prepared per display-sized yield, while the data-source provider keeps
+@@ -978,7 +1643,7 @@ final class UKSuggestionsViewController:
+                 return sum + view.fittedHeight(at: width, traits: collectionView.traitCollection)
+             }
+         case .heading(let id):
+-            height = 8 + UKSelfSizing.fittingHeight(of: heading(for: id), width: max(1, width - 8))
++            height = Self.compactHeadingHeight(of: heading(for: id), width: width)
+         case .song(let categoryID, let songID):
+             let (song, segment) = continuationSong(id: songID, categoryID: categoryID)
+             let key = UKSuggestionRowHeightKey(key: categoryID, item: song)
+@@ -990,8 +1655,7 @@ final class UKSuggestionsViewController:
+                 body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
+                 if let key { rowHeights[key] = body }
+             }
+-            height = body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
+-                + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
++            height = Self.compactSongHeight(body: body, segment: segment)
+         case .footer:
+             let footer = UKSuggestionFooterCell()
+             footer.configure(hasMore: viewModel.hasMore, isLoadingMore: viewModel.isLoadingMore, startNewMix: {})
+@@ -1016,6 +1680,15 @@ final class UKSuggestionsViewController:
+         return (category.songs[i], .position(index: i, count: category.songs.count, columns: 1))
+     }
+ 
++    private static func compactHeadingHeight(of heading: UIView, width: CGFloat) -> CGFloat {
++        8 + UKSelfSizing.fittingHeight(of: heading, width: max(1, width - 8))
++    }
++
++    private static func compactSongHeight(body: CGFloat, segment: FestivalGroupSegment) -> CGFloat {
++        body + (segment.isFirst ? 0 : FestivalLeadingHairline.height)
++            + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
++    }
++
+     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+         #if DEBUG
+         if indexPath.section == 0 {
+@@ -1054,8 +1727,16 @@ final class UKSuggestionsViewController:
+     }
+ 
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        if scrollView === collection, Self.usesDeadlinePrefitTrial {
++            cancelAmortizedAppend(
++                applyFallback: false,
++                deadlineCancellation: .newGesture
++            )
++        }
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
++        gestureEpoch &+= 1
++        releasedEpoch = nil
+         groupedDrag = nil
+         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+            initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
+@@ -1063,6 +1744,13 @@ final class UKSuggestionsViewController:
+         }
+         ProductionEventSignposts.suggestionsDragBegan()
+         CoastFixtureReceipt.mark("contact", scrollView, count: visibleList.count, route: "suggestions")
++        #if FST_NATIVE_FIXTURE
++        visibleProofReleaseY = nil
++        if Self.visibleProofRun != nil, gestureEpoch == 3, visibleList.count == 10 {
++            visibleProofOldBottom = collection.contentSize.height + collection.adjustedContentInset.bottom - collection.bounds.height
++        }
++        visibleProofRecord("contact", section: -1, title: false, geometry: false, opacity: false)
++        #endif
+     }
+ 
+     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+@@ -1086,13 +1774,28 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
++        releasedEpoch = decelerate ? gestureEpoch : nil
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
++        #if FST_NATIVE_FIXTURE
++        visibleProofReleaseY = decelerate ? collection.contentOffset.y : nil
++        visibleProofRecord(decelerate ? "release" : "end", section: -1, title: false, geometry: false, opacity: false)
++        #endif
+         if !decelerate { prefetchSettledFirstBatch() }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
++        releasedEpoch = nil
++        if Self.usesDeadlinePrefitTrial {
++            cancelAmortizedAppend(
++                applyFallback: false,
++                deadlineCancellation: .stateChanged
++            )
++        }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
++        #if FST_NATIVE_FIXTURE
++        visibleProofRecord("settled", section: -1, title: false, geometry: false, opacity: false)
++        #endif
+         prefetchSettledFirstBatch()
+     }
+ 
+@@ -1117,6 +1820,9 @@ final class UKSuggestionsViewController:
+             super.scrollViewDidScroll(scrollView)
+             return
+         }
++        #if FST_NATIVE_FIXTURE
++        visibleProofSample()
++        #endif
+         entranceScopes.values.forEach { $0.noteContentOffset(scrollView.contentOffset.y) }
+         let offset = scrollView.contentOffset.y
+         let motion = lastArtworkOffset.flatMap { SongsArtworkDirection.changed(from: $0, to: offset) }
+@@ -1145,6 +1851,107 @@ final class UKSuggestionsViewController:
+         requestContinuation()
+     }
+ 
++    #if FST_NATIVE_FIXTURE
++    /// Writes only numeric and boolean observations to a dedicated opt-in receipt.
++    @discardableResult
++    private func visibleProofRecord(_ kind: String, section: Int, title: Bool, geometry: Bool, opacity: Bool,
++                                    titleSize: CGSize = .zero, visibleSize: CGSize = .zero, alpha: CGFloat = 0) -> Bool {
++        guard let run = Self.visibleProofRun else { return false }
++        let context = visibleProofContext
++        let windowOK = context.map {
++            collection.window === $0.window && viewIfLoaded?.window === $0.window
++                && $0.window.windowScene?.activationState == .foregroundActive && !$0.window.isHidden
++        } ?? false
++        let contextOK = context.map {
++            windowOK && gate === $0.gate && mode == .list && inner == nil && usesCompactRows
++                && !FestivalSheetCoverage.shared.isCovered && artworkVisible
++                && session.selectedPlayer?.accountId == $0.player && loadedAccountId == $0.player
++                && session.playerLoadState == .available && session.publicationRevision == $0.revision
++                && renderedRevision == $0.revision && presentationGeneration == $0.presentation
++                && renderedBoundary == $0.token && viewModel.mixGeneration == $0.token.mixGeneration
++                && viewModel.batchGeneration == $0.token.batchGeneration
++                && viewModel.filter == $0.token.filter && visibleInstruments == $0.token.visibleInstruments
++                && renderedInstruments == $0.token.visibleInstruments && collection.bounds.width == $0.width
++                && collection.traitCollection == $0.traits && visibleList.count == 20
++        } ?? false
++        if (kind == "witness" || kind == "span-hit") && !contextOK { return false }
++        let boundary = renderedBoundary
++        visibleProofLines += "\(mach_absolute_time())\t\(kind)\t\(gestureEpoch)\t\(boundary?.mixGeneration ?? -1)\t\(boundary?.batchGeneration ?? -1)\t\(presentationGeneration)\t\(session.publicationRevision)\t\(collection.bounds.width)\t\(visibleList.count)\t\(section)\t\(contextOK ? 1 : 0)\t\(windowOK ? 1 : 0)\t\(title ? 1 : 0)\t\(geometry ? 1 : 0)\t\(opacity ? 1 : 0)\t\(titleSize.width)\t\(titleSize.height)\t\(visibleSize.width)\t\(visibleSize.height)\t\(alpha)\n"
++        if kind == "span-hit" || kind == "span-miss" { return contextOK }
++        let bytes = Data(visibleProofLines.utf8)
++        let file = URL.documentsDirectory.appendingPathComponent("visible-\(run.uuidString).tsv")
++        Self.visibleProofWriter.async {
++            do { try bytes.write(to: file, options: .atomic) }
++            catch { fatalError("Fixture visibility receipt failed: \(error)") }
++        }
++        return contextOK
++    }
++
++    /// Inspects only mounted continuation cells in existing scroll callbacks, not display frames.
++    private func visibleProofSample() {
++        guard Self.visibleProofRun != nil, gestureEpoch == 3,
++              releasedEpoch == gestureEpoch, collection.isDecelerating, !collection.isTracking,
++              artworkDirection == .forward, let releaseY = visibleProofReleaseY, collection.contentOffset.y > releaseY
++        else { return }
++        let inSpan = visibleProofOldBottom.map { (0...250).contains(collection.contentOffset.y - $0) } ?? false
++        let captureSpan = inSpan && visibleProofSpanCount < 24
++        guard captureSpan || visibleProofWitnessedEpoch != gestureEpoch else { return }
++        var observed = false
++        if captureSpan { visibleProofSpanCount += 1 }
++        defer {
++            if captureSpan && !observed {
++                visibleProofRecord("span-miss", section: -1, title: false, geometry: false, opacity: false)
++            }
++        }
++        guard let context = visibleProofContext, let source = dataSource,
++              collection.window === context.window else { return }
++        for case let cell as UKSuggestionContinuationCell in collection.visibleCells {
++            guard let path = collection.indexPath(for: cell),
++                  case let .song(category, song)? = source.itemIdentifier(for: path),
++                  let section = logicalIndices[category], (10..<20).contains(section),
++                  let row = cell.row, let title = row.fixtureMountedTitle,
++                  row.fixtureMatches(category: category, song: song),
++                  title.window === context.window, title.superview != nil,
++                  !(title.text ?? title.attributedText?.string ?? "").isEmpty,
++                  title.textColor.cgColor.alpha >= 0.95,
++                  let titleLayer = title.layer.presentation(),
++                  let listLayer = collection.layer.presentation(),
++                  let windowLayer = context.window.layer.presentation() else { continue }
++            var clipped = titleLayer.convert(titleLayer.bounds, to: windowLayer)
++            let original = clipped
++            clipped = clipped.intersection(listLayer.convert(listLayer.bounds, to: windowLayer))
++            clipped = clipped.intersection(windowLayer.bounds)
++            var current: UIView? = title
++            var alpha: CGFloat = 1
++            var reachedWindow = false
++            while let view = current {
++                guard !view.isHidden, let layer = view.layer.presentation(), !layer.isHidden else { break }
++                alpha *= CGFloat(layer.opacity)
++                if layer.masksToBounds {
++                    clipped = clipped.intersection(layer.convert(layer.bounds, to: windowLayer))
++                }
++                if view === context.window { reachedWindow = true; break }
++                current = view.superview
++            }
++            let geometryOK = reachedWindow && !original.isNull && !clipped.isNull
++                && original.width >= 8 && original.height >= 8
++                && clipped.width >= original.width * 0.9 && clipped.height >= original.height * 0.9
++            let opacityOK = reachedWindow && alpha >= 0.95
++            guard geometryOK, opacityOK else { continue }
++            if visibleProofWitnessedEpoch != gestureEpoch,
++               visibleProofRecord("witness", section: section, title: true, geometry: geometryOK, opacity: opacityOK,
++                                  titleSize: original.size, visibleSize: clipped.size, alpha: alpha) {
++                visibleProofWitnessedEpoch = gestureEpoch
++            }
++            if captureSpan {
++                observed = visibleProofRecord("span-hit", section: section, title: true, geometry: geometryOK, opacity: opacityOK,
++                                              titleSize: original.size, visibleSize: clipped.size, alpha: alpha)
++            }
++            return
++        }
++    }
++    #endif
++
+     // MARK: Entrances
+ 
+     /// Starts covers and entrances only for cards that intersect the real scrolling viewport.
+@@ -1254,6 +2061,7 @@ final class UKSuggestionsViewController:
+ 
+     /// Clears UI-owned reuse and continuation state after a mix or account change.
+     private func resetRenderedMix() {
++        cancelAmortizedAppend(applyFallback: false)
+         headings.removeAll()
+         heights.removeAll()
+         rowHeights.removeAll()
+@@ -1273,6 +2081,7 @@ final class UKSuggestionsViewController:
+ 
+     /// Generates the next category batch once for the current list boundary.
+     func requestContinuation() {
++        let claimedGesture = gestureEpoch
+         let token = SuggestionsPaginationPolicy.Token(
+             mixGeneration: viewModel.mixGeneration,
+             batchGeneration: viewModel.batchGeneration,
+@@ -1293,37 +2102,22 @@ final class UKSuggestionsViewController:
+                 filter: self.viewModel.filter,
+                 visibleInstruments: self.visibleInstruments
+             )
+-            defer {
+-                if current == token,
+-                   ProcessInfo.processInfo.environment["FST_TRIAL_PROMPT_APPEND"] == "1",
+-                   !Task.isCancelled,
+-                   self.mode == .list,
+-                   self.artworkVisible,
+-                   self.collection.window?.windowScene?.activationState == .foregroundActive,
+-                   !FestivalSheetCoverage.shared.isCovered,
+-                   self.usesCompactRows,
+-                   self.groupSize == self.desiredGroupSize,
+-                   self.gate?.contentView.isUserInteractionEnabled == true,
+-                   !self.collection.isHidden,
+-                   self.inner == nil,
+-                   self.loadedAccountId == self.session.selectedPlayer?.accountId,
+-                   self.session.playerLoadState == .available,
+-                   self.renderedRevision == self.session.publicationRevision,
+-                   self.renderedBoundary == token,
+-                   self.continuationClaims.latest == token,
+-                   self.viewModel.loadState == .loaded,
+-                   !self.viewModel.isLoadingMore,
+-                   self.viewModel.mixGeneration == token.mixGeneration,
+-                   self.viewModel.batchGeneration == token.batchGeneration + 1,
+-                   self.viewModel.filter == token.filter,
+-                   self.visibleInstruments == token.visibleInstruments {
+-                    self.updateList()
+-                }
+-            }
+             guard current == token, self.renderedBoundary == token else { return }
+             ContinuationFixtureStage.mark("task-enter", token.mixGeneration, token.batchGeneration, self.visibleList.count)
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+             ContinuationFixtureStage.mark("await-return", self.viewModel.mixGeneration, self.viewModel.batchGeneration, self.viewModel.categories.count)
++            if Self.usesAmortizedFeedAppendTrial, self.initialBatch?.batch == token.batchGeneration,
++               let amortizedAppendID = self.armAmortizedAppend(for: token, gesture: claimedGesture) {
++                if Self.usesDeadlinePrefitTrial {
++                    if #available(iOS 18.0, *) {
++                        self.prepareAmortizedAppendAtDeadline(amortizedAppendID)
++                    } else {
++                        await self.prepareAmortizedAppend(amortizedAppendID)
++                    }
++                } else {
++                    await self.prepareAmortizedAppend(amortizedAppendID)
++                }
++            }
+         }
+     }
+ }
+diff --git a/capture.py b/capture.py
+index 924a8897b522863d4de053a7e874a5361ca69f3c..df422544b3e34a9bf24d6f66eb589392e0118947 100644
+--- a/capture.py
++++ b/capture.py
+@@ -14,7 +14,7 @@ import uuid
+ from xml.etree import ElementTree as ET
+ 
+ H = Path(__file__).resolve().parent
+-REPO = H.parents[3].parent
++REPO = H.parents[4].parent
+ SOURCE = REPO / "apple/build/deploy/duo-suggestions-header-20261201/source"
+ sys.path.insert(0, str(SOURCE / "tools"))
+ import live_suggestions_capture as cap
+@@ -34,7 +34,10 @@ def run(args):
+     cap.require(bool(DEVICE), "Set FST_PERF_DEVICE_UDID to the authorized test target")
+     cap.require_usb_pro(DEVICE)
+     cap.require(re.fullmatch(r"[a-z0-9-]+", args.label), "Bad study label")
+-    out = H.parent / "captures" / args.label
++    if args.visible_proof:
++        cap.require(args.route == "suggestions" and args.fast and args.unprepared and not args.profile_append,
++                    "Visibility proof requires the dedicated Suggestions fast unprepared run")
++    out = (H / "visible-captures" if args.visible_proof else H.parent / "captures") / args.label
+     app = (H / "dd/Build/Products/Release-iphoneos/FestivalMobile.app").resolve(strict=True)
+     info = plistlib.loads((app / "Info.plist").read_bytes())
+     cap.require(info["CFBundleIdentifier"] == BUNDLE and info["FSTProbeOnly"] is True
+@@ -72,8 +75,10 @@ def run(args):
+     flags = {"FST_COAST_CAPTURE": token, "FST_NATIVE_CASE": args.route,
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
++    if args.visible_proof:
++        flags["FST_VISIBLE_CROSSING_PROOF"] = "1"
+     for flag in args.flag:
+-        cap.require(flag in {"FST_TRIAL_PROMPT_APPEND", "FST_TRIAL_LOGICAL_PAGE_LEAD"} and flag not in flags,
++        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+@@ -90,7 +95,7 @@ def run(args):
+                                 env=tenv, stdout=tl, stderr=subprocess.STDOUT)
+         recorder = None
+         try:
+-            deadline = time.monotonic() + 55
++            deadline = time.monotonic() + (90 if args.profile_append else 55)
+             while test.poll() is None and time.monotonic() < deadline:
+                 if re.search(rb"Test Case .*testNativeCoasts.*started", (out / "runner.log").read_bytes()):
+                     break
+@@ -147,6 +152,8 @@ def run(args):
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv"),
+                   (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
++    if args.visible_proof:
++        feed_files.append((f"visible-{token}.tsv", "visible-crossing.tsv"))
+     for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+@@ -192,4 +199,5 @@ if __name__ == "__main__":
+     p.add_argument("--unprepared", action="store_true", help="Two shorter staged flicks then an 8500 pt/s-input native crossing probe")
+     p.add_argument("--fast", action="store_true", help="Separate fixture-only 2600 pt/s-input workload")
+     p.add_argument("--profile-append", action="store_true", help="Diagnostic CPU capture only; not a cadence acceptance run")
++    p.add_argument("--visible-proof", action="store_true", help="Separate opt-in visibility diagnostic; not a cadence run")
+     run(p.parse_args())
+diff --git a/check_visible.py b/check_visible.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..09644e519b26f82d6856d8a9220e4ebc636a4f19
+--- /dev/null
++++ b/check_visible.py
+@@ -0,0 +1,147 @@
++#!/usr/bin/env python3
++"""Grade a separate opt-in fixture observation; never claims pixel presentation."""
++import argparse
++import csv
++import importlib.util
++import json
++import math
++from pathlib import Path
++import sys
++import xml.etree.ElementTree as ET
++
++HERE = Path(__file__).resolve().parent
++BASELINE = HERE.parents[1] / "deadline-callback-physical"
++spec = importlib.util.spec_from_file_location("exact_feed_grader", BASELINE / "exact_feed_grader.py")
++exact = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(exact)
++
++PROOF_FIELDS = ("mach kind epoch mix batch presentation revision width count section context window title "
++                "geometry opacity title_w title_h visible_w visible_h alpha").split()
++MOTION_FIELDS = "mach kind offset categories thermal low_power route width height range velocity".split()
++FEED_FIELDS = "mach kind offset categories".split()
++FIXTURE = "5eb3f59f673b48071db09afc7ef55b6300c28f9178f92ee8a47caed2081d8876"
++DRIVER = "d9fbee130e5f5c7b69a95688295de59e11b1a03f753cb2042b4264418e11e888"
++BUNDLE = "com.sfenton.festivalscoretracker.pro18nativecheck"
++
++
++def require(condition, message):
++    """Reject missing or ambiguous observations rather than inferring success."""
++    if not condition:
++        raise ValueError(message)
++
++
++def finite(row, key):
++    """Parse a finite numeric value."""
++    value = float(row[key])
++    require(math.isfinite(value), "Nonfinite " + key)
++    return value
++
++
++def grade(meta, launch, inputs, links, motion, feed, proof, clock):
++    """Verify one appended, mounted title within the third native forward coast."""
++    flags = launch["flags"]
++    require(meta.get("target_verified") is True and meta.get("case") == "suggestions"
++            and meta.get("app_bundle") == BUNDLE and meta.get("low_power_verified") is True,
++            "Unverified fixture target")
++    require(launch.get("bundle") == BUNDLE and launch.get("route") == "suggestions"
++            and launch.get("fixture_sha256") == FIXTURE == meta.get("fixture_sha256")
++            and launch.get("binary_sha256") == meta.get("app_sha256")
++            and launch.get("binary_uuid") == meta.get("image_uuid")
++            and launch.get("driver_sha256") == DRIVER
++            and launch.get("fast") is True and launch.get("unprepared") is True
++            and flags.get("FST_VISIBLE_CROSSING_PROOF") == "1"
++            and flags.get("FST_NATIVE_CASE") == "suggestions", "Not the sealed fast visibility workload")
++    require(len(inputs) == len(links) == 8, "Missing input receipts")
++    for i, (inp, link) in enumerate(zip(inputs, links), 1):
++        require(inp["index"] == link["index"] == i and inp["forward"] == int(i != 6)
++                and int(inp["start_mach"]) < int(inp["end_mach"])
++                and (i == 1 or int(inputs[i - 2]["end_mach"]) < int(inp["start_mach"])),
++                "Invalid ordered input receipts")
++    inp, link = inputs[2], links[2]
++    start, end = int(inp["start_mach"]), int(inp["end_mach"])
++    markers = [r for r in motion if start <= int(r["mach"]) <= end]
++    require(link.get("valid") is True and link.get("phases") == ["contact", "release", "settled"]
++            and [r["kind"] for r in markers] == link["phases"], "Third input lacks native settlement")
++    contact, release, settled = markers
++    require(all(r["route"] == "suggestions" and r["thermal"] == "0" and r["low_power"] == "0" for r in markers),
++            "Third input has wrong route or conditions")
++    width = finite(contact, "width")
++    require(width > 0 and all(abs(finite(r, "width") - width) < 0.01 for r in markers)
++            and finite(release, "offset") > finite(contact, "offset")
++            and finite(settled, "offset") - finite(release, "offset") > 40,
++            "Not a stable-width forward native coast")
++    contacts = [e for e in meta.get("app_page_contacts", []) if len(e) >= 6 and e[3] == "End"]
++    require(len(contacts) == 8 and contacts[2][4] is True and contacts[2][5] > 0,
++            "Third page contact not attributed forward")
++
++    phase = [r for r in proof if start <= int(r["mach"]) <= end and r["kind"] in ("contact", "release", "settled", "end")]
++    require([r["kind"] for r in phase] == ["contact", "release", "settled"], "Missing diagnostic phases")
++    pc, pr, ps = phase
++    require(len({r["epoch"] for r in phase}) == 1 and int(pc["epoch"]) > 0, "Gesture epoch changed")
++    for observed, native in zip(phase, markers):
++        require(0 <= exact.ns(clock, int(observed["mach"])) - exact.ns(clock, int(native["mach"])) <= 100_000_000,
++                "Diagnostic phase does not match native delegate")
++    anchors = [r for r in proof if r["kind"] == "append" and int(r["mach"]) < int(ps["mach"])]
++    require(len(anchors) == 1, "Missing or ambiguous 10-to-20 append anchor")
++    anchor = anchors[0]
++    installed = [r for r in feed if r["kind"] == "installed" and int(r["mach"]) <= int(anchor["mach"])]
++    require(len(installed) >= 2 and int(installed[-2]["categories"]) == 10
++            and int(installed[-1]["categories"]) == 20
++            and 0 <= exact.ns(clock, int(anchor["mach"])) - exact.ns(clock, int(installed[-1]["mach"])) <= 100_000_000,
++            "Append anchor does not match installed boundary")
++    require(anchor["count"] == "20" and anchor["context"] == anchor["window"] == "1", "Invalid append context")
++    keys = ("mix", "batch", "presentation", "revision", "width", "count")
++    require(int(anchor["mix"]) >= 0 and int(anchor["batch"]) >= 0
++            and abs(finite(anchor, "width") - width) < 0.01, "Append generation or width mismatch")
++    require(all(ps[k] == anchor[k] for k in keys) and ps["context"] == ps["window"] == "1",
++            "Context changed before actual settlement")
++    if int(anchor["mach"]) < int(pr["mach"]):
++        require(all(pr[k] == anchor[k] for k in keys) and pr["context"] == pr["window"] == "1",
++                "Context changed at release")
++    witnesses = [r for r in proof if r["kind"] == "witness" and r["epoch"] == pc["epoch"]
++                 and int(pr["mach"]) < int(r["mach"]) < int(settled["mach"])]
++    require(len(witnesses) == 1, "No unique continuation witness during third coast")
++    witness = witnesses[0]
++    require(int(anchor["mach"]) < int(witness["mach"]) and all(witness[k] == anchor[k] for k in keys)
++            and all(witness[k] == "1" for k in ("context", "window", "title", "geometry", "opacity"))
++            and 10 <= int(witness["section"]) < 20, "Witness is not the appended visible section")
++    tw, th, vw, vh, alpha = (finite(witness, k) for k in ("title_w", "title_h", "visible_w", "visible_h", "alpha"))
++    require(8 <= tw <= width and 8 <= th <= finite(contact, "height")
++            and .9 * tw <= vw <= tw + .01 and .9 * th <= vh <= th + .01 and .95 <= alpha <= 1,
++            "Title geometry or opacity is not visible")
++    return {"result": "mounted-title-presentation-witness", "gesture": 3,
++            "section_ordinal": int(witness["section"]), "pixel_paint_verified": False}
++
++
++def read_capture(path):
++    """Validate saved trace attribution and grade sanitized receipts offline."""
++    meta = json.loads((path / "provenance.json").read_text())
++    launch = json.loads((path / "launch.json").read_text())
++    clock, _, _ = exact.trace_data(path, meta)
++    environment = {e.get("key"): e.get("value") for e in ET.parse(path / "toc.xml").getroot()
++                   .findall("./run/info/target/environment/item")}
++    require(environment.get("FST_COAST_CAPTURE") == launch["flags"].get("FST_COAST_CAPTURE")
++            and environment.get("FST_VISIBLE_CROSSING_PROOF") == "1", "Trace does not belong to diagnostic launch")
++    guard = set((path / "pro18-force-launch-guard.txt").read_text().splitlines())
++    require({"bundle=" + BUNDLE, "public_origin=blocked", "api_key=blocked", "selected_headers=blocked",
++             "public_socket=blocked", "fixture_socket=blocked", "loopback_origin=http://127.0.0.1:18723"} <= guard,
++            "Missing fixture transport guard")
++    require(FIXTURE in (path / "pro18-fixture-port.txt").read_text()
++            and len((path / "pro18-fixture-misses.tsv").read_text().splitlines()) == 1,
++            "Fixture archive mismatch or miss")
++    return grade(meta, launch, json.loads((path / "inputs.json").read_text()),
++                 json.loads((path / "input-links.json").read_text()),
++                 exact.tsv(path / "pro18-native-gesture.tsv", MOTION_FIELDS),
++                 exact.tsv(path / "feed-boundaries.tsv", FEED_FIELDS),
++                 exact.tsv(path / "visible-crossing.tsv", PROOF_FIELDS), clock)
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("capture", type=Path)
++    args = parser.parse_args()
++    try:
++        print(json.dumps(read_capture(args.capture), sort_keys=True))
++    except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
++        print("INCONCLUSIVE:", error, file=sys.stderr)
++        sys.exit(1)
+diff --git a/compare_runs.py b/compare_runs.py
+deleted file mode 100644
+index 9006b470d5b5927799b8f19bd77d98a1f2ad19be..0000000000000000000000000000000000000000
+--- a/compare_runs.py
++++ /dev/null
+@@ -1,48 +0,0 @@
+-"""Pair two fixture arms, verifying the binary, driver, runtime flags and actual release speeds."""
+-import csv
+-import json
+-import statistics
+-import sys
+-from pathlib import Path
+-from capture import cap
+-from grade_arm import manifest
+-from work import diagnose
+-
+-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scoring"))
+-from grader import compare, score
+-
+-
+-def paired(left, right):
+-    a, b = [json.loads((d / "launch.json").read_text()) for d in (left, right)]
+-    cap.require((a["arm"], b["arm"]) == ("control", "candidate"), "Arms reversed or not a formal pair")
+-    for k in ("binary_sha256", "binary_uuid", "fixture_sha256", "bundle", "driver_sha256", "route"):
+-        cap.require(a[k] == b[k], f"Unmatched {k}")
+-    delta = {k for k in a["flags"].keys() | b["flags"].keys() if k != "FST_COAST_CAPTURE"
+-             and a["flags"].get(k) != b["flags"].get(k)}
+-    cap.require(len(delta) == 1 and next(iter(delta)).startswith("FST_TRIAL_")
+-                and b["flags"][next(iter(delta))] == "1", "More than one treatment difference")
+-    result = [score(manifest(d)) for d in (left, right)]
+-    verdict = compare(*result, travel_fraction=.10, duration_fraction=.10)
+-    def speeds(d):
+-        with (d / "pro18-native-gesture.tsv").open() as f:
+-            return [abs(float(r["velocity"])) for r in csv.DictReader(f, delimiter="\t") if r["kind"] == "release"]
+-    for index, (v, w) in enumerate(zip(speeds(left), speeds(right))):
+-        if min(v, w) <= 0 or abs(v - w) > .15 * max(v, w):
+-            verdict["pairs"][index]["comparable"] = False
+-            verdict["pairs"][index]["issues"].append("different-release-speed")
+-            verdict["status"] = "inconclusive"
+-    diagnostics = []
+-    for directory in (left, right):
+-        work = diagnose(directory)
+-        gpu = [v for c in work["coasts"] for v in c["device_gpu_samples_pct"]]
+-        idle = work.get("post_settle_idle_device_gpu_pct", [])
+-        diagnostics.append({"name": directory.name, "whole_device_gpu_sample_count": len(gpu),
+-                            "median_whole_device_gpu_pct": statistics.median(gpu) if gpu else None,
+-                            "median_post_settle_idle_gpu_pct": statistics.median(idle) if idle else None,
+-                            "render_over_budget": sum(c["render_over_budget"] for c in work["coasts"]),
+-                            "verified_late_over_request": sum(c["requested"]["late_actual_over_request_count"] for c in work["coasts"])})
+-    return {"baseline": result[0], "candidate": result[1], "comparison": verdict, "work": diagnostics}
+-
+-
+-if __name__ == "__main__":
+-    print(json.dumps(paired(*(Path(p).resolve(strict=True) for p in sys.argv[1:])), indent=2, allow_nan=False))
+diff --git a/grade_arm.py b/grade_arm.py
+deleted file mode 100644
+index c71608e02ae5bd2d4649409fd00b291486a9eccf..0000000000000000000000000000000000000000
+--- a/grade_arm.py
++++ /dev/null
+@@ -1,71 +0,0 @@
+-"""Verify coast captures against the declared native workload and write a grader-compatible manifest."""
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from urllib.parse import unquote, urlsplit
+-from xml.etree import ElementTree as ET
+-
+-from capture import DEVICE, BUNDLE, FIXTURE, cap, save
+-from live_scroll_observation import recording_id
+-
+-
+-def manifest(directory):
+-    p = Path(directory).resolve(strict=True)
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    launch = json.loads((p / "launch.json").read_bytes())
+-    token = launch["flags"]["FST_COAST_CAPTURE"]
+-    route = m["case"]
+-    cap.require(m["target_verified"] and m["app_bundle"] == BUNDLE and m["fixture_sha256"] == FIXTURE
+-                and m["app_sha256"] == launch["binary_sha256"] and route == launch["route"], "Wrong source evidence")
+-    gestures = list(csv.DictReader((p / "pro18-native-gesture.tsv").read_text().splitlines(), delimiter="\t"))
+-    inputs = json.loads((p / "inputs.json").read_bytes())
+-    expected = ["forward"] * 5 + ["reverse", "forward", "forward"]
+-    cap.require(len(inputs) == len(expected) and bool(token), "Missing fresh input receipt")
+-    complete = True
+-    for i, g in enumerate(inputs):
+-        seq = [r for r in gestures if g["start_mach"] <= int(r["mach"]) <= g["end_mach"]]
+-        if [r["kind"] for r in seq] != ["contact", "release", "settled"] or g["index"] != i + 1:
+-            complete = False
+-        elif (float(seq[2]["offset"]) > float(seq[1]["offset"])) != (expected[i] == "forward"):
+-            complete = False
+-    groups = {r["route"] for r in gestures}
+-    sizes = {(r["width"], r["height"]) for r in gestures}
+-    cap.require(groups == {route} and len(sizes) == 1, "Route/viewport mismatch")
+-    toc = ET.parse(p / "toc.xml").getroot()
+-    run = cap.check_target(toc, DEVICE, int(m["pid"]), m["bundle_url"])
+-    dev = run.find("info/target/device")
+-    files = {"toc": p / "toc.xml", "lifetimes": p / "coreanimation-lifetime-interval.xml",
+-             "swaps": p / "display-surface-swap.xml", "time_info": p / "time-info.xml", "gestures": p / "pro18-native-gesture.tsv"}
+-    stable = []
+-    if (p / "feed-boundaries.tsv").exists():
+-        files["boundaries"] = p / "feed-boundaries.tsv"
+-        feed = list(csv.DictReader(files["boundaries"].read_text().splitlines(), delimiter="\t"))
+-        for i, row in enumerate(gestures):
+-            if row["kind"] != "contact" or i + 2 >= len(gestures) or gestures[i + 2]["kind"] != "settled":
+-                continue
+-            start, end = int(row["mach"]), int(gestures[i + 2]["mach"])
+-            before = [f for f in feed if int(f["mach"]) < start]
+-            if before and before[-1]["kind"] == "installed" and not any(start <= int(f["mach"]) <= end for f in feed):
+-                stable.append(i // 3 + 1)
+-    direction_proof = [e for e in m["app_page_contacts"] if e[3] == "End"]
+-    cap.require(len(direction_proof) == len(inputs) and all(e[4] and (e[5] > 0) == bool(g["forward"])
+-                for e, g in zip(direction_proof, inputs)), "Eight non-cancelled page-marker travels not proven")
+-    speed = "2600" if launch.get("fast") else "native-fast"
+-    conditions = f"settled-gutter-v1/{speed}/8-flicks/402x874/nominal/no-low-power/unchanged-large-fixture/80ms"
+-    cap.require(sizes == {("402.0", "874.0")}, "Not the predeclared viewport")
+-    return {"metadata": {"arm": "candidate" if m["arm"] == "candidate" else "baseline", "route": route,
+-                         "fixture_sha256": FIXTURE, "binary_sha256": m["app_sha256"], "source": m["source"],
+-                         "device_id": DEVICE, "device_model": dev.get("model"), "device_os": dev.get("os-version"),
+-                         "installed_app_path": unquote(urlsplit(m["bundle_url"]).path).rstrip("/"),
+-                         "capture_id": recording_id(run, m["image_uuid"], int(m["pid"])), "conditions": conditions},
+-            "expected_directions": expected, "stable_gestures": stable, "files": {k: str(v) for k, v in files.items()},
+-            "attestations": {"same_run_exports_and_markers": True, "binary_and_install_verified": True,
+-                             "fixture_and_route_verified": True, "gestures_completed_as_expected": complete,
+-                             "conditions_verified": m["low_power_verified"] and all(r["thermal"] == "0" for r in gestures)}}
+-
+-
+-if __name__ == "__main__":
+-    for value in sys.argv[1:]:
+-        p = Path(value)
+-        save(p / "grade-manifest.json", manifest(p))
+diff --git a/grade_span.py b/grade_span.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d715cedaf1b2b9f583c32f0922812f3c4225d4f7
+--- /dev/null
++++ b/grade_span.py
+@@ -0,0 +1,68 @@
++"""Verify every native callback in the first 250 pt beyond the old bottom; not a pixel or cadence measurement."""
++import bisect
++import csv
++import json
++import sys
++from pathlib import Path
++from check_visible import exact, finite, read_capture, require
++
++
++def pair_samples(samples, observations, old_bottom):
++    """Associate each hit or miss with its own native offset sample; missing samples are not negative evidence."""
++    ticks = [t for t,_ in samples]
++    require(len(ticks)>2 and all(b>a for a,b in zip(ticks,ticks[1:])), "Unordered native samples")
++    expected = [i for i,(_,y) in enumerate(samples) if 0 <= y-old_bottom <= 250]
++    require(4 <= len(expected) <= 24 and expected == list(range(expected[0],expected[-1]+1)), "Incomplete or reentered 250 pt interval")
++    lower, upper = expected[0],expected[-1]
++    require(lower > 0 and upper+1 < len(samples) and samples[lower-1][1] < old_bottom
++            and samples[upper+1][1] > old_bottom+250, "Missing entrance or exit")
++    require(samples[lower][1]-old_bottom<=80 and samples[upper][1]-old_bottom>=200, "Insufficient endpoint coverage")
++    for (t,y),(u,z) in zip(samples[lower-1:upper+1], samples[lower:upper+2]):
++        require(u-t<=25_000_000 and 0<=z-y<=120, "Discontinuous or sparse movement")
++    indices = [bisect.bisect_right(ticks,e)-1 for e,_ in observations]
++    require(indices == expected, "A native callback has a missing, duplicate or out-of-window observation")
++    for (obs,_),i in zip(observations,indices):
++        require(0<=obs-ticks[i]<=8_000_000, "Title observation is too late to correlate")
++    return {"callbacks":len(indices),"hits":sum(hit for _,hit in observations),"misses":sum(not hit for _,hit in observations),
++            "first_and_last_pt_past_old_bottom":[samples[lower][1]-old_bottom,samples[upper][1]-old_bottom],
++            "largest_bracketing_gap_ms":max((ticks[i+1]-ticks[i])/1e6 for i in range(lower-1,upper+1))}
++
++
++def single(q):
++    """Require the original title checker as well as native crossing and stable context for every hit."""
++    primary = read_capture(q)
++    m = json.loads((q/"provenance.json").read_bytes())
++    clock,_,_=exact.trace_data(q,m)
++    data=exact.score(q)
++    first=data["first_10_to_20"]
++    require(first.get("triggering_gesture")==3 and first.get("cross_during_coast") is True
++            and all(c["input_authorized"] and c.get("nominal") for c in data["coasts"]), "Unproven third-flick crossing")
++    def rows(name):
++        with (q/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    _,lo,hi=[int(x["mach"]) for x in data["coasts"][2]["phase_markers"]]
++    ns=lambda r:exact.ns(clock,int(r["mach"]))
++    motion=[(ns(r),float(r["y"])) for r in rows("moving-offsets.tsv") if lo<=int(r["mach"])<=hi]
++    proof=rows("visible-crossing.tsv")
++    witness,=[r for r in proof if r["kind"]=="witness" and lo<int(r["mach"])<hi]
++    hits=[]
++    for r in proof:
++        if r["kind"] not in ("span-hit","span-miss"): continue
++        require(lo<int(r["mach"])<hi and r["epoch"]==witness["epoch"],"Span event outside third coast")
++        hit=r["kind"]=="span-hit"
++        if hit:
++            require(all(r[k]==witness[k] for k in ("epoch","mix","batch","presentation","revision","width","count"))
++                    and all(r[k]=="1" for k in ("context","window","title","geometry","opacity"))
++                    and 10<=int(r["section"])<20,"Unmatched row/context")
++            for measured,visible,limit in (("title_w","visible_w",402),("title_h","visible_h",874)):
++                total=finite(r,measured)
++                require(8<=total<=limit and .9*total<=finite(r,visible)<=total+.01, "Unproven title rectangle")
++            require(.95<=finite(r,"alpha")<=1,"Unproven opacity")
++        hits.append((ns(r),hit))
++    result=pair_samples(motion,hits,first["before_geometry_old_bottom_pt"])
++    return {**primary,**result,"all_observed_callbacks_have_new_title":result["misses"]==0,
++            "qualification":"Sampled mounted presentation geometry, not continuous glyph or optical evidence."}
++
++
++if __name__=="__main__":
++    print(json.dumps(single(Path(sys.argv[1]).resolve(strict=True)),indent=2,allow_nan=False))
+diff --git a/phase_report.py b/phase_report.py
+deleted file mode 100644
+index c9891b2d8a4f4d9ff8fcc743c1e32bf6a9ffe62c..0000000000000000000000000000000000000000
+--- a/phase_report.py
++++ /dev/null
+@@ -1,63 +0,0 @@
+-"""Describe fixed early and remaining coast phases without replacing the full presentation gate."""
+-import bisect
+-import csv
+-import json
+-import sys
+-from pathlib import Path
+-from capture import cap
+-from apple_perf import frame_presentations, mach_window_ns, read_trace_table
+-from live_suggestions_score import native_drag_metrics
+-
+-EARLY_NS = 400_000_000
+-
+-
+-def describe(p):
+-    p = Path(p)
+-    m = json.loads((p / "provenance.json").read_bytes())
+-    cap.require(m["target_verified"] and m["all_eight_inputs_verified"], "Incomplete native motion evidence")
+-    def rows(name):
+-        with (p/name).open() as f:
+-            return list(csv.DictReader(f, delimiter="\t"))
+-    def table(name):
+-        return read_trace_table((p/(name+".xml")).read_text())
+-    clock = table("time-info")
+-    def stamp(row):
+-        tick = int(row["mach"])
+-        return mach_window_ns(clock,tick,tick+1)[0]
+-    samples = rows("moving-offsets.tsv")
+-    times = [stamp(r) for r in samples]
+-    cap.require(times and times == sorted(times), "Unordered native position samples")
+-    markers = rows("pro18-native-gesture.tsv")
+-    frames, swaps = frame_presentations(table("coreanimation-lifetime-interval")), table("display-surface-swap")
+-    captures = []
+-    for left,right in zip(markers,markers[1:]):
+-        if (left["kind"],right["kind"])!=("release","settled"):
+-            continue
+-        begin,end = stamp(left),stamp(right)
+-        cap.require(end-begin >= 1_500_000_000, "Coast too short for the predeclared comparison")
+-        phases = {}
+-        for key,lo,hi in [("complete",begin,end),("first_400ms",begin,begin+EARLY_NS),("remaining",begin+EARLY_NS,end)]:
+-            first,last=bisect.bisect_left(times,lo),bisect.bisect_right(times,hi)
+-            cap.require(last>first,"No native position evidence inside interval")
+-            y0=float(left["offset"]) if lo==begin else float(samples[max(0,first-1)]["y"])
+-            y1=float(right["offset"]) if hi==end else float(samples[last-1]["y"])
+-            data=native_drag_metrics(frames,swaps,lo,hi)
+-            phases[key]={"intervals":data["interval_count"],"p99_ns":data["p99_ns"],
+-                         "late":data["late_count"],"hitches":data["hitch_count"],"hitch_ns":data["hitch_ns"],
+-                         "render_over":data["render_over_budget"],"actual_late_over_request":data["requested_cadence"]["late_actual_over_request_count"],
+-                         "desired_buckets":data["requested_cadence"]["period_bucket_counts"],
+-                         "frame_edge_hole_ns":max(data["leading_frame_free_ns"],data["trailing_frame_free_ns"]),
+-                         "native_travel_pt":round(y1-y0,3),"duration_ns":hi-lo}
+-        captures.append({"release_velocity_pt_s":float(left["velocity"]),"phases":phases})
+-    cap.require(len(captures)==8,"Missing or extra complete coasts")
+-    return {"arm":m["arm"],"route":m["case"],"binary":m["app_sha256"],"eligibility":"descriptive phase diagnostics; full gate is independent",
+-            "coasts":captures}
+-
+-
+-if __name__=="__main__":
+-    for filename in sys.argv[1:]:
+-        p=Path(filename)
+-        d=describe(p)
+-        (p/"fixed-native-phases.json").write_text(json.dumps(d,indent=2,allow_nan=False)+"\n")
+-        print(p.name,[(r["phases"]["first_400ms"]["p99_ns"],r["phases"]["remaining"]["p99_ns"],
+-                       r["phases"]["complete"]["p99_ns"]) for r in d["coasts"]])
+diff --git a/work.py b/work.py
+deleted file mode 100644
+index 4cd6878ad30624f5eef8211a2bb16a17a27b14f9..0000000000000000000000000000000000000000
+--- a/work.py
++++ /dev/null
+@@ -1,56 +0,0 @@
+-"""Attribute requested intervals, render work and device GPU gauges to witnessed fixture coasts."""
+-import csv
+-import json
+-from pathlib import Path
+-import statistics
+-import sys
+-
+-from capture import cap
+-from apple_perf import read_trace_table, frame_presentations, mach_window_ns
+-from live_suggestions_score import native_drag_metrics
+-
+-
+-def diagnose(directory):
+-    """Keep energy/work diagnostics separate from the independent full-window acceptance grader."""
+-    meta = json.loads((directory / "provenance.json").read_bytes())
+-    cap.require(meta["target_verified"], "Missing target validation")
+-    def rows(name):
+-        return read_trace_table((directory / (name + ".xml")).read_text())
+-    frames = frame_presentations(rows("coreanimation-lifetime-interval"))
+-    swaps, clock = rows("display-surface-swap"), rows("time-info")
+-    gfx = rows("graphics-statistic") if (directory / "graphics-statistic.xml").is_file() else []
+-    gauges = [(int(r["timestamp"]), float(r["value"])) for r in gfx
+-              if r.get("stat") == "Device Utilization %" and r.get("driver") == "Built-In" and r.get("value") is not None]
+-    with (directory / "pro18-native-gesture.tsv").open() as file:
+-        markers = list(csv.DictReader(file, delimiter="\t"))
+-    data = {"case": meta["case"], "arm": meta["arm"], "gpu_scope": "whole-device GPU gauge, not app GPU or watts",
+-            "coasts": [], "missing_settlements": sum(r["kind"] == "release" for r in markers)}
+-    for left, right in zip(markers, markers[1:]):
+-        if (left["kind"], right["kind"]) != ("release", "settled"):
+-            continue
+-        data["missing_settlements"] -= 1
+-        lo, hi = mach_window_ns(clock, int(left["mach"]), int(right["mach"]))
+-        metrics = native_drag_metrics(frames, swaps, lo, hi)
+-        work = [f["render_ms"] for f in frames if lo <= f["presented_ns"] < hi and f["render_ms"] is not None]
+-        complete = [value for tick, value in gauges if lo + 1_000_000_000 <= tick < hi]
+-        data["coasts"].append({
+-            "duration_ns": hi - lo, "travel_pt": float(right["offset"]) - float(left["offset"]),
+-            "count_at_release": int(left["categories"]), "count_at_settle": int(right["categories"]),
+-            "intervals": metrics["interval_count"], "p99_ns": metrics.get("p99_ns"), "late": metrics["late_count"],
+-            "hitches": metrics["hitch_count"], "hitch_ns": metrics["hitch_ns"],
+-            "render_over_budget": metrics["render_over_budget"], "render_samples": len(work),
+-            "render_p50_ms": statistics.median(work) if work else None, "render_max_ms": max(work, default=None),
+-            "requested": metrics["requested_cadence"], "device_gpu_samples_pct": complete,
+-        })
+-    if markers:
+-        last, _ = mach_window_ns(clock, int(markers[-1]["mach"]), int(markers[-1]["mach"]) + 1)
+-        data["post_settle_idle_device_gpu_pct"] = [v for t, v in gauges if last + 2_000_000_000 <= t < last + 12_000_000_000]
+-    return data
+-
+-
+-if __name__ == "__main__":
+-    for value in sys.argv[1:]:
+-        directory = Path(value)
+-        result = diagnose(directory)
+-        (directory / "coast-work.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+-        print(directory.name, [(e["intervals"], e["p99_ns"], e["late"], e["render_over_budget"]) for e in result["coasts"]])

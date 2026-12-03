@@ -1,0 +1,161 @@
+diff --git a/test_deadline_prefit.py b/test_deadline_prefit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f34aac180023b654b3017e9ee58c02df24fd2c4
+--- /dev/null
++++ b/test_deadline_prefit.py
+@@ -0,0 +1,155 @@
++#!/usr/bin/env python3
++"""Apply and offline-typecheck the deadline-prefit patch without touching the sealed fixture."""
++
++from pathlib import Path
++import os
++import shutil
++import subprocess
++import tempfile
++
++
++ARTIFACT = Path(__file__).resolve().parent
++BASE = ARTIFACT.parent / "exact-vs-installed"
++PATCH = ARTIFACT / "deadline-prefit.patch"
++CONTROLLER = Path("apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift")
++DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
++
++
++def run(arguments: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
++    """Run one offline validation command in the pinned developer environment."""
++    environment = os.environ | {"DEVELOPER_DIR": DEVELOPER_DIR}
++    return subprocess.run(
++        arguments,
++        check=True,
++        text=True,
++        env=environment,
++        **kwargs,
++    )
++
++
++def source_section(source: str, begin: str, end: str) -> str:
++    """Extract one exact source block from the patched controller."""
++    start = source.index(begin) + len(begin)
++    stop = source.index(end, start)
++    return source[start:stop].strip()
++
++
++def gate_test_source(policy: str) -> str:
++    """Append focused assertions to the policy extracted from the patch."""
++    return f"""import Foundation
++{policy}
++
++@main
++struct GateTests {{
++    static func expect(_ condition: Bool, _ label: String) {{
++        precondition(condition, label)
++    }}
++
++    static func main() {{
++        let base = 100.0
++        expect(UKDeadlinePrefitGate.headroomNanoseconds(
++            deadline: 100.002, now: base
++        ) == 2_000_000, "exact headroom")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: false, deadline: nil, now: 100.01, startedAt: base,
++            updateTurn: 1, cursor: 0, workCount: 43
++        ) == .skip(headroomNanoseconds: 0), "stale callback skips")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: 100.01249, now: 100.01, startedAt: base,
++            updateTurn: 2, cursor: 0, workCount: 43
++        ) == .skip(headroomNanoseconds: 2_490_000), "short deadline skips")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: 100.012501, now: 100.01, startedAt: base,
++            updateTurn: 2, cursor: 0, workCount: 43
++        ) == .fit(maxItems: 12), "work capped")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: 100.012501, now: 100.01, startedAt: base,
++            updateTurn: 2, cursor: 40, workCount: 43
++        ) == .fit(maxItems: 3), "remaining work capped")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: 100.015501, now: 100.01, startedAt: base,
++            updateTurn: 2, cursor: 43, workCount: 43
++        ) == .commit, "apply headroom")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: 100.015499, now: 100.01, startedAt: base,
++            updateTurn: 2, cursor: 43, workCount: 43
++        ) == .skip(headroomNanoseconds: 5_499_000), "apply skips")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: nil, now: 100.301, startedAt: base,
++            updateTurn: 1, cursor: 0, workCount: 1
++        ) == .cancel(.absoluteTimeout), "wall timeout")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: nil, now: 100.1, startedAt: base,
++            updateTurn: 17, cursor: 0, workCount: 1
++        ) == .cancel(.updateTurnLimit), "turn limit")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: nil, now: 99.9, startedAt: base,
++            updateTurn: 1, cursor: 0, workCount: 1
++        ) == .cancel(.invalidClock), "clock regression")
++        expect(UKDeadlinePrefitGate.decision(
++            currentCallback: true, deadline: nil, now: 100.1, startedAt: base,
++            updateTurn: 1, cursor: 2, workCount: 1
++        ) == .cancel(.stateChanged), "cursor regression")
++        expect(UKDeadlinePrefitGate.headroomNanoseconds(
++            deadline: .nan, now: base
++        ) == 0, "invalid deadline")
++        print("deadline-prefit-gate: 12 assertions passed")
++    }}
++}}
++"""
++
++
++def main() -> None:
++    """Apply the patch in a temporary host and run the parse and policy checks."""
++    if not BASE.is_dir() or not PATCH.is_file():
++        raise SystemExit("Missing sealed baseline or deadline-prefit.patch")
++    xcrun = ["xcrun", "--sdk", "iphoneos"]
++    sdk = run(
++        xcrun + ["--show-sdk-path"],
++        stdout=subprocess.PIPE,
++    ).stdout.strip()
++    with tempfile.TemporaryDirectory(prefix="fst-deadline-prefit-") as temporary:
++        host = Path(temporary)
++        patched = host / CONTROLLER
++        patched.parent.mkdir(parents=True)
++        shutil.copy2(BASE / CONTROLLER, patched)
++        run(
++            ["patch", "--batch", "-p1", "-d", str(host), "-i", str(PATCH)],
++            stdout=subprocess.DEVNULL,
++        )
++        source = patched.read_text()
++        policy = source_section(
++            source,
++            "deadline-prefit-policy-begin",
++            "deadline-prefit-policy-end",
++        )
++        observer = source_section(
++            source,
++            "private struct UKDeadlinePrefitUpdate",
++            "// MARK: - Cells",
++        )
++        run(["xcrun", "swiftc", "-frontend", "-parse", str(patched)])
++        binary = host / "deadline-prefit-gate-tests"
++        run(
++            ["xcrun", "swiftc", "-parse-as-library", "-o", str(binary), "-"],
++            input=gate_test_source(policy),
++        )
++        run([str(binary)], stdout=None)
++        run(
++            [
++                "xcrun",
++                "swiftc",
++                "-typecheck",
++                "-sdk",
++                sdk,
++                "-target",
++                "arm64-apple-ios17.0",
++                "-",
++            ],
++            input=f"import UIKit\nprivate struct UKDeadlinePrefitUpdate{observer}",
++        )
++    print("deadline-prefit: patch applied, controller parsed, UIKit observer typechecked")
++
++
++if __name__ == "__main__":
++    main()

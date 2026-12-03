@@ -1,0 +1,380 @@
+diff --git a/check_visible.py b/check_visible.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f2bb355061724a8919f1e0fcb156de465712666
+--- /dev/null
++++ b/check_visible.py
+@@ -0,0 +1,147 @@
++#!/usr/bin/env python3
++"""Grade a separate opt-in fixture observation; never claims pixel presentation."""
++import argparse
++import csv
++import importlib.util
++import json
++import math
++from pathlib import Path
++import sys
++import xml.etree.ElementTree as ET
++
++HERE = Path(__file__).resolve().parent
++BASELINE = HERE.parent / "exact-vs-installed"
++spec = importlib.util.spec_from_file_location("exact_feed_grader", BASELINE / "exact_feed_grader.py")
++exact = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(exact)
++
++PROOF_FIELDS = ("mach kind epoch mix batch presentation revision width count section context window title "
++                "geometry opacity title_w title_h visible_w visible_h alpha").split()
++MOTION_FIELDS = "mach kind offset categories thermal low_power route width height range velocity".split()
++FEED_FIELDS = "mach kind offset categories".split()
++FIXTURE = "5eb3f59f673b48071db09afc7ef55b6300c28f9178f92ee8a47caed2081d8876"
++DRIVER = "d9fbee130e5f5c7b69a95688295de59e11b1a03f753cb2042b4264418e11e888"
++BUNDLE = "com.sfenton.festivalscoretracker.pro18nativecheck"
++
++
++def require(condition, message):
++    """Reject missing or ambiguous observations rather than inferring success."""
++    if not condition:
++        raise ValueError(message)
++
++
++def finite(row, key):
++    """Parse a finite numeric value."""
++    value = float(row[key])
++    require(math.isfinite(value), "Nonfinite " + key)
++    return value
++
++
++def grade(meta, launch, inputs, links, motion, feed, proof, clock):
++    """Verify one appended, mounted title within the third native forward coast."""
++    flags = launch["flags"]
++    require(meta.get("target_verified") is True and meta.get("case") == "suggestions"
++            and meta.get("app_bundle") == BUNDLE and meta.get("low_power_verified") is True,
++            "Unverified fixture target")
++    require(launch.get("bundle") == BUNDLE and launch.get("route") == "suggestions"
++            and launch.get("fixture_sha256") == FIXTURE == meta.get("fixture_sha256")
++            and launch.get("binary_sha256") == meta.get("app_sha256")
++            and launch.get("binary_uuid") == meta.get("image_uuid")
++            and launch.get("driver_sha256") == DRIVER
++            and launch.get("fast") is True and launch.get("unprepared") is True
++            and flags.get("FST_VISIBLE_CROSSING_PROOF") == "1"
++            and flags.get("FST_NATIVE_CASE") == "suggestions", "Not the sealed fast visibility workload")
++    require(len(inputs) == len(links) == 8, "Missing input receipts")
++    for i, (inp, link) in enumerate(zip(inputs, links), 1):
++        require(inp["index"] == link["index"] == i and inp["forward"] == int(i != 6)
++                and int(inp["start_mach"]) < int(inp["end_mach"])
++                and (i == 1 or int(inputs[i - 2]["end_mach"]) < int(inp["start_mach"])),
++                "Invalid ordered input receipts")
++    inp, link = inputs[2], links[2]
++    start, end = int(inp["start_mach"]), int(inp["end_mach"])
++    markers = [r for r in motion if start <= int(r["mach"]) <= end]
++    require(link.get("valid") is True and link.get("phases") == ["contact", "release", "settled"]
++            and [r["kind"] for r in markers] == link["phases"], "Third input lacks native settlement")
++    contact, release, settled = markers
++    require(all(r["route"] == "suggestions" and r["thermal"] == "0" and r["low_power"] == "0" for r in markers),
++            "Third input has wrong route or conditions")
++    width = finite(contact, "width")
++    require(width > 0 and all(abs(finite(r, "width") - width) < 0.01 for r in markers)
++            and finite(release, "offset") > finite(contact, "offset")
++            and finite(settled, "offset") - finite(release, "offset") > 40,
++            "Not a stable-width forward native coast")
++    contacts = [e for e in meta.get("app_page_contacts", []) if len(e) >= 6 and e[3] == "End"]
++    require(len(contacts) == 8 and contacts[2][4] is True and contacts[2][5] > 0,
++            "Third page contact not attributed forward")
++
++    phase = [r for r in proof if start <= int(r["mach"]) <= end and r["kind"] in ("contact", "release", "settled", "end")]
++    require([r["kind"] for r in phase] == ["contact", "release", "settled"], "Missing diagnostic phases")
++    pc, pr, ps = phase
++    require(len({r["epoch"] for r in phase}) == 1 and int(pc["epoch"]) > 0, "Gesture epoch changed")
++    for observed, native in zip(phase, markers):
++        require(0 <= exact.ns(clock, int(observed["mach"])) - exact.ns(clock, int(native["mach"])) <= 100_000_000,
++                "Diagnostic phase does not match native delegate")
++    anchors = [r for r in proof if r["kind"] == "append" and int(r["mach"]) < int(ps["mach"])]
++    require(len(anchors) == 1, "Missing or ambiguous 10-to-20 append anchor")
++    anchor = anchors[0]
++    installed = [r for r in feed if r["kind"] == "installed" and int(r["mach"]) <= int(anchor["mach"])]
++    require(len(installed) >= 2 and int(installed[-2]["categories"]) == 10
++            and int(installed[-1]["categories"]) == 20
++            and 0 <= exact.ns(clock, int(anchor["mach"])) - exact.ns(clock, int(installed[-1]["mach"])) <= 100_000_000,
++            "Append anchor does not match installed boundary")
++    require(anchor["count"] == "20" and anchor["context"] == anchor["window"] == "1", "Invalid append context")
++    keys = ("mix", "batch", "presentation", "revision", "width", "count")
++    require(int(anchor["mix"]) >= 0 and int(anchor["batch"]) >= 0
++            and abs(finite(anchor, "width") - width) < 0.01, "Append generation or width mismatch")
++    require(all(ps[k] == anchor[k] for k in keys) and ps["context"] == ps["window"] == "1",
++            "Context changed before actual settlement")
++    if int(anchor["mach"]) < int(pr["mach"]):
++        require(all(pr[k] == anchor[k] for k in keys) and pr["context"] == pr["window"] == "1",
++                "Context changed at release")
++    witnesses = [r for r in proof if r["kind"] == "witness" and r["epoch"] == pc["epoch"]
++                 and int(pr["mach"]) < int(r["mach"]) < int(settled["mach"])]
++    require(len(witnesses) == 1, "No unique continuation witness during third coast")
++    witness = witnesses[0]
++    require(int(anchor["mach"]) < int(witness["mach"]) and all(witness[k] == anchor[k] for k in keys)
++            and all(witness[k] == "1" for k in ("context", "window", "title", "geometry", "opacity"))
++            and 10 <= int(witness["section"]) < 20, "Witness is not the appended visible section")
++    tw, th, vw, vh, alpha = (finite(witness, k) for k in ("title_w", "title_h", "visible_w", "visible_h", "alpha"))
++    require(8 <= tw <= width and 8 <= th <= finite(contact, "height")
++            and .9 * tw <= vw <= tw + .01 and .9 * th <= vh <= th + .01 and .95 <= alpha <= 1,
++            "Title geometry or opacity is not visible")
++    return {"result": "mounted-title-presentation-witness", "gesture": 3,
++            "section_ordinal": int(witness["section"]), "pixel_paint_verified": False}
++
++
++def read_capture(path):
++    """Validate saved trace attribution and grade sanitized receipts offline."""
++    meta = json.loads((path / "provenance.json").read_text())
++    launch = json.loads((path / "launch.json").read_text())
++    clock, _, _ = exact.trace_data(path, meta)
++    environment = {e.get("key"): e.get("value") for e in ET.parse(path / "toc.xml").getroot()
++                   .findall("./run/info/target/environment/item")}
++    require(environment.get("FST_COAST_CAPTURE") == launch["flags"].get("FST_COAST_CAPTURE")
++            and environment.get("FST_VISIBLE_CROSSING_PROOF") == "1", "Trace does not belong to diagnostic launch")
++    guard = set((path / "pro18-force-launch-guard.txt").read_text().splitlines())
++    require({"bundle=" + BUNDLE, "public_origin=blocked", "api_key=blocked", "selected_headers=blocked",
++             "public_socket=blocked", "fixture_socket=blocked", "loopback_origin=http://127.0.0.1:18723"} <= guard,
++            "Missing fixture transport guard")
++    require(FIXTURE in (path / "pro18-fixture-port.txt").read_text()
++            and len((path / "pro18-fixture-misses.tsv").read_text().splitlines()) == 1,
++            "Fixture archive mismatch or miss")
++    return grade(meta, launch, json.loads((path / "inputs.json").read_text()),
++                 json.loads((path / "input-links.json").read_text()),
++                 exact.tsv(path / "pro18-native-gesture.tsv", MOTION_FIELDS),
++                 exact.tsv(path / "feed-boundaries.tsv", FEED_FIELDS),
++                 exact.tsv(path / "visible-crossing.tsv", PROOF_FIELDS), clock)
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("capture", type=Path)
++    args = parser.parse_args()
++    try:
++        print(json.dumps(read_capture(args.capture), sort_keys=True))
++    except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
++        print("INCONCLUSIVE:", error, file=sys.stderr)
++        sys.exit(1)
+diff --git a/grade_physical.py b/grade_physical.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c969334bb750fe7713d52435981fe7ea7580f9ec
+--- /dev/null
++++ b/grade_physical.py
+@@ -0,0 +1,65 @@
++"""Correlate the independent mounted-title witness with the real old-end crossing; never score pixels or cadence."""
++import bisect
++import csv
++import json
++import sys
++from pathlib import Path
++from check_visible import exact, read_capture, require
++
++
++def correlate(samples, old_end, witness):
++    """Bracket the first forward crossing and the witness separately, without interpolating positions."""
++    ticks = [t for t, _ in samples]
++    require(len(ticks) >= 2 and all(b>a for a,b in zip(ticks,ticks[1:])), "Unordered or missing native samples")
++    crossings = [(a,b) for a,b in zip(samples,samples[1:]) if a[1] <= old_end < b[1]]
++    require(len(crossings) == 1, "Missing or ambiguous sampled old-end crossing")
++    (before,_),(after,_) = crossings[0]
++    idx = bisect.bisect_left(ticks,witness)
++    require(0 < idx < len(samples), "No native motion bracket around title witness")
++    prior,following = samples[idx-1:idx+1]
++    require(0 < after-before <= 25_000_000 and 0 < following[0]-prior[0] <= 25_000_000,
++            "Unobserved crossing or witness edge")
++    return {"witness_relative_to_crossing_ms_range":[(witness-after)/1e6,(witness-before)/1e6],
++            "offset_relative_to_old_bottom_pt_at_adjacent_callbacks":[prior[1]-old_end,following[1]-old_end]}
++
++
++def compare_capture(control, candidate):
++    """Require the clipped negative control, positive native crossing, and the same independently validated third input."""
++    a,b=exact.score(control),exact.score(candidate)
++    require("FST_TRIAL_AMORTIZED_FEED_APPEND" not in a["launch"]["flags"]
++            and b["launch"]["flags"].get("FST_TRIAL_AMORTIZED_FEED_APPEND") == "1"
++            and all(arm["launch"]["flags"].get("FST_VISIBLE_CROSSING_PROOF") == "1" for arm in (a,b)),
++            "Not the predeclared opt-in visibility comparison")
++    cohort=exact.compare(a,b,.15,100,.10)
++    require(not cohort["capture_issues"] and cohort["pairs"][2]["input_comparable"], "Unmatched native input")
++    first,second=a["first_10_to_20"],b["first_10_to_20"]
++    require(first["clipped_at_old_end"] is True and first["cross_during_coast"] is False
++            and second["cross_during_coast"] is True and second["triggering_gesture"] == 3,
++            "Missing physical clipped-control or crossing-candidate evidence")
++    for arm in (a,b):
++        require(all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]), "Unverified gesture")
++    def rows(path,name):
++        with (path/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    def phase_witness(path,arm):
++        _,lo,hi=[int(r["mach"]) for r in arm["coasts"][2]["phase_markers"]]
++        hits=[r for r in rows(path,"visible-crossing.tsv") if lo<int(r["mach"])<hi and r["kind"]=="witness"]
++        return lo,hi,hits
++    require(not phase_witness(control,a)[2], "Clipped control falsely witnessed a continuation")
++    lo,hi,hits=phase_witness(candidate,b)
++    require(len(hits)==1, "Missing or ambiguous candidate title witness")
++    result=read_capture(candidate)
++    clock,_,_=exact.trace_data(candidate,json.loads((candidate/"provenance.json").read_bytes()))
++    ns=lambda tick:exact.ns(clock,int(tick))
++    samples=[(ns(r["mach"]),float(r["y"])) for r in rows(candidate,"moving-offsets.tsv") if lo<=int(r["mach"])<=hi]
++    hit=hits[0]; old=second["before_geometry_old_bottom_pt"]
++    return {**result, **correlate(samples,old,ns(hit["mach"])),
++            "clipped_control_witness_count":0, "title_dimensions_pt":[float(hit["title_w"]),float(hit["title_h"])],
++            "visible_title_dimensions_pt":[float(hit["visible_w"]),float(hit["visible_h"])],
++            "effective_opacity":float(hit["alpha"]),
++            "settled_beyond_old_end_pt":second["observed_same_coast_travel_beyond_old_bottom_pt"],
++            "qualification":"Mounted title presentation-layer geometry only; no continuous visibility, pixels or cadence claim."}
++
++
++if __name__=="__main__":
++    print(json.dumps(compare_capture(*(Path(p).resolve(strict=True) for p in sys.argv[1:])),indent=2,allow_nan=False))
+diff --git a/grade_span.py b/grade_span.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d715cedaf1b2b9f583c32f0922812f3c4225d4f7
+--- /dev/null
++++ b/grade_span.py
+@@ -0,0 +1,68 @@
++"""Verify every native callback in the first 250 pt beyond the old bottom; not a pixel or cadence measurement."""
++import bisect
++import csv
++import json
++import sys
++from pathlib import Path
++from check_visible import exact, finite, read_capture, require
++
++
++def pair_samples(samples, observations, old_bottom):
++    """Associate each hit or miss with its own native offset sample; missing samples are not negative evidence."""
++    ticks = [t for t,_ in samples]
++    require(len(ticks)>2 and all(b>a for a,b in zip(ticks,ticks[1:])), "Unordered native samples")
++    expected = [i for i,(_,y) in enumerate(samples) if 0 <= y-old_bottom <= 250]
++    require(4 <= len(expected) <= 24 and expected == list(range(expected[0],expected[-1]+1)), "Incomplete or reentered 250 pt interval")
++    lower, upper = expected[0],expected[-1]
++    require(lower > 0 and upper+1 < len(samples) and samples[lower-1][1] < old_bottom
++            and samples[upper+1][1] > old_bottom+250, "Missing entrance or exit")
++    require(samples[lower][1]-old_bottom<=80 and samples[upper][1]-old_bottom>=200, "Insufficient endpoint coverage")
++    for (t,y),(u,z) in zip(samples[lower-1:upper+1], samples[lower:upper+2]):
++        require(u-t<=25_000_000 and 0<=z-y<=120, "Discontinuous or sparse movement")
++    indices = [bisect.bisect_right(ticks,e)-1 for e,_ in observations]
++    require(indices == expected, "A native callback has a missing, duplicate or out-of-window observation")
++    for (obs,_),i in zip(observations,indices):
++        require(0<=obs-ticks[i]<=8_000_000, "Title observation is too late to correlate")
++    return {"callbacks":len(indices),"hits":sum(hit for _,hit in observations),"misses":sum(not hit for _,hit in observations),
++            "first_and_last_pt_past_old_bottom":[samples[lower][1]-old_bottom,samples[upper][1]-old_bottom],
++            "largest_bracketing_gap_ms":max((ticks[i+1]-ticks[i])/1e6 for i in range(lower-1,upper+1))}
++
++
++def single(q):
++    """Require the original title checker as well as native crossing and stable context for every hit."""
++    primary = read_capture(q)
++    m = json.loads((q/"provenance.json").read_bytes())
++    clock,_,_=exact.trace_data(q,m)
++    data=exact.score(q)
++    first=data["first_10_to_20"]
++    require(first.get("triggering_gesture")==3 and first.get("cross_during_coast") is True
++            and all(c["input_authorized"] and c.get("nominal") for c in data["coasts"]), "Unproven third-flick crossing")
++    def rows(name):
++        with (q/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    _,lo,hi=[int(x["mach"]) for x in data["coasts"][2]["phase_markers"]]
++    ns=lambda r:exact.ns(clock,int(r["mach"]))
++    motion=[(ns(r),float(r["y"])) for r in rows("moving-offsets.tsv") if lo<=int(r["mach"])<=hi]
++    proof=rows("visible-crossing.tsv")
++    witness,=[r for r in proof if r["kind"]=="witness" and lo<int(r["mach"])<hi]
++    hits=[]
++    for r in proof:
++        if r["kind"] not in ("span-hit","span-miss"): continue
++        require(lo<int(r["mach"])<hi and r["epoch"]==witness["epoch"],"Span event outside third coast")
++        hit=r["kind"]=="span-hit"
++        if hit:
++            require(all(r[k]==witness[k] for k in ("epoch","mix","batch","presentation","revision","width","count"))
++                    and all(r[k]=="1" for k in ("context","window","title","geometry","opacity"))
++                    and 10<=int(r["section"])<20,"Unmatched row/context")
++            for measured,visible,limit in (("title_w","visible_w",402),("title_h","visible_h",874)):
++                total=finite(r,measured)
++                require(8<=total<=limit and .9*total<=finite(r,visible)<=total+.01, "Unproven title rectangle")
++            require(.95<=finite(r,"alpha")<=1,"Unproven opacity")
++        hits.append((ns(r),hit))
++    result=pair_samples(motion,hits,first["before_geometry_old_bottom_pt"])
++    return {**primary,**result,"all_observed_callbacks_have_new_title":result["misses"]==0,
++            "qualification":"Sampled mounted presentation geometry, not continuous glyph or optical evidence."}
++
++
++if __name__=="__main__":
++    print(json.dumps(single(Path(sys.argv[1]).resolve(strict=True)),indent=2,allow_nan=False))
+diff --git a/test_check_visible.py b/test_check_visible.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..dc726a7a6b521cd5f3e9c5d05f42933c0e63b7f8
+--- /dev/null
++++ b/test_check_visible.py
+@@ -0,0 +1,76 @@
++"""Offline synthetic receipt checks; no device, fixture data or pixels."""
++import copy
++import unittest
++
++from check_visible import BUNDLE, DRIVER, FIXTURE, grade
++
++
++def example():
++    meta = {"target_verified": True, "case": "suggestions", "app_bundle": BUNDLE,
++            "low_power_verified": True, "fixture_sha256": FIXTURE, "app_sha256": "binary",
++            "image_uuid": "image", "app_page_contacts": [[0, 0, 0, "End", True, 1]] * 8}
++    launch = {"bundle": BUNDLE, "route": "suggestions", "fixture_sha256": FIXTURE,
++              "binary_sha256": "binary", "binary_uuid": "image", "driver_sha256": DRIVER,
++              "fast": True, "unprepared": True,
++              "flags": {"FST_VISIBLE_CROSSING_PROOF": "1", "FST_NATIVE_CASE": "suggestions"}}
++    inputs = [{"index": i, "forward": int(i != 6), "start_mach": (i - 1) * 1_000_000_000,
++               "end_mach": i * 1_000_000_000 - 1} for i in range(1, 9)]
++    links = [{"index": i, "valid": True, "phases": ["contact", "release", "settled"]} for i in range(1, 9)]
++    def native(t, kind, offset):
++        return {"mach": str(t), "kind": kind, "offset": str(offset), "width": "402",
++                "height": "874", "route": "suggestions", "thermal": "0", "low_power": "0"}
++    motion = [native(2_100_000_000, "contact", 3200),
++              native(2_300_000_000, "release", 3700),
++              native(2_800_000_000, "settled", 4700)]
++    feed = [{"mach": "100", "kind": "installed", "categories": "10"},
++            {"mach": "2200000000", "kind": "installed", "categories": "20"}]
++    def observation(t, kind, **overrides):
++        row = dict(mach=str(t), kind=kind, epoch="3", mix="1", batch="2", presentation="5", revision="4",
++                   width="402", count="20", section="-1", context="1", window="1", title="0",
++                   geometry="0", opacity="0", title_w="0", title_h="0", visible_w="0", visible_h="0", alpha="0")
++        row.update(overrides)
++        return row
++    proof = [observation(2_100_000_100, "contact", batch="1", count="10", context="0", window="0"),
++             observation(2_200_000_100, "append"),
++             observation(2_300_000_100, "release"),
++             observation(2_500_000_000, "witness", section="10", title="1", geometry="1", opacity="1",
++                         title_w="180", title_h="18", visible_w="175", visible_h="18", alpha="1"),
++             observation(2_800_000_100, "settled")]
++    return [meta, launch, inputs, links, motion, feed, proof, (0, 1, 1)]
++
++
++class ProofTests(unittest.TestCase):
++    def test_witness(self):
++        result = grade(*example())
++        self.assertEqual(result["result"], "mounted-title-presentation-witness")
++        self.assertFalse(result["pixel_paint_verified"])
++
++    def test_false_positives(self):
++        cases = [
++            ("old section", lambda a: a[6][3].update(section="9")),
++            ("other section", lambda a: a[6][3].update(section="20")),
++            ("title absent", lambda a: a[6][3].update(title="0")),
++            ("offscreen", lambda a: a[6][3].update(visible_w="0")),
++            ("clipped", lambda a: a[6][3].update(visible_h="4")),
++            ("transparent", lambda a: a[6][3].update(alpha="0.1")),
++            ("no window", lambda a: a[6][3].update(window="0")),
++            ("wrong generation", lambda a: a[6][3].update(batch="3")),
++            ("wrong context", lambda a: a[6][3].update(context="0")),
++            ("wrong width", lambda a: a[6][3].update(width="401")),
++            ("other gesture", lambda a: a[6][3].update(epoch="4")),
++            ("after settlement", lambda a: a[6][3].update(mach="2800000100")),
++            ("no native settlement", lambda a: a[4].pop()),
++            ("backward coast", lambda a: a[4][2].update(offset="3600")),
++            ("not fast workload", lambda a: a[1].update(unprepared=False)),
++            ("duplicate witness", lambda a: a[6].insert(4, copy.deepcopy(a[6][3]))),
++        ]
++        for label, mutate in cases:
++            with self.subTest(label=label):
++                data = example()
++                mutate(data)
++                with self.assertRaises((ValueError, KeyError)):
++                    grade(*data)
++
++
++if __name__ == "__main__":
++    unittest.main()

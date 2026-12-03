@@ -1,0 +1,263 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionContinuation.swift
+@@ -5,6 +5,44 @@ import UIKit
+ 
+ /// Refit delegated card and song sizes when the usable viewport resizes, not when it scrolls.
+ final class UKSuggestionCompactLayout: UICollectionViewFlowLayout {
++    private var trialAppendTargetOffsetY: CGFloat?
++
++    /// Whether every retained item keeps its order and the next snapshot only grows after it.
++    ///
++    /// - Parameters:
++    ///   - previous: Ordered item identifiers in the installed snapshot.
++    ///   - next: Ordered item identifiers in the replacement snapshot.
++    /// - Returns: True only when the new content is an append before the retained footer.
++    static func isTrialAppend(previous: [String], next: [String]) -> Bool {
++        guard previous.last == "footer", next.last == "footer" else { return false }
++        let previousContent = previous.dropLast()
++        let nextContent = next.dropLast()
++        return nextContent.count > previousContent.count
++            && nextContent.starts(with: previousContent)
++    }
++
++    /// Arms the native layout-time offset once for the one opt-in Suggestions append.
++    ///
++    /// - Parameter offsetY: The captured pre-append content offset.
++    func ukArmTrialAppendTarget(offsetY: CGFloat) {
++        trialAppendTargetOffsetY = offsetY
++    }
++
++    /// Releases an unconsumed one-shot target before another layout or reader-intent change.
++    func ukCancelTrialAppendTarget() {
++        trialAppendTargetOffsetY = nil
++    }
++
++    override func targetContentOffset(
++        forProposedContentOffset proposedContentOffset: CGPoint
++    ) -> CGPoint {
++        guard let target = trialAppendTargetOffsetY else {
++            return super.targetContentOffset(forProposedContentOffset: proposedContentOffset)
++        }
++        trialAppendTargetOffsetY = nil
++        return CGPoint(x: proposedContentOffset.x, y: target)
++    }
++
+     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+         newBounds.width != collectionView?.bounds.width || super.shouldInvalidateLayout(forBoundsChange: newBounds)
+     }
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -170,6 +170,17 @@ final class UKSuggestionsViewController:
+     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
++    private struct TrialAppendAnchor {
++        let item: Item
++        let viewportY: CGFloat
++        let offsetY: CGFloat
++        let width: CGFloat
++        let boundary: SuggestionsPaginationPolicy.Token
++        let publicationRevision: Int
++    }
++    private static let trialStableFeedAppendEnabled =
++        ProcessInfo.processInfo.environment["FST_TRIAL_STABLE_FEED_APPEND"] == "1"
++    private var trialContinuationRequest: SuggestionsPaginationPolicy.Token?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -316,7 +327,99 @@ final class UKSuggestionsViewController:
+         case .footer: "footer"
+         }
+     }
++
++    /// Captures the one leading compact item for an opt-in, same-context pagination append.
++    ///
++    /// - Parameters:
++    ///   - boundary: Installed pagination boundary before the append.
++    ///   - nextBoundary: Boundary produced by the appended batch.
++    ///   - snapshot: Replacement snapshot.
++    ///   - previousItems: Ordered identifiers in the installed snapshot.
++    ///   - changed: Retained items whose rendered values changed.
++    ///   - inputsChanged: Whether instruments or publication changed.
++    /// - Returns: A stable target and semantic anchor, or nil when stock behavior must remain.
++    private func trialAppendAnchor(
++        boundary: SuggestionsPaginationPolicy.Token?,
++        nextBoundary: SuggestionsPaginationPolicy.Token,
++        snapshot: NSDiffableDataSourceSnapshot<Section, Item>,
++        previousItems: [Item],
++        changed: [Item],
++        inputsChanged: Bool
++    ) -> TrialAppendAnchor? {
++        guard Self.trialStableFeedAppendEnabled,
++              trialContinuationRequest == boundary,
++              let boundary,
++              boundary.mixGeneration == nextBoundary.mixGeneration,
++              boundary.batchGeneration != nextBoundary.batchGeneration,
++              boundary.filter == nextBoundary.filter,
++              boundary.visibleInstruments == nextBoundary.visibleInstruments,
++              renderedRevision == session.publicationRevision,
++              viewModel.loadState == .loaded,
++              groupSize == desiredGroupSize,
++              usesCompactRows,
++              collection.collectionViewLayout is UKSuggestionCompactLayout,
++              collection.window != nil, !collection.isHidden,
++              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
++              !inputsChanged, changed.isEmpty else { return nil }
++        let oldIdentifiers = previousItems.compactMap(scrollIdentifier)
++        let nextIdentifiers = snapshot.itemIdentifiers.compactMap(scrollIdentifier)
++        guard oldIdentifiers.count == previousItems.count,
++              nextIdentifiers.count == snapshot.numberOfItems,
++              UKSuggestionCompactLayout.isTrialAppend(
++                  previous: oldIdentifiers, next: nextIdentifiers
++              ),
++              let position = ukScrollReflowPosition(in: collection),
++              let item = previousItems.first(where: {
++                  self.scrollIdentifier($0) == position.anchor.identifier
++              }),
++              item != .footer,
++              snapshot.itemIdentifiers.contains(item) else { return nil }
++        return TrialAppendAnchor(
++            item: item,
++            viewportY: position.viewportY,
++            offsetY: collection.contentOffset.y,
++            width: collection.bounds.width,
++            boundary: nextBoundary,
++            publicationRevision: session.publicationRevision
++        )
++    }
++
++    /// Applies one precise fallback correction only if the native append target was not honored.
++    ///
++    /// - Parameter anchor: Pre-append semantic position.
++    private func finishTrialAppend(_ anchor: TrialAppendAnchor) {
++        let layout = collection.collectionViewLayout as? UKSuggestionCompactLayout
++        layout?.ukCancelTrialAppendTarget()
++        let token = SuggestionsPaginationPolicy.Token(
++            mixGeneration: viewModel.mixGeneration,
++            batchGeneration: viewModel.batchGeneration,
++            filter: viewModel.filter,
++            visibleInstruments: visibleInstruments
++        )
++        guard Self.trialStableFeedAppendEnabled,
++              token == anchor.boundary,
++              renderedRevision == anchor.publicationRevision,
++              collection.window != nil, !collection.isHidden,
++              !collection.isTracking, !collection.isDragging, !collection.isDecelerating,
++              abs(collection.bounds.width - anchor.width) <= 0.5,
++              let dataSource,
++              let path = dataSource.indexPath(for: anchor.item) else { return }
++        collection.layoutIfNeeded()
++        guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { return }
++        let minimum = -collection.adjustedContentInset.top
++        let maximum = max(
++            minimum,
++            collection.contentSize.height - collection.bounds.height
++                + collection.adjustedContentInset.bottom
++        )
++        let wanted = frame.minY - collection.adjustedContentInset.top - anchor.viewportY
++        let target = min(max(wanted, minimum), maximum)
++        guard abs(collection.contentOffset.y - target) > 0.5 else { return }
++        collection.setContentOffset(
++            CGPoint(x: collection.contentOffset.x, y: target), animated: false
++        )
++    }
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+         cancelCardWarmup()
+@@ -631,6 +734,7 @@ final class UKSuggestionsViewController:
+             rowHeights.removeAll()
+         }
+-        let existing = Set(dataSource.snapshot().itemIdentifiers)
++        let previousItems = dataSource.snapshot().itemIdentifiers
++        let existing = Set(previousItems)
+         groupSize = desiredGroupSize
+         let first = Array(visibleList.prefix(groupSize))
+         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
+@@ -660,6 +764,18 @@ final class UKSuggestionsViewController:
+         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
+         snapshot.appendItems([.footer], toSection: .footer)
++        let trialAnchor = trialAppendAnchor(
++            boundary: renderedBoundary,
++            nextBoundary: token,
++            snapshot: snapshot,
++            previousItems: previousItems,
++            changed: changed,
++            inputsChanged: inputsChanged
++        )
++        if trialContinuationRequest == renderedBoundary,
++           token.batchGeneration != renderedBoundary?.batchGeneration {
++            trialContinuationRequest = nil
++        }
+         if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
+             collection.ukScrollReflowIntentDidChange()
+         }
+@@ -674,7 +790,15 @@ final class UKSuggestionsViewController:
+         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+-        dataSource.apply(snapshot, animatingDifferences: false)
++        if let trialAnchor,
++           let layout = collection.collectionViewLayout as? UKSuggestionCompactLayout {
++            layout.ukArmTrialAppendTarget(offsetY: trialAnchor.offsetY)
++            dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
++                self?.finishTrialAppend(trialAnchor)
++            }
++        } else {
++            dataSource.apply(snapshot, animatingDifferences: false)
++        }
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
+@@ -1143,7 +1267,11 @@ final class UKSuggestionsViewController:
+     private func resetRenderedMix() {
+         headings.removeAll()
+         heights.removeAll()
+         rowHeights.removeAll()
++        if Self.trialStableFeedAppendEnabled {
++            trialContinuationRequest = nil
++            (collection.collectionViewLayout as? UKSuggestionCompactLayout)?.ukCancelTrialAppendTarget()
++        }
+         cancelCardWarmup()
+         renderedBoundary = nil
+         cancelArtworkWindow()
+@@ -1180,5 +1308,8 @@ final class UKSuggestionsViewController:
+             )
+             guard current == token, self.renderedBoundary == token else { return }
++            if Self.trialStableFeedAppendEnabled {
++                self.trialContinuationRequest = token
++            }
+             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+         }
+     }
+diff --git a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+--- a/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
++++ b/apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+@@ -33,6 +33,24 @@ struct UIKitLayoutReuseTests {
+         var applications = 0
+     }
+ 
++    @Test("Suggestions compact append keeps one pre-append layout target")
++    func suggestionsCompactAppendTargetIsOneShot() {
++        let layout = UKSuggestionCompactLayout()
++        #expect(UKSuggestionCompactLayout.isTrialAppend(
++            previous: ["categories:a,b", "footer"],
++            next: ["categories:a,b", "heading:c", "song:c:d", "footer"]
++        ))
++        #expect(!UKSuggestionCompactLayout.isTrialAppend(
++            previous: ["categories:a,b", "footer"],
++            next: ["categories:b,a", "heading:c", "footer"]
++        ))
++        layout.ukArmTrialAppendTarget(offsetY: 3917)
++        let retained = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
++        let consumed = layout.targetContentOffset(forProposedContentOffset: CGPoint(x: 0, y: 8118))
++        #expect(retained == CGPoint(x: 0, y: 3917))
++        #expect(consumed.y == 8118)
++    }
++
+     @MainActor
+     private final class StackReflowSource: UKScrollReflowSource {
+         let candidates: [(String, UIView)]

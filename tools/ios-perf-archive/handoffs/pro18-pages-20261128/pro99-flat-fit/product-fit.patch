@@ -1,0 +1,45 @@
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -8,12 +8,12 @@
+ /// Hosts one category card in the Suggestions list.
+ private final class UKSuggestionCell: UKSelfSizingCell {
+     static let reuse = "UKSuggestionCell"
+-    private var card: UIView?
++    private var card: UKSuggestionCardView?
+ 
+     /// Shows a card, replacing the previous one.
+-    func show(_ view: UIView) {
+-        if card === view { return }
+-        card?.removeFromSuperview()
++    func show(_ view: UKSuggestionCardView) {
++        if card === view, view.superview === contentView { return }
++        if card?.superview === contentView { card?.removeFromSuperview() }
+         view.removeFromSuperview()
+         view.translatesAutoresizingMaskIntoConstraints = false
+         contentView.addSubview(view)
+@@ -23,9 +23,24 @@
+ 
+     override func prepareForReuse() {
+         super.prepareForReuse()
+-        card?.removeFromSuperview()
++        if card?.superview === contentView { card?.removeFromSuperview() }
+         card = nil
+     }
++
++    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
++        let width = proposed.size.width
++        guard let card, card.superview === contentView, width > 0, !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else {
++            return super.preferredLayoutAttributesFitting(proposed)
++        }
++        if let fit = card.measuredCell, fit.width == width, fit.traits == traitCollection {
++            let result = proposed.copy() as! UICollectionViewLayoutAttributes
++            result.size.height = fit.height
++            return result
++        }
++        let result = super.preferredLayoutAttributesFitting(proposed)
++        card.measuredCell = (width, traitCollection, result.size.height)
++        return result
++    }
+ }
+ 
+ /// The list's last cell: a fixed-height spinner slot while more pages exist, else the

@@ -1,0 +1,625 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift b/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
+index 0e0d4dc075510fadc403f0b6b5ebf6c30eb9b3a3..f88df8cc33182a1a86d8029e764a1800217177ec 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKObservedPageDrag.swift
+@@ -29,6 +29,9 @@ enum UKObservedScrollPage: Int32, CaseIterable {
+         case (is UKRivalDetailViewController.Type, .rivalDetail?): .rivalDetail
+         case (is UKRivalryViewController.Type, .rivalry?): .rivalry
+         case (is UKSuggestionsViewController.Type, nil), (is UKSuggestionsViewController.Type, .suggestions?): .suggestions
++        #if FST_NATIVE_FIXTURE
++        case (is UKBareNativeControlViewController.Type, nil), (is UKBareNativeControlViewController.Type, .suggestions?): .suggestions
++        #endif
+         case (is UKShopViewController.Type, nil), (is UKShopViewController.Type, .shop?): .shop
+         case (is UKPlayerBandsViewController.Type, .playerBands?): .playerBands
+         case (is UKBandDetailViewController.Type, .band?): .bandDetail
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..652374b801785c0551481cc08e4814e9f6c851dd
+--- /dev/null
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKBareNativeControlViewController.swift
+@@ -0,0 +1,168 @@
++#if os(iOS) && FST_NATIVE_FIXTURE
++import FestivalCore
++import UIKit
++
++/// A fixture-only Suggestions-route control whose content and motion use stock UIKit scrolling.
++@MainActor
++final class UKBareNativeControlViewController: UIViewController, UIScrollViewDelegate {
++    /// Whether the isolated physical fixture explicitly requested the native-control route.
++    static var isEnabled: Bool {
++        ProcessInfo.processInfo.environment["FST_TRIAL_BARE_NATIVE_CONTROL"] == "1"
++    }
++
++    private let scrollView = UIScrollView()
++    private let markings = UKBareNativeMarkingsView()
++
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        ukSetPageTitle("Suggestions")
++        view.backgroundColor = .black
++        view.isOpaque = true
++
++        scrollView.translatesAutoresizingMaskIntoConstraints = false
++        scrollView.delegate = self
++        scrollView.accessibilityIdentifier = "fst.suggestions.list"
++        scrollView.backgroundColor = .black
++        scrollView.isOpaque = true
++        scrollView.contentInsetAdjustmentBehavior = .automatic
++        scrollView.contentInset = .zero
++        scrollView.scrollIndicatorInsets = .zero
++        scrollView.alwaysBounceVertical = true
++        scrollView.alwaysBounceHorizontal = false
++        scrollView.bounces = true
++        scrollView.bouncesZoom = false
++        scrollView.isDirectionalLockEnabled = false
++        scrollView.isPagingEnabled = false
++        scrollView.minimumZoomScale = 1
++        scrollView.maximumZoomScale = 1
++        scrollView.zoomScale = 1
++        scrollView.decelerationRate = .normal
++        view.addSubview(scrollView)
++
++        markings.translatesAutoresizingMaskIntoConstraints = false
++        markings.isUserInteractionEnabled = false
++        markings.accessibilityIdentifier = "fst.native-control.markings"
++        scrollView.addSubview(markings)
++
++        let guide = view.safeAreaLayoutGuide
++        NSLayoutConstraint.activate([
++            scrollView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
++            scrollView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
++            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
++            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
++
++            markings.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
++            markings.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
++            markings.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
++            markings.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
++            markings.heightAnchor.constraint(equalToConstant: UKBareNativeMarkingsView.runwayPoints),
++            markings.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
++        ])
++        setContentScrollView(scrollView, for: .top)
++        UKNativeDragRate.bind(scrollView, to: self)
++    }
++
++    // MARK: - Native gesture receipts
++
++    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
++        guard scrollView === self.scrollView else { return }
++        ProductionEventSignposts.suggestionsDragBegan()
++        CoastFixtureReceipt.mark(
++            "contact", scrollView, count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
++        )
++    }
++
++    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
++        guard scrollView === self.scrollView else { return }
++        ProductionEventSignposts.suggestionsDragEnded()
++        CoastFixtureReceipt.mark(
++            decelerate ? "release" : "end", scrollView,
++            count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
++        )
++    }
++
++    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
++        guard scrollView === self.scrollView else { return }
++        CoastFixtureReceipt.mark(
++            "settled", scrollView, count: UKBareNativeMarkingsView.markerCount, route: "suggestions"
++        )
++    }
++
++    func scrollViewDidScroll(_ scrollView: UIScrollView) {
++        guard scrollView === self.scrollView else { return }
++        NativeHandoffSampling.movement(scrollView)
++    }
++}
++
++/// Static, pixel-aligned markings that make genuinely moving pixels visible without animating them.
++@MainActor
++private final class UKBareNativeMarkingsView: UIView {
++    static let markerCount = 292
++    static let runwayPoints: CGFloat = 65_536
++
++    private let bars: [UIView]
++    private var laidOutSize = CGSize.zero
++
++    override init(frame: CGRect) {
++        bars = (0..<Self.markerCount).map { index in
++            let bar = UIView()
++            bar.isAccessibilityElement = true
++            bar.isUserInteractionEnabled = false
++            bar.accessibilityTraits = .staticText
++            bar.accessibilityIdentifier = "fst.suggestions.row.\(index)"
++            bar.accessibilityLabel = "Diagnostic horizontal marking \(index)"
++            return bar
++        }
++        super.init(frame: frame)
++        backgroundColor = .black
++        isOpaque = true
++        bars.forEach(addSubview)
++    }
++
++    @available(*, unavailable)
++    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
++
++    override func layoutSubviews() {
++        super.layoutSubviews()
++        guard bounds.size != laidOutSize else { return }
++        laidOutSize = bounds.size
++
++        let scale = max(1, traitCollection.displayScale)
++        func aligned(_ value: CGFloat) -> CGFloat {
++            (value * scale).rounded(.toNearestOrAwayFromZero) / scale
++        }
++
++        var state: UInt32 = 0xBADC_0DE5
++        func next() -> UInt32 {
++            state = state &* 1_664_525 &+ 1_013_904_223
++            return state
++        }
++
++        var y: CGFloat = 28
++        let available = max(1, bounds.width - 32)
++        for (index, bar) in bars.enumerated() {
++            let leading = 16 + CGFloat(next() % 33)
++            let width = available - leading - 16
++            let fraction = CGFloat(88 + Int(next() % 129)) / 224
++            let barHeight = CGFloat(3 + Int(next() % 5))
++            let color: UIColor
++            switch (Int(next()) + index) % 3 {
++            case 0: color = .white
++            case 1: color = .cyan
++            default: color = .yellow
++            }
++
++            let gap = CGFloat(173 + Int(next() % 91))
++            bar.backgroundColor = color
++            bar.frame = CGRect(
++                x: aligned(leading),
++                y: aligned(y),
++                width: aligned(max(32, width * fraction)),
++                height: aligned(barHeight)
++            )
++            y += gap
++        }
++        precondition(y < bounds.height, "Bare-native control markings must retain trailing runway")
++    }
++}
++#endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
+index d64471267a0df5271b4fc3cf5f69e8163116efd3..88fd08ea59477c6be5859fc50bae31571470fdce 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsRoutes.swift
+@@ -25,7 +25,7 @@ enum UKRivalsRoutes {
+         case let .rivalry(rivalId, mode, name, scope):
+             UKRivalryViewController(context: context, rivalId: rivalId, mode: mode, name: name, scope: scope)
+         case .compete: UKCompeteViewController(context: context)
+-        case .suggestions: UKSuggestionsViewController(context: context)
++        case .suggestions: suggestions(context: context)
+         default: nil
+         }
+     }
+@@ -40,9 +40,18 @@ enum UKRivalsRoutes {
+         switch section {
+         case .rivals: UKRivalsViewController(context: context)
+         case .compete: UKCompeteViewController(context: context)
+-        case .suggestions: UKSuggestionsViewController(context: context)
++        case .suggestions: suggestions(context: context)
+         default: nil
+         }
+     }
++
++    private static func suggestions(context: UKContext) -> UIViewController {
++        #if FST_NATIVE_FIXTURE
++        if UKBareNativeControlViewController.isEnabled {
++            return UKBareNativeControlViewController()
++        }
++        #endif
++        return UKSuggestionsViewController(context: context)
++    }
+ }
+ #endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index bebca84ac2b04f2ae1734cb6e3970ecb096cde31..bceb93f7a65289c9ec1713898fad4c2faeeea624 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -2,6 +2,9 @@
+ import FestivalCore
+ import FestivalDesign
+ import UIKit
++#if FST_NATIVE_FIXTURE
++import CryptoKit
++#endif
+ 
+ // MARK: - Deadline prefit gate
+ 
+@@ -339,6 +342,10 @@ final class UKSuggestionsViewController:
+         ProcessInfo.processInfo.environment["FST_TRIAL_AMORTIZED_FEED_APPEND"] == "1"
+     private static let usesDeadlinePrefitTrial =
+         ProcessInfo.processInfo.environment["FST_TRIAL_DEADLINE_PREFIT"] == "1"
++    #if FST_NATIVE_FIXTURE
++    private static let preinstallsRunway = ProcessInfo.processInfo.environment["FST_TRIAL_PREINSTALLED_RUNWAY"] == "1"
++    private var runwayPage: [SuggestionCategory]?
++    #endif
+     private static let amortizedAppendFrameBudgetNanoseconds: UInt64 = 2_000_000
+     private static let amortizedAppendItemsPerFrame = 12
+     private static let amortizedAppendMaximumFrames = 16
+@@ -895,6 +902,9 @@ final class UKSuggestionsViewController:
+         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
+         renderedBoundary = token
+         renderedFooter = footer
++        #if FST_NATIVE_FIXTURE
++        if appendedBatch, visibleList.count == 20, runwayPage == nil { runwayPage = visibleList }
++        #endif
+         updateArtworkWindow()
+     }
+ 
+@@ -1740,6 +1750,31 @@ final class UKSuggestionsViewController:
+         }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+         prefetchSettledFirstBatch()
++        #if FST_NATIVE_FIXTURE
++        if gestureEpoch == 8, let page = runwayPage,
++           let token = ProcessInfo.processInfo.environment["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:)) {
++            runwayPage = nil
++            let url = URL.documentsDirectory.appendingPathComponent("runway-\(token.uuidString).txt")
++            DispatchQueue.global(qos: .utility).async {
++                var fields: [[String?]] = []
++                for category in page {
++                    fields.append(["category", category.id, category.title, category.description,
++                                   category.type.rawValue, category.instrument?.rawValue])
++                    for row in category.songs {
++                        fields.append(["row", row.id, row.song.title, row.song.artist, row.song.albumArt,
++                                       row.song.year.map { String($0) }, row.instrument?.rawValue])
++                        fields.append([row.stars.map { String($0) }, row.percent.map { String($0.bitPattern) },
++                                       row.fullCombo.map { String($0) }, row.percentileDisplay, row.rivalName,
++                                       row.rivalAccountId, row.rivalRankDelta.map { String($0) }])
++                    }
++                }
++                do {
++                    let digest = SHA256.hash(data: try JSONEncoder().encode(fields))
++                    try Data(digest.map { String(format: "%02x", $0) }.joined().utf8).write(to: url, options: .atomic)
++                } catch { fatalError("Fixture content digest failed: \(error)") }
++            }
++        }
++        #endif
+     }
+ 
+     private func prefetchSettledFirstBatch() {
+@@ -1749,11 +1784,17 @@ final class UKSuggestionsViewController:
+               drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
+               session.selectedPlayer?.accountId == loadedAccountId,
+               visibleList.count == groupSize, collection.contentOffset.y > drag.start,
+-              let last = previousVisible.max(),
+-              SuggestionsPaginationPolicy.shouldContinue(
+-                  prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
+-              )
+-        else { return }
++              let last = previousVisible.max() else { return }
++        #if FST_NATIVE_FIXTURE
++        if Self.preinstallsRunway, gestureEpoch == 2, visibleList.count == 10, Self.usesAmortizedFeedAppendTrial {
++            ContinuationFixtureStage.mark("runway-second-rest", drag.boundary.mixGeneration, drag.boundary.batchGeneration, visibleList.count)
++            requestContinuation()
++            return
++        }
++        #endif
++        guard SuggestionsPaginationPolicy.shouldContinue(
++            prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
++        ) else { return }
+         requestContinuation()
+     }
+ 
+diff --git a/cadence_transitions.py b/cadence_transitions.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0915770cf312adc0ad8317be3e492e8b90259883
+--- /dev/null
++++ b/cadence_transitions.py
+@@ -0,0 +1,55 @@
++"""Associate lifetime hitch labels with *observed* changes of requested interval, not with a presumed cause."""
++import json
++import sys
++from collections import defaultdict
++from pathlib import Path
++from capture import cap
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from exact_feed_grader import score
++from live_suggestions_score import _requested_cadence, REQUESTED_INTERVAL_TOLERANCE_NS
++
++
++def transition(previous, incoming):
++    """Without two consecutive verified requested periods, a cadence change is unknown."""
++    if previous is None or incoming is None: return "unknown"
++    delta=incoming-previous
++    if abs(delta)<=REQUESTED_INTERVAL_TOLERANCE_NS: return "steady"
++    return "longer" if delta>0 else "shorter"
++
++
++def report(path):
++    """Classify every presented frame in the designated third coast, including non-hitch denominators."""
++    arm=score(path)
++    coast=arm["coasts"][2]
++    cap.require(len(arm["coasts"])==8 and all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]),
++                "Incomplete physical inputs")
++    _,release,rest=[int(r["mach"]) for r in coast["phase_markers"]]
++    table=lambda name:read_trace_table((path/(name+".xml")).read_text())
++    lo,hi=mach_window_ns(table("time-info"),release,rest)
++    frames=[f for f in frame_presentations(table("coreanimation-lifetime-interval")) if lo<=f["presented_ns"]<hi]
++    by_id=defaultdict(list)
++    for r in table("display-surface-swap"):
++        if r.get("swap-id"): by_id[r["swap-id"]].append(r)
++    periods=[None]
++    for a,b in zip(frames,frames[1:]):
++        l,r=by_id[a["swap_id"]],by_id[b["swap_id"]]
++        check=_requested_cadence([a,b],l+r)
++        periods.append(None if check["unknown_count"] else int(r[0]["desired-presentation-time"])-int(l[0]["desired-presentation-time"]))
++    counts={k:{"all_presentations":0,"hitch_presentations":0} for k in ("shorter","steady","longer","unknown")}
++    events=[]
++    for i,f in enumerate(frames):
++        key=transition(periods[i-1] if i>0 else None,periods[i])
++        counts[key]["all_presentations"]+=1
++        if f["hitch_type"] or f["hitch_ms"]>0:
++            counts[key]["hitch_presentations"]+=1
++            window=[periods[j] if 0<=j<len(periods) else None for j in (i-1,i,i+1)]
++            events.append({"since_release_ms":(f["presented_ns"]-lo)/1e6,"type":f["hitch_type"],"hitch_ms":f["hitch_ms"],
++                           "incoming_period_change":key,"previous_incoming_next_desired_ms":[x/1e6 if x else None for x in window]})
++    cap.require(len(events)==coast["frame_presentation"]["instrument_hitch_frame_count"],
++                "Hitch count disagrees with independent complete-coast grader")
++    return {"target":path.name,"third_coast":True,"counts":counts,"hitches":events,
++            "scope":"Temporal association only; a matching desired interval is not proof of GPU or software causality."}
++
++
++if __name__=="__main__":
++    print(json.dumps([report(Path(p).resolve(strict=True)) for p in sys.argv[1:]],indent=2,allow_nan=False))
+diff --git a/capture.py b/capture.py
+index e1c4ec7547d40f3503a65d17fd5822dd66295de5..b7a3ac6b666f9e0f9da118810bc66d0ce1024b22 100644
+--- a/capture.py
++++ b/capture.py
+@@ -73,7 +73,7 @@ def run(args):
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     for flag in args.flag:
+-        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT"} and flag not in flags,
++        cap.require(flag in {"FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT", "FST_TRIAL_PREINSTALLED_RUNWAY", "FST_TRIAL_BARE_NATIVE_CONTROL"} and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"
+@@ -145,8 +145,10 @@ def run(args):
+     events = obs.decode_drags(cap.checked([*xp, "--xpath", selector], "Scoped page marker", 100), pid, image)
+     page_id = obs.ROUTES.index(args.route) + 1
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
++    bare = "FST_TRIAL_BARE_NATIVE_CONTROL" in flags
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv"),
+-                  (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
++                  (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv"),
++                  (f"runway-{token}.txt", "runway-content.sha256")] if args.route == "suggestions" and not bare else []
+     for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+@@ -159,6 +161,9 @@ def run(args):
+                 "Bad sealed transport")
+     rows = list(csv.DictReader((out / "pro18-native-gesture.tsv").read_text().splitlines(), delimiter="\t"))
+     cap.require(rows and all(r["route"] == args.route for r in rows), "Wrong motion receipt")
++    cap.require(all((int(r["categories"]) == 292) == bare for r in rows), "Unexpected actual controller")
++    if bare:
++        cap.require(all(float(r["range"]) > 64_000 for r in rows), "Missing fixed native runway")
+     linked = []
+     for inp in inputs:
+         group = [r for r in rows if inp["start_mach"] <= int(r["mach"]) <= inp["end_mach"]]
+diff --git a/compare_fast_reference.py b/compare_fast_reference.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..988e2ddb2316c4d8220c4b5008eef5b82b4a737d
+--- /dev/null
++++ b/compare_fast_reference.py
+@@ -0,0 +1,86 @@
++"""Compare content and bare native scroll at the same coordinate, never treat the bare view as a passing page."""
++import csv
++import json
++import sys
++from pathlib import Path
++from capture import cap
++from grade_arm import manifest
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from live_suggestions_score import native_drag_metrics
++from compare_runway import describe as content_runway
++from exact_feed_grader import score as feed_score
++
++sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scoring"))
++from grader import score
++
++
++def describe(directory, old):
++    """Include every complete coast and classify the post-cross presentations without an invented landing."""
++    meta=manifest(directory)
++    cap.require(all(meta["attestations"].values()),"Unverified native gesture or device")
++    grades=score(meta)
++    cap.require(len(grades["coasts"])==8 and not grades["issues"],"Incomplete physical workload")
++    def rows(name):
++        with (directory/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    tab=lambda name:read_trace_table((directory/(name+".xml")).read_text())
++    clock=tab("time-info"); ns=lambda r:mach_window_ns(clock,int(r["mach"]),int(r["mach"])+1)[0]
++    marks=rows("pro18-native-gesture.tsv")
++    cap.require([r["kind"] for r in marks]==["contact","release","settled"]*8,"Missing physical phases")
++    c,release,rest=marks[6:9]
++    lo,hi=ns(release),ns(rest)
++    y=lambda r:float(r["offset"])
++    points=[(ns(r),float(r["y"])) for r in rows("moving-offsets.tsv") if lo<=ns(r)<=hi]
++    cross=[(a,b) for a,b in zip(points,points[1:]) if a[1]<=old<b[1]]
++    cap.require(len(cross)==1 and y(c)<y(release)<old<y(rest)-40,"Incomplete forward crossing")
++    left,right=cross[0]
++    cap.require(right[0]-left[0]<=25_000_000 and 0<right[1]-left[1]<=120,"Unobserved crossing edge")
++    lower=y(marks[0])
++    cap.require(all(lower<y0<lower+float(release["range"]) for _,y0 in points),"Clipped motion")
++    frames=frame_presentations(tab("coreanimation-lifetime-interval"));swaps=tab("display-surface-swap")
++    after=native_drag_metrics(frames,swaps,right[0],hi)
++    third=grades["coasts"][2]
++    whole=native_drag_metrics(frames,swaps,lo,hi)
++    cap.require(whole["interval_count"]==third["intervals"] and whole["p99_ns"]==third["p99_ns"],
++                "Full-window measurements disagree")
++    return {"start_pt":y(c),"release_pt":y(release),"rest_pt":y(rest),"beyond_reference_pt":y(rest)-old,
++            "release_speed":abs(float(release["velocity"])),"intergesture_ms":(ns(c)-ns(marks[5]))/1e6,
++            "contact_travel":y(release)-y(c),"coast_travel":y(rest)-y(release),"coast_ns":hi-lo,
++            "post_cross_ms":(hi-right[0])/1e6,"full_p99_ns":third["p99_ns"],"full_hitches":whole["hitch_count"],
++            "post_cross_p99_ns":after["p99_ns"],"post_cross_hitches":after["hitch_count"],
++            "post_cross_hitch_ns":after["hitch_ns"],"post_cross_intervals":after["interval_count"],
++            "post_cross_over_request":after["requested_cadence"]["late_actual_over_request_count"],
++            "post_cross_unknown_requests":after["requested_cadence"]["unknown_count"],
++            "edge_gap_ns":max(third["leading_frame_free_ns"],third["trailing_frame_free_ns"],after["leading_frame_free_ns"],after["trailing_frame_free_ns"]),
++            "eight_coast_p99_ms":[c["p99_ns"]/1e6 for c in grades["coasts"]]}
++
++
++def pair(content,bare):
++    configs=[json.loads((d/"launch.json").read_bytes()) for d in (content,bare)]
++    a,b=configs
++    for k in ("bundle","binary_sha256","binary_uuid","driver_sha256","fixture_sha256","route","fast","unprepared"):
++        cap.require(a[k]==b[k],f"Different {k}")
++    cap.require(a["fast"] and a["unprepared"] and a["arm"]=="control" and b["arm"]=="candidate","Wrong arms or workload")
++    cap.require({k for k in a["flags"].keys()|b["flags"].keys() if k!="FST_COAST_CAPTURE" and a["flags"].get(k)!=b["flags"].get(k)}
++                == {"FST_TRIAL_BARE_NATIVE_CONTROL"} and b["flags"].get("FST_TRIAL_BARE_NATIVE_CONTROL")=="1",
++                "Not a single rendered-content substitution")
++    page=content_runway(content,feed_score(content),True)
++    with (bare/"pro18-native-gesture.tsv").open() as source:
++        markers=list(csv.DictReader(source,delimiter="\t"))
++    cap.require(all(int(r["categories"])==292 and float(r["range"])>64_000 for r in markers),"Missing static runway identity")
++    old=page["old_bottom_pt"]
++    x,y=[describe(d,old) for d in (content,bare)]
++    reasons=[]
++    for k in ("start_pt","release_pt"):
++        if abs(x[k]-y[k])>100: reasons.append(k)
++    for k,tol in (("release_speed",.15),("contact_travel",.10),("coast_travel",.10),("coast_ns",.10),("post_cross_ms",.10),("beyond_reference_pt",.10)):
++        if min(x[k],y[k])<=0 or abs(x[k]-y[k])>tol*max(x[k],y[k]): reasons.append(k)
++    if max(x["intergesture_ms"],y["intergesture_ms"])>1000 or abs(x["intergesture_ms"]-y["intergesture_ms"])>250:
++        reasons.append("pre-contact quiet interval")
++    if max(x["edge_gap_ns"],y["edge_gap_ns"])>25_000_000: reasons.append("frame coverage")
++    return {"content":x,"bare":y,"common_reference_coordinate_pt":old,"motion_comparison_issues":reasons,
++            "scope":"The bare view changes the whole content scene, not a single layer. No populated-page cadence pass or specific renderer cost follows."}
++
++
++if __name__=="__main__":
++    print(json.dumps(pair(*(Path(v).resolve(strict=True) for v in sys.argv[1:])),indent=2,allow_nan=False))
+diff --git a/compare_runway.py b/compare_runway.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3882a0ad2b2851cc9324dde1370cba2689fe4335
+--- /dev/null
++++ b/compare_runway.py
+@@ -0,0 +1,106 @@
++"""Compare the same native crossing with the first continuation installed at rest or during the flick."""
++import csv
++import json
++import re
++import sys
++from pathlib import Path
++
++from capture import cap
++from apple_perf import read_trace_table, frame_presentations, mach_window_ns
++from exact_feed_grader import score, compare
++from live_suggestions_score import native_drag_metrics
++
++READY = "FST_TRIAL_PREINSTALLED_RUNWAY"
++COMMON = ("FST_TRIAL_AMORTIZED_FEED_APPEND", "FST_TRIAL_DEADLINE_PREFIT")
++
++
++def describe(directory, arm, preinstalled):
++    """Witness preparation, content, crossing and elapsed work independently of the flag or outcome."""
++    digest=(directory/"runway-content.sha256").read_text().strip()
++    cap.require(re.fullmatch(r"[a-f0-9]{64}",digest),"Missing ordered first-20 content digest")
++    cap.require(len(arm["coasts"])==8 and all(c["input_authorized"] and c.get("nominal") for c in arm["coasts"]),
++                "Unverified gesture")
++    def rows(name):
++        with (directory/name).open() as source:
++            return list(csv.DictReader(source,delimiter="\t"))
++    def table(name):
++        return read_trace_table((directory/(name+".xml")).read_text())
++    clock=table("time-info")
++    ns=lambda tick:mach_window_ns(clock,int(tick),int(tick)+1)[0]
++    c=arm["coasts"][2]
++    contact,release,rest=[int(r["mach"]) for r in c["phase_markers"]]
++    second_rest=int(arm["coasts"][1]["phase_markers"][-1]["mach"])
++    stages=rows("stages.tsv")
++    first=arm["first_10_to_20"]
++    first_claim,installed=first["claim_mach"],first["installed_mach"]
++    before,after,following=[first[k] for k in ("before_geometry","after_geometry","next_turn_geometry")]
++    cap.require(before and after and following and abs(first["synchronous_apply_offset_change_pt"]) < .000001,
++                "Missing geometry or append moved the reader")
++    old,new=float(before["max_y"]),float(after["max_y"])
++    cap.require(new>old and float(c["phase_markers"][1]["offset"])<old<float(c["phase_markers"][2]["offset"])-40,
++                "Third release and rest do not straddle the original bottom")
++    early=[int(r["mach"]) for r in stages if r["kind"]=="runway-second-rest"]
++    if preinstalled:
++        cap.require(len(early)==1 and second_rest<=early[0]<=first_claim<installed<contact
++                    and int(following["mach"])<contact and abs(float(before["y"])-float(following["y"]))<=1
++                    and all(int(r["categories"])==20 for r in c["phase_markers"]),
++                    "Page was not stably in place before third contact")
++        cap.require(not any(r["kind"]=="deadline-prefit-work" for r in stages),"Unexpected active sizing in ready arm")
++    else:
++        cap.require(not early and first["cross_during_coast"] is True and first["triggering_gesture"]==3
++                    and release<installed<rest and sum(r["kind"]=="deadline-prefit-success" for r in stages)==1,
++                    "Missing in-coast deadline install")
++    points=[(int(r["mach"]),float(r["y"])) for r in rows("moving-offsets.tsv") if release<=int(r["mach"])<=rest]
++    crossings=[(a,b) for a,b in zip(points,points[1:]) if a[1]<=old<b[1]]
++    cap.require(len(crossings)==1,"No unique native crossing")
++    left,right=crossings[0]
++    cap.require(ns(right[0])-ns(left[0])<=25_000_000 and 0<right[1]-left[1]<=120,
++                "Sparse or discontinuous crossing")
++    boundary_events=rows("feed-boundaries.tsv")
++    cap.require(not any(r["kind"]=="installed" and int(r["categories"])>20 and contact<=int(r["mach"])<=rest
++                        for r in boundary_events),"Another page installed in the designated flick")
++    frames=frame_presentations(table("coreanimation-lifetime-interval"))
++    swaps=table("display-surface-swap")
++    post=native_drag_metrics(frames,swaps,ns(right[0]),ns(rest))
++    nearby=[r for r in stages if right[0]<=int(r["mach"])<=rest and r["kind"] in ("claim","actor-enter","actor-exit","model-ready","before-apply","after-apply")]
++    return {"role":"installed-before-contact" if preinstalled else "installed-during-coast","content_sha256":digest,
++            "old_bottom_pt":old,"new_bottom_pt":new,"settled_beyond_old_pt":float(c["phase_markers"][2]["offset"])-old,
++            "preceding_quiet_ms":(ns(contact)-ns(second_rest))/1e6,"installed_before_contact_ms":(ns(contact)-ns(installed))/1e6,
++            "post_cross_duration_ms":(ns(rest)-ns(right[0]))/1e6,"cross_bracket_ms":(ns(right[0])-ns(left[0]))/1e6,
++            "post_cross_stages":[{"kind":r["kind"],"ms":(ns(r["mach"])-ns(right[0]))/1e6} for r in nearby],
++            "post_cross":{"p99_ns":post["p99_ns"],"hitches":post["hitch_count"],"hitch_ns":post["hitch_ns"],
++                          "intervals":post["interval_count"],"render_over":post["render_over_budget"],
++                          "edge_gap_ns":max(post["leading_frame_free_ns"],post["trailing_frame_free_ns"]),
++                          "verified_late":post["requested_cadence"]["late_actual_over_request_count"],
++                          "unknown_requests":post["requested_cadence"]["unknown_count"]},
++            "third_full_coast":c["frame_presentation"],
++            "each_full_coast_p99_ms":[g["frame_presentation"]["presentation_interval_p99_ns"]/1e6 for g in arm["coasts"]]}
++
++
++def pair(left,right):
++    """Keep the original workload classification; the diagnostic compares motion, not identical app work."""
++    a,b=score(left),score(right)
++    cap.require(all(a["launch"]["flags"].get(k)==b["launch"]["flags"].get(k)=="1" for k in COMMON)
++                and READY not in a["launch"]["flags"] and b["launch"]["flags"].get(READY)=="1", "Unexpected flags")
++    original=compare(a,b,.15,100,.10)
++    cap.require(not original["capture_issues"],"Mismatched fixture or binary")
++    x,y=describe(left,a,False),describe(right,b,True)
++    cap.require(x["content_sha256"]==y["content_sha256"] and all(abs(x[k]-y[k])<=1 for k in ("old_bottom_pt","new_bottom_pt")),
++                "Different ordered content or scroll geometry")
++    reasons=list(original["pairs"][2]["issues"])
++    for k in ("contact_travel_pt","coast_duration_ns","net_coast_offset_change_pt"):
++        u,v=(abs(t["coasts"][2][k]) for t in (a,b))
++        if min(u,v)<=0 or abs(u-v)>.10*max(u,v): reasons.append(k)
++    for k in ("post_cross_duration_ms","settled_beyond_old_pt"):
++        u,v=x[k],y[k]
++        if abs(u-v)>.10*max(u,v): reasons.append(k)
++    if max(x["preceding_quiet_ms"],y["preceding_quiet_ms"])>1000 or abs(x["preceding_quiet_ms"]-y["preceding_quiet_ms"])>250:
++        reasons.append("pre-contact quiet interval")
++    if any(v["third_full_coast"]["coverage"]!="complete-edges" or v["third_full_coast"]["sample_sufficiency"]!="qualified"
++           or v["post_cross"]["edge_gap_ns"]>25_000_000 for v in (x,y)): reasons.append("frame coverage")
++    return {"during":x,"ready":y,"original_third_pair":original["pairs"][2],"motion_comparison_issues":reasons,
++            "meaning":"Moving the install also moves preparation, cache warming and possible next-batch prefetch. Persistent hitches do not prove a specific row or GPU operation caused them."}
++
++
++if __name__=="__main__":
++    print(json.dumps(pair(*(Path(v).resolve(strict=True) for v in sys.argv[1:])),indent=2,allow_nan=False))
+diff --git a/exact_feed_grader.py b/exact_feed_grader.py
+index 86a57a4b36e4b080cf97c6b8fced918fd2bf391a..2d81fe790f23e2227fbf626599e1f45683a581e3 100644
+--- a/exact_feed_grader.py
++++ b/exact_feed_grader.py
+@@ -18,7 +18,8 @@ STAGES = ("claim", "task-enter", "actor-enter", "actor-exit", "model-ready",
+           "await-return", "before-apply", "after-apply",
+           "amortized-arm", "amortized-prepare-begin", "amortized-commit", "amortized-fallback",
+           "deadline-prefit-work", "deadline-prefit-skipped", "deadline-prefit-no-current",
+-          "deadline-prefit-success", "deadline-prefit-cancelled", "deadline-prefit-apply-headroom-us", "deadline-prefit-clock-source")
++          "deadline-prefit-success", "deadline-prefit-cancelled", "deadline-prefit-apply-headroom-us", "deadline-prefit-clock-source",
++          "runway-second-rest")
+ 
+ 
+ def tsv(path, fields):

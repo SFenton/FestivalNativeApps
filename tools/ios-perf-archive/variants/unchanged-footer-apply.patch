@@ -1,0 +1,121 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 03ae54bceacb1b2295d3ec127eccb865abe37b3d..20090ed966802c13dc57d395d5b2065e94e30c81 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -171,6 +171,8 @@ final class UKSuggestionsViewController:
+     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
+     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+     private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
++    private var dragEpoch: UInt = 0
++    private var releasedEpoch: UInt?
+     private var loadedAccountId: String?
+     private var toolSignature: [Bool] = []
+     private let artworkOwner = UUID()
+@@ -188,8 +190,8 @@ final class UKSuggestionsViewController:
+     private var artworkVisible = false
+     private var artworkDirection: SongsArtworkDirection = .forward
+     private var lastArtworkOffset: CGFloat?
+-    private let usesLogicalPageLeadTrial =
+-        ProcessInfo.processInfo.environment["FST_TRIAL_LOGICAL_PAGE_LEAD"] == "1"
++    private let usesLogicalPageLeadTrial = true
++    private static let keepFooter = ProcessInfo.processInfo.environment["FST_TRIAL_KEEP_UNCHANGED_FOOTER"] == "1"
+     private var isLogicalPageLeadTrialEligible: Bool {
+         usesLogicalPageLeadTrial && usesCompactRows && mode == .list && inner == nil
+             && viewModel.loadState == .loaded
+@@ -334,6 +336,7 @@ final class UKSuggestionsViewController:
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
+         groupedDrag = nil
++        releasedEpoch = nil
+         cancelCardWarmup()
+         artworkVisible = false
+         cancelArtworkWindow()
+@@ -673,14 +676,18 @@ final class UKSuggestionsViewController:
+         if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
+             collection.ukScrollReflowIntentDidChange()
+         }
+-        snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
++        let samePage = Self.keepFooter && usesCompactRows && appendedBatch && !inputsChanged
++            && renderedBoundary?.mixGeneration == mix && renderedBoundary?.filter == token.filter
++            && renderedBoundary?.visibleInstruments == token.visibleInstruments
++        let updateFooter = existing.contains(.footer) && (!samePage || renderedFooter != footer)
++        snapshot.reconfigureItems(updateFooter ? changed + [.footer] : changed)
+         for removed in existing.subtracting(snapshot.itemIdentifiers) {
+             heights[removed] = nil
+             if case let .heading(id) = removed { headings[id] = nil }
+         }
+         compactItems = usesCompactRows ? snapshot.sectionIdentifiers.map { snapshot.itemIdentifiers(inSection: $0) } : []
+         for id in changed { heights[id] = nil }
+-        heights[.footer] = nil
++        if !samePage || renderedFooter?.more != footer.more { heights[.footer] = nil }
+         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
+             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
+         }
+@@ -1056,6 +1063,8 @@ final class UKSuggestionsViewController:
+     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
++        dragEpoch &+= 1
++        releasedEpoch = nil
+         groupedDrag = nil
+         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
+            initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
+@@ -1086,12 +1095,14 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
++        releasedEpoch = decelerate ? dragEpoch : nil
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
+         if !decelerate { prefetchSettledFirstBatch() }
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
++        releasedEpoch = nil
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
+         prefetchSettledFirstBatch()
+     }
+@@ -1194,7 +1205,7 @@ final class UKSuggestionsViewController:
+               ) else {
+             return
+         }
+-        requestContinuation()
++        requestContinuation(firstGroupInMotion: true)
+     }
+ 
+     /// Opens the entrance window for the initial batch of the current mix.
+@@ -1272,7 +1283,8 @@ final class UKSuggestionsViewController:
+     // MARK: Local pagination
+ 
+     /// Generates the next category batch once for the current list boundary.
+-    func requestContinuation() {
++    func requestContinuation(firstGroupInMotion: Bool = false) {
++        let epoch = dragEpoch
+         let token = SuggestionsPaginationPolicy.Token(
+             mixGeneration: viewModel.mixGeneration,
+             batchGeneration: viewModel.batchGeneration,
+@@ -1294,8 +1306,9 @@ final class UKSuggestionsViewController:
+                 visibleInstruments: self.visibleInstruments
+             )
+             defer {
+-                if current == token,
+-                   ProcessInfo.processInfo.environment["FST_TRIAL_PROMPT_APPEND"] == "1",
++                if current == token, firstGroupInMotion, self.usesLogicalPageLeadTrial,
++                   self.releasedEpoch == epoch, self.collection.isDecelerating, !self.collection.isTracking,
++                   self.artworkDirection == .forward, !self.collection.ukScrollReflowIsActive,
+                    !Task.isCancelled,
+                    self.mode == .list,
+                    self.artworkVisible,
+diff --git a/capture.py b/capture.py
+index 924a8897b522863d4de053a7e874a5361ca69f3c..f0ac6db00845bb6d8eaf96b50c0c8fa251aae670 100644
+--- a/capture.py
++++ b/capture.py
+@@ -73,7 +73,7 @@ def run(args):
+              "FST_PRO18_VARIANT": "suggestions", "FST_PERF_NAME": "suggestions", "FST_PRO18_SCALE": "large",
+              "FST_PRO18_RTT": "1", "FST_LIVE_PUBLICATION_UPDATES": "0"}
+     for flag in args.flag:
+-        cap.require(flag in {"FST_TRIAL_PROMPT_APPEND", "FST_TRIAL_LOGICAL_PAGE_LEAD"} and flag not in flags,
++        cap.require(flag == "FST_TRIAL_KEEP_UNCHANGED_FOOTER" and flag not in flags,
+                     "Unknown or duplicate experimental treatment")
+         flags[flag] = "1"
+     runner_host = manifest.parent / "Debug-iphoneos/LiveSuggestionsGestures-Runner.app"

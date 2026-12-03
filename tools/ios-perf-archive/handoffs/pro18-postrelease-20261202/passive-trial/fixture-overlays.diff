@@ -1,0 +1,232 @@
+--- a/apple/Sources/FestivalAppSupport/DebugLaunchRoute.swift
++++ b/apple/Sources/FestivalAppSupport/DebugLaunchRoute.swift
+@@ -2,7 +2,7 @@
+ 
+ // MARK: - Debug launch routing
+ 
+-#if DEBUG
++#if DEBUG || FST_NATIVE_FIXTURE
+ /// Parses `FST_DEBUG_TAB` / `FST_DEBUG_ROUTE` so `tools/ios_sim.py` can open any page directly.
+ ///
+ /// Route syntax: `player:<accountId>`, `leaderboards`, `fullRankings:<Instrument rawValue>`,
+--- a/apple/Sources/FestivalAppSupport/FestivalClientFactory.swift
++++ b/apple/Sources/FestivalAppSupport/FestivalClientFactory.swift
+@@ -2,41 +2,40 @@
+ import Foundation
+ 
+ package enum FestivalClientFactory {
+-    /// Use the public HTTPS service unless Debug explicitly selects a fixture.
++    private static let fixturePorts: Set<Int> = [18723]
++
++    /// Opens the probe client only when the embedded probe guard and loopback port agree.
+     ///
+     /// - Parameter environment: Launch environment containing optional debug fixture choices.
+     /// - Returns: One keyless publication-aware client for the selected origin.
+     /// - Throws: Invalid service URLs, unsupported fixture scenarios or insecure origins.
+-    package static func makeClient(environment: [String: String]) throws -> FestivalAPI {
+-        #if DEBUG
+-        let address = environment["FST_API_BASE_URL"] ?? "https://festivalscoretracker.com"
+-        #else
+-        let address = "https://festivalscoretracker.com"
+-        #endif
+-        guard let url = URL(string: address) else {
++    package static func makeClient(environment _: [String: String]) throws -> FestivalAPI {
++        let guardValue = Bundle.main.object(forInfoDictionaryKey: "FSTProbeOnly")
++        let probeOnly = (guardValue as? Bool) == true
++            || (guardValue as? NSNumber)?.boolValue == true
++        guard probeOnly, let url = try fixtureURL() else {
+             throw FestivalAPIError.invalidResource
+         }
+-        #if DEBUG
+-        let scenario: FixtureScenario?
+-        if let raw = environment["FST_FIXTURE_SCENARIO"] {
+-            guard let parsed = FixtureScenario(rawValue: raw) else {
+-                throw FestivalAPIError.invalidResource
+-            }
+-            scenario = parsed
++        return try FestivalAPI(baseURL: url)
++    }
++
++    /// Returns the one fixed loopback origin accepted by this probe.
++    private static func fixtureURL() throws -> URL? {
++        guard let raw = Bundle.main.object(forInfoDictionaryKey: "FSTFixturePort") else {
++            return nil
++        }
++        let string: String
++        if let value = raw as? String {
++            string = value
++        } else if let value = raw as? NSNumber {
++            string = value.stringValue
+         } else {
+-            scenario = nil
++            throw FestivalAPIError.invalidResource
+         }
+-        // FST_DEBUG_FORCE_FREEZE=1: answer each API path's first read with a
+-        // synthetic scrape-freeze 503 so the "Scores are updating" state can be captured.
+-        if environment["FST_DEBUG_FORCE_FREEZE"] == "1" {
+-            return try FestivalAPI(
+-                baseURL: url, fixtureScenario: scenario,
+-                transport: ForcedFreezeTransport(wrapping: URLSessionHTTPTransport())
+-            )
++        guard let port = Int(string), fixturePorts.contains(port),
++              let url = URL(string: "http://127.0.0.1:\(port)") else {
++            throw FestivalAPIError.invalidResource
+         }
+-        return try FestivalAPI(baseURL: url, fixtureScenario: scenario)
+-        #else
+-        return try FestivalAPI(baseURL: url)
+-        #endif
++        return url
+     }
+ }
+--- a/apple/Sources/FestivalCore/FestivalAPI+Feedback.swift
++++ b/apple/Sources/FestivalCore/FestivalAPI+Feedback.swift
+@@ -101,6 +101,9 @@
+         _ request: URLRequest, fromFile fileURL: URL,
+         progress: @escaping @Sendable (Double) -> Void
+     ) async throws -> HTTPResult {
++        #if FST_NATIVE_FIXTURE
++        throw FestivalAPIError.invalidResource
++        #else
+         let delegate = UploadProgressDelegate(progress)
+         let (data, response) = try await session.upload(
+             for: request, fromFile: fileURL, delegate: delegate
+@@ -113,6 +116,7 @@
+             result[key] = value
+         }
+         return HTTPResult(status: response.statusCode, data: data, headers: headers)
++        #endif
+     }
+ }
+ 
+--- a/apple/Sources/FestivalCore/FestivalAPI.swift
++++ b/apple/Sources/FestivalCore/FestivalAPI.swift
+@@ -465,7 +465,12 @@
+         }
+         configuration.urlCache = nil
+         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
++        #if FST_NATIVE_FIXTURE
++        configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0]
++        session = URLSession(configuration: configuration, delegate: FixtureRedirectBlocker(), delegateQueue: nil)
++        #else
+         session = URLSession(configuration: configuration)
++        #endif
+     }
+ 
+     /// Fetch bytes from the service over HTTPS or a loopback fixture endpoint.
+@@ -474,6 +479,14 @@
+     /// - Returns: HTTP status, payload and normalized response headers.
+     /// - Throws: `FestivalAPIError.invalidResponse` if the server is not HTTP.
+     public func send(_ request: URLRequest) async throws -> HTTPResult {
++        #if FST_NATIVE_FIXTURE
++        guard let url = request.url, url.scheme == "http", url.host == "127.0.0.1",
++              url.port == 18723, url.user == nil, url.password == nil,
++              request.httpMethod == nil || request.httpMethod == "GET" else {
++            throw FestivalAPIError.invalidResource
++        }
++        try FestivalAPI.validateKeyless(request)
++        #endif
+         let (data, response) = try await session.data(for: request)
+         guard let response = response as? HTTPURLResponse else {
+             throw FestivalAPIError.invalidResponse
+@@ -487,6 +500,17 @@
+         return HTTPResult(status: response.statusCode, data: data, headers: headers)
+     }
+ }
++
++#if FST_NATIVE_FIXTURE
++final class FixtureRedirectBlocker: NSObject, URLSessionTaskDelegate, Sendable {
++    func urlSession(
++        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
++    ) {
++        completionHandler(nil)
++    }
++}
++#endif
+ 
+ /// Bytes together with the origin and freshness that the UI must disclose.
+ public struct PublicPayload: Sendable {
+--- a/apple/Sources/FestivalUI/App/FestivalLaunch.swift
++++ b/apple/Sources/FestivalUI/App/FestivalLaunch.swift
+@@ -39,6 +39,27 @@
+         var opensSearch = false
+         var opensDrawer = false
+         var opensProfileSheet = false
++        #if FST_NATIVE_FIXTURE
++        let fixtureRoute: [String: String]
++        switch ProcessInfo.processInfo.environment["FST_NATIVE_CASE"] {
++        case "songs": fixtureRoute = ["FST_DEBUG_TAB": "songs", "FST_DEBUG_ANONYMOUS": "1"]
++        case "suggestions": fixtureRoute = [
++            "FST_DEBUG_TAB": "suggestions",
++            "FST_DEBUG_PROFILE": "fixture-player-1:Synthetic Player",
++        ]
++        case "shop": fixtureRoute = ["FST_DEBUG_TAB": "songs", "FST_DEBUG_ROUTE": "shop", "FST_DEBUG_ANONYMOUS": "1"]
++        case "board": fixtureRoute = ["FST_DEBUG_TAB": "songs", "FST_DEBUG_ROUTE": "fullRankings:Solo_Guitar", "FST_DEBUG_ANONYMOUS": "1"]
++        case "privacy": fixtureRoute = ["FST_DEBUG_TAB":"settings", "FST_DEBUG_ANONYMOUS":"1"]
++        case "search": fixtureRoute = ["FST_DEBUG_TAB":"search", "FST_DEBUG_ANONYMOUS":"1"]
++        default: fatalError("Unknown fixture route")
++        }
++        let fixtureDebug = DebugLaunchRoute(environment: fixtureRoute)
++        if let tab = fixtureDebug.section { initialSection = tab }
++        opensSearch = fixtureDebug.opensSearch
++        initialRoute = fixtureDebug.route
++        selectionStorage = nil
++        debugSelectedPlayer = fixtureDebug.debugSelectedPlayer()
++        #endif
+         #if DEBUG
+         let debug = DebugLaunchRoute(environment: ProcessInfo.processInfo.environment)
+         if let tab = debug.section { initialSection = tab }
+--- a/apple/Sources/FestivalUI/App/PublicationLiveConnection.swift
++++ b/apple/Sources/FestivalUI/App/PublicationLiveConnection.swift
+@@ -75,6 +75,9 @@
+     nonisolated static func isEnabled(
+         environment: [String: String] = ProcessInfo.processInfo.environment
+     ) -> Bool {
++        #if FST_NATIVE_FIXTURE
++        return false
++        #else
+         #if DEBUG
+         if let raw = environment["FST_LIVE_PUBLICATION_UPDATES"] { return raw == "1" }
+         if let raw = environment["FST_API_BASE_URL"], let host = URL(string: raw)?.host,
+@@ -83,6 +86,7 @@
+         }
+         #endif
+         return true
++        #endif
+     }
+ }
+ 
+--- a/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift
+@@ -210,6 +210,18 @@
+     private func applyOpeningSheets() {
+         guard didApplyLaunch, !openingApplied else { return }
+         openingApplied = true
++        #if FST_NATIVE_FIXTURE
++        if ProcessInfo.processInfo.environment["FST_NATIVE_CASE"] == "privacy" {
++            UKPrivacyPolicyViewController.present(from: self)
++        }
++        if ProcessInfo.processInfo.environment["FST_NATIVE_CASE"] == "search" {
++            perform(.openSearch)
++            searchModel.scope = .songs
++            searchModel.query = "Fixture"
++            searchModel.submit()
++            view.endEditing(true)
++        }
++        #endif
+         if launch.opensDrawer { openDrawer(animated: false) }
+         if launch.opensProfileSheet { presentProfile() }
+     }
+--- a/apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsRoutes.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsRoutes.swift
+@@ -56,7 +56,9 @@
+             UKNotificationsViewController.makeSheet(session: session, openRoute: open)
+         }
+         UKShellSheets.whatsNewFactory = { session in UKWhatsNew.shellSheet(session) }
++        #if !FST_NATIVE_FIXTURE
+         UKFirstRunHook.install()
++        #endif
+     }
+ }
+ 

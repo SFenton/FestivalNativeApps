@@ -1,0 +1,34 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -1201,4 +1201,30 @@
+                 filter: self.viewModel.filter,
+                 visibleInstruments: self.visibleInstruments
+             )
++            defer {
++                if current == token,
++                   ProcessInfo.processInfo.environment["FST_TRIAL_PROMPT_APPEND"] == "1",
++                   !Task.isCancelled,
++                   self.mode == .list,
++                   self.artworkVisible,
++                   self.collection.window?.windowScene?.activationState == .foregroundActive,
++                   !FestivalSheetCoverage.shared.isCovered,
++                   self.usesCompactRows,
++                   self.groupSize == self.desiredGroupSize,
++                   !self.collection.isHidden,
++                   self.inner == nil,
++                   self.loadedAccountId == self.session.selectedPlayer?.accountId,
++                   self.session.playerLoadState == .available,
++                   self.renderedRevision == self.session.publicationRevision,
++                   self.renderedBoundary == token,
++                   self.continuationClaims.latest == token,
++                   self.viewModel.loadState == .loaded,
++                   !self.viewModel.isLoadingMore,
++                   self.viewModel.mixGeneration == token.mixGeneration,
++                   self.viewModel.batchGeneration == token.batchGeneration + 1,
++                   self.viewModel.filter == token.filter,
++                   self.visibleInstruments == token.visibleInstruments {
++                    self.updateList()
++                }
++            }
+             guard current == token, self.renderedBoundary == token else { return }

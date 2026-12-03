@@ -1,0 +1,730 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+index 5d385943c0f2982cb401bba5dc4f283af65f0ee9..8698e42121182bc36bf05c83a99a937a5fdcd13a 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/CoastFixtureReceipt.swift
+@@ -9,8 +9,20 @@ enum CoastFixtureReceipt {
+     private static var feed = "mach\tkind\toffset\tcategories\n"
+     private static var geometry = "mach\tphase\tcount\ty\tmin_y\tmax_y\ttracking\tdragging\tdecelerating\n"
+     private static var landings = "mach\tkind\tcount\tfirst\tlast\ty\tbottom\tprojected\tvelocity\n"
++    private static var handoffs = "mach\tkind\tarmed\ttracking\ty\n"
+     private static let run = ProcessInfo.processInfo.environment["FST_COAST_CAPTURE"].flatMap(UUID.init(uuidString:))
+ 
++    static func ratePhase(_ kind: String, _ list: UIScrollView, armed: Bool) {
++        guard let run else { return }
++        handoffs += "\(mach_absolute_time())\t\(kind)\t\(armed)\t\(list.isTracking)\t\(list.contentOffset.y)\n"
++        let data = Data(handoffs.utf8)
++        let url = URL.documentsDirectory.appendingPathComponent("handoff-\(run.uuidString).tsv")
++        writer.async {
++            do { try data.write(to: url, options: .atomic) }
++            catch { fatalError("Fixture handoff marker failed: \(error)") }
++        }
++    }
++
+     static func landing(_ kind: String, _ list: UIScrollView, count: Int, visible: Set<Int>,
+                         projected: CGFloat? = nil, velocity: CGFloat? = nil) {
+         guard let run else { return }
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+index 6ec550ae8ed7dbe71e70eaad7b8af79773ac9c00..04fb4a6609cb5c967b149c1eeb0b04237db19a99 100644
+--- a/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift
+@@ -1,5 +1,8 @@
+ #if os(iOS)
+ import FestivalCore
++#if FST_NATIVE_FIXTURE
++import OSLog
++#endif
+ import UIKit
+ 
+ // MARK: - Passive native-drag rate
+@@ -48,6 +51,79 @@ private final class UKPassiveNativeDragRatePreference {
+     private var accessibilityObserver: UKAccessibilityObserver?
+     private var armed = false
+     private var observedDrag: UKObservedPageDrag?
++    #if FST_NATIVE_FIXTURE
++    private var fastCoastHandoff = UKFastCoastHandoffLifecycle()
++    private static let orderedTrial = ProcessInfo.processInfo.environment["FST_TRIAL_ORDERED_FAST_HANDOFF"] == "1"
++    private var eligibleDuringContact = false
++    private static let trial = orderedTrial || ProcessInfo.processInfo.environment[
++        "FST_TRIAL_FAST_COAST_HANDOFF"
++    ] == "1"
++    private static let fastCoastTrace = OSLog(
++        subsystem: "com.sfenton.fst.page-scroll",
++        category: "FastCoastHandoff"
++    )
++
++    static func willEndDragging(
++        in list: UIScrollView,
++        verticalVelocityPointsPerMillisecond: CGFloat,
++        eligible: Bool
++    ) {
++        let current = owners.object(forKey: list)
++        CoastFixtureReceipt.ratePhase("will-end", list, armed: current?.armed == true)
++        guard trial, eligible, let owner = current,
++              ((owner.armed && list.isTracking) || (orderedTrial && owner.eligibleDuringContact)),
++              owner.fastCoastEnvironmentAllows(list),
++              owner.fastCoastHandoff.willEndDragging(
++                  verticalVelocityPointsPerMillisecond: verticalVelocityPointsPerMillisecond,
++                  offset: list.contentOffset.y,
++                  time: CACurrentMediaTime(),
++                  maximumFramesPerSecond: list.window?.screen.maximumFramesPerSecond ?? 0
++              ) else {
++            return
++        }
++        if !owner.armed, orderedTrial, let maximum = list.window?.screen.maximumFramesPerSecond {
++            owner.arm(scrollView: list, range: CAFrameRateRange(minimum: 60, maximum: Float(maximum), preferred: Float(maximum)))
++        }
++        CoastFixtureReceipt.ratePhase("arm", list, armed: owner.armed)
++        os_signpost(.event, log: fastCoastTrace, name: "FastCoastHandoffArm")
++    }
++
++    static func didScroll(in list: UIScrollView, eligible: Bool) {
++        guard trial, let owner = owners.object(forKey: list),
++              owner.fastCoastHandoff.isActive else {
++            return
++        }
++        guard eligible else {
++            owner.cancelFastCoastHandoff()
++            return
++        }
++        guard owner.fastCoastHandoff.scrollViewDidScroll(
++            offset: list.contentOffset.y,
++            time: CACurrentMediaTime()
++        ) else {
++            return
++        }
++        owner.disarmFastCoastHandoff()
++    }
++
++    static func didEndDragging(in list: UIScrollView, willDecelerate: Bool) {
++        guard trial, let owner = owners.object(forKey: list),
++              owner.fastCoastHandoff.didEndDragging(willDecelerate: willDecelerate) else {
++            return
++        }
++        owner.disarmFastCoastHandoff()
++    }
++
++    static func settle(in list: UIScrollView) {
++        guard trial, let owner = owners.object(forKey: list) else { return }
++        owner.cancelFastCoastHandoff()
++    }
++
++    static func cancel(in list: UIScrollView) {
++        guard trial, let owner = owners.object(forKey: list) else { return }
++        owner.cancelFastCoastHandoff()
++    }
++    #endif
+ 
+     /// Share the preference when the same viewport owns both a top and a bottom edge.
+     static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
+@@ -65,8 +141,21 @@ private final class UKPassiveNativeDragRatePreference {
+                 guard let self, !(self.armed && pan.state == .changed) else { return }
+                 if let list = self.scrollView {
+                     switch pan.state {
+-                    case .began: self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
++                    case .began:
++                        self.eligibleDuringContact = false
++                        #if FST_NATIVE_FIXTURE
++                        if Self.trial, self.fastCoastHandoff.contactBegan() {
++                            os_signpost(.event, log: Self.fastCoastTrace, name: "FastCoastHandoffDisarm")
++                        }
++                        #endif
++                        self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
+                     case .ended, .cancelled, .failed:
++                        #if FST_NATIVE_FIXTURE
++                        if Self.trial, pan.state != .ended {
++                            self.eligibleDuringContact = false
++                            self.cancelFastCoastHandoff()
++                        }
++                        #endif
+                         self.observedDrag?.finish(scrollView: list, completed: pan.state == .ended)
+                         self.observedDrag = nil
+                     default: break
+@@ -91,12 +180,34 @@ private final class UKPassiveNativeDragRatePreference {
+                 MainActor.assumeIsolated { self?.refresh() }
+             }
+         }
++        #if FST_NATIVE_FIXTURE
++        if Self.trial {
++            let fastCoastNames: [Notification.Name] = [
++                UIWindow.didResignKeyNotification,
++                UIAccessibility.voiceOverStatusDidChangeNotification,
++                UIAccessibility.switchControlStatusDidChangeNotification,
++                UIAccessibility.assistiveTouchStatusDidChangeNotification,
++            ]
++            lifecycleObservers += fastCoastNames.map { name in
++                NotificationCenter.default.addObserver(
++                    forName: name, object: nil, queue: .main
++                ) { [weak self] _ in
++                    MainActor.assumeIsolated { self?.refresh() }
++                }
++            }
++        }
++        #endif
+         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refresh() }
+         refresh()
+     }
+ 
+     isolated deinit {
+         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
++        #if FST_NATIVE_FIXTURE
++        if Self.trial, fastCoastHandoff.finish() {
++            os_signpost(.event, log: Self.fastCoastTrace, name: "FastCoastHandoffDisarm")
++        }
++        #endif
+         disarm()
+     }
+ 
+@@ -125,6 +236,12 @@ private final class UKPassiveNativeDragRatePreference {
+             return
+         }
+         let pan = scrollView.panGestureRecognizer
++        #if FST_NATIVE_FIXTURE
++        if fastCoastHandoff.isActive {
++            if fastCoastMayContinue(in: scrollView) { return }
++            cancelFastCoastHandoff()
++        }
++        #endif
+         guard pan.state == .began || pan.state == .changed else {
+             disarm()
+             return
+@@ -150,6 +267,9 @@ private final class UKPassiveNativeDragRatePreference {
+         if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+             arm(scrollView: scrollView, range: range)
+         } else {
++            #if FST_NATIVE_FIXTURE
++            if Self.trial { _ = fastCoastHandoff.finish() }
++            #endif
+             disarm()
+         }
+     }
+@@ -163,7 +283,38 @@ private final class UKPassiveNativeDragRatePreference {
+         return scrollView.window?.isHidden == false
+     }
+ 
++    #if FST_NATIVE_FIXTURE
++    private func fastCoastMayContinue(in scrollView: UIScrollView) -> Bool {
++        armed && fastCoastEnvironmentAllows(scrollView)
++    }
++
++    private func fastCoastEnvironmentAllows(_ scrollView: UIScrollView) -> Bool {
++        #if targetEnvironment(simulator)
++        let physicalDevice = false
++        #else
++        let physicalDevice = true
++        #endif
++        let accessibilityActive = UIAccessibility.isVoiceOverRunning
++            || UIAccessibility.isAssistiveTouchRunning
++            || UIAccessibility.isSwitchControlRunning
++            || UKAccessibility.lessTransparency
++            || UKAccessibility.systemReduceTransparency
++        return physicalDevice
++            && (scrollView.window?.screen.maximumFramesPerSecond ?? 0) >= 120
++            && scrollView.window?.isKeyWindow == true
++            && hierarchyVisible(scrollView)
++            && scrollView.window?.windowScene?.activationState == .foregroundActive
++            && !ProcessInfo.processInfo.isLowPowerModeEnabled
++            && ProcessInfo.processInfo.thermalState == .nominal
++            && !UKAccessibility.reduceMotion
++            && !accessibilityActive
++    }
++    #endif
++
+     private func arm(scrollView: UIScrollView, range: CAFrameRateRange) {
++        #if FST_NATIVE_FIXTURE
++        if Self.trial && scrollView.isTracking { eligibleDuringContact = true }
++        #endif
+         guard !armed else { return }
+         let link = updateLink ?? UIUpdateLink(view: scrollView)
+         updateLink = link
+@@ -179,6 +330,19 @@ private final class UKPassiveNativeDragRatePreference {
+         updateLink.isEnabled = false
+         updateLink.preferredFrameRateRange = .default
+     }
++
++    #if FST_NATIVE_FIXTURE
++    private func cancelFastCoastHandoff() {
++        guard fastCoastHandoff.finish() else { return }
++        disarmFastCoastHandoff()
++    }
++
++    private func disarmFastCoastHandoff() {
++        if let scrollView { CoastFixtureReceipt.ratePhase("disarm", scrollView, armed: armed) }
++        os_signpost(.event, log: Self.fastCoastTrace, name: "FastCoastHandoffDisarm")
++        disarm()
++    }
++    #endif
+ }
+ 
+ // MARK: - Native viewport edges
+@@ -188,6 +352,44 @@ private final class UKPassiveNativeDragRatePreference {
+ enum UKNativeDragRate {
+     private static var bindingKey: UInt8 = 0
+ 
++    #if FST_NATIVE_FIXTURE
++    static func willEndDragging(
++        in scrollView: UIScrollView,
++        verticalVelocityPointsPerMillisecond: CGFloat,
++        eligible: Bool
++    ) {
++        guard #available(iOS 26.0, *) else { return }
++        UKPassiveNativeDragRatePreference.willEndDragging(
++            in: scrollView,
++            verticalVelocityPointsPerMillisecond: verticalVelocityPointsPerMillisecond,
++            eligible: eligible
++        )
++    }
++
++    static func didScroll(in scrollView: UIScrollView, eligible: Bool) {
++        guard #available(iOS 26.0, *) else { return }
++        UKPassiveNativeDragRatePreference.didScroll(in: scrollView, eligible: eligible)
++    }
++
++    static func didEndDragging(in scrollView: UIScrollView, willDecelerate: Bool) {
++        guard #available(iOS 26.0, *) else { return }
++        UKPassiveNativeDragRatePreference.didEndDragging(
++            in: scrollView,
++            willDecelerate: willDecelerate
++        )
++    }
++
++    static func settle(in scrollView: UIScrollView) {
++        guard #available(iOS 26.0, *) else { return }
++        UKPassiveNativeDragRatePreference.settle(in: scrollView)
++    }
++
++    static func cancel(in scrollView: UIScrollView) {
++        guard #available(iOS 26.0, *) else { return }
++        UKPassiveNativeDragRatePreference.cancel(in: scrollView)
++    }
++    #endif
++
+     static func bind(_ scrollView: UIScrollView?, to owner: NSObject) {
+         guard #available(iOS 26.0, *) else { return }
+         objc_setAssociatedObject(owner, &bindingKey, scrollView.map { UKPassiveNativeDragRatePreference.acquire(scrollView: $0) },
+diff --git a/apple/Sources/FestivalUI/UIKit/Design/UKFastCoastHandoff.swift b/apple/Sources/FestivalUI/UIKit/Design/UKFastCoastHandoff.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d6ba3a3ac9287dbe99dc80e0a7fe49bfc787ef9
+--- /dev/null
++++ b/apple/Sources/FestivalUI/UIKit/Design/UKFastCoastHandoff.swift
+@@ -0,0 +1,128 @@
++#if FST_NATIVE_FIXTURE
++import Foundation
++
++// MARK: - Fast-coast fixture policy
++
++/// Pure speed and lifecycle rules for the fixture-only native release handoff.
++enum UKFastCoastHandoffPolicy {
++    static let minimumDisplayFramesPerSecond = 120
++    static let minimumSamplingWindow: TimeInterval = 0.080
++
++    /// Resolves the minimum sampled speed for one point per preferred display interval.
++    ///
++    /// - Parameter maximumFramesPerSecond: The display's preferred maximum.
++    /// - Returns: Speed in points per second, or nil for a non-high-rate display.
++    static func minimumPointsPerSecond(maximumFramesPerSecond: Int) -> CGFloat? {
++        guard maximumFramesPerSecond >= minimumDisplayFramesPerSecond else { return nil }
++        return CGFloat(maximumFramesPerSecond)
++    }
++
++    /// Classifies UIKit's points-per-millisecond release velocity.
++    static func acceptsRelease(
++        verticalVelocityPointsPerMillisecond: CGFloat,
++        maximumFramesPerSecond: Int
++    ) -> Bool {
++        guard verticalVelocityPointsPerMillisecond.isFinite,
++              let minimumPointsPerSecond = minimumPointsPerSecond(
++                  maximumFramesPerSecond: maximumFramesPerSecond
++              ) else {
++            return false
++        }
++        return abs(verticalVelocityPointsPerMillisecond) >= minimumPointsPerSecond / 1_000
++    }
++}
++
++/// One bounded release phase: arm once, sample native offset movement, then remain disarmed.
++struct UKFastCoastHandoffLifecycle {
++    private enum Phase {
++        case idle
++        case sampling(offset: CGFloat, time: TimeInterval, minimumPointsPerSecond: CGFloat)
++    }
++
++    private var phase = Phase.idle
++    private var contactMayRelease = false
++
++    /// Whether the existing contact hint currently continues through native deceleration.
++    var isActive: Bool {
++        if case .sampling = phase { return true }
++        return false
++    }
++
++    /// Starts one release opportunity. Returns true if a previous handoff was interrupted.
++    @discardableResult
++    mutating func contactBegan() -> Bool {
++        let interrupted = isActive
++        phase = .idle
++        contactMayRelease = true
++        return interrupted
++    }
++
++    /// Records release speed from `scrollViewWillEndDragging`.
++    @discardableResult
++    mutating func willEndDragging(
++        verticalVelocityPointsPerMillisecond: CGFloat,
++        offset: CGFloat,
++        time: TimeInterval,
++        maximumFramesPerSecond: Int
++    ) -> Bool {
++        guard contactMayRelease else { return false }
++        contactMayRelease = false
++        guard offset.isFinite, time.isFinite,
++              UKFastCoastHandoffPolicy.acceptsRelease(
++                  verticalVelocityPointsPerMillisecond: verticalVelocityPointsPerMillisecond,
++                  maximumFramesPerSecond: maximumFramesPerSecond
++              ),
++              let minimum = UKFastCoastHandoffPolicy.minimumPointsPerSecond(
++                  maximumFramesPerSecond: maximumFramesPerSecond
++              ) else {
++            return false
++        }
++        phase = .sampling(
++            offset: offset,
++            time: time,
++            minimumPointsPerSecond: minimum
++        )
++        return true
++    }
++
++    /// Samples a public native offset change and reports whether the handoff must end.
++    @discardableResult
++    mutating func scrollViewDidScroll(offset: CGFloat, time: TimeInterval) -> Bool {
++        guard case let .sampling(previousOffset, previousTime, minimumSpeed) = phase else {
++            return false
++        }
++        let elapsed = time - previousTime
++        guard offset.isFinite, time.isFinite, elapsed >= 0 else {
++            phase = .idle
++            return true
++        }
++        guard elapsed >= UKFastCoastHandoffPolicy.minimumSamplingWindow else { return false }
++        let speed = abs(offset - previousOffset) / CGFloat(elapsed)
++        if !speed.isFinite || speed < minimumSpeed {
++            phase = .idle
++            return true
++        }
++        phase = .sampling(
++            offset: offset,
++            time: time,
++            minimumPointsPerSecond: minimumSpeed
++        )
++        return false
++    }
++
++    /// Retains a confirmed native deceleration even if `isDecelerating` is not true yet.
++    @discardableResult
++    mutating func didEndDragging(willDecelerate: Bool) -> Bool {
++        willDecelerate ? false : finish()
++    }
++
++    /// Returns true only when an active handoff is cancelled or settled.
++    @discardableResult
++    mutating func finish() -> Bool {
++        let wasActive = isActive
++        phase = .idle
++        contactMayRelease = false
++        return wasActive
++    }
++}
++#endif
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index 38462b466da1bd1b6465177c98dc0849e40dac43..1f36f57de7a88d75ff92f551b9093b3fbf532063 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -325,6 +325,7 @@ final class UKSuggestionsViewController:
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        UKNativeDragRate.cancel(in: collection)
+         groupedDrag = nil
+         cancelCardWarmup()
+         artworkVisible = false
+@@ -1059,6 +1060,9 @@ final class UKSuggestionsViewController:
+ 
+     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
++        UKNativeDragRate.willEndDragging(in: scrollView, verticalVelocityPointsPerMillisecond: velocity.y,
++            eligible: scrollView === collection && mode == .list && !visibleList.isEmpty && canWarmCards()
++                && presentedViewController == nil)
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty, canWarmCards() else { return }
+         let projected = targetContentOffset.pointee.y
+         CoastFixtureReceipt.landing("will-end", collection, count: visibleList.count, visible: previousVisible,
+@@ -1078,6 +1082,7 @@ final class UKSuggestionsViewController:
+         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
+               collection.window != nil, !collection.isHidden else { return }
+         ProductionEventSignposts.suggestionsDragEnded()
++        UKNativeDragRate.didEndDragging(in: scrollView, willDecelerate: decelerate)
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleList.count, route: "suggestions")
+         if !decelerate { prefetchSettledFirstBatch() }
+     }
+@@ -1085,6 +1090,7 @@ final class UKSuggestionsViewController:
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collection else { return }
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleList.count, route: "suggestions")
++        UKNativeDragRate.settle(in: scrollView)
+         prefetchSettledFirstBatch()
+     }
+ 
+@@ -1105,6 +1111,8 @@ final class UKSuggestionsViewController:
+ 
+     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+         if scrollView === collection { NativeHandoffSampling.movement(scrollView) }
++        UKNativeDragRate.didScroll(in: scrollView, eligible: scrollView === collection && mode == .list
++            && !visibleList.isEmpty && !collection.isHidden && presentedViewController == nil && !FestivalSheetCoverage.shared.isCovered)
+         guard scrollView === collection else {
+             super.scrollViewDidScroll(scrollView)
+             return
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+index 0ed7144d36e3711ef894a4f350e5cda56e8e6f32..71e8a7ab3facd4b24e1d1340874e867c7b319cf5 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+List.swift
+@@ -693,6 +693,8 @@ extension UKSongsViewController {
+ 
+     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+         if scrollView === collectionView { NativeHandoffSampling.movement(scrollView) }
++        UKNativeDragRate.didScroll(in: scrollView, eligible: scrollView === collectionView && presented.isList
++            && isVisible && !visibleSongs.isEmpty && !collectionView.isHidden && presentedViewController == nil)
+         let next = scrollView.contentOffset.y
+         if let previous = lastArtworkScrollOffset,
+            let direction = SongsArtworkDirection.changed(from: previous, to: next) {
+@@ -711,13 +713,22 @@ extension UKSongsViewController {
+         CoastFixtureReceipt.mark("contact", scrollView, count: visibleSongs.count, route: "songs")
+     }
+ 
++    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
++                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
++        UKNativeDragRate.willEndDragging(in: scrollView, verticalVelocityPointsPerMillisecond: velocity.y,
++            eligible: scrollView === collectionView && presented.isList && isVisible && !visibleSongs.isEmpty
++                && collectionView.window != nil && !collectionView.isHidden && presentedViewController == nil)
++    }
++
+     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+         guard scrollView === collectionView else { return }
++        UKNativeDragRate.didEndDragging(in: scrollView, willDecelerate: decelerate)
+         CoastFixtureReceipt.mark(decelerate ? "release" : "end", scrollView, count: visibleSongs.count, route: "songs")
+     }
+ 
+     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+         guard scrollView === collectionView else { return }
++        UKNativeDragRate.settle(in: scrollView)
+         CoastFixtureReceipt.mark("settled", scrollView, count: visibleSongs.count, route: "songs")
+     }
+ 
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
+index 7ab1d1bc450564f827f9a7aa22210c8c3e3d3186..1d746236b2ef4e032bb5c89d9ba55f13cd233705 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift
+@@ -228,6 +228,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        UKNativeDragRate.cancel(in: collectionView)
+         isVisible = false
+         listObservation?.cancel()
+         listObservation = nil
+diff --git a/apple/Tests/FestivalUITests/UKFastCoastHandoffTests.swift b/apple/Tests/FestivalUITests/UKFastCoastHandoffTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..e03ce8e73585fd32aff876c6b0819d9bc54cbe87
+--- /dev/null
++++ b/apple/Tests/FestivalUITests/UKFastCoastHandoffTests.swift
+@@ -0,0 +1,102 @@
++#if FST_NATIVE_FIXTURE
++import Foundation
++import Testing
++@testable import FestivalUI
++
++@Suite("Fast native coast handoff")
++struct UKFastCoastHandoffTests {
++    @Test("Release speed is at least one point per preferred display interval")
++    func releaseSpeedClassification() {
++        #expect(UKFastCoastHandoffPolicy.acceptsRelease(
++            verticalVelocityPointsPerMillisecond: 0.120, maximumFramesPerSecond: 120
++        ))
++        #expect(!UKFastCoastHandoffPolicy.acceptsRelease(
++            verticalVelocityPointsPerMillisecond: 0.11999, maximumFramesPerSecond: 120
++        ))
++        #expect(UKFastCoastHandoffPolicy.acceptsRelease(
++            verticalVelocityPointsPerMillisecond: -0.144, maximumFramesPerSecond: 144
++        ))
++        #expect(!UKFastCoastHandoffPolicy.acceptsRelease(
++            verticalVelocityPointsPerMillisecond: 1, maximumFramesPerSecond: 60
++        ))
++        #expect(!UKFastCoastHandoffPolicy.acceptsRelease(
++            verticalVelocityPointsPerMillisecond: .infinity, maximumFramesPerSecond: 120
++        ))
++    }
++
++    @Test("An 80 ms native offset window disarms once and never rearms in the same gesture")
++    func speedWindowAndLatch() {
++        var lifecycle = UKFastCoastHandoffLifecycle()
++        let startedWithoutContact = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 0.5, offset: 0, time: 1,
++            maximumFramesPerSecond: 120
++        )
++        #expect(!startedWithoutContact)
++        _ = lifecycle.contactBegan()
++        let started = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 0.5, offset: 0, time: 1,
++            maximumFramesPerSecond: 120
++        )
++        #expect(started)
++        let waiting = lifecycle.scrollViewDidScroll(offset: 8, time: 1.079)
++        #expect(!waiting)
++        #expect(lifecycle.isActive)
++        let fast = lifecycle.scrollViewDidScroll(offset: 12, time: 1.080)
++        #expect(!fast)
++        #expect(lifecycle.isActive)
++        let slow = lifecycle.scrollViewDidScroll(offset: 20, time: 1.161)
++        #expect(slow)
++        #expect(!lifecycle.isActive)
++        let rearmed = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 1, offset: 18, time: 1.162,
++            maximumFramesPerSecond: 120
++        )
++        #expect(!rearmed)
++        _ = lifecycle.contactBegan()
++        let nextGesture = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 1, offset: 18, time: 2,
++            maximumFramesPerSecond: 120
++        )
++        #expect(nextGesture)
++    }
++
++    @Test("Release ordering retains deceleration but not a stop or settlement")
++    func callbackOrdering() {
++        var lifecycle = UKFastCoastHandoffLifecycle()
++        _ = lifecycle.contactBegan()
++        let started = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: -1, offset: 100, time: 1,
++            maximumFramesPerSecond: 120
++        )
++        #expect(started)
++        #expect(lifecycle.isActive)
++        let decelerating = lifecycle.didEndDragging(willDecelerate: true)
++        #expect(!decelerating)
++        #expect(lifecycle.isActive)
++        let stopped = lifecycle.didEndDragging(willDecelerate: false)
++        #expect(stopped)
++        #expect(!lifecycle.isActive)
++        let alreadyStopped = lifecycle.didEndDragging(willDecelerate: false)
++        #expect(!alreadyStopped)
++    }
++
++    @Test("A new contact cancels a stale handoff without losing its one release opportunity")
++    func interruptionLifecycle() {
++        var lifecycle = UKFastCoastHandoffLifecycle()
++        _ = lifecycle.contactBegan()
++        let started = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 0.5, offset: 0, time: 1,
++            maximumFramesPerSecond: 120
++        )
++        #expect(started)
++        let interrupted = lifecycle.contactBegan()
++        #expect(interrupted)
++        #expect(!lifecycle.isActive)
++        let replacement = lifecycle.willEndDragging(
++            verticalVelocityPointsPerMillisecond: 0.5, offset: 10, time: 2,
++            maximumFramesPerSecond: 120
++        )
++        #expect(replacement)
++    }
++}
++#endif
+diff --git a/capture.py b/capture.py
+index f6fcffc16461f7c94c0b1fdf7b89f693cc7b71d0..ea01832a932b270e2b9890d931155626102a19df 100644
+--- a/capture.py
++++ b/capture.py
+@@ -143,7 +143,8 @@ def run(args):
+     cap.require(events and {e[2] for e in events} == {page_id}, "Expected page/image not observed")
+     feed_files = [(f"feed-{token}.tsv", "feed-boundaries.tsv"), (f"geometry-{token}.tsv", "append-geometry.tsv"),
+                   (f"stages-{token}.tsv", "stages.tsv"), (f"landing-{token}.tsv", "landings.tsv")] if args.route == "suggestions" else []
+-    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"), *feed_files,
++    for remote, local in [(f"coast-{token}.tsv", "pro18-native-gesture.tsv"), (f"motion-{token}.tsv", "moving-offsets.tsv"),
++                          (f"handoff-{token}.tsv", "handoff.tsv"), *feed_files,
+                           *[(s, s) for s in ("pro18-fixture-port.txt", "pro18-fixture-misses.tsv", "pro18-force-launch-guard.txt")]]:
+         cap.checked(["xcrun", "devicectl", "device", "copy", "from", "--device", DEVICE, "--quiet", "--domain-type", "appDataContainer",
+                      "--domain-identifier", BUNDLE, "--source", "Documents/" + remote, "--destination", out / local], remote, 45)
+diff --git a/compare_speed.py b/compare_speed.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..171122854f851d1ecc19f3760b6a3c4f1ac5b191
+--- /dev/null
++++ b/compare_speed.py
+@@ -0,0 +1,70 @@
++"""Verify that a speed treatment was actually armed and compare fixed phases without waiving full-coast p99."""
++import csv
++import json
++import statistics
++import sys
++from pathlib import Path
++from capture import cap
++from apple_perf import read_trace_table, mach_window_ns
++from phase_report import describe
++from work import diagnose
++
++
++def characterize(p):
++    p=Path(p)
++    def rows(name):
++        with (p/name).open() as f:
++            return list(csv.DictReader(f,delimiter="\t"))
++    clock=read_trace_table((p/"time-info.xml").read_text())
++    def ns(row):
++        t=int(row["mach"]);return mach_window_ns(clock,t,t+1)[0]
++    ev=rows("handoff.tsv")
++    moves=rows("pro18-native-gesture.tsv")
++    phases=describe(p)
++    work=diagnose(p)
++    launch=json.loads((p/"launch.json").read_bytes())
++    coasts=[]
++    for i,swipe in enumerate(phases["coasts"]):
++        c,release,rest=moves[i*3:i*3+3]
++        marks=[x for x in ev if ns(c)-2_000_000<=ns(x)<=ns(rest)+5_000_000]
++        will=[x for x in marks if x["kind"]=="will-end"]
++        cap.require(len(will)==1,"Missing or ambiguous will-end callback")
++        arms=[x for x in marks if x["kind"]=="arm" and x["armed"]=="true"]
++        stops=[x for x in marks if x["kind"]=="disarm"]
++        duration=(ns(stops[0])-ns(arms[0]))/1e6 if len(arms)==len(stops)==1 else None
++        coasts.append({"index":i+1,"will_end_already_armed":will[0]["armed"]=="true",
++                       "tracking_at_will_end":will[0]["tracking"]=="true","arm_count":len(arms),
++                       "disarm_count":len(stops),"actual_hint_ms":duration,
++                       "released_before_settlement_ms":(ns(rest)-ns(stops[0]))/1e6 if len(stops)==1 else None,
++                       "start_offset":float(c["offset"]),"release_offset":float(release["offset"]),
++                       "speed":abs(swipe["release_velocity_pt_s"]),"phases":swipe["phases"]})
++    gpu=[x for c in work["coasts"] for x in c["device_gpu_samples_pct"]]
++    idle=work["post_settle_idle_device_gpu_pct"]
++    return {"launch":launch,"coasts":coasts,"median_device_gpu_pct":statistics.median(gpu) if gpu else None,
++            "device_gpu_sample_count":len(gpu),"median_idle_gpu_pct":statistics.median(idle) if idle else None}
++
++
++def paired(p,q):
++    a,b=characterize(p),characterize(q)
++    cap.require(a["launch"]["arm"]=="control" and b["launch"]["arm"]=="candidate","Invalid arms")
++    cap.require(all(a["launch"].get(k)==b["launch"].get(k) for k in
++                    ("bundle","binary_sha256","binary_uuid","driver_sha256","fixture_sha256","route","fast")),"Mismatched captures")
++    delta=[k for k in a["launch"]["flags"].keys()|b["launch"]["flags"].keys()
++           if k!="FST_COAST_CAPTURE" and a["launch"]["flags"].get(k)!=b["launch"]["flags"].get(k)]
++    cap.require(len(delta)==1 and delta[0].startswith("FST_TRIAL_"),"Not a one-flag treatment")
++    for x,y in zip(a["coasts"],b["coasts"]):
++        reasons=[]
++        if abs(x["speed"]-y["speed"])>.15*max(x["speed"],y["speed"]):reasons.append("release-speed")
++        if max(abs(x[k]-y[k]) for k in ("start_offset","release_offset"))>85:reasons.append("start-or-release-position")
++        for field in ("duration_ns","native_travel_pt"):
++            l,r=[abs(v["phases"]["complete"][field]) for v in (x,y)]
++            if abs(l-r)>.10*max(l,r):reasons.append(field)
++        if x["arm_count"] or y["arm_count"]!=1 or y["actual_hint_ms"] is None:reasons.append("unproven-handoff")
++        y["pair_issues"]=reasons
++    return {"control":a,"candidate":b,"full_p99_pass":all(c["phases"]["complete"]["p99_ns"]<=8383333 for c in b["coasts"]),
++            "early_samples_within_budget":[sum(c["phases"]["first_400ms"]["p99_ns"]<=8383333 for c in v["coasts"]) for v in (a,b)],
++            "no_unmatched_pairs":all(not c["pair_issues"] for c in b["coasts"])}
++
++
++if __name__=="__main__":
++    print(json.dumps(paired(*sys.argv[1:]),indent=2,allow_nan=False))

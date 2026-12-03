@@ -1,0 +1,72 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift b/apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift
+index 72a1f8bc8..5212bd68c 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift
+@@ -144,6 +144,7 @@ final class UKReloadGate: UIView {
+     private var keyPending = false
+     private var timer: Task<Void, Never>?
+     private let retainsFrame: Bool
++    private let prefersDisplayRateOnReload: Bool
+     private var lastReveal: UKReloadReveal?
+ 
+     /// Called just before the content is revealed (``FestivalReloadGate`` `onReveal`).
+@@ -165,10 +166,13 @@ final class UKReloadGate: UIView {
+     ///   - spinnerLabel: Spoken label of the spinner.
+     ///   - spinnerIdentifier: Spinner identifier.
+     ///   - retainsFrame: Keep the content laid out after its first reveal.
+-    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil, retainsFrame: Bool = false) {
++    ///   - prefersDisplayRateOnReload: Let the visible arc match a scrolling result's cadence during replacement.
++    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil,
++         retainsFrame: Bool = false, prefersDisplayRateOnReload: Bool = false) {
+         transition = ReloadTransition(isLoading: isLoading)
+         shownKey = key
+         self.retainsFrame = retainsFrame
++        self.prefersDisplayRateOnReload = prefersDisplayRateOnReload
+         spinner = UKLoadingView(accessibilityLabel: spinnerLabel, placement: .fill, identifier: spinnerIdentifier)
+         super.init(frame: .zero)
+         translatesAutoresizingMaskIntoConstraints = false
+@@ -258,6 +262,7 @@ final class UKReloadGate: UIView {
+         let hasContent = transition.hasShownContent
+         let showsResult = transition.showsContent && !keyPending
+         let spinnerAlpha: CGFloat = transition.showsSpinner || keyPending ? 1 : 0
++        if prefersDisplayRateOnReload { spinner.prefersDisplayRate = hasContent && !showsResult }
+         let contentAlpha: CGFloat = retainsFrame ? (hasContent ? 1 : 0) : (showsResult ? 1 : 0)
+         let apply = { [self] in
+             spinner.alpha = spinnerAlpha
+diff --git a/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift b/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift
+index 5f183a72a..0a1a3c283 100644
+--- a/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift
++++ b/apple/Sources/FestivalUI/UIKit/Common/UKStates.swift
+@@ -216,6 +216,11 @@ final class UKLoadingView: UIView {
+     typealias Placement = FestivalLoadingView.Placement
+ 
+     private let arc: UKArcView
++    /// Prefers display-rate motion only while this arc replaces a scrolling result.
++    var prefersDisplayRate: Bool {
++        get { arc.prefersDisplayRate }
++        set { arc.prefersDisplayRate = newValue }
++    }
+     private let placement: Placement
+     private let usesPageRegion: Bool
+     /// Hinge provider for `fill` placement.
+@@ -317,6 +322,9 @@ final class UKLoadingView: UIView {
+ 
+ /// The spinning arc.
+ final class UKArcView: UIView {
++    var prefersDisplayRate = false {
++        didSet { if prefersDisplayRate != oldValue { refreshAnimation() } }
++    }
+     private let track = CAShapeLayer()
+     private let arc = CAShapeLayer()
+     private let metrics: FestivalArcMetrics.Size
+@@ -429,6 +437,10 @@ final class UKArcView: UIView {
+         spin.fromValue = Self.restingAngle
+         spin.toValue = Self.restingAngle + 2 * .pi
+         spin.duration = FestivalArcMetrics.period
++        if prefersDisplayRate, !UKAccessibility.reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled,
++           let maximum = window?.windowScene?.screen.maximumFramesPerSecond, maximum > 60 {
++            spin.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(maximum), preferred: Float(maximum))
++        }
+         spin.timingFunction = CAMediaTimingFunction(name: .linear)
+         // Anchor the layer timeline to the phase used by SwiftUI's wall clock.
+         let fraction = FestivalArcMetrics.angle(at: Date.timeIntervalSinceReferenceDate) / 360

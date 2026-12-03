@@ -1,0 +1,77 @@
+diff --git a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+index dea5b438e1a46c4ed96a359a12eeb2bcb48a0e39..b69a680a2c3312b3e8b6dfa3472082182107e4dc 100644
+--- a/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
++++ b/apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift
+@@ -201,8 +201,6 @@ final class UKSuggestionsViewController:
+     private var visibleProofReleaseY: CGFloat?
+     private var visibleProofLines = "mach\tkind\tepoch\tmix\tbatch\tpresentation\trevision\twidth\tcount\tsection\tcontext\twindow\ttitle\tgeometry\topacity\ttitle_w\ttitle_h\tvisible_w\tvisible_h\talpha\n"
+     private var visibleProofWitnessedEpoch: UInt?
+-    private var visibleProofOldBottom: CGFloat?
+-    private var visibleProofSpanCount = 0
+     #endif
+     private struct AmortizedAppendAttempt {
+         let id: UUID
+@@ -1338,9 +1336,6 @@ final class UKSuggestionsViewController:
+         CoastFixtureReceipt.mark("contact", scrollView, count: visibleList.count, route: "suggestions")
+         #if FST_NATIVE_FIXTURE
+         visibleProofReleaseY = nil
+-        if Self.visibleProofRun != nil, gestureEpoch == 3, visibleList.count == 10 {
+-            visibleProofOldBottom = collection.contentSize.height + collection.adjustedContentInset.bottom - collection.bounds.height
+-        }
+         visibleProofRecord("contact", section: -1, title: false, geometry: false, opacity: false)
+         #endif
+     }
+@@ -1460,10 +1455,9 @@ final class UKSuggestionsViewController:
+                 && renderedInstruments == $0.token.visibleInstruments && collection.bounds.width == $0.width
+                 && collection.traitCollection == $0.traits && visibleList.count == 20
+         } ?? false
+-        if (kind == "witness" || kind == "span-hit") && !contextOK { return false }
++        if kind == "witness" && !contextOK { return false }
+         let boundary = renderedBoundary
+         visibleProofLines += "\(mach_absolute_time())\t\(kind)\t\(gestureEpoch)\t\(boundary?.mixGeneration ?? -1)\t\(boundary?.batchGeneration ?? -1)\t\(presentationGeneration)\t\(session.publicationRevision)\t\(collection.bounds.width)\t\(visibleList.count)\t\(section)\t\(contextOK ? 1 : 0)\t\(windowOK ? 1 : 0)\t\(title ? 1 : 0)\t\(geometry ? 1 : 0)\t\(opacity ? 1 : 0)\t\(titleSize.width)\t\(titleSize.height)\t\(visibleSize.width)\t\(visibleSize.height)\t\(alpha)\n"
+-        if kind == "span-hit" || kind == "span-miss" { return contextOK }
+         let bytes = Data(visibleProofLines.utf8)
+         let file = URL.documentsDirectory.appendingPathComponent("visible-\(run.uuidString).tsv")
+         Self.visibleProofWriter.async {
+@@ -1475,21 +1469,10 @@ final class UKSuggestionsViewController:
+ 
+     /// Inspects only mounted continuation cells in existing scroll callbacks, not display frames.
+     private func visibleProofSample() {
+-        guard Self.visibleProofRun != nil, gestureEpoch == 3,
++        guard Self.visibleProofRun != nil, gestureEpoch == 3, visibleProofWitnessedEpoch != gestureEpoch,
+               releasedEpoch == gestureEpoch, collection.isDecelerating, !collection.isTracking,
+-              artworkDirection == .forward, let releaseY = visibleProofReleaseY, collection.contentOffset.y > releaseY
+-        else { return }
+-        let inSpan = visibleProofOldBottom.map { (0...250).contains(collection.contentOffset.y - $0) } ?? false
+-        let captureSpan = inSpan && visibleProofSpanCount < 24
+-        guard captureSpan || visibleProofWitnessedEpoch != gestureEpoch else { return }
+-        var observed = false
+-        if captureSpan { visibleProofSpanCount += 1 }
+-        defer {
+-            if captureSpan && !observed {
+-                visibleProofRecord("span-miss", section: -1, title: false, geometry: false, opacity: false)
+-            }
+-        }
+-        guard let context = visibleProofContext, let source = dataSource,
++              artworkDirection == .forward, let releaseY = visibleProofReleaseY, collection.contentOffset.y > releaseY,
++              let context = visibleProofContext, let source = dataSource,
+               collection.window === context.window else { return }
+         for case let cell as UKSuggestionContinuationCell in collection.visibleCells {
+             guard let path = collection.indexPath(for: cell),
+@@ -1524,15 +1507,10 @@ final class UKSuggestionsViewController:
+                 && clipped.width >= original.width * 0.9 && clipped.height >= original.height * 0.9
+             let opacityOK = reachedWindow && alpha >= 0.95
+             guard geometryOK, opacityOK else { continue }
+-            if visibleProofWitnessedEpoch != gestureEpoch,
+-               visibleProofRecord("witness", section: section, title: true, geometry: geometryOK, opacity: opacityOK,
++            if visibleProofRecord("witness", section: section, title: true, geometry: geometryOK, opacity: opacityOK,
+                                   titleSize: original.size, visibleSize: clipped.size, alpha: alpha) {
+                 visibleProofWitnessedEpoch = gestureEpoch
+             }
+-            if captureSpan {
+-                observed = visibleProofRecord("span-hit", section: section, title: true, geometry: geometryOK, opacity: opacityOK,
+-                                              titleSize: original.size, visibleSize: clipped.size, alpha: alpha)
+-            }
+             return
+         }
+     }
