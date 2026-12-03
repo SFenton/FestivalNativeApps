@@ -183,3 +183,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 10:41 — **I9 done**: P5 `e1e15a18b` (worktree t3-bd8659d6). Shared UKFrameYieldWarmer; Suggestions
   regular+compact warm-up and Privacy Policy migrated; Leaderboards/Compete/Rivals/Song Detail still on
   UKOpeningFrame. Builds/tests/guards green. Only I6 (driver) still running.
+- 10:42 — Dispatched **I10** (P6 shared UKRebindable/UKReuseSlot; migrate ~10 shape-change rebuild copies, Suggestions card excluded), MAI xhigh, worktree. Running: I6, I10.
