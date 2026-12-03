@@ -1059,7 +1059,7 @@ final class UKSuggestionsViewController:
     }
 
     /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
-    /// Apply the existing trailing-card rule once the reader finishes a forward gesture.
+    /// Offer the next logical card to the same prefetch rule when forward scrolling settles.
     private func prefetchSettledFirstBatch() {
         guard let drag = groupedDrag else { return }
         groupedDrag = nil
@@ -1068,7 +1068,9 @@ final class UKSuggestionsViewController:
               session.selectedPlayer?.accountId == loadedAccountId,
               visibleList.count == groupSize, collection.contentOffset.y > drag.start,
               let last = previousVisible.max(),
-              SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: last, itemCount: visibleList.count)
+              SuggestionsPaginationPolicy.shouldContinue(
+                  prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
+              )
         else { return }
         requestContinuation()
     }

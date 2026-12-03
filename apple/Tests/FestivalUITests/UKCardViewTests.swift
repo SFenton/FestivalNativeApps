@@ -271,7 +271,7 @@ struct UKCardViewTests {
         #expect(anchor.isAccessibilityElement && anchor.accessibilityTraits.contains(.button) && anchor.accessibilityLabel == name)
     }
 
-    @Test("Only a settled forward gesture into the last three grouped cards prefetches the next page")
+    @Test("The next grouped card can prefetch a page only after forward scrolling settles")
     func settledGroupedCardsPrefetchBeforeNextFlick() async throws {
         let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
         defer { window.isHidden = true }
@@ -283,10 +283,16 @@ struct UKCardViewTests {
         } != nil)
         list.layoutIfNeeded()
         let batch = try #require(list.visibleCells.compactMap { $0 as? UKSuggestionInitialBatchCell }.first)
-        let target = batch.cards[7].convert(batch.cards[7].bounds, to: list)
+        let target = batch.cards[6].convert(batch.cards[6].bounds, to: list)
         let landing = target.minY + 40 - list.bounds.height + list.adjustedContentInset.bottom
         let lower = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
         try #require(lower - landing > SuggestionsPaginationPolicy.viewportLead(for: list.bounds.height))
+        let early = batch.cards[4].convert(batch.cards[4].bounds, to: list)
+        page.scrollViewWillBeginDragging(list)
+        list.contentOffset.y = early.minY + 40 - list.bounds.height + list.adjustedContentInset.bottom
+        page.scrollViewDidScroll(list)
+        page.scrollViewDidEndDragging(list, willDecelerate: false)
+        #expect(await FrameTicker.wait(timeout: 0.3) { list.numberOfItems(inSection: 1) > 0 } == nil)
         list.contentOffset.y = landing
         page.scrollViewDidScroll(list)
         page.scrollViewDidEndDecelerating(list)
@@ -295,8 +301,7 @@ struct UKCardViewTests {
         list.contentOffset.y -= 8
         page.scrollViewDidScroll(list)
         page.scrollViewDidEndDragging(list, willDecelerate: false)
-        await Task.yield()
-        #expect(list.numberOfItems(inSection: 1) == 0)
+        #expect(await FrameTicker.wait(timeout: 0.3) { list.numberOfItems(inSection: 1) > 0 } == nil)
         page.scrollViewWillBeginDragging(list)
         list.contentOffset.y = landing
         page.scrollViewDidScroll(list)
@@ -305,7 +310,7 @@ struct UKCardViewTests {
         page.scrollViewDidEndDecelerating(list)
         try #require(await FrameTicker.wait(timeout: 5) { list.numberOfItems(inSection: 1) > 0 } != nil)
         #expect(abs(list.contentOffset.y - landing) <= 1)
-        #expect(descendants(of: batch.cards[7]).contains {
+        #expect(descendants(of: batch.cards[6]).contains {
             $0.isAccessibilityElement && $0.accessibilityTraits.contains(.button) && $0.accessibilityLabel?.isEmpty == false
         })
     }

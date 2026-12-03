@@ -60,7 +60,7 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
-- **[Suggestions first-page continuity](P99_PROGRESS.md#keeping-a-fast-flick-moving-across-the-first-page):** A forward gesture settling among the last three grouped cards prepares the next batch before another flick. Same-phone fixture A/Bs crossed the old bottom without a position jump. This removes a paging interruption, not the remaining variable-refresh tail.
+- **[Suggestions first-page continuity](P99_PROGRESS.md#keeping-a-fast-flick-moving-across-the-first-page):** When a forward gesture settles, the grouped first page offers one upcoming logical card to native-style prefetch. Faster fixture flicks travelled 640–838 pt past the old end instead of stopping there. This removes a paging interruption, not the remaining variable-refresh tail.
 
 - **[Suggestions after finger-up](P99_PROGRESS.md#production-backed-coast-confirmation-december-2):** The compact append-position fix is installed. On the production-backed Pro, the latest three complete native coasts measured 20.84 ms sample p99 each, all below the 300-interval qualification minimum. The fixture-only rate overrides missed their targets and were not shipped.
 

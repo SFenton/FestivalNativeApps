@@ -148,12 +148,27 @@ stationary callbacks do not claim a new boundary. These are native **fixture**
 results, not a live p99 pass. Private captures: `logical-rest-{a1,b1,b2,a2}`
 and `product-settled-{a1,b1,ordinary}` in the December 2 postrelease kit.
 
+A second workload stopped one card earlier, then issued a faster native
+flick. Offering the **next** card to the same trailing-three rule rather
+than waiting for that card to become visible recovered **640 and 838 pt**
+past the old end in opposite-order A/Bs; both controls stopped at the old
+end. The batch was installed between flicks with no change in content
+offset during application. Both arms still claimed the same two local
+continuations. The per-coast p99 target did not pass. Receipts:
+`burst-settled-{a1,a2}` versus `burst-next-{b1,b2}`.
+
 Across 24 separate ordinary fixture coasts, every recorded content offset in
 the last quarter was on a physical-pixel boundary. That quarter had only
 22–24 pixels of monotonic travel in 53–55 nominal 120 Hz periods. The clock
 can fire on the intermediate refreshes without a different native position
 to display. Keep the full presentation gate; do not score callbacks or
 insert duplicate frames.
+
+Removing only the backdrop animation's 30 Hz rate preference, without
+changing its discrete keyframes, did not fix the coast. At release all eight
+windows in both arms witnessed a visible motion with 181 values over six
+seconds; the requested maximum changed from 30 to default, but neither arm
+had a qualifying per-coast sample p99. The shared artwork policy is unchanged.
 
 ### Production-backed coast confirmation (December 2)
 
