@@ -315,6 +315,39 @@ struct UKCardViewTests {
         })
     }
 
+    @Test("A filtered compact first batch keeps its accessible cards while later categories get their own rows")
+    func filteredContinuationKeepsItsOriginalCards() async throws {
+        let key = SuggestionFilterSettings.storageKey
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        var filter = SuggestionFilterSettings.defaults()
+        for chart in Instrument.allCases where chart != .lead && chart != .bass {
+            filter.setInstrumentEnabled(chart, enabled: false)
+        }
+        defaults.set(try filter.encoded(), forKey: key)
+        let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
+        defer { window.isHidden = true }
+        let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
+        func firstBatch() -> UKSuggestionInitialBatchCell? {
+            list.visibleCells.compactMap { $0 as? UKSuggestionInitialBatchCell }.first
+        }
+        try #require(await FrameTicker.wait(timeout: 8) {
+            guard let batch = firstBatch() else { return false }
+            return (2..<SuggestionsViewModel.pageSize).contains(batch.cards.count)
+                && list.numberOfItems(inSection: 1) == 0 && list.superview?.isUserInteractionEnabled == true
+        } != nil)
+        let initial = try #require(firstBatch()).cards
+        let anchor = try #require(descendants(of: initial[0]).compactMap { $0 as? UKSuggestionSongRowView }.first)
+        let name = try #require(anchor.accessibilityLabel)
+        page.requestContinuation()
+        try #require(await FrameTicker.wait(timeout: 6) { list.numberOfItems(inSection: 1) > 0 } != nil)
+        let retained = try #require(firstBatch()).cards
+        #expect(retained.elementsEqual(initial, by: { $0 === $1 }))
+        #expect(anchor.window === window && anchor.isAccessibilityElement && anchor.accessibilityTraits.contains(.button))
+        #expect(anchor.accessibilityLabel == name)
+    }
+
     @Test("A failed replacement catalogue offers Retry instead of presenting the old mix as current")
     func supersededSuggestionsWaitForReplacement() async throws {
         let transport = Catalogue()

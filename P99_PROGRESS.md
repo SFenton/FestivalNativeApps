@@ -170,6 +170,24 @@ windows in both arms witnessed a visible motion with 181 values over six
 seconds; the requested maximum changed from 30 to default, but neither arm
 had a qualifying per-coast sample p99. The shared artwork policy is unchanged.
 
+### Filtered first-batch identity
+
+With the same catalogue restricted to the four standard charts, the first
+ten generated categories produced four visible cards. The old compact list
+added later categories to that same cell, growing its ID from four to seven
+to ten cards. On the seven-to-thirteen-visible append, the stationary offset
+jumped **2,248 pt** (1,943 to 4,191) in both control runs; the following forward
+flick bounced to its starting point. With the original group restricted to
+the first generated page, its four cards stayed put and later categories
+used recyclable continuation rows from the start. In A/B and B/A order,
+no append moved the reader; the fourth flick advanced **710 and 705 pt**.
+The improved representation also changed when native prefetch requested
+the append, so this is not a same-duration p99 comparison. The hosted
+accessible-card regression failed on the preceding implementation and passed
+with the change. Private captures: `filtered-group-control{,-a2}` and
+`filtered-group-stable{,-b2}`. This is a fixture finding, not an inference
+about the production player's filter settings.
+
 ### Production-backed coast confirmation (December 2)
 
 The first normal developer-signed Release measured here contained the append fix from `b3cd932e8`

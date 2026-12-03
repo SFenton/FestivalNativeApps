@@ -60,6 +60,8 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **[Filtered Suggestions continuity](P99_PROGRESS.md#filtered-first-batch-identity):** Preserve the compact first group's identity when the applied filters hide generated categories. The four-chart fixture no longer jumps the reader past 2,248 pt of newly appended content. Treat this independently of native coast cadence.
+
 - **[Suggestions first-page continuity](P99_PROGRESS.md#keeping-a-fast-flick-moving-across-the-first-page):** When a forward gesture settles, the grouped first page offers one upcoming logical card to native-style prefetch. Faster fixture flicks travelled 640–838 pt past the old end instead of stopping there. This removes a paging interruption, not the remaining variable-refresh tail.
 
 - **[Suggestions after finger-up](P99_PROGRESS.md#production-backed-coast-confirmation-december-2):** Both paging improvements are installed in the normal developer-signed `606e2f871` build. The latest three production-backed coasts measured 20.84 ms sample p99 each (217/201/198 intervals, below the 300-interval qualification minimum). Neither this run nor the fixture-only rate overrides establishes a full-coast 120 Hz pass.
