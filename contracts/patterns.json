@@ -113,6 +113,10 @@
             "symbol": "UKScrollEdge"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKNativeDragRate.swift",
+            "symbol": "UKNativeDragRate"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
             "symbol": "UKPinnedHeaderEdgeFade"
           }

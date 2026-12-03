@@ -52,6 +52,86 @@ struct UIKitNativeScrollEdgeTests {
         #expect(range.maximum == 120)
     }
 
+    @Test("A decelerating release keeps the same range for the fixed 100 ms grace")
+    func passivePreferenceReleaseGrace() throws {
+        var grace = UKPassiveNativeDragRateReleaseGrace()
+        let contactRange = try #require(
+            UKPassiveNativeDragRatePolicy.preferredRange(passiveContext())
+        )
+        let releaseRange = try #require(
+            UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+                passiveContext(gestureState: .ended, tracking: false),
+                active: true
+            )
+        )
+
+        #expect(releaseRange.minimum == contactRange.minimum)
+        #expect(releaseRange.preferred == contactRange.preferred)
+        #expect(releaseRange.maximum == contactRange.maximum)
+        let started = grace.transition(.release(willDecelerate: true), at: 10)
+        #expect(started)
+        let repeatedRelease = grace.transition(
+            .release(willDecelerate: true),
+            at: 10 + UKPassiveNativeDragRateReleaseGrace.releaseGrace / 2
+        )
+        #expect(repeatedRelease)
+        let nearlyExpired = 10 + UKPassiveNativeDragRateReleaseGrace.releaseGrace - 0.001
+        let nearlyActive = grace.transition(.policy(allowsRelease: true), at: nearlyExpired)
+        #expect(nearlyActive)
+        let expired = 10 + UKPassiveNativeDragRateReleaseGrace.releaseGrace
+        let expiredActive = grace.transition(.policy(allowsRelease: true), at: expired)
+        #expect(!expiredActive)
+    }
+
+    @Test("A new contact, end of deceleration, or policy change cancels the release grace")
+    func passivePreferenceReleaseGraceCancellation() {
+        for event: UKPassiveNativeDragRateReleaseGrace.Event in [
+            .newContact,
+            .decelerationEnded,
+        ] {
+            var grace = UKPassiveNativeDragRateReleaseGrace()
+            let started = grace.transition(.release(willDecelerate: true), at: 1)
+            let cancelled = !grace.transition(event, at: 1.01)
+            #expect(started)
+            #expect(cancelled)
+        }
+
+        for context in [
+            passiveContext(gestureState: .ended, tracking: false, attached: false),
+            passiveContext(gestureState: .ended, tracking: false, visible: false),
+            passiveContext(gestureState: .ended, tracking: false, sceneActive: false),
+            passiveContext(gestureState: .ended, tracking: false, lowPower: true),
+            passiveContext(
+                gestureState: .ended,
+                tracking: false,
+                thermalState: .serious
+            ),
+            passiveContext(gestureState: .ended, tracking: false, reduceMotion: true),
+        ] {
+            var grace = UKPassiveNativeDragRateReleaseGrace()
+            let started = grace.transition(.release(willDecelerate: true), at: 2)
+            let eligible = UKPassiveNativeDragRatePolicy.releaseGraceEligible(context)
+            let cancelled = !grace.transition(.policy(allowsRelease: eligible), at: 2.01)
+            #expect(started)
+            #expect(!eligible)
+            #expect(cancelled)
+        }
+    }
+
+    @Test("A non-decelerating release never starts the release grace")
+    func passivePreferenceDoesNotGraceNonDeceleratingRelease() {
+        var grace = UKPassiveNativeDragRateReleaseGrace()
+        let started = grace.transition(.release(willDecelerate: false), at: 1)
+        #expect(!started)
+        let active = grace.transition(.policy(allowsRelease: true), at: 1.005)
+        #expect(UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+            passiveContext(gestureState: .ended, tracking: false),
+            active: active
+        ) == nil)
+        let remainsInactive = !grace.transition(.policy(allowsRelease: true), at: 1.01)
+        #expect(remainsInactive)
+    }
+
     @Test("Power, thermal, motion and lifecycle constraints block the passive preference")
     func passivePreferenceGuards() {
         #expect(passivePreferenceBlocked {
