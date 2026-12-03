@@ -176,6 +176,22 @@ have the high-refresh opt-in. [Apple's ProMotion guidance](https://developer.app
 explains that the app can express a preference, not force a display rate.
 Private receipts: `handoff-reference-{songs,suggestions}`.
 
+**Bare UIKit reference.** In one sealed binary, the same gestures scrolled
+either Suggestions or an opaque native `UIScrollView` containing only
+static markings. Both used the same contact-only rate preference, 402×874
+viewport and initial offset; the bare view had no pagination, artwork or
+custom scrolling. In both orders, none of 16 coasts per controller had a
+sample p99 within 8.38 ms. For the bare view it was 20.84 ms on 15 coasts
+and 41.67 ms on one. Its final quarter moved just 21–23 physical pixels
+over 54–55 nominal 120 Hz intervals. Twelve input pairs met the comparison
+guards; four had frame coverage gaps at an edge of the window. All are
+retained. No measured interval exceeded its verified desired period by
+more than the scorer's tolerance in either controller; 26 of 1,784 bare
+and 38 of 1,782 Suggestions intervals had unknown requests. This reproduces
+the slow tail without Suggestions rendering. It does **not** make every
+Suggestions hitch a system issue or establish a hard hardware limit.
+Receipts: `bare-reference-{stock,native,native-b2,stock-a2}`.
+
 Removing only the backdrop animation's 30 Hz rate preference, without
 changing its discrete keyframes, did not fix the coast. At release all eight
 windows in both arms witnessed a visible motion with 181 values over six
@@ -221,9 +237,13 @@ A separate rest-only prototype widened the logical lookahead only after two
 recent forward flicks. Its physical run and deliberate reading-pause
 control both have native input receipts, but the control/candidate pair
 failed the predeclared agreement check between projected and actual
-settlement. Do not waive that check or treat passing hosted policy tests
-as a physical qualification. The prototype is parked outside the normal
-build: `recency-product-{a1,b1,pause}` and `rest-product-qual`.
+settlement: the candidate stopped 4.333 pt short of projection, one
+physical pixel beyond the 4 pt allowance. The deliberate pause correctly
+prevented the early claim. The unpaused candidate had 5.78 s between
+the second rest and third contact, versus 0.46 s for the control; it
+does not establish the gain for a rapid third flick. The cause of the
+projection difference is unknown. The prototype is parked outside the normal
+build: `recency-product-{a1,b1,pause}`, `recency-qualification` and `rest-product-qual`.
 
 Avoiding redundant work on the unchanged footer shortened the first
 in-motion snapshot from 17.2 to 14.2 ms in one pair. Both arms still
