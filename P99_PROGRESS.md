@@ -217,6 +217,14 @@ settlement and did not recover the flick. Keep these separate from the
 retained between-flick prefetch. Receipts: `inflight-stock-{a1,a2}`,
 `inflight-prompt-{b1,b2}` and `inflight-logical-c1`.
 
+A separate rest-only prototype widened the logical lookahead only after two
+recent forward flicks. Its physical run and deliberate reading-pause
+control both have native input receipts, but the control/candidate pair
+failed the predeclared agreement check between projected and actual
+settlement. Do not waive that check or treat passing hosted policy tests
+as a physical qualification. The prototype is parked outside the normal
+build: `recency-product-{a1,b1,pause}` and `rest-product-qual`.
+
 Avoiding redundant work on the unchanged footer shortened the first
 in-motion snapshot from 17.2 to 14.2 ms in one pair. Both arms still
 overlapped a 12.5 ms GPU-rendering hitch. A shorter snapshot call alone
@@ -229,6 +237,49 @@ the faster part of deceleration met the **first 400 ms** sample budget on
 seven candidate p99s were about 25 ms, versus about 20.84 ms in seven
 controls. All eight speed handoffs were independently witnessed. The hint
 is not in the normal app. Receipts: `speed-handoff-fast-{a1,b1}`.
+
+A narrower handoff armed only above one viewport per second and returned
+control to UIKit below half a viewport per second. In A/B then B/A order,
+5/8 and 7/8 inputs matched the predeclared position, speed and travel
+tolerances. All 12 matched candidates met the first-400-ms budget, versus
+2/12 controls. On those matched flicks the candidate reported 48 changes
+of native offset in the first 400 ms, versus 44–48, so the extra early
+presentations were accompanied by actual motion. Across **all** inputs,
+including the four unmatched pairs, the first-400-ms counts were 8 vs 1
+and 7 vs 1. **Every full-coast p99 was 20.84 ms in both arms.** The ordinary
+eight-flick negative never armed. The complete-workload hitch counts did
+not improve consistently (6 to 4, then 7 to 11), and whole-device GPU
+samples do not establish energy cost. Kept in the fixture, not the normal
+app: `screen-handoff-{a1,b1,b2,a2,ordinary}`.
+
+Spreading exact UIKit fits for the first 43 continuation items over actual
+display updates reduced final snapshot time from **16.7 to 4.1 ms** in a
+matched comparison against immediate in-motion apply. Count the whole
+preparation, not just that call: model-ready-to-applied grew from about
+18 to 145 ms, but its largest intersecting presentation gap fell from
+25.0 to 12.5 ms, with no overlapping hitch versus a 12.5 ms GPU hitch.
+Both arms still crossed the old end. Their third-coast p99s stayed at
+20.84 ms; the candidate's worst full-coast interval was 41.67 ms and
+there was an isolated 112.9 ms Instruments render-duration sample near
+settlement, not a 112.9 ms presentation gap. In reverse order the snapshot
+times were 17.8 and 3.3 ms, again with a hitch in the immediate arm only
+during that work. The native contact distances differed beyond the
+predeclared workload tolerance, so the reverse pair does **not** qualify
+as a second matched latency comparison. Neither immediate apply nor these
+experimental fits are installed. Receipts: `exact-prefit-{a1,b1,b2,a2}`.
+
+Against a separate same-binary control using the installed `77efd2161`
+paging behavior, the designated third flick stopped at y=3,917 in both
+orders. The exact-fit arm coasted **1,970 and 1,843 pt beyond that end**
+without an offset jump. Both input pairs matched; the recovered coasts
+lasted about 3.38 s instead of 1.2 s, so comparing their p99s as though
+they covered the same motion would be misleading. The candidates had a
+20.84 ms complete-coast p99 each. The 2.9 and 3.9 ms final snapshot calls
+had no overlapping hitch, but the **whole** 142 and 133 ms preparation
+windows had one 6.2 ms GPU hitch and no hitch respectively. The additional
+distance is repeatable; hitch-free preparation and first-frame row painting
+are not qualified. The normal app remains unchanged. Receipts:
+`stock-exact-{a1,b1,b2,a2}`.
 
 ### Production-backed coast confirmation (December 2)
 
