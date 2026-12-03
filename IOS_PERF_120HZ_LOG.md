@@ -148,3 +148,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 - 09:58 — Dispatched **I6** (MAI-Code-2 xhigh, shared checkout): `FST_PERF_TOUCH_DRIVER`-gated in-app
   UITouch/IOHIDEvent driver + `ios_flick_ab.sh --driver inapp`, songs/suggestions page registry, on-device
   smoke captures. I4 (O4) and I5 (O1+P9) still running in worktrees.
+- 10:00 — Dispatched **I7** (O3 arithmetic rival/chip heights, on top of O2 `26f52d294`, branch
+  `perf/o3-suggestions-arith-heights`) and **I8** (O5/P4 shared visible-range callback in
+  UKScrollReflowCollectionView, branch `perf/o5-visible-range-callbacks`), both MAI-Code-2 xhigh in
+  worktrees, no device use. Running: I4, I5, I6, I7, I8.
