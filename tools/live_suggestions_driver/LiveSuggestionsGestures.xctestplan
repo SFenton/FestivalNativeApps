@@ -23,7 +23,9 @@
       "parallelizable" : false,
       "selectedTests" : [
         "LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab",
-        "LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags"
+        "LiveSuggestionsGestureTests/testOpenNamedPage",
+        "LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags",
+        "LiveSuggestionsGestureTests/testLivePageNativeFlicks"
       ],
       "target" : {
         "containerPath" : "container:LiveSuggestionsDriver.xcodeproj",
