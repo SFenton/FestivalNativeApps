@@ -212,3 +212,17 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   resolved keeping relocation + driver hooks; O2 `2efe6a943`; P1 `d109a34f7`; O4 `956eee1df`; O3 `63efd776d`;
   O5 `c50bdbb02`; P5 `e48879bb6`; P6 `12b3f0f16`; P3 `d6d88b580`). macOS swift builds pass (iOS-only driver
   code not compiled there — first A/B build per arm is the iOS check).
+- 14:49 — **I12 done** (HEAD `f9a0af44c`): `deep-flicks` workload (16 flicks, release ~4,300–4,500 pt/s,
+  250–400 ms gaps), pooled gates, page registry (12 pages). **Baseline (in-app driver, prod)**:
+  | Capture | Depth / batches | Contact p99 / n / hitches | Fast-coast p99 / n / hitches | Tail |
+  |---|---|---|---|---|
+  | base-sugg-deep-1 | 18,793 / 6 | **16.67** / 312 / 22 | **20.84** / 813 / 513 | 20.84 |
+  | base-sugg-deep-2 | 18,798 / 6 | **16.67** / 306 / 22 | **20.84** / 808 / 514 | 20.84 |
+  | base-songs-deep-1 | 70,390 / 0 | **16.67** / 331 / 5 | **12.50** / 614 / 22 | 20.84 |
+  Run-to-run variance is tiny (hitches 22/22, 513/514) → A/B resolution is good.
+  Observations: Suggestions fast-coast is 63% at 48 Hz (20.84 ms) — a rate-selection problem, not
+  sporadic hitches; Songs fast-coast drops to 80 Hz (12.5 ms) 22×. Contact hitches cluster in first
+  ~28 ms of a gesture (catching a coasting list). Appends happen in gaps, not scored windows. Suspect:
+  Suggestions (18.8k pt total) may hit content end while the modeled window still counts as fast.
+  Pages not gradeable yet: Song Leaderboard (readiness timeout), Search (1-char query < 2 min),
+  Settings (no coast signpost), Song Detail (marker count 15/16).
