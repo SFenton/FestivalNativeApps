@@ -39,8 +39,9 @@ class ReportTests(unittest.TestCase):
             [gesture["direction"] for gesture in plan["gestures"]],
             ["forward"] * 12 + ["reverse"] * 4,
         )
-        self.assertTrue(all(gesture["velocity"] == 4_000 for gesture in plan["gestures"]))
+        self.assertTrue(all(gesture["velocity"] == 5_000 for gesture in plan["gestures"]))
         self.assertTrue(all(gesture["gap_after"] == 0.3 for gesture in plan["gestures"]))
+        self.assertTrue(all(gesture["press_duration"] == 0.01 for gesture in plan["gestures"]))
         self.assertTrue(all(
             0.12 <= (
                 abs(gesture["end_y"] - gesture["start_y"]) * 700 / gesture["velocity"]
@@ -110,7 +111,7 @@ class ReportTests(unittest.TestCase):
             common + ["--workload", "deep-flicks"],
             cwd=root, check=True, text=True, capture_output=True,
         ).stdout
-        self.assertIn("flick_velocity=4000", deep)
+        self.assertIn("flick_velocity=5000", deep)
         self.assertEqual(deep.count("forward"), 12)
         self.assertEqual(deep.count("reverse"), 4)
 

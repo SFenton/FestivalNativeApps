@@ -285,14 +285,23 @@ private final class UKPerfTouchRun {
         on scroll: UIScrollView,
         allowBoundaryReset: Bool
     ) async throws {
+        let deadline = CACurrentMediaTime() + 5
         let inset = scroll.adjustedContentInset
         let lower = -inset.top
-        let upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        var upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
         let required = abs(gesture.endY - gesture.startY) * scroll.bounds.height
-        let offset = scroll.contentOffset.y
-        let needsReset = gesture.direction == .forward
+        var offset = scroll.contentOffset.y
+        var needsReset = gesture.direction == .forward
             ? upper - offset < required
             : offset - lower < required
+        while needsReset, !allowBoundaryReset, CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+            offset = scroll.contentOffset.y
+            needsReset = gesture.direction == .forward
+                ? upper - offset < required
+                : offset - lower < required
+        }
         guard needsReset else { return }
         guard allowBoundaryReset else {
             let available = gesture.direction == .forward ? upper - offset : offset - lower

@@ -481,7 +481,7 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             speed = {
                 "flicks": 700.0,
                 "sustained-drags": 400.0,
-                "deep-flicks": 4_000.0,
+                "deep-flicks": 5_000.0,
                 "deep-drags": 2_000.0,
             }[workload]
         else:
@@ -498,7 +498,7 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
                     "end_y": (0.07 if direction == "forward" else 0.94)
                     if deep else (0.12 if direction == "forward" else 0.92),
                     "velocity": speed,
-                    "press_duration": 0.02 if deep else 0.05,
+                    "press_duration": 0.01 if deep else 0.05,
                     "hold_duration": 0,
                     **({"gap_after": 0.3 if workload == "deep-flicks" else 0.1} if deep else {}),
                 }

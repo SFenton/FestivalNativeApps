@@ -131,7 +131,7 @@ fi
 IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
 if [[ $VELOCITY_SET -eq 0 ]]; then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    VELOCITY="4000"
+    VELOCITY="5000"
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     VELOCITY="2000"
   elif [[ "$WORKLOAD" == "sustained-drags" ]]; then
