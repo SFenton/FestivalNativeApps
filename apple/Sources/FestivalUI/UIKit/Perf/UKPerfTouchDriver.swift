@@ -278,6 +278,7 @@ private final class UKPerfTouchRun {
             "PerfPlanComplete",
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
+        exit(EXIT_SUCCESS)
     }
 
     private func prepareRange(

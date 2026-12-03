@@ -405,7 +405,7 @@ echo "  identity=$RUN/identity.json"
 echo "  report=$REPORT"
 echo "  markdown=$MARKDOWN"
 if [[ "$DRIVER" == "inapp" ]]; then
-  echo "  screenshots=$RUN/screenshot-before.png,$RUN/screenshot-after.png"
+  echo "  screenshots=$RUN/screenshot-before.png$(if [[ -f "$RUN/screenshot-after.png" ]]; then printf ",%s" "$RUN/screenshot-after.png"; fi)"
   echo "  caveat=in-process touches; compare only with in-app-driver captures"
 fi
 echo "  capture_status=$(cat "$CAPTURE_STATUS")"

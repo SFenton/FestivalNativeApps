@@ -913,8 +913,6 @@ def inapp_record(
         require(recorder.returncode == 0, "In-app Instruments launch did not finalize.")
     if screenshot_before is not None:
         require(screenshot_before.is_file(), "Missing before screenshot.")
-    if screenshot_after is not None:
-        require(screenshot_after.is_file(), "Missing after screenshot.")
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
     process = toc.find("./run/info/target/process")
