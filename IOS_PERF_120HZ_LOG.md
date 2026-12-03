@@ -164,7 +164,8 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights `9ff453b2a` (contains O2+P1 cherry-picks) | suggestions | ready |
 | 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks `f9d298d7d` | suggestions, songs | ready |
 | 7 | P5 UKFrameYieldWarmer (compact warm-up on) | perf/p5-frame-yield-warmer `e1e15a18b` | suggestions | ready |
-| 8+ | P3, P6, P2, P7, P10 | — | per change | not started |
+| 8 | P6 UKReuseSlot (shared) | perf/p6-rebind-slot `4c0c787ee` | leaderboards, song detail, profile bands, search, notifications, suggestions | ready |
+| 9+ | P3, P2, P7, P10 | — | per change | not started |
 
 Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
 Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, Notifications, Settings.
@@ -184,3 +185,7 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   regular+compact warm-up and Privacy Policy migrated; Leaderboards/Compete/Rivals/Song Detail still on
   UKOpeningFrame. Builds/tests/guards green. Only I6 (driver) still running.
 - 10:42 — Dispatched **I10** (P6 shared UKRebindable/UKReuseSlot; migrate ~10 shape-change rebuild copies, Suggestions card excluded), MAI xhigh, worktree. Running: I6, I10.
+- 11:29 — **I10 done**: P6 `04dc6f6a0`..`4c0c787ee` (worktree t3-d3a1ae0a). UKReuseSlot migrated: leaderboard
+  row/cell hosts, band score parts, score-history rows, band views, notifications flags, global search,
+  Suggestions continuation heading + footer. Not migrated: Songs dynamic pool, Suggestions card metadata
+  (O2), board/page-chrome batch orchestration. Builds/tests/6 sim journeys green.
