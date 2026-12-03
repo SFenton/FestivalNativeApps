@@ -321,6 +321,17 @@ distance is repeatable; hitch-free preparation and first-frame row painting
 are not qualified. The normal app remains unchanged. Receipts:
 `stock-exact-{a1,b1,b2,a2}`.
 
+A separate physical diagnostic located the **first new category's song
+title** during the third forward coast. In the native offset samples bracketing
+the old end (35 pt before to 13 pt beyond), the matching mounted label's
+presentation rectangle was wholly inside the clipped viewport: 282 × 18 pt
+at effective opacity 1. Its window, rendered generation and context matched
+through settlement, 1,903 pt past the old end. Stock stopped at the old end
+and installed the next page only afterward; it emitted no such witness.
+This is one presentation-layer observation, **not pixel or continuous
+visibility proof**, and this instrumented run does not qualify cadence.
+Private receipts: `visible-crossing-proof/trial/visible-captures/{prepared-third,stock-third}`.
+
 A separate Time Profiler capture attributed 24 ms of sampled main-thread
 CPU to exact item preparation over 139 ms of wall time. Heading fitting
 accounted for 14 ms inclusive and heading construction for 8 ms inclusive;
