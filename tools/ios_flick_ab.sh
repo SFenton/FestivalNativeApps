@@ -6,20 +6,22 @@ export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"
 DEFAULT_PATTERN="forward,forward,forward,reverse"
+DEFAULT_DEVICE_UDID="00008160-00022D8230914036"
 
 usage() {
   cat <<'EOF'
 Usage:
   tools/ios_flick_ab.sh [--dry-run] <git-commit-or-worktree-path> <label> \
     [--page suggestions] \
+    [--driver inapp|xctest] \
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
     [--workload flicks] \
     [--gesture-plan plan.json]
 
 Build and sign FestivalMobile Release, install it in place on
-$FST_PERF_DEVICE_UDID, open the named populated page, and record/score native
-flicks. Existing app data is preserved.
+$FST_PERF_DEVICE_UDID (or the authorized iPhone 18 Pro default), open the named
+populated page, and record/score native flicks. Existing app data is preserved.
 EOF
 }
 
@@ -42,6 +44,7 @@ VELOCITY="700"
 VELOCITY_SET=0
 WORKLOAD="flicks"
 GESTURE_PLAN=""
+DRIVER="inapp"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --page)
@@ -63,6 +66,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --gesture-plan)
       GESTURE_PLAN="${2:-}"
+      shift 2
+      ;;
+    --driver)
+      DRIVER="${2:-}"
       shift 2
       ;;
     --help|-h)
@@ -105,8 +112,16 @@ if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" ]]; then
   echo "Workload must be flicks or sustained-drags." >&2
   exit 2
 fi
-if [[ "$WORKLOAD" == "sustained-drags" && $VELOCITY_SET -eq 0 ]]; then
-  VELOCITY="400"
+if [[ "$DRIVER" != "inapp" && "$DRIVER" != "xctest" ]]; then
+  echo "Driver must be inapp or xctest." >&2
+  exit 2
+fi
+if [[ $VELOCITY_SET -eq 0 ]]; then
+  if [[ "$WORKLOAD" == "sustained-drags" ]]; then
+    VELOCITY="400"
+  elif [[ "$DRIVER" == "inapp" ]]; then
+    VELOCITY="1600"
+  fi
 fi
 if [[ ! "$VELOCITY" =~ ^[0-9]+([.][0-9]+)?$ ]] \
     || ! awk -v value="$VELOCITY" 'BEGIN { exit !(value >= 250 && value <= 10000) }'; then
@@ -162,17 +177,14 @@ page=$PAGE
 flick_pattern=$PATTERN
 flick_velocity=$VELOCITY
 workload=$WORKLOAD
+driver=$DRIVER
 gesture_plan=${GESTURE_PLAN:-<generated>}
-device=\${FST_PERF_DEVICE_UDID:-<required>}
+device=\${FST_PERF_DEVICE_UDID:-$DEFAULT_DEVICE_UDID}
 EOF
   exit 0
 fi
 
-DEVICE="${FST_PERF_DEVICE_UDID:-}"
-if [[ -z "$DEVICE" ]]; then
-  echo "Set FST_PERF_DEVICE_UDID to the authorized physical device." >&2
-  exit 2
-fi
+DEVICE="${FST_PERF_DEVICE_UDID:-$DEFAULT_DEVICE_UDID}"
 mkdir -p "$RUN"
 mkdir -p "$SOURCE_DIR"
 if [[ "$SOURCE_MODE" == "commit" ]]; then
@@ -196,6 +208,10 @@ xcodegen generate \
   --project "$SOURCE_DIR/apple" \
   --cache-path "$XCODEGEN_CACHE"
 
+BUILD_CONDITIONS=()
+if [[ "$DRIVER" == "inapp" ]]; then
+  BUILD_CONDITIONS=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) FST_PERF_TOUCH_DRIVER')
+fi
 DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
   --pool build \
   --wait 120 \
@@ -215,6 +231,7 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
     CODE_SIGN_STYLE=Automatic \
     DEVELOPMENT_TEAM=3Q9X8JX23S \
     'CODE_SIGN_IDENTITY=Apple Development' \
+    "${BUILD_CONDITIONS[@]}" \
     FST_GIT_SHA="$SOURCE_SHA" \
     build \
     >"$BUILD_LOG" 2>&1
@@ -233,14 +250,14 @@ BINARY_SHA256="$(shasum -a 256 "$BINARY" | awk '{print $1}')"
 PYTHONPATH="$ROOT/tools" python3 - \
   "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
   "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" \
-  "$WORKLOAD" "$GESTURE_PLAN" <<'PY'
+  "$WORKLOAD" "$GESTURE_PLAN" "$DRIVER" <<'PY'
 import json
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
 (
     path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity,
-    workload, plan_value,
+    workload, plan_value, driver,
 ) = sys.argv[1:]
 plan = validated_gesture_plan(
     plan_value or None,
@@ -260,25 +277,34 @@ with open(path, "x", encoding="utf-8") as stream:
         "flick_velocity": float(velocity),
         "workload": plan["workload"],
         "gesture_plan": plan,
+        "driver": driver,
+        "driver_caveat": (
+            "In-process touches bypass backboardd's HID touch rate boost; "
+            "compare only with in-app-driver captures, not XCTest numbers."
+            if driver == "inapp" else "XCTest native input"
+        ),
     }, stream, indent=2)
     stream.write("\n")
 PY
 
-FST_PRIMARY_REPO="$ROOT" "$ROOT/tools/live_suggestions_driver/build_for_testing.sh" \
-  >"$RUN/driver-build.log" 2>&1
-MANIFESTS=()
-while IFS= read -r manifest; do
-  MANIFESTS+=("$manifest")
-done < <(find "$ROOT/apple/build/perf/pro18-live-suggestions-prep/driver/DerivedData/Build/Products" \
-  -type f -name '*.xctestrun' -print)
-if [[ ${#MANIFESTS[@]} -ne 1 ]]; then
-  echo "Expected one signed runner manifest, found ${#MANIFESTS[@]}." >&2
-  exit 3
+MANIFEST=""
+if [[ "$DRIVER" == "xctest" ]]; then
+  FST_PRIMARY_REPO="$ROOT" "$ROOT/tools/live_suggestions_driver/build_for_testing.sh" \
+    >"$RUN/driver-build.log" 2>&1
+  MANIFESTS=()
+  while IFS= read -r manifest; do
+    MANIFESTS+=("$manifest")
+  done < <(find "$ROOT/apple/build/perf/pro18-live-suggestions-prep/driver/DerivedData/Build/Products" \
+    -type f -name '*.xctestrun' -print)
+  if [[ ${#MANIFESTS[@]} -ne 1 ]]; then
+    echo "Expected one signed runner manifest, found ${#MANIFESTS[@]}." >&2
+    exit 3
+  fi
+  MANIFEST="${MANIFESTS[0]}"
+  python3 "$ROOT/tools/live_suggestions_capture.py" preflight \
+    --manifest "$MANIFEST" \
+    --device "$DEVICE"
 fi
-MANIFEST="${MANIFESTS[0]}"
-python3 "$ROOT/tools/live_suggestions_capture.py" preflight \
-  --manifest "$MANIFEST" \
-  --device "$DEVICE"
 
 REPORT="$RUN/report.json"
 MARKDOWN="$RUN/report.md"
@@ -296,6 +322,9 @@ export FST_FLICK_UUID="$MACH_O_UUID"
 export FST_FLICK_REPORT="$REPORT"
 export FST_FLICK_MARKDOWN="$MARKDOWN"
 export FST_FLICK_CAPTURE_STATUS="$CAPTURE_STATUS"
+export FST_FLICK_DRIVER="$DRIVER"
+export FST_FLICK_BEFORE="$RUN/screenshot-before.png"
+export FST_FLICK_AFTER="$RUN/screenshot-after.png"
 
 DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
   --device "$DEVICE" \
@@ -306,11 +335,13 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
   bash -c '
     set -euo pipefail
     xcrun devicectl device install app --device "$FST_FLICK_DEVICE" "$FST_FLICK_APP"
-    python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" open-page \
-      --manifest "$FST_FLICK_MANIFEST" \
-      --device "$FST_FLICK_DEVICE" \
-      --open-existing-profile \
-      --page "$FST_FLICK_PAGE"
+    if [[ "$FST_FLICK_DRIVER" == "xctest" ]]; then
+      python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" open-page \
+        --manifest "$FST_FLICK_MANIFEST" \
+        --device "$FST_FLICK_DEVICE" \
+        --open-existing-profile \
+        --page "$FST_FLICK_PAGE"
+    fi
     set +e
     plan_args=()
     if [[ -n "$FST_FLICK_GESTURE_PLAN" ]]; then
@@ -322,26 +353,42 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
         --workload "$FST_FLICK_WORKLOAD"
       )
     fi
-    python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" record \
-      --manifest "$FST_FLICK_MANIFEST" \
-      --device "$FST_FLICK_DEVICE" \
-      --observe-loaded-page \
-      --flicks \
-      --page "$FST_FLICK_PAGE" \
-      --expected-marker-image-uuid "$FST_FLICK_UUID" \
-      --output "$FST_FLICK_REPORT" \
-      --markdown "$FST_FLICK_MARKDOWN" \
-      "${plan_args[@]}"
+    if [[ "$FST_FLICK_DRIVER" == "inapp" ]]; then
+      python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" inapp-record \
+        --device "$FST_FLICK_DEVICE" \
+        --page "$FST_FLICK_PAGE" \
+        --expected-marker-image-uuid "$FST_FLICK_UUID" \
+        --output "$FST_FLICK_REPORT" \
+        --markdown "$FST_FLICK_MARKDOWN" \
+        --screenshot-before "$FST_FLICK_BEFORE" \
+        --screenshot-after "$FST_FLICK_AFTER" \
+        "${plan_args[@]}"
+    else
+      python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" record \
+        --manifest "$FST_FLICK_MANIFEST" \
+        --device "$FST_FLICK_DEVICE" \
+        --observe-loaded-page \
+        --flicks \
+        --page "$FST_FLICK_PAGE" \
+        --expected-marker-image-uuid "$FST_FLICK_UUID" \
+        --output "$FST_FLICK_REPORT" \
+        --markdown "$FST_FLICK_MARKDOWN" \
+        "${plan_args[@]}"
+    fi
     status=$?
     set -e
     printf "%s\n" "$status" > "$FST_FLICK_CAPTURE_STATUS"
-    if [[ $status -eq 2 ]]; then
+    if [[ $status -ne 0 && ! -f "$FST_FLICK_REPORT" ]]; then
       exit 2
     fi
   '
 
-echo "Native flick capture complete:"
+echo "Native flick capture complete ($DRIVER driver):"
 echo "  identity=$RUN/identity.json"
 echo "  report=$REPORT"
 echo "  markdown=$MARKDOWN"
+if [[ "$DRIVER" == "inapp" ]]; then
+  echo "  screenshots=$RUN/screenshot-before.png,$RUN/screenshot-after.png"
+  echo "  caveat=in-process touches; compare only with in-app-driver captures"
+fi
 echo "  capture_status=$(cat "$CAPTURE_STATUS")"
