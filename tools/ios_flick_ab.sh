@@ -208,7 +208,7 @@ XCODEGEN_CACHE="$RUN/xcodegen-cache"
 cleanup_build_artifacts() {
   local status=$?
   if [[ "${FST_PERF_KEEP_DERIVED_DATA:-0}" != "1" ]]; then
-    if ! rm -rf -- "$DERIVED" "$XCODEGEN_CACHE"; then
+    if ! rm -rf -- "$DERIVED" "$XCODEGEN_CACHE" "$SOURCE_DIR/apple/DerivedData"; then
       echo "Failed to clean capture build artifacts in $RUN." >&2
       if (( status == 0 )); then
         status=1
@@ -227,6 +227,7 @@ else
     --exclude='.build/' \
     --exclude='.swiftpm/' \
     --exclude='build/' \
+    --exclude='DerivedData/' \
     --exclude='FestivalNativeApple.xcodeproj/' \
     "$SOURCE_ORIGIN/apple/" "$SOURCE_DIR/apple/"
 fi
