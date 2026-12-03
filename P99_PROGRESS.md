@@ -332,6 +332,16 @@ This is one presentation-layer observation, **not pixel or continuous
 visibility proof**, and this instrumented run does not qualify cadence.
 Private receipts: `visible-crossing-proof/trial/visible-captures/{prepared-third,stock-third}`.
 
+A second diagnostic counted hits **and misses** on every native offset
+callback in the first 250 pt beyond the old bottom. All six candidate
+callbacks (8 to 230 pt past it) had a fully mounted next-page title;
+the largest gap between bracketing callbacks was 12.62 ms. The candidate
+coasted 1,889 pt beyond the boundary. Stock bounced back to its old end:
+ten callbacks fell inside the same band during the bounce, but none saw a
+new title because the page had not yet been installed. This rules out missing
+mounted titles at these sampled positions, not blanks between them or in
+the compositor. Private receipts: `visible-crossing-proof/span/{coverage-result,pair-result}.json`.
+
 A separate Time Profiler capture attributed 24 ms of sampled main-thread
 CPU to exact item preparation over 139 ms of wall time. Heading fitting
 accounted for 14 ms inclusive and heading construction for 8 ms inclusive;
