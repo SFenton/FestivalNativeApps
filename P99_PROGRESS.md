@@ -341,6 +341,17 @@ input check but not the realized-workload match, so even these observations
 do not establish equivalent latency. Do not retain extra views merely to
 reduce an allocation count. Receipts: `fit-heading-{create-a1,reuse-b1}`.
 
+The same CPU profile sampled 53 ms inside continuation cell binding after
+the append, including 33 ms constructing previously unmounted song rows.
+One fixture variant shared a recycling pool between standard nonwrapping
+metadata layouts, leaving rival/chip and accessibility layouts alone.
+It did not reuse a single row **across** layout kinds during the designated
+third flick. All six cross-kind reuses occurred on the eighth gesture.
+Neither arm changed the 8,118 pt lower boundary or reported a stale spoken
+title prefix/row identifier, but the third inputs differed in release
+position and cannot be compared for latency. The trial is not retained:
+`row-pool-{stock-a1,shared-b1}`.
+
 ### Production-backed coast confirmation (December 2)
 
 The first normal developer-signed Release measured here contained the append fix from `b3cd932e8`
