@@ -128,3 +128,8 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 - 09:31 — I2 done: O2 candidate `26f52d294` on `perf/o2-suggestions-inplace-metadata`
   (worktree `t3-844b635f-…`): in-place metadata + rival/chip reuse; iOS/macOS builds, 27 card tests pass.
   Awaiting device A/B. I3 (P1, branch `perf/p1-shared-text-measure`) dispatched 09:07.
+- 09:40 — I3 done: P1 candidate `7f7687758`+`ae7de4961` on `perf/p1-shared-text-measure`
+  (worktree `t3-aafc5aaf-…`): `UKTextMeasure` + `UKSectionHeaderView.height` + Suggestions heading
+  arithmetic; affects Songs, Suggestions, Search, Song Detail, Settings, Profile/Bands, Band Detail,
+  Compete, Rivals, Leaderboards. 120 height comparisons ≤0.5 pt; AX1 keeps Auto Layout. Awaiting device A/B
+  (Suggestions + spot-check several affected pages).
