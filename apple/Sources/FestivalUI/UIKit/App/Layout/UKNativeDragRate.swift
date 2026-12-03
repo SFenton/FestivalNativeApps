@@ -20,11 +20,31 @@ enum UKPassiveNativeDragRatePolicy {
 
     /// Prefer the display maximum only for visible, unconstrained, direct manipulation.
     static func preferredRange(_ context: Context) -> CAFrameRateRange? {
+        guard context.tracking,
+              context.gestureState == .began || context.gestureState == .changed else {
+            return nil
+        }
+        return eligibleRange(context)
+    }
+
+    /// Returns whether the release grace has all of its shared policy inputs.
+    static func releaseGraceEligible(_ context: Context) -> Bool {
+        eligibleRange(context) != nil
+    }
+
+    /// Prefer the same display maximum while an observed release grace is active.
+    static func preferredReleaseGraceRange(
+        _ context: Context,
+        active: Bool
+    ) -> CAFrameRateRange? {
+        guard active else { return nil }
+        return eligibleRange(context)
+    }
+
+    private static func eligibleRange(_ context: Context) -> CAFrameRateRange? {
         guard context.attached, context.visible, context.sceneActive,
               context.physicalDevice, context.maximumFramesPerSecond >= 120,
-              !context.lowPower, context.thermalState == .nominal, !context.reduceMotion,
-              context.tracking,
-              context.gestureState == .began || context.gestureState == .changed else {
+              !context.lowPower, context.thermalState == .nominal, !context.reduceMotion else {
             return nil
         }
         let maximum = Float(context.maximumFramesPerSecond)
@@ -48,11 +68,15 @@ private final class UKPassiveNativeDragRatePreference {
     private var hierarchyObservations: [NSKeyValueObservation] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var releaseGraceTimer: DispatchWorkItem?
+    private var releaseGrace = UKPassiveNativeDragRateReleaseGrace()
     private var armed = false
     private var observedDrag: UKObservedPageDrag?
     private var observedCoast: UKObservedPageCoast?
     private var awaitingNativeCoast = false
     private var releaseEvidence: (velocity: Int32, rate: Int32)?
+    private var releaseWillDecelerate: Bool?
+    private var awaitingReleaseDecision = false
 
     /// Share the preference when the same viewport owns both a top and a bottom edge.
     static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
@@ -79,6 +103,9 @@ private final class UKPassiveNativeDragRatePreference {
                 if let list = self.scrollView {
                     switch pan.state {
                     case .began:
+                        self.cancelReleaseGrace(for: .newContact)
+                        self.awaitingReleaseDecision = false
+                        self.releaseWillDecelerate = nil
                         self.finishObservedCoast(on: list, completed: false)
                         self.awaitingNativeCoast = false
                         self.releaseEvidence = nil
@@ -86,7 +113,20 @@ private final class UKPassiveNativeDragRatePreference {
                     case .ended:
                         self.awaitingNativeCoast = true
                         self.beginObservedCoastIfEligible(on: list)
+                        self.awaitingReleaseDecision = true
+                        if list.isDecelerating || self.releaseWillDecelerate == true {
+                            self.beginReleaseGrace(willDecelerate: true)
+                            return
+                        }
+                        if let willDecelerate = self.releaseWillDecelerate {
+                            self.beginReleaseGrace(willDecelerate: willDecelerate)
+                            return
+                        }
+                        return
                     case .cancelled, .failed:
+                        self.cancelReleaseGrace(for: .decelerationEnded)
+                        self.awaitingReleaseDecision = false
+                        self.releaseWillDecelerate = nil
                         self.observedDrag?.finish(scrollView: list, completed: false)
                         self.observedDrag = nil
                         self.awaitingNativeCoast = false
@@ -103,10 +143,15 @@ private final class UKPassiveNativeDragRatePreference {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if change.newValue == true, change.oldValue != true {
+                    if scroll.panGestureRecognizer.state == .ended {
+                        self.beginReleaseGrace(willDecelerate: true)
+                    }
                     self.beginObservedCoastIfEligible(on: scroll)
                 } else if change.newValue == false, change.oldValue != false {
+                    self.cancelReleaseGrace(for: .decelerationEnded)
                     self.finishObservedCoast(on: scroll, completed: true)
                     self.awaitingNativeCoast = false
+                    self.refresh()
                 }
             }
         }
@@ -132,6 +177,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        releaseGraceTimer?.cancel()
         observedCoast?.finish(scrollView: nil, completed: false)
         delegateObservation?.invalidate()
         if scrollView?.delegate === delegateProxy {
@@ -152,8 +198,23 @@ private final class UKPassiveNativeDragRatePreference {
             velocityPointsPerMillisecond: velocity,
             decelerationRate: scrollView.decelerationRate
         )
+        awaitingReleaseDecision = false
+        releaseWillDecelerate = nil
         awaitingNativeCoast = releaseEvidence != nil
         beginObservedCoastIfEligible(on: scrollView)
+    }
+
+    /// Starts or rejects the release grace from UIKit's deceleration decision.
+    func didEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        releaseWillDecelerate = willDecelerate
+        beginReleaseGrace(willDecelerate: willDecelerate)
+    }
+
+    /// Ends the release grace as soon as UIKit completes its native coast.
+    func didEndDecelerating(_ scrollView: UIScrollView) {
+        awaitingReleaseDecision = false
+        cancelReleaseGrace(for: .decelerationEnded)
+        refresh()
     }
 
     private func beginObservedCoastIfEligible(on scrollView: UIScrollView) {
@@ -204,11 +265,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     private func refresh() {
         guard let scrollView else {
-            disarm()
-            return
-        }
-        let pan = scrollView.panGestureRecognizer
-        guard pan.state == .began || pan.state == .changed else {
+            cancelReleaseGrace(for: .policy(allowsRelease: false))
             disarm()
             return
         }
@@ -230,11 +287,62 @@ private final class UKPassiveNativeDragRatePreference {
             thermalState: ProcessInfo.processInfo.thermalState,
             reduceMotion: UKAccessibility.reduceMotion
         )
-        if let range = UKPassiveNativeDragRatePolicy.preferredRange(context) {
+        let releaseGraceEligible = UKPassiveNativeDragRatePolicy.releaseGraceEligible(context)
+        awaitingReleaseDecision = awaitingReleaseDecision && releaseGraceEligible
+        let graceActive = releaseGrace.transition(
+            .policy(allowsRelease: releaseGraceEligible),
+            at: CACurrentMediaTime()
+        )
+        if graceActive {
+            scheduleReleaseGraceExpiry()
+        } else {
+            releaseGraceTimer?.cancel()
+            releaseGraceTimer = nil
+        }
+        let range = UKPassiveNativeDragRatePolicy.preferredRange(context)
+            ?? UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+                context,
+                active: graceActive
+            ) ?? UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+                context,
+                active: awaitingReleaseDecision
+            )
+        if let range {
             arm(scrollView: scrollView, range: range)
         } else {
             disarm()
         }
+    }
+
+    private func beginReleaseGrace(willDecelerate: Bool) {
+        awaitingReleaseDecision = false
+        releaseGrace.transition(.release(willDecelerate: willDecelerate), at: CACurrentMediaTime())
+        if !willDecelerate {
+            releaseGraceTimer?.cancel()
+            releaseGraceTimer = nil
+        }
+        refresh()
+    }
+
+    private func cancelReleaseGrace(for event: UKPassiveNativeDragRateReleaseGrace.Event) {
+        awaitingReleaseDecision = false
+        releaseGrace.transition(event, at: CACurrentMediaTime())
+        releaseGraceTimer?.cancel()
+        releaseGraceTimer = nil
+    }
+
+    private func scheduleReleaseGraceExpiry() {
+        guard releaseGraceTimer == nil,
+              let remaining = releaseGrace.remaining(at: CACurrentMediaTime()) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.releaseGraceTimer = nil
+                self.refresh()
+            }
+        }
+        releaseGraceTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
     }
 
     private func hierarchyVisible(_ scrollView: UIScrollView) -> Bool {
@@ -295,6 +403,19 @@ private final class UKObservedScrollDelegateProxy: NSObject, UIScrollViewDelegat
             withVelocity: velocity,
             targetContentOffset: targetContentOffset
         )
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        observer?.didEndDragging(scrollView, willDecelerate: decelerate)
+        (original as? any UIScrollViewDelegate)?.scrollViewDidEndDragging?(
+            scrollView,
+            willDecelerate: decelerate
+        )
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        observer?.didEndDecelerating(scrollView)
+        (original as? any UIScrollViewDelegate)?.scrollViewDidEndDecelerating?(scrollView)
     }
 
     override func responds(to aSelector: Selector!) -> Bool {
