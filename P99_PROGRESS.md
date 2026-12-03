@@ -164,6 +164,18 @@ can fire on the intermediate refreshes without a different native position
 to display. Keep the full presentation gate; do not score callbacks or
 insert duplicate frames.
 
+On the ordinary physical Suggestions fixture, 881 of 887 presentation
+intervals could be matched to the built-in display's desired swap interval.
+All 881 matched its timing within the scorer's tolerance, including 726
+longer than the 120 Hz budget. The other six are unknown, not passes. On
+Songs, 886 of 920 matched and 34 were unknown. Neither page had a recorded
+Instruments hitch after the first 400 ms in these eight coasts per page.
+That distinguishes the slow tail from an app missing a known presentation
+deadline; it does not identify who chose each interval. Both signed apps
+have the high-refresh opt-in. [Apple's ProMotion guidance](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays)
+explains that the app can express a preference, not force a display rate.
+Private receipts: `handoff-reference-{songs,suggestions}`.
+
 Removing only the backdrop animation's 30 Hz rate preference, without
 changing its discrete keyframes, did not fix the coast. At release all eight
 windows in both arms witnessed a visible motion with 181 values over six
@@ -204,6 +216,12 @@ Requesting at the moving logical-card threshold alone still applied after
 settlement and did not recover the flick. Keep these separate from the
 retained between-flick prefetch. Receipts: `inflight-stock-{a1,a2}`,
 `inflight-prompt-{b1,b2}` and `inflight-logical-c1`.
+
+Avoiding redundant work on the unchanged footer shortened the first
+in-motion snapshot from 17.2 to 14.2 ms in one pair. Both arms still
+overlapped a 12.5 ms GPU-rendering hitch. A shorter snapshot call alone
+is not a fix for the visible hitch. The variant remains fixture-only:
+`render-footer-{a1,b1}`.
 
 On a distinct fast-release pacing A/B, a passive high-rate hint limited to
 the faster part of deceleration met the **first 400 ms** sample budget on
