@@ -27,13 +27,13 @@ enum UKPassiveNativeDragRatePolicy {
         return eligibleRange(context)
     }
 
-    /// Returns whether the release grace has all of its shared policy inputs.
-    static func releaseGraceEligible(_ context: Context) -> Bool {
+    /// Returns whether a released coast has all of its shared policy inputs.
+    static func releaseEligible(_ context: Context) -> Bool {
         eligibleRange(context) != nil
     }
 
-    /// Prefer the same display maximum while an observed release grace is active.
-    static func preferredReleaseGraceRange(
+    /// Prefer the same display maximum while an observed fast coast is active.
+    static func preferredReleaseRange(
         _ context: Context,
         active: Bool
     ) -> CAFrameRateRange? {
@@ -68,13 +68,22 @@ private final class UKPassiveNativeDragRatePreference {
     private var hierarchyObservations: [NSKeyValueObservation] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var accessibilityObserver: UKAccessibilityObserver?
-    private var releaseGraceTimer: DispatchWorkItem?
-    private var releaseGrace = UKPassiveNativeDragRateReleaseGrace()
+    private var fastCoastExpiryTimer: DispatchWorkItem?
+    private var fastCoastStartedAt: TimeInterval?
+    private var fastCoastReleaseSpeed: Double?
+    private var fastCoastLastOffset: CGFloat?
+    private var fastCoastLastTime: TimeInterval?
+    private var fastCoastSpeed1: Double = 0
+    private var fastCoastSpeed2: Double = 0
+    private var fastCoastSpeed3: Double = 0
+    private var fastCoastSampleCount: UInt8 = 0
     private var armed = false
     private var observedDrag: UKObservedPageDrag?
     private var observedCoast: UKObservedPageCoast?
     private var awaitingNativeCoast = false
     private var releaseEvidence: (velocity: Int32, rate: Int32)?
+    private var pendingReleaseStartedAt: TimeInterval?
+    private var pendingReleaseSpeed: Double?
     private var releaseWillDecelerate: Bool?
     private var awaitingReleaseDecision = false
 
@@ -109,7 +118,7 @@ private final class UKPassiveNativeDragRatePreference {
                 if let list = self.scrollView {
                     switch pan.state {
                     case .began:
-                        self.cancelReleaseGrace(for: .newContact)
+                        self.endFastCoast()
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
                         #if FST_PERF_TOUCH_DRIVER
@@ -125,16 +134,16 @@ private final class UKPassiveNativeDragRatePreference {
                         self.beginObservedCoastIfEligible(on: list)
                         self.awaitingReleaseDecision = true
                         if list.isDecelerating || self.releaseWillDecelerate == true {
-                            self.beginReleaseGrace(willDecelerate: true)
+                            self.beginFastCoast(willDecelerate: true, in: list)
                             return
                         }
                         if let willDecelerate = self.releaseWillDecelerate {
-                            self.beginReleaseGrace(willDecelerate: willDecelerate)
+                            self.beginFastCoast(willDecelerate: willDecelerate, in: list)
                             return
                         }
                         return
                     case .cancelled, .failed:
-                        self.cancelReleaseGrace(for: .decelerationEnded)
+                        self.endFastCoast()
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
                         self.observedDrag?.finish(scrollView: list, completed: false)
@@ -154,11 +163,11 @@ private final class UKPassiveNativeDragRatePreference {
                 guard let self else { return }
                 if change.newValue == true, change.oldValue != true {
                     if scroll.panGestureRecognizer.state == .ended {
-                        self.beginReleaseGrace(willDecelerate: true)
+                        self.beginFastCoast(willDecelerate: true, in: scroll)
                     }
                     self.beginObservedCoastIfEligible(on: scroll)
                 } else if change.newValue == false, change.oldValue != false {
-                    self.cancelReleaseGrace(for: .decelerationEnded)
+                    self.endFastCoast()
                     self.finishObservedCoast(on: scroll, completed: true)
                     self.awaitingNativeCoast = false
                     self.refresh()
@@ -187,7 +196,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
-        releaseGraceTimer?.cancel()
+        fastCoastExpiryTimer?.cancel()
         observedCoast?.finish(scrollView: nil, completed: false)
         delegateObservation?.invalidate()
         if scrollView?.delegate === delegateProxy {
@@ -204,6 +213,9 @@ private final class UKPassiveNativeDragRatePreference {
     ) {
         observedDrag?.finish(scrollView: scrollView, completed: true)
         observedDrag = nil
+        pendingReleaseStartedAt = CACurrentMediaTime()
+        let speed = Double(velocity.y) * 1_000
+        pendingReleaseSpeed = speed.isFinite ? abs(speed) : 0
         releaseEvidence = UKObservedPageCoast.releaseEvidence(
             velocityPointsPerMillisecond: velocity,
             decelerationRate: scrollView.decelerationRate
@@ -224,24 +236,26 @@ private final class UKPassiveNativeDragRatePreference {
         beginObservedCoastIfEligible(on: scrollView)
     }
 
-    /// Starts or rejects the release grace from UIKit's deceleration decision.
+    /// Starts or rejects the fast coast from UIKit's deceleration decision.
     func didEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
         releaseWillDecelerate = willDecelerate
-        beginReleaseGrace(willDecelerate: willDecelerate)
+        beginFastCoast(willDecelerate: willDecelerate, in: scrollView)
     }
 
-    /// Ends the release grace as soon as UIKit completes its native coast.
+    /// Ends the fast coast as soon as UIKit completes native deceleration.
     func didEndDecelerating(_ scrollView: UIScrollView) {
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
         awaitingReleaseDecision = false
-        cancelReleaseGrace(for: .decelerationEnded)
+        endFastCoast()
         refresh()
     }
 
     fileprivate func finishPerfCoast(on scrollView: UIScrollView) {
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
+        endFastCoast()
+        refresh()
     }
 
     private func beginObservedCoastIfEligible(on scrollView: UIScrollView) {
@@ -292,7 +306,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     private func refresh() {
         guard let scrollView else {
-            cancelReleaseGrace(for: .policy(allowsRelease: false))
+            endFastCoast()
             disarm()
             return
         }
@@ -314,23 +328,17 @@ private final class UKPassiveNativeDragRatePreference {
             thermalState: ProcessInfo.processInfo.thermalState,
             reduceMotion: UKAccessibility.reduceMotion
         )
-        let releaseGraceEligible = UKPassiveNativeDragRatePolicy.releaseGraceEligible(context)
-        awaitingReleaseDecision = awaitingReleaseDecision && releaseGraceEligible
-        let graceActive = releaseGrace.transition(
-            .policy(allowsRelease: releaseGraceEligible),
-            at: CACurrentMediaTime()
-        )
-        if graceActive {
-            scheduleReleaseGraceExpiry()
-        } else {
-            releaseGraceTimer?.cancel()
-            releaseGraceTimer = nil
+        let releaseEligible = UKPassiveNativeDragRatePolicy.releaseEligible(context)
+        awaitingReleaseDecision = awaitingReleaseDecision && releaseEligible
+        if fastCoastStartedAt != nil,
+           (!releaseEligible || !fastCoastShouldContinue(in: scrollView)) {
+            endFastCoast()
         }
         let range = UKPassiveNativeDragRatePolicy.preferredRange(context)
-            ?? UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+            ?? UKPassiveNativeDragRatePolicy.preferredReleaseRange(
                 context,
-                active: graceActive
-            ) ?? UKPassiveNativeDragRatePolicy.preferredReleaseGraceRange(
+                active: fastCoastStartedAt != nil
+            ) ?? UKPassiveNativeDragRatePolicy.preferredReleaseRange(
                 context,
                 active: awaitingReleaseDecision
             )
@@ -341,35 +349,123 @@ private final class UKPassiveNativeDragRatePreference {
         }
     }
 
-    private func beginReleaseGrace(willDecelerate: Bool) {
+    private func beginFastCoast(willDecelerate: Bool, in scrollView: UIScrollView) {
         awaitingReleaseDecision = false
-        releaseGrace.transition(.release(willDecelerate: willDecelerate), at: CACurrentMediaTime())
-        if !willDecelerate {
-            releaseGraceTimer?.cancel()
-            releaseGraceTimer = nil
+        guard willDecelerate, let pendingReleaseStartedAt else {
+            endFastCoast()
+            refresh()
+            return
         }
+        guard fastCoastStartedAt == nil else { return }
+        fastCoastStartedAt = pendingReleaseStartedAt
+        fastCoastReleaseSpeed = pendingReleaseSpeed ?? 0
+        fastCoastLastOffset = scrollView.contentOffset.y
+        fastCoastLastTime = pendingReleaseStartedAt
+        fastCoastSpeed1 = 0
+        fastCoastSpeed2 = 0
+        fastCoastSpeed3 = 0
+        fastCoastSampleCount = 0
+        scheduleFastCoastExpiry()
         refresh()
     }
 
-    private func cancelReleaseGrace(for event: UKPassiveNativeDragRateReleaseGrace.Event) {
+    private func endFastCoast() {
         awaitingReleaseDecision = false
-        releaseGrace.transition(event, at: CACurrentMediaTime())
-        releaseGraceTimer?.cancel()
-        releaseGraceTimer = nil
+        fastCoastExpiryTimer?.cancel()
+        fastCoastExpiryTimer = nil
+        fastCoastStartedAt = nil
+        fastCoastReleaseSpeed = nil
+        fastCoastLastOffset = nil
+        fastCoastLastTime = nil
+        fastCoastSampleCount = 0
+        pendingReleaseStartedAt = nil
+        pendingReleaseSpeed = nil
     }
 
-    private func scheduleReleaseGraceExpiry() {
-        guard releaseGraceTimer == nil,
-              let remaining = releaseGrace.remaining(at: CACurrentMediaTime()) else { return }
+    private func scheduleFastCoastExpiry() {
+        guard fastCoastExpiryTimer == nil, let fastCoastStartedAt else { return }
+        let remaining = UKPassiveNativeDragRateFastCoastPolicy.maximumDuration
+            - (CACurrentMediaTime() - fastCoastStartedAt)
+        guard remaining > 0 else {
+            endFastCoast()
+            return
+        }
+        let expectedStart = fastCoastStartedAt
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.releaseGraceTimer = nil
+                guard let self, self.fastCoastStartedAt == expectedStart else { return }
+                self.fastCoastExpiryTimer = nil
+                self.endFastCoast()
                 self.refresh()
             }
         }
-        releaseGraceTimer = work
+        fastCoastExpiryTimer = work
         DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
+    }
+
+    private func fastCoastShouldContinue(in scrollView: UIScrollView) -> Bool {
+        guard let fastCoastStartedAt,
+              let fastCoastReleaseSpeed else {
+            return false
+        }
+        let elapsed = CACurrentMediaTime() - fastCoastStartedAt
+        let modeledSpeed = UKPassiveNativeDragRateFastCoastPolicy.modeledSpeed(
+            releaseVelocityPointsPerSecond: fastCoastReleaseSpeed,
+            elapsed: elapsed
+        ) ?? 0
+        let speed = fastCoastSampleSpeed ?? modeledSpeed
+        return UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+            .init(
+                speedPointsPerSecond: speed,
+                atBoundary: scrollViewIsAtContentBoundary(scrollView),
+                elapsed: elapsed,
+                touching: scrollView.isTracking
+            )
+        )
+    }
+
+    private var fastCoastSampleSpeed: Double? {
+        guard fastCoastSampleCount >= 2 else { return nil }
+        return (fastCoastSpeed1 + fastCoastSpeed2 + fastCoastSpeed3)
+            / Double(fastCoastSampleCount)
+    }
+
+    private func scrollViewIsAtContentBoundary(_ scrollView: UIScrollView) -> Bool {
+        let offset = scrollView.contentOffset.y
+        let inset = scrollView.adjustedContentInset
+        let minimum = -inset.top
+        let maximum = max(
+            minimum,
+            scrollView.contentSize.height - scrollView.bounds.height + inset.bottom
+        )
+        return !offset.isFinite
+            || offset <= minimum
+            || offset >= maximum
+    }
+
+    private func updateFastCoastSample() {
+        guard let scrollView, fastCoastStartedAt != nil else { return }
+        let now = CACurrentMediaTime()
+        let offset = scrollView.contentOffset.y
+        if let fastCoastLastOffset, let fastCoastLastTime {
+            let elapsed = now - fastCoastLastTime
+            if elapsed > 0, offset.isFinite {
+                let speed = abs(Double(offset - fastCoastLastOffset) / elapsed)
+                if speed.isFinite {
+                    fastCoastSpeed3 = fastCoastSpeed2
+                    fastCoastSpeed2 = fastCoastSpeed1
+                    fastCoastSpeed1 = speed
+                    fastCoastSampleCount = min(fastCoastSampleCount + 1, 3)
+                }
+            }
+        }
+        fastCoastLastOffset = offset
+        fastCoastLastTime = now
+        guard fastCoastShouldContinue(in: scrollView) else {
+            endFastCoast()
+            refresh()
+            return
+        }
     }
 
     private func hierarchyVisible(_ scrollView: UIScrollView) -> Bool {
@@ -383,7 +479,17 @@ private final class UKPassiveNativeDragRatePreference {
 
     private func arm(scrollView: UIScrollView, range: CAFrameRateRange) {
         guard !armed else { return }
-        let link = updateLink ?? UIUpdateLink(view: scrollView)
+        let link: UIUpdateLink
+        if let updateLink {
+            link = updateLink
+        } else {
+            let newLink = UIUpdateLink(view: scrollView)
+            newLink.addAction { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.updateFastCoastSample() }
+            }
+            updateLink = newLink
+            link = newLink
+        }
         updateLink = link
         // Keep requiresContinuousUpdates at its passive default. iOS 27 traps on the setter without a phase action.
         link.preferredFrameRateRange = range
