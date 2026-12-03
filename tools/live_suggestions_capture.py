@@ -876,8 +876,7 @@ def inapp_record(
     attach_log = log_root / "inapp-launch.log"
     launch_command = [
         "xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
-        "--time-limit", "60s", "--output", trace,
-        "--instrument", "Core Animation FPS",
+        "--time-limit", "40s", "--output", trace,
         "--instrument", "Frame Lifetimes",
         "--instrument", "os_signpost",
         "--recording-options", options,
@@ -902,10 +901,10 @@ def inapp_record(
                 "--device", udid, "--destination", screenshot_before,
             ], "Launch screenshot", 45)
         capture_started = time.monotonic()
-        while recorder.poll() is None and time.monotonic() - capture_started < 75:
+        while recorder.poll() is None and time.monotonic() - capture_started < 55:
             if (screenshot_after is not None
                     and not screenshot_after.exists()
-                    and time.monotonic() - capture_started >= 45):
+                    and time.monotonic() - capture_started >= 25):
                 checked([
                     "xcrun", "devicectl", "device", "capture", "screenshot",
                     "--device", udid, "--destination", screenshot_after,
