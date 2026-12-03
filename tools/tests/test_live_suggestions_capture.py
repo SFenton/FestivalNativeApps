@@ -5,6 +5,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 
 from tools import live_suggestions_capture as capture
@@ -42,6 +43,52 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {"status": "miss"})
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_inapp_receipt_preserves_the_existing_scorer_schema(self):
+        plan = capture.validated_gesture_plan(
+            None, pattern="forward", velocity=700, workload="flicks"
+        )
+        receipt = {
+            "version": 2,
+            "page": "songs",
+            "gestures": [{
+                "index": 1,
+                "direction": "forward",
+                "start_mach": 10,
+                "end_mach": 20,
+                "moved": True,
+            }],
+            "conditions": [{"thermal": 0, "low_power": False}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            conditions = capture.write_inapp_receipt(
+                receipt, Path(directory), page="songs", plan=plan
+            )
+            self.assertEqual(conditions, receipt["conditions"])
+            self.assertEqual(json.loads((Path(directory) / "gestures.json").read_text()), {
+                "version": 2,
+                "page": "songs",
+                "gestures": receipt["gestures"],
+            })
+
+    def test_harness_defaults_to_inapp_and_preserves_xctest_override(self):
+        root = Path(__file__).resolve().parents[2]
+        script = root / "tools" / "ios_flick_ab.sh"
+        common = [str(script), "--dry-run", "HEAD", "driver-argument-test", "--page", "songs"]
+        inapp = subprocess.run(
+            common, cwd=root, check=True, text=True, capture_output=True
+        ).stdout
+        xctest = subprocess.run(
+            common + ["--driver", "xctest"], cwd=root, check=True,
+            text=True, capture_output=True,
+        ).stdout
+        self.assertIn("driver=inapp", inapp)
+        self.assertIn("driver=xctest", xctest)
+        invalid = subprocess.run(
+            common + ["--driver", "other"], cwd=root, text=True, capture_output=True
+        )
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("Driver must be inapp or xctest.", invalid.stderr)
 
 
 class TargetTests(unittest.TestCase):
@@ -184,3 +231,36 @@ class MarkerTests(unittest.TestCase):
         root.append(node)
         with self.assertRaises(capture.CaptureError):
             capture.named_events(ET.tostring(root), 12)
+
+    def test_inapp_receipt_is_reconstructed_from_fixed_signposts(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        for stamp, name, message in (
+            ("10", "PerfTouchGestureBegan",
+             "index=1 direction=1 start_mach=14,000,000 thermal=0 low_power=0"),
+            ("20", "PerfTouchGestureEnded", "index=1 end_mach=15,000,000"),
+        ):
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{message}</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        receipt = capture.named_perf_receipt(
+            ET.tostring(root), 12, image, "suggestions"
+        )
+        self.assertEqual(receipt["gestures"], [{
+            "index": 1,
+            "direction": "forward",
+            "start_mach": 14_000_000,
+            "end_mach": 15_000_000,
+            "moved": True,
+        }])
+        self.assertEqual(receipt["conditions"], [{"thermal": 0, "low_power": False}])

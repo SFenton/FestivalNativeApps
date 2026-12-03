@@ -86,6 +86,12 @@ private final class UKPassiveNativeDragRatePreference {
         return owner
     }
 
+    #if FST_PERF_TOUCH_DRIVER
+    fileprivate static func finishPerfCoast(on scrollView: UIScrollView) {
+        owners.object(forKey: scrollView)?.finishPerfCoast(on: scrollView)
+    }
+    #endif
+
     private init(scrollView: UIScrollView) {
         self.scrollView = scrollView
         installDelegateProxy(on: scrollView)
@@ -202,6 +208,16 @@ private final class UKPassiveNativeDragRatePreference {
         releaseWillDecelerate = nil
         awaitingNativeCoast = releaseEvidence != nil
         beginObservedCoastIfEligible(on: scrollView)
+        #if FST_PERF_TOUCH_DRIVER
+        DispatchQueue.main.async { [weak self, weak scrollView] in
+            guard let self, let scrollView else { return }
+            self.beginObservedCoastIfEligible(on: scrollView)
+        }
+        #endif
+    }
+
+    fileprivate func willBeginDecelerating(_ scrollView: UIScrollView) {
+        beginObservedCoastIfEligible(on: scrollView)
     }
 
     /// Starts or rejects the release grace from UIKit's deceleration decision.
@@ -212,9 +228,16 @@ private final class UKPassiveNativeDragRatePreference {
 
     /// Ends the release grace as soon as UIKit completes its native coast.
     func didEndDecelerating(_ scrollView: UIScrollView) {
+        finishObservedCoast(on: scrollView, completed: true)
+        awaitingNativeCoast = false
         awaitingReleaseDecision = false
         cancelReleaseGrace(for: .decelerationEnded)
         refresh()
+    }
+
+    fileprivate func finishPerfCoast(on scrollView: UIScrollView) {
+        finishObservedCoast(on: scrollView, completed: true)
+        awaitingNativeCoast = false
     }
 
     private func beginObservedCoastIfEligible(on scrollView: UIScrollView) {
@@ -413,6 +436,11 @@ private final class UKObservedScrollDelegateProxy: NSObject, UIScrollViewDelegat
         )
     }
 
+    func scrollViewWillBeginDecelerating(_ scrollView: UIScrollView) {
+        observer?.willBeginDecelerating(scrollView)
+        (original as? any UIScrollViewDelegate)?.scrollViewWillBeginDecelerating?(scrollView)
+    }
+
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         observer?.didEndDecelerating(scrollView)
         (original as? any UIScrollViewDelegate)?.scrollViewDidEndDecelerating?(scrollView)
@@ -444,6 +472,13 @@ enum UKNativeDragRate {
     static func acquire(_ scrollView: UIScrollView) -> AnyObject {
         UKPassiveNativeDragRatePreference.acquire(scrollView: scrollView)
     }
+
+    #if FST_PERF_TOUCH_DRIVER
+    @available(iOS 26.0, *)
+    static func finishPerfCoast(on scrollView: UIScrollView) {
+        UKPassiveNativeDragRatePreference.finishPerfCoast(on: scrollView)
+    }
+    #endif
 
     #if DEBUG
     static func boundOwner(on owner: NSObject) -> AnyObject? {

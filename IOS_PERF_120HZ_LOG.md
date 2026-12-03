@@ -133,3 +133,64 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   arithmetic; affects Songs, Suggestions, Search, Song Detail, Settings, Profile/Bands, Band Detail,
   Compete, Rivals, Leaderboards. 120 height comparisons ≤0.5 pt; AX1 keeps Auto Layout. Awaiting device A/B
   (Suggestions + spot-check several affected pages).
+- 09:51 — I1 done (`2f819f033` coast witness, `416c4956c` runner, `22c9fd40d`+`bea6f2dd6` capture/grading,
+  `tools/ios_flick_ab.sh <commit> <label> --page suggestions --workload flicks|sustained-drags`).
+  Dispatched T2 (Terra): device baseline on `bea6f2dd6` (Suggestions flicks ×2, sustained, Songs flicks).
+  Dispatched I4 (O4 clips, branch `perf/o4-suggestions-noop-clips`) at 09:40 and I5 (P9 file move +
+  O1 100 ms release grace, branch `perf/o1-release-rate-grace`).
+- 09:56 — T2 **blocked**: XCTest "Timed out while enabling automation mode". Device screenshot
+  (`devicectl device capture screenshot`) shows iOS prompt **"Enter iPhone Passcode for XCTest — Enable UI
+  Automation"**. DevToolsSecurity (Mac) is not enough; the phone passcode is needed once (or Settings ›
+  Developer › UI Automation). Owner is away → fallback: in-app perf-only touch synthesizer (KIF-style
+  UITouch/IOHIDEvent injection, compiled only with `FST_PERF_DRIVER`, launched via xctrace launch args).
+  Caveat: in-process touches bypass backboardd HID touch boost — results labeled "in-app driver".
+  Before each device run, re-check via screenshot whether XCTest automation became available.
+- 09:58 — Dispatched **I6** (MAI-Code-2 xhigh, shared checkout): `FST_PERF_TOUCH_DRIVER`-gated in-app
+  UITouch/IOHIDEvent driver + `ios_flick_ab.sh --driver inapp`, songs/suggestions page registry, on-device
+  smoke captures. I4 (O4) and I5 (O1+P9) still running in worktrees.
+- 10:00 — Dispatched **I7** (O3 arithmetic rival/chip heights, on top of O2 `26f52d294`, branch
+  `perf/o3-suggestions-arith-heights`) and **I8** (O5/P4 shared visible-range callback in
+  UKScrollReflowCollectionView, branch `perf/o5-visible-range-callbacks`), both MAI-Code-2 xhigh in
+  worktrees, no device use. Running: I4, I5, I6, I7, I8.
+
+## A/B queue (device, in-app driver; one arm change at a time vs. last kept build)
+| # | Candidate | Branch / commit | Pages to measure | Status |
+|---|---|---|---|---|
+| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf | suggestions (flicks ×2, sustained), songs | waiting on I6 |
+| 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace `3f787af90` (P9) + `9e5a45bc0` (O1) | suggestions, songs, leaderboards, rivals | ready |
+| 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
+| 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
+| 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips `9011c2ba5` | suggestions | ready (0 px diff /36, offscreen layers 2→1) |
+| 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights `9ff453b2a` (contains O2+P1 cherry-picks) | suggestions | ready |
+| 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks `f9d298d7d` | suggestions, songs | ready |
+| 7 | P5 UKFrameYieldWarmer (compact warm-up on) | perf/p5-frame-yield-warmer `e1e15a18b` | suggestions | ready |
+| 8 | P6 UKReuseSlot (shared) | perf/p6-rebind-slot `4c0c787ee` | leaderboards, song detail, profile bands, search, notifications, suggestions | ready |
+| 9 | P3 UKMeasuredHeightCache (shared) | perf/p3-measured-height-cache `0738dba24` | suggestions, songs, shop, player bands | ready (conflicts with O3 in sizeForItemAt) |
+| 10+ | P2, P7, P10 | — | per change | not started |
+
+Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
+Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, Notifications, Settings.
+- 10:16 — **I4 done**: `9011c2ba5` (worktree t3-17af2200). 0 differing pixels across 36 RGBA comparisons;
+  rounded offscreen-requiring layers 2→1 (continuation + first-page). iOS/macOS Release builds green.
+  Pre-existing sim failure `settledGroupedCardsPrefetchBeforeNextFlick` (also fails on base).
+- 10:16 — **I5 done**: P9 `3f787af90` (drag-rate owner → UKNativeDragRate.swift), O1 `9e5a45bc0`
+  (100 ms post-release rate grace), worktree t3-9155bbf8. 3/3 unit tests, iOS/macOS builds, guards green.
+- 10:17 — Dispatched **I9** (P5 shared UKFrameYieldWarmer; enable compact Suggestions warm-up), MAI xhigh, worktree. Running: I6, I7, I8, I9.
+- 10:17 — **I7 done**: O3 `9ff453b2a` on top of O2 `4aedc927b` + P1 `342a29e69`/`326bf3980` (worktree
+  t3-b80d2f19). 273 arithmetic-vs-AutoLayout height comparisons within 0.5 pt; row-shape height cache; AX
+  sizes keep fitter. Builds/guards green. A/B order: measure after O2 and P1 are judged (stacked).
+- 10:24 — **I8 done**: `f9d298d7d` (worktree t3-1d945505). Shared visible-range callback; migrated
+  Suggestions refreshVisibleBatch + Songs artwork lookahead. Not migrated (every-frame geometry): Songs /
+  Notifications row fades, Leaderboards reflow/fade/probe. Builds/tests/guards green.
+- 10:41 — **I9 done**: P5 `e1e15a18b` (worktree t3-bd8659d6). Shared UKFrameYieldWarmer; Suggestions
+  regular+compact warm-up and Privacy Policy migrated; Leaderboards/Compete/Rivals/Song Detail still on
+  UKOpeningFrame. Builds/tests/guards green. Only I6 (driver) still running.
+- 10:42 — Dispatched **I10** (P6 shared UKRebindable/UKReuseSlot; migrate ~10 shape-change rebuild copies, Suggestions card excluded), MAI xhigh, worktree. Running: I6, I10.
+- 11:29 — **I10 done**: P6 `04dc6f6a0`..`4c0c787ee` (worktree t3-d3a1ae0a). UKReuseSlot migrated: leaderboard
+  row/cell hosts, band score parts, score-history rows, band views, notifications flags, global search,
+  Suggestions continuation heading + footer. Not migrated: Songs dynamic pool, Suggestions card metadata
+  (O2), board/page-chrome batch orchestration. Builds/tests/6 sim journeys green.
+- 11:30 — I6 still iterating on device (smoke dirs inapp-smoke-suggestions-final{,2,3,4}, release-velocity/event-timestamp fixes). Dispatched **I11** (P3 shared UKMeasuredHeightCache, migrate 4 caches), MAI xhigh, worktree.
+- 11:55 — **I11 done**: P3 `0738dba24` (worktree t3-0374f199). Shared UKMeasuredHeightCache; migrated
+  Suggestions card/item/row caches, fitted-card batches (Suggestions + Player Bands), Songs metadata plans
+  (Songs, Shop, First Run). Builds/tests green. Rebase conflict surface with O3: Suggestions sizeForItemAt.

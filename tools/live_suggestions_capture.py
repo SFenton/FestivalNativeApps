@@ -2,6 +2,7 @@
 """Observe native page drags/flicks in installed FST; launch and setup require explicit opt-in."""
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 import math
@@ -32,6 +33,11 @@ MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
            "PublicationNotice": "notice", "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
 PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
 PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
+PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
+PERF_RECEIPT_MARKERS = {
+    "PerfTouchGestureBegan": "gesture-began",
+    "PerfTouchGestureEnded": "gesture-ended",
+}
 PAGE_CODES = {
     "songs": 1, "full-rankings": 2, "full-combo-rankings": 3, "compete": 4,
     "song-detail": 5, "song-leaderboard": 6, "song-band-leaderboard": 7,
@@ -143,6 +149,78 @@ def named_events(raw, pid, image_uuids=None):
     return sorted(events, key=lambda e: e["time_ns"])
 
 
+def named_perf_events(raw, pid, expected_image):
+    """Require the exact target to report in-app readiness and plan completion."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event", "Invalid in-app perf driver marker.")
+        require(image == expected_image.upper(), "In-app perf marker image mismatch.")
+        values.append({"time_ns": stamp, "kind": PERF_MARKERS[fields["name"].text]})
+    values.sort(key=lambda value: value["time_ns"])
+    require(values and [item["kind"] for item in values] == ["ready", "complete"],
+            "In-app perf driver did not emit one ordered ready/complete pair.")
+    return values
+
+
+def named_perf_receipt(raw, pid, expected_image, page):
+    """Reconstruct the unchanged XCTest receipt from target-authored perf signposts."""
+    beginnings = {}
+    endings = {}
+    for _, fields, image in scoped_signposts(
+        raw, pid, PERF_RECEIPT_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event", "Invalid in-app gesture receipt marker.")
+        require(image == expected_image.upper(), "In-app gesture receipt marker image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        if fields["name"].text == "PerfTouchGestureBegan":
+            match = re.fullmatch(
+                r"index=(\d+) direction=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
+                r"start_mach=(\d{1,3}(?:,\d{3})+|\d+) thermal=(\d) low_power=([01])",
+                message,
+            )
+            require(match, "Invalid in-app gesture begin marker.")
+            index = int(match[1])
+            direction_value = int(match[2].replace(",", ""))
+            if (1 << 64) - (1 << 31) <= direction_value < 1 << 64:
+                direction_value -= 1 << 64
+            require(direction_value in {-1, 1}, "Invalid in-app gesture direction marker.")
+            require(index > 0 and index not in beginnings, "Duplicate in-app gesture begin marker.")
+            beginnings[index] = {
+                "index": index,
+                "direction": "forward" if direction_value == 1 else "reverse",
+                "start_mach": int(match[3].replace(",", "")),
+                "moved": True,
+                "condition": {"thermal": int(match[4]), "low_power": match[5] == "1"},
+            }
+        else:
+            match = re.fullmatch(
+                r"index=(\d+) end_mach=(\d{1,3}(?:,\d{3})+|\d+)", message
+            )
+            require(match, "Invalid in-app gesture end marker.")
+            index = int(match[1])
+            require(index > 0 and index not in endings, "Duplicate in-app gesture end marker.")
+            endings[index] = int(match[2].replace(",", ""))
+    require(beginnings and set(beginnings) == set(endings), "Unpaired in-app gesture markers.")
+    indices = sorted(beginnings)
+    require(indices == list(range(1, len(indices) + 1)), "In-app gesture indices are not ordered.")
+    gestures = []
+    conditions = []
+    for index in indices:
+        value = beginnings[index]
+        conditions.append(value.pop("condition"))
+        value["end_mach"] = endings[index]
+        require(value["start_mach"] < value["end_mach"], "Invalid in-app gesture marker times.")
+        gestures.append(value)
+    return {
+        "version": 2,
+        "page": page,
+        "gestures": gestures,
+        "conditions": conditions,
+    }
+
+
 def named_page_intervals(raw, pid, expected_image, page):
     """Pair UUID-attributed shared drag/coast signposts without persisting their identities."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
@@ -203,13 +281,17 @@ def named_page_intervals(raw, pid, expected_image, page):
             direction = None
         else:
             match = re.fullmatch(
-                r"route=(\d+) completed=([01]) direction=(-1|0|1) "
+                r"route=(\d+) completed=([01]) "
+                r"direction=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
                 r"travel=(-?(?:\d{1,3}(?:,\d{3})+|\d+))",
                 message,
             )
             require(match, "Unknown shared coast measurement format.")
             travel = int(match[4].replace(",", ""))
-            direction = int(match[3])
+            direction = int(match[3].replace(",", ""))
+            if (1 << 64) - (1 << 31) <= direction < 1 << 64:
+                direction -= 1 << 64
+            require(direction in {-1, 0, 1}, "Invalid shared coast direction.")
         if (1 << 64) - (1 << 31) <= travel < 1 << 64:
             travel -= 1 << 64
         require(-(1 << 31) <= travel < 1 << 31, "Page travel is out of range.")
@@ -497,6 +579,54 @@ def finish_recording(proc):
         raise CaptureError("Instruments failed to finalize the capture.")
 
 
+def write_inapp_receipt(data, directory, *, page, plan):
+    """Validate the in-process receipt and expose the scorer's unchanged sidecar schema."""
+    require(isinstance(data, dict)
+            and set(data) == {"version", "page", "gestures", "conditions"},
+            "Unexpected in-app perf receipt fields.")
+    require(data["version"] == 2 and data["page"] == page,
+            "In-app perf receipt page/version mismatch.")
+    gestures = data["gestures"]
+    conditions = data["conditions"]
+    require(isinstance(gestures, list) and len(gestures) == len(plan["gestures"]),
+            "In-app perf receipt gesture count mismatch.")
+    clean = []
+    for index, (gesture, expected) in enumerate(zip(gestures, plan["gestures"]), 1):
+        require(isinstance(gesture, dict)
+                and set(gesture) == {"index", "direction", "start_mach", "end_mach", "moved"}
+                and gesture["index"] == index
+                and gesture["direction"] == expected["direction"]
+                and gesture["moved"] is True
+                and type(gesture["start_mach"]) is int
+                and type(gesture["end_mach"]) is int
+                and 0 <= gesture["start_mach"] < gesture["end_mach"],
+                "Invalid in-app perf gesture receipt.")
+        clean.append({key: gesture[key] for key in (
+            "index", "direction", "start_mach", "end_mach", "moved"
+        )})
+        require(not clean[:-1] or clean[-2]["end_mach"] < clean[-1]["start_mach"],
+                "In-app perf gestures are not ordered.")
+    require(
+        isinstance(conditions, list)
+        and len(conditions) == len(clean)
+        and all(
+            isinstance(value, dict)
+            and set(value) == {"thermal", "low_power"}
+            and type(value["thermal"]) is int
+            and value["thermal"] in range(4)
+            and type(value["low_power"]) is bool
+            for value in conditions
+        ),
+        "Missing in-app perf device conditions.",
+    )
+    (directory / "gestures.json").write_text(json.dumps({
+        "version": 2,
+        "page": page,
+        "gestures": clean,
+    }), encoding="utf-8")
+    return conditions
+
+
 def require_usb_pro(udid):
     """Reject simulator, wireless or wrong-device targets before launch or input."""
     info = device_info(udid, "details")
@@ -666,6 +796,169 @@ def record(
             "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
 
 
+def inapp_record(
+    udid,
+    tmp,
+    *,
+    page,
+    plan,
+    expected_marker_uuid,
+    screenshot_before=None,
+    screenshot_after=None,
+    artifact_directory=None,
+):
+    """Launch and grade one xctrace-owned app using the perf-only in-process touch stream."""
+    require_usb_pro(udid)
+    require(page in PAGE_CODES, "Unknown in-app native page.")
+    require(re.fullmatch(
+        r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_marker_uuid
+    ), "Expected marker Mach-O UUID is invalid.")
+    app = installed_app(udid)
+    executable = canonical_path(app["url"]) + "/FestivalMobile"
+    existing = [
+        process["processIdentifier"]
+        for process in device_info(udid, "processes")["runningProcesses"]
+        if canonical_path(process.get("executable", "")) == executable
+    ]
+    if existing:
+        require(len(existing) == 1, "More than one installed FST process is running.")
+        checked([
+            "xcrun", "devicectl", "device", "process", "terminate",
+            "--device", udid, "--pid", str(existing[0]), "--quiet", "--timeout", "15",
+        ], "Stop only the verified prior FST process", 25)
+
+    trace = tmp / "frames.trace"
+    options = tmp / "options.json"
+    options.write_text(json.dumps({
+        "os_signpost": {
+            "dynamicTracingEnabledSubsystems": [SUBSYSTEM, PAGE_SUBSYSTEM],
+            "recordAllProcessesInSingleProcessMode": False,
+        }
+    }))
+    encoded_plan = base64.b64encode(
+        json.dumps(plan, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+    log_root = artifact_directory or tmp
+    attach_log = log_root / "inapp-launch.log"
+    launch_command = [
+        "xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
+        "--time-limit", "120s", "--output", trace,
+        "--instrument", "Core Animation FPS",
+        "--instrument", "Frame Lifetimes",
+        "--instrument", "os_signpost",
+        "--recording-options", options,
+        "--launch", "--", RETAIL,
+        "-FSTPerfTouchPage", page,
+        "-FSTPerfTouchPlan", encoded_plan,
+    ]
+    with attach_log.open("wb") as output:
+        recorder = subprocess.Popen(
+            launch_command, stdout=output, stderr=subprocess.STDOUT
+        )
+        recorder_deadline = time.monotonic() + 6
+        while recorder.poll() is None and time.monotonic() < recorder_deadline:
+            if "ctrl-c to stop" in attach_log.read_text(errors="replace").lower():
+                break
+            time.sleep(0.2)
+        require(recorder.poll() is None, "Instruments did not attach to the in-app launch.")
+        if screenshot_before is not None:
+            require(not screenshot_before.exists(), "Before screenshot already exists.")
+            checked([
+                "xcrun", "devicectl", "device", "capture", "screenshot",
+                "--device", udid, "--destination", screenshot_before,
+            ], "Launch screenshot", 45)
+        capture_started = time.monotonic()
+        while recorder.poll() is None and time.monotonic() - capture_started < 135:
+            if (screenshot_after is not None
+                    and not screenshot_after.exists()
+                    and time.monotonic() - capture_started >= 45):
+                checked([
+                    "xcrun", "devicectl", "device", "capture", "screenshot",
+                    "--device", udid, "--destination", screenshot_after,
+                ], "Completed screenshot", 45)
+            time.sleep(0.25)
+        require(recorder.returncode == 0, "In-app Instruments launch did not finalize.")
+    if screenshot_before is not None:
+        require(screenshot_before.is_file(), "Missing before screenshot.")
+    if screenshot_after is not None:
+        require(screenshot_after.is_file(), "Missing after screenshot.")
+    export = ["xcrun", "xctrace", "export", "--input", trace]
+    toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
+    process = toc.find("./run/info/target/process")
+    require(process is not None
+            and (process.get("pid") or "").isdecimal()
+            and process.get("type") == "launched",
+            "Missing recorder-launched target.")
+    pid = int(process.get("pid"))
+    run = check_target(toc, udid, pid, app["url"])
+    for schema in ("coreanimation-lifetime-interval", "time-info", "display-surface-swap"):
+        checked(export + ["--xpath", job_table(run, schema, pid),
+                          "--output", tmp / (schema + ".xml")],
+                f"Export {schema}", 120)
+    instrumented = [
+        table for table in run.findall("data/table")
+        if table.get("schema") == "os-signpost"
+        and table.get("target-pid") == "SINGLE"
+        and table.get("dynamic-tracing-enabled-subsystems")
+    ]
+    require(len(instrumented) == 1, "Missing target-scoped in-app signposts.")
+    selector = (
+        '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and '
+        '@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems]'
+    )
+    raw = checked(export + ["--xpath", selector], "Export in-app markers", 150)
+    if artifact_directory is not None:
+        (artifact_directory / "os-signpost.xml").write_bytes(raw)
+    image_uuids = set()
+    events = named_events(raw, pid, image_uuids)
+    page_markers = named_page_intervals(raw, pid, expected_marker_uuid, page)
+    perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
+    receipt = named_perf_receipt(raw, pid, expected_marker_uuid, page)
+    conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
+    (tmp / "live-markers.json").write_text(json.dumps(events))
+    (tmp / "page-markers.json").write_text(json.dumps(page_markers))
+    (tmp / "perf-markers.json").write_text(json.dumps(perf_markers))
+    if artifact_directory is not None:
+        (artifact_directory / "page-markers.json").write_text(
+            json.dumps(page_markers, indent=2)
+        )
+    image_uuids.add(expected_marker_uuid.upper())
+    require(image_uuids == {expected_marker_uuid.upper()},
+            "In-app marker image does not match the signed executable.")
+
+    after = installed_app(udid)
+    require((after["url"], after["version"], after["bundleVersion"])
+            == (app["url"], app["version"], app["bundleVersion"]),
+            "FST installation changed during the in-app capture.")
+    from live_flick_score import score
+    scored = score(tmp)
+    return {
+        "device": MODEL,
+        "os": run.find("info/target/device").get("os-version"),
+        "bundle": RETAIL,
+        "version": app["version"],
+        "build": app["bundleVersion"],
+        "marker_image_uuids": sorted(image_uuids),
+        "gesture_workload": plan["workload"],
+        "gesture_pattern": ",".join(step["direction"] for step in plan["gestures"]),
+        "gesture_plan": plan,
+        "release_velocities_pt_s": [
+            coast["release_velocity_pt_s"] for coast in page_markers["coasts"]
+        ],
+        "passive_page_evidence": None,
+        "surface": page,
+        "mode": "in-app driver, installed Release, ordinary keyless networking",
+        "driver": "inapp",
+        "driver_caveat": (
+            "In-process touches bypass backboardd's HID touch-rate boost; "
+            "compare only with in-app-driver captures, not XCTest numbers."
+        ),
+        "conditions_at_drag_start": conditions,
+        "utc": datetime.now(timezone.utc).isoformat(),
+        "cadence": scored,
+    }
+
+
 def preflight(manifest, udid):
     """Validate a runner-only test manifest and its signed host without contacting any device."""
     require(manifest.is_file() and manifest.suffix == ".xctestrun", "Expected a built iOS runner manifest.")
@@ -710,9 +1003,12 @@ def save_flick_markdown(path, report):
         f"# Native scroll report: {report.get('surface', 'unknown')}",
         "",
         f"- Status: `{cadence.get('status', 'inconclusive')}`",
+        f"- Driver: `{report.get('driver', 'xctest')}`",
         f"- Pattern: `{report.get('gesture_pattern', '')}`",
         f"- Marker image UUID: `{','.join(report.get('marker_image_uuids', []))}`",
         f"- Version: `{report.get('version', '')}` / build `{report.get('build', '')}`",
+        f"- Input caveat: {report.get('driver_caveat', 'XCUITest native input')}",
+        f"- Release velocities: `{','.join(map(str, report.get('release_velocities_pt_s', [])))}` pt/s",
         "",
         "| Gesture | Window | Gate | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Artwork | Publication | Notice |",
         "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -742,9 +1038,10 @@ def main(argv=None):
     """Offline preflight by default; recording requires a held phone and explicit opt-in."""
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "open-tab", "open-page", "record"):
+    for name in ("preflight", "open-tab", "open-page", "record", "inapp-record"):
         cmd = subs.add_parser(name)
-        cmd.add_argument("--manifest", type=Path, required=True)
+        if name != "inapp-record":
+            cmd.add_argument("--manifest", type=Path, required=True)
         cmd.add_argument("--device", required=name != "preflight")
         if name in {"open-tab", "open-page"}:
             cmd.add_argument("--open-existing-profile", action="store_true", required=True)
@@ -772,9 +1069,52 @@ def main(argv=None):
                              help="Also attribute any natural page drags; does not automate additional pages")
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
             cmd.add_argument("--markdown", type=Path, help="New markdown summary (native flicks only)")
+        if name == "inapp-record":
+            cmd.add_argument("--page", required=True, choices=tuple(PAGE_CODES))
+            cmd.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
+            cmd.add_argument("--flick-pattern")
+            cmd.add_argument("--flick-velocity", type=float)
+            cmd.add_argument(
+                "--workload", choices=("flicks", "sustained-drags"), default="flicks"
+            )
+            cmd.add_argument("--expected-marker-image-uuid", required=True)
+            cmd.add_argument("--output", type=Path, required=True)
+            cmd.add_argument("--markdown", type=Path, required=True)
+            cmd.add_argument("--screenshot-before", type=Path)
+            cmd.add_argument("--screenshot-after", type=Path)
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
     try:
+        if args.command == "inapp-record":
+            require(not args.output.exists() and args.output.parent.is_dir(),
+                    "Output must be a new file.")
+            require(not args.markdown.exists() and args.markdown.parent.is_dir(),
+                    "Markdown output must be a new file.")
+            require(args.gesture_plan is None or (
+                args.flick_pattern is None and args.flick_velocity is None
+            ), "Use either --gesture-plan or legacy pattern/velocity options.")
+            plan = validated_gesture_plan(
+                args.gesture_plan,
+                pattern=args.flick_pattern,
+                velocity=args.flick_velocity,
+                workload=args.workload,
+            )
+            with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
+                report = inapp_record(
+                    args.device,
+                    Path(private),
+                    page=args.page,
+                    plan=plan,
+                    expected_marker_uuid=args.expected_marker_image_uuid,
+                    screenshot_before=args.screenshot_before,
+                    screenshot_after=args.screenshot_after,
+                    artifact_directory=args.output.parent,
+                )
+                save_report(args.output, report)
+                save_flick_markdown(args.markdown, report)
+            status = report["cadence"]["status"]
+            print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
+            return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
         manifest = args.manifest.resolve(strict=True)
         preflight(manifest, args.device)
         if args.command == "preflight":

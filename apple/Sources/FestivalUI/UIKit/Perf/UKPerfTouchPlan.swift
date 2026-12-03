@@ -1,0 +1,166 @@
+#if FST_PERF_TOUCH_DRIVER
+import Foundation
+
+/// The two scroll workloads understood by the physical-device perf harness.
+enum UKPerfTouchWorkload: String, Codable, Sendable {
+    case flicks
+    case sustainedDrags = "sustained-drags"
+}
+
+/// Finger travel direction in the native page's vertical coordinate space.
+enum UKPerfTouchDirection: String, Codable, Sendable {
+    case forward
+    case reverse
+}
+
+/// Velocity progression over the moving portion of a synthetic touch.
+enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
+    case constant
+    case acceleratingRelease = "accelerating-release"
+
+    /// Returns normalized travel at normalized elapsed time, with an average derivative of one.
+    func progress(at fraction: Double) -> Double {
+        let time = min(1, max(0, fraction))
+        switch self {
+        case .constant:
+            return time
+        case .acceleratingRelease:
+            let exponent = 4.0
+            return (exp(exponent * time) - 1) / (exp(exponent) - 1)
+        }
+    }
+
+    /// The release-speed multiplier relative to the plan's average velocity.
+    var terminalVelocityMultiplier: Double {
+        switch self {
+        case .constant:
+            return 1
+        case .acceleratingRelease:
+            let exponent = 4.0
+            return exponent * exp(exponent) / expm1(exponent)
+        }
+    }
+}
+
+/// One deterministic touch contact from a harness plan.
+struct UKPerfTouchGesture: Sendable {
+    let direction: UKPerfTouchDirection
+    let startY: Double
+    let endY: Double
+    let horizontalFraction: Double
+    let velocityPointsPerSecond: Double
+    let pressDuration: TimeInterval
+    let holdDuration: TimeInterval
+    let duration: TimeInterval?
+    let velocityProfile: UKPerfTouchVelocityProfile
+
+    /// Resolves the moving-contact duration, optionally overriding distance / average speed.
+    ///
+    /// - Parameter distancePoints: Window-point distance between the first and final touch.
+    /// - Returns: The plan's bounded movement duration.
+    func movingDuration(distancePoints: Double) -> TimeInterval {
+        if let duration { return duration }
+        return abs(distancePoints) / velocityPointsPerSecond
+    }
+
+    /// Interpolates one display-frame point from the plan's velocity profile.
+    ///
+    /// - Parameters:
+    ///   - start: First screen point in window coordinates.
+    ///   - end: Final screen point in window coordinates.
+    ///   - elapsed: Moving-contact elapsed seconds, excluding the initial press.
+    ///   - duration: Total moving-contact duration.
+    /// - Returns: The corresponding point in window coordinates.
+    func point(from start: (x: Double, y: Double), to end: (x: Double, y: Double),
+               elapsed: TimeInterval, duration: TimeInterval) -> (x: Double, y: Double) {
+        let progress = velocityProfile.progress(at: duration > 0 ? elapsed / duration : 1)
+        return (
+            start.x + (end.x - start.x) * progress,
+            start.y + (end.y - start.y) * progress
+        )
+    }
+}
+
+/// Strict, bounded in-process gesture input shared by the harness and offline tests.
+struct UKPerfTouchPlan: Sendable {
+    let workload: UKPerfTouchWorkload
+    let gestures: [UKPerfTouchGesture]
+
+    /// Decodes the harness's JSON plan from a base64 argument or app-container file.
+    ///
+    /// - Parameter data: UTF-8 JSON plan bytes.
+    /// - Returns: A validated plan with deterministic profile defaults.
+    /// - Throws: `DecodingError` or a wrapped `CocoaError` for malformed input.
+    static func decode(_ data: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let raw = try decoder.decode(RawPlan.self, from: data)
+        guard (1...8).contains(raw.gestures.count) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-8 gestures.")
+            )
+        }
+        let gestures = try raw.gestures.map { try $0.validated() }
+        return Self(workload: raw.workload, gestures: gestures)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case gestures
+    }
+
+    private struct RawPlan: Decodable {
+        let workload: UKPerfTouchWorkload
+        let gestures: [RawGesture]
+    }
+
+    private struct RawGesture: Decodable {
+        let direction: UKPerfTouchDirection
+        let startY: Double
+        let endY: Double
+        let velocity: Double
+        let pressDuration: Double
+        let holdDuration: Double
+        let horizontalFraction: Double?
+        let duration: Double?
+        let velocityProfile: UKPerfTouchVelocityProfile?
+
+        func validated() throws -> UKPerfTouchGesture {
+            let values = [
+                startY, endY, velocity, pressDuration, holdDuration,
+                horizontalFraction ?? 0.72, duration ?? 1,
+            ]
+            guard values.allSatisfy(\.isFinite),
+                  (0.05...0.95).contains(startY),
+                  (0.05...0.95).contains(endY),
+                  abs(startY - endY) >= 0.25,
+                  (250...10_000).contains(velocity),
+                  (0...1).contains(pressDuration),
+                  (0...0.25).contains(holdDuration),
+                  (0.05...0.95).contains(horizontalFraction ?? 0.72),
+                  duration.map({ (0.25...10).contains($0) }) ?? true
+            else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [], debugDescription: "Gesture values are out of bounds.")
+                )
+            }
+            let expected = direction == .forward ? startY > endY : startY < endY
+            guard expected else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [], debugDescription: "Gesture direction disagrees with its endpoints.")
+                )
+            }
+            return UKPerfTouchGesture(
+                direction: direction,
+                startY: startY,
+                endY: endY,
+                horizontalFraction: horizontalFraction ?? 0.72,
+                velocityPointsPerSecond: velocity,
+                pressDuration: pressDuration,
+                holdDuration: holdDuration,
+                duration: duration,
+                velocityProfile: velocityProfile ?? .constant
+            )
+        }
+    }
+}
+#endif

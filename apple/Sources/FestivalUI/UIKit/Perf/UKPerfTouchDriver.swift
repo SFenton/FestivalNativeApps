@@ -1,0 +1,785 @@
+#if os(iOS) && FST_PERF_TOUCH_DRIVER
+import CoreFoundation
+import Darwin
+import FestivalAppSupport
+import FestivalCore
+import ObjectiveC
+import OSLog
+import QuartzCore
+import UIKit
+
+// MARK: - Driver activation
+
+/// Perf-build-only activation seam for an in-process UIKit gesture plan.
+@MainActor
+enum UKPerfTouchDriver {
+    private static var active: UKPerfTouchRun?
+
+    /// Starts the explicitly requested driver once the UIKit root has been created.
+    ///
+    /// - Parameter root: The normal app's root controller.
+    static func startIfRequested(on root: UKRootViewController) {
+        let arguments = ProcessInfo.processInfo.arguments
+        let environment = ProcessInfo.processInfo.environment
+        let activated = arguments.contains("-FSTPerfTouchPlan")
+            || arguments.contains("-FSTPerfTouchPage")
+            || environment["FST_PERF_TOUCH_PLAN"] != nil
+            || environment["FST_PERF_PAGE"] != nil
+        guard activated, active == nil else { return }
+        do {
+            let pageValue = Self.argument("-FSTPerfTouchPage", in: arguments)
+                ?? environment["FST_PERF_PAGE"]
+            let planValue = Self.argument("-FSTPerfTouchPlan", in: arguments)
+                ?? environment["FST_PERF_TOUCH_PLAN"]
+            guard let pageValue, let planValue,
+                  let page = UKPerfTouchPage.all.first(where: { $0.name == pageValue.lowercased() })
+            else {
+                throw UKPerfTouchError("activation requires a registered -FSTPerfTouchPage and -FSTPerfTouchPlan")
+            }
+            let plan = try UKPerfTouchPlan.decode(Self.planData(planValue))
+            let run = try UKPerfTouchRun(root: root, page: page, plan: plan)
+            active = run
+            run.start()
+        } catch {
+            UKPerfTouchTrace.fail("activation \(error)")
+            exit(EX_USAGE)
+        }
+    }
+
+    private static func argument(_ name: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }
+
+    private static func planData(_ value: String) throws -> Data {
+        if let data = Data(base64Encoded: value, options: .ignoreUnknownCharacters) {
+            return data
+        }
+        let url = URL(fileURLWithPath: value)
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            throw UKPerfTouchError("plan is neither base64 JSON nor a readable app-container path")
+        }
+        return try Data(contentsOf: url)
+    }
+}
+
+// MARK: - Page registry
+
+/// Fixed route contracts that can be added without changing touch injection.
+@MainActor
+private struct UKPerfTouchPage {
+    enum Destination {
+        case section(FestivalSection)
+        case route(AppRoute)
+        case selectedPlayer
+        case search
+        case notifications
+    }
+
+    let name: String
+    let observedPage: UKObservedScrollPage
+    let scrollIdentifier: String?
+    let destination: Destination
+
+    static let all: [Self] = [
+        .init(
+            name: "songs", observedPage: .songs, scrollIdentifier: "fst.songs.list",
+            destination: .section(.songs)
+        ),
+        .init(
+            name: "suggestions", observedPage: .suggestions, scrollIdentifier: "fst.suggestions.list",
+            destination: .route(.suggestions)
+        ),
+        .init(
+            name: "leaderboards", observedPage: .leaderboards, scrollIdentifier: "fst.leaderboards.list",
+            destination: .route(.leaderboards)
+        ),
+        .init(
+            name: "rivals", observedPage: .rivals, scrollIdentifier: "fst.rivals.page.scroll",
+            destination: .route(.rivals)
+        ),
+        .init(
+            name: "compete", observedPage: .compete, scrollIdentifier: "fst.rivals.page.scroll",
+            destination: .route(.compete)
+        ),
+        .init(
+            name: "shop", observedPage: .shop, scrollIdentifier: "fst.shop.list",
+            destination: .route(.shop)
+        ),
+        .init(
+            name: "search", observedPage: .globalSearch, scrollIdentifier: nil,
+            destination: .search
+        ),
+        .init(
+            name: "player-profile", observedPage: .playerProfile,
+            scrollIdentifier: "fst.player.available", destination: .selectedPlayer
+        ),
+        .init(
+            name: "notifications", observedPage: .notifications,
+            scrollIdentifier: "fst.notifications.list", destination: .notifications
+        ),
+    ]
+
+    func open(on root: UKRootViewController) throws {
+        root.dismiss(animated: false)
+        switch destination {
+        case let .section(section):
+            root.select(section)
+        case let .route(route):
+            root.openRoute(route)
+        case .selectedPlayer:
+            guard let player = root.session.selectedPlayer else {
+                throw UKPerfTouchError("player-profile requires the app's existing selected player")
+            }
+            root.openRoute(.player(accountId: player.accountId, displayName: player.displayName))
+        case .search:
+            root.openSearch()
+        case .notifications:
+            root.presentNotifications()
+        }
+    }
+
+    func scroll(in window: UIWindow) -> UIScrollView? {
+        var pending = [window as UIView]
+        var index = 0
+        while index < pending.count, pending.count < 4_096 {
+            let view = pending[index]
+            index += 1
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            if let scroll = view as? UIScrollView,
+               scrollIdentifier.map({ scroll.accessibilityIdentifier == $0 }) ?? true,
+               let controller = Self.controller(owning: scroll),
+               UKObservedScrollPage.resolve(type(of: controller), route: controller.ukRoute) == observedPage,
+               observedPage.hasProof(scroll, in: controller) {
+                return scroll
+            }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
+
+    private static func controller(owning view: UIView) -> UIViewController? {
+        var responder: UIResponder? = view
+        while let current = responder {
+            if let controller = current as? UIViewController { return controller }
+            responder = current.next
+        }
+        return nil
+    }
+}
+
+// MARK: - Plan execution
+
+@MainActor
+private final class UKPerfTouchRun {
+    private weak var root: UKRootViewController?
+    private let page: UKPerfTouchPage
+    private let plan: UKPerfTouchPlan
+    private let injector: UKPerfTouchInjector
+    private var gestureRunner: UKPerfTouchGestureRunner?
+
+    init(root: UKRootViewController, page: UKPerfTouchPage, plan: UKPerfTouchPlan) throws {
+        self.root = root
+        self.page = page
+        self.plan = plan
+        injector = try UKPerfTouchInjector()
+    }
+
+    func start() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await execute()
+            } catch {
+                UKPerfTouchTrace.fail("\(error)")
+                exit(EX_SOFTWARE)
+            }
+        }
+    }
+
+    private func execute() async throws {
+        let root = try await readyRoot(timeout: 10)
+        try await Task.sleep(for: .milliseconds(100))
+        if root.presentedViewController != nil {
+            root.dismiss(animated: false)
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try page.open(on: root)
+        let scroll = try await readyScroll(timeout: 45)
+        UKPerfTouchTrace.event("PerfReady", line: "FST_PERF_READY page=\(page.name)")
+        try await Task.sleep(for: .seconds(2))
+
+        var gestures: [UKPerfTouchGestureEvidence] = []
+        var conditions: [UKPerfTouchCondition] = []
+        for step in plan.gestures {
+            guard let window = scroll.window,
+                  let activeScroll = page.scroll(in: window) else {
+                throw UKPerfTouchError("page \(page.name) disappeared before gesture \(gestures.count + 1)")
+            }
+            try await prepareRange(step, on: activeScroll)
+            let runner = UKPerfTouchGestureRunner(injector: injector)
+            gestureRunner = runner
+            let condition = UKPerfTouchCondition.current
+            conditions.append(condition)
+            let evidence = try await runner.run(
+                step, index: gestures.count + 1, condition: condition, in: activeScroll
+            )
+            gestures.append(evidence)
+            gestureRunner = nil
+            try await waitForNativeCoast(activeScroll, timeout: 120)
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let receipt = UKPerfTouchReceipt(
+            page: page.name, gestures: gestures, conditions: conditions
+        )
+        UKPerfTouchTrace.receipt(receipt)
+        UKPerfTouchTrace.event(
+            "PerfPlanComplete",
+            line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
+        )
+    }
+
+    private func prepareRange(_ gesture: UKPerfTouchGesture, on scroll: UIScrollView) async throws {
+        let inset = scroll.adjustedContentInset
+        let lower = -inset.top
+        let upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        let required = abs(gesture.endY - gesture.startY) * scroll.bounds.height
+        let offset = scroll.contentOffset.y
+        let needsReset = gesture.direction == .forward
+            ? upper - offset < required
+            : offset - lower < required
+        guard needsReset else { return }
+        let target = gesture.direction == .forward ? lower : upper
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: false)
+        scroll.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    private func readyScroll(timeout: TimeInterval) async throws -> UIScrollView {
+        let deadline = CACurrentMediaTime() + timeout
+        repeat {
+            if let window = UIApplication.shared.windows.first(where: \.isKeyWindow),
+               let scroll = page.scroll(in: window) {
+                return scroll
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        } while CACurrentMediaTime() < deadline
+        throw UKPerfTouchError("page \(page.name) did not expose readable populated scroll content")
+    }
+
+    private func readyRoot(timeout: TimeInterval) async throws -> UKRootViewController {
+        let deadline = CACurrentMediaTime() + timeout
+        repeat {
+            if let root, root.viewIfLoaded?.window != nil { return root }
+            try await Task.sleep(for: .milliseconds(50))
+        } while CACurrentMediaTime() < deadline
+        throw UKPerfTouchError("root window never became available")
+    }
+
+    private func waitForNativeCoast(_ original: UIScrollView, timeout: TimeInterval) async throws {
+        let deadline = CACurrentMediaTime() + timeout
+        var sawDeceleration = false
+        var settledSince: CFTimeInterval?
+        var previousOffset = original.contentOffset.y
+        repeat {
+            let scroll = original
+            if scroll.isDecelerating { sawDeceleration = true }
+            let offset = scroll.contentOffset.y
+            let stationary = abs(offset - previousOffset) < 0.5
+            if sawDeceleration && stationary && !scroll.isDragging && !scroll.isTracking {
+                settledSince = settledSince ?? CACurrentMediaTime()
+                if CACurrentMediaTime() - (settledSince ?? 0) >= 0.5 {
+                    if #available(iOS 26.0, *) {
+                        UKNativeDragRate.finishPerfCoast(on: scroll)
+                    }
+                    return
+                }
+            } else {
+                settledSince = nil
+            }
+            previousOffset = offset
+            try await Task.sleep(for: .milliseconds(16))
+        } while CACurrentMediaTime() < deadline
+        throw UKPerfTouchError(
+            sawDeceleration
+                ? "native deceleration did not settle"
+                : "synthetic release did not start native deceleration"
+        )
+    }
+}
+
+// MARK: - Frame-driven touch stream
+
+@MainActor
+private final class UKPerfTouchGestureRunner {
+    private let injector: UKPerfTouchInjector
+    private var displayLink: CADisplayLink?
+    private var touch: UITouch?
+    private var window: UIWindow?
+    private var startPoint: CGPoint = .zero
+    private var endPoint: CGPoint = .zero
+    private var step: UKPerfTouchGesture?
+    private var moveStarted: CFTimeInterval = 0
+    private var moveDuration: TimeInterval = 0
+    private var finalMoveSent = false
+    private var finalMoveAt: CFTimeInterval = 0
+    private var lastTimestamp = CACurrentMediaTime()
+    private var startMach: UInt64 = 0
+    private var completion: CheckedContinuation<UKPerfTouchGestureEvidence, Error>?
+    private var gestureIndex = 0
+
+    init(injector: UKPerfTouchInjector) {
+        self.injector = injector
+    }
+
+    func run(
+        _ step: UKPerfTouchGesture,
+        index: Int,
+        condition: UKPerfTouchCondition,
+        in scroll: UIScrollView
+    ) async throws -> UKPerfTouchGestureEvidence {
+        guard let window = scroll.window, window.isKeyWindow else {
+            throw UKPerfTouchError("scroll view is not in the key window")
+        }
+        let frame = scroll.convert(scroll.bounds, to: window)
+        guard let start = hittablePoint(
+                normalizedY: step.startY, horizontalFraction: step.horizontalFraction,
+                frame: frame, scroll: scroll, window: window
+              ),
+              let end = hittablePoint(
+                normalizedY: step.endY, horizontalFraction: step.horizontalFraction,
+                frame: frame, scroll: scroll, window: window
+              ),
+              !frame.isEmpty
+        else {
+            throw UKPerfTouchError("gesture coordinates fall outside the scroll viewport")
+        }
+        self.window = window
+        startPoint = start
+        endPoint = end
+        self.step = step
+        moveDuration = step.movingDuration(distancePoints: hypot(end.x - start.x, end.y - start.y))
+        guard moveDuration.isFinite, moveDuration > 0 else {
+            throw UKPerfTouchError("gesture duration is invalid")
+        }
+        let touch = UITouch()
+        self.touch = touch
+        let now = CACurrentMediaTime()
+        lastTimestamp = now
+        moveStarted = now + step.pressDuration
+        startMach = mach_absolute_time()
+        gestureIndex = index
+        UKPerfTouchTrace.gestureBegan(
+            index: index, direction: step.direction, startMach: startMach, condition: condition
+        )
+        try injector.send(.began, touch: touch, point: start, in: window, timestamp: now)
+        displayLink = CADisplayLink(target: self, selector: #selector(displayFrame(_:)))
+        displayLink?.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
+        displayLink?.add(to: .main, forMode: .common)
+        return try await withCheckedThrowingContinuation { continuation in
+            completion = continuation
+        }
+    }
+
+    @objc private func displayFrame(_ link: CADisplayLink) {
+        do {
+            guard let touch, let window, let step else {
+                throw UKPerfTouchError("gesture state was released during display callbacks")
+            }
+            let now = max(CACurrentMediaTime(), lastTimestamp + .ulpOfOne)
+            lastTimestamp = now
+            if now < moveStarted {
+                try injector.send(.moved, touch: touch, point: startPoint, in: window, timestamp: now)
+                return
+            }
+            let elapsed = now - moveStarted
+            let progress = min(1, elapsed / moveDuration)
+            let sample = step.point(
+                from: (Double(startPoint.x), Double(startPoint.y)),
+                to: (Double(endPoint.x), Double(endPoint.y)),
+                elapsed: elapsed, duration: moveDuration
+            )
+            let point = CGPoint(x: sample.x, y: sample.y)
+            guard progress >= 1 else {
+                try injector.send(.moved, touch: touch, point: point, in: window, timestamp: now)
+                return
+            }
+            if !finalMoveSent {
+                try injector.send(.moved, touch: touch, point: endPoint, in: window, timestamp: now)
+                finalMoveSent = true
+                finalMoveAt = now
+                return
+            }
+            if now - finalMoveAt < step.holdDuration {
+                try injector.send(.moved, touch: touch, point: endPoint, in: window, timestamp: now)
+                return
+            }
+            try injector.send(.ended, touch: touch, point: endPoint, in: window, timestamp: max(now, lastTimestamp))
+            let endMach = mach_absolute_time()
+            UKPerfTouchTrace.gestureEnded(index: gestureIndex, endMach: endMach)
+            displayLink?.invalidate()
+            displayLink = nil
+            let direction = step.direction
+            let result = UKPerfTouchGestureEvidence(
+                index: gestureIndex,
+                direction: direction.rawValue,
+                startMach: startMach,
+                endMach: endMach,
+                moved: true
+            )
+            completion?.resume(returning: result)
+            completion = nil
+        } catch {
+            displayLink?.invalidate()
+            displayLink = nil
+            completion?.resume(throwing: error)
+            completion = nil
+        }
+    }
+
+    private func hittablePoint(
+        normalizedY: Double,
+        horizontalFraction: Double,
+        frame: CGRect,
+        scroll: UIScrollView,
+        window: UIWindow
+    ) -> CGPoint? {
+        let x = frame.minX + frame.width * horizontalFraction
+        let center: Double = 0.5
+        for offset in 0...45 {
+            let amount = min(1, Double(offset) / 45)
+            let fraction = normalizedY + (center - normalizedY) * amount
+            let point = CGPoint(x: x, y: frame.minY + frame.height * fraction)
+            guard frame.contains(point),
+                  let hit = window.hitTest(point, with: nil),
+                  hit === scroll || hit.isDescendant(of: scroll)
+            else { continue }
+            return point
+        }
+        return nil
+    }
+}
+
+// MARK: - Private UIKit/IOKit bridge
+
+/// Resolves every private symbol at runtime; there is no linked IOKit or UIKit-private declaration.
+@MainActor
+private final class UKPerfTouchInjector {
+    private typealias PointBool = @convention(c) (AnyObject, Selector, CGPoint, ObjCBool) -> Void
+    private typealias Phase = @convention(c) (AnyObject, Selector, Int) -> Void
+    private typealias Timestamp = @convention(c) (AnyObject, Selector, TimeInterval) -> Void
+    private typealias Object = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+    private typealias BoolValue = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+    private typealias HidEvent = @convention(c) (AnyObject, Selector, OpaquePointer?) -> Void
+    private typealias AddTouch = @convention(c) (AnyObject, Selector, AnyObject, ObjCBool) -> Void
+    private typealias FingerEventFactory = @convention(c) (
+        CFAllocator?, UInt64, UInt32, UInt32, UInt32,
+        Float, Float, Float, Float, Float, UInt32, UInt32, UInt32
+    ) -> OpaquePointer?
+
+    private let locationSelector = NSSelectorFromString("_setLocationInWindow:resetPrevious:")
+    private let phaseSelector = NSSelectorFromString("setPhase:")
+    private let timestampSelector = NSSelectorFromString("setTimestamp:")
+    private let windowSelector = NSSelectorFromString("setWindow:")
+    private let viewSelector = NSSelectorFromString("setView:")
+    private let firstTouchSelector = NSSelectorFromString("_setIsFirstTouchForView:")
+    private var hidSelector = NSSelectorFromString("_setHIDEvent:")
+    private let touchesEventSelector = NSSelectorFromString("_touchesEvent")
+    private let touchesEventForWindowSelector = NSSelectorFromString("_touchesEventForWindow:")
+    private let clearTouchesSelector = NSSelectorFromString("_clearTouches")
+    private let addTouchSelector = NSSelectorFromString("_addTouch:forDelayedDelivery:")
+    private let eventTimestampSelectors: [Selector] = [
+        NSSelectorFromString("setTimestamp:"),
+        NSSelectorFromString("_setTimestamp:"),
+    ]
+    private let fingerEventFactory: FingerEventFactory
+
+    init() throws {
+        let probe = UITouch()
+        let hidSelectors: [Selector] = [
+            NSSelectorFromString("_setHIDEvent:"),
+            NSSelectorFromString("_setHidEvent:"),
+        ]
+        guard let resolvedHIDSelector = hidSelectors.first(where: { probe.responds(to: $0) }) else {
+            throw UKPerfTouchError(
+                "private UITouch selector unavailable: _setHIDEvent:/_setHidEvent:; runtime candidates: "
+                    + Self.runtimeSelectors(on: probe)
+            )
+        }
+        hidSelector = resolvedHIDSelector
+        let selectorNames = [
+            locationSelector: "_setLocationInWindow:resetPrevious:",
+            phaseSelector: "setPhase:",
+            timestampSelector: "setTimestamp:",
+            windowSelector: "setWindow:",
+            viewSelector: "setView:",
+            firstTouchSelector: "_setIsFirstTouchForView:",
+            hidSelector: NSStringFromSelector(hidSelector),
+        ]
+        for (selector, name) in selectorNames where !probe.responds(to: selector) {
+            throw UKPerfTouchError(
+                "private UITouch selector unavailable: \(name); runtime candidates: "
+                    + Self.runtimeSelectors(on: probe)
+            )
+        }
+        guard UIApplication.shared.responds(to: touchesEventSelector)
+                || UIApplication.shared.responds(to: touchesEventForWindowSelector) else {
+            throw UKPerfTouchError(
+                "private UIApplication selector unavailable: "
+                    + "_touchesEvent / _touchesEventForWindow:; runtime candidates: "
+                    + Self.runtimeSelectors(on: UIApplication.shared)
+            )
+        }
+        let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW)
+        guard let symbol = dlsym(
+            handle ?? UnsafeMutableRawPointer(bitPattern: -2),
+            "IOHIDEventCreateDigitizerFingerEvent"
+        ) else {
+            throw UKPerfTouchError(
+                "dlsym unavailable: IOHIDEventCreateDigitizerFingerEvent; "
+                    + (String(cString: dlerror()) )
+            )
+        }
+        fingerEventFactory = unsafeBitCast(symbol, to: FingerEventFactory.self)
+    }
+
+    func send(_ phase: UITouch.Phase, touch: UITouch, point: CGPoint, in window: UIWindow,
+              timestamp: TimeInterval) throws {
+        let eventValue = UIApplication.shared
+            .perform(touchesEventSelector)?.takeUnretainedValue()
+            ?? UIApplication.shared
+                .perform(touchesEventForWindowSelector, with: window)?.takeUnretainedValue()
+        guard let event = eventValue as? UIEvent else {
+            throw UKPerfTouchError(
+                "UIApplication._touchesEvent / _touchesEventForWindow: returned no UIEvent"
+            )
+        }
+        guard event.responds(to: clearTouchesSelector), event.responds(to: addTouchSelector) else {
+            throw UKPerfTouchError(
+                "private UIEvent selector unavailable: _clearTouches / "
+                    + "_addTouch:forDelayedDelivery:; runtime candidates: "
+                    + Self.runtimeSelectors(on: event)
+            )
+        }
+        _ = event.perform(clearTouchesSelector)
+        guard let eventTimestampSelector = eventTimestampSelectors.first(
+            where: { event.responds(to: $0) }
+        ) else {
+            throw UKPerfTouchError(
+                "private UIEvent selector unavailable: setTimestamp: / _setTimestamp:; "
+                    + "runtime candidates: \(Self.runtimeSelectors(on: event))"
+            )
+        }
+        call(event, eventTimestampSelector, timestamp, as: Timestamp.self)
+        let reset = phase == .began ? ObjCBool(true) : ObjCBool(false)
+        call(touch, locationSelector, point, reset, as: PointBool.self)
+        call(touch, timestampSelector, timestamp, as: Timestamp.self)
+        call(touch, phaseSelector, phase.rawValue, as: Phase.self)
+        call(touch, windowSelector, window, as: Object.self)
+        let view = window.hitTest(point, with: event) ?? window
+        call(touch, viewSelector, view, as: Object.self)
+        call(touch, firstTouchSelector, ObjCBool(phase == .began), as: BoolValue.self)
+
+        let bounds = window.screen.bounds
+        let hidEvent = fingerEventFactory(
+            kCFAllocatorDefault,
+            mach_absolute_time(),
+            0,
+            1,
+            0b111,
+            Float(point.x / bounds.width),
+            Float(point.y / bounds.height),
+            0,
+            phase == .ended ? 0 : 1,
+            0,
+            phase == .ended ? 0 : 1,
+            phase == .ended ? 0 : 1,
+            0
+        )
+        guard let hidEvent else {
+            throw UKPerfTouchError("IOHIDEventCreateDigitizerFingerEvent returned null")
+        }
+        call(touch, hidSelector, hidEvent, as: HidEvent.self)
+        call(event, addTouchSelector, touch, ObjCBool(false), as: AddTouch.self)
+        UIApplication.shared.sendEvent(event)
+        Unmanaged<AnyObject>.fromOpaque(UnsafeRawPointer(hidEvent)).release()
+        if phase == .ended {
+            _ = event.perform(clearTouchesSelector)
+        }
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ argument: AnyObject?,
+                         as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: Object.self)
+        body(object, selector, argument)
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ first: Any,
+                         _ second: Any, as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: PointBool.self)
+        body(object, selector, unsafeBitCast(first, to: CGPoint.self), unsafeBitCast(second, to: ObjCBool.self))
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ argument: Int, as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: Phase.self)
+        body(object, selector, argument)
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ argument: TimeInterval, as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: Timestamp.self)
+        body(object, selector, argument)
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ argument: ObjCBool, as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: BoolValue.self)
+        body(object, selector, argument)
+    }
+
+    private func call<T>(_ object: AnyObject, _ selector: Selector, _ argument: OpaquePointer, as type: T.Type) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: HidEvent.self)
+        body(object, selector, argument)
+    }
+
+    private func call<T>(
+        _ object: AnyObject, _ selector: Selector, _ touch: AnyObject, _ delayed: ObjCBool, as type: T.Type
+    ) {
+        let function = unsafeBitCast(object.method(for: selector), to: T.self)
+        let body = unsafeBitCast(function, to: AddTouch.self)
+        body(object, selector, touch, delayed)
+    }
+
+    private static func runtimeSelectors(on object: AnyObject) -> String {
+        var current = object_getClass(object)
+        var values: [String] = []
+        while let type = current, values.count < 80 {
+            var count: UInt32 = 0
+            if let methods = class_copyMethodList(type, &count) {
+                values.append(contentsOf: (0..<Int(count)).map {
+                    String(cString: sel_getName(method_getName(methods[$0])))
+                }.filter {
+                    let value = $0.lowercased()
+                    return value.contains("hid") || value.contains("event")
+                        || value.contains("location") || value.contains("touch")
+                        || value.contains("phase") || value.contains("timestamp")
+                })
+                free(methods)
+            }
+            current = class_getSuperclass(type)
+        }
+        return values.sorted().joined(separator: ",")
+    }
+
+}
+
+// MARK: - Receipts and diagnostics
+
+struct UKPerfTouchGestureEvidence: Encodable {
+    let index: Int
+    let direction: String
+    let startMach: UInt64
+    let endMach: UInt64
+    let moved: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case index, direction, moved
+        case startMach = "start_mach"
+        case endMach = "end_mach"
+    }
+}
+
+struct UKPerfTouchCondition: Encodable {
+    let thermal: Int
+    let lowPower: Bool
+
+    @MainActor static var current: Self {
+        Self(
+            thermal: ProcessInfo.processInfo.thermalState.rawValue,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case thermal
+        case lowPower = "low_power"
+    }
+}
+
+struct UKPerfTouchReceipt: Encodable {
+    let version = 2
+    let page: String
+    let gestures: [UKPerfTouchGestureEvidence]
+    let conditions: [UKPerfTouchCondition]
+}
+
+enum UKPerfTouchTrace {
+    private static let log = OSLog(
+        subsystem: "com.sfenton.fst.page-scroll", category: .dynamicTracing
+    )
+
+    @MainActor
+    static func event(_ name: StaticString, line: String) {
+        os_signpost(.event, log: log, name: name)
+        write(line)
+    }
+
+    @MainActor
+    static func receipt(_ receipt: UKPerfTouchReceipt) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(receipt), let json = String(data: data, encoding: .utf8) else {
+            fail("receipt encoding failed")
+            exit(EX_SOFTWARE)
+        }
+        write("FST_PERF_RECEIPT \(json)")
+    }
+
+    @MainActor
+    static func gestureBegan(
+        index: Int,
+        direction: UKPerfTouchDirection,
+        startMach: UInt64,
+        condition: UKPerfTouchCondition
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfTouchGestureBegan",
+            "index=%{public}d direction=%{public}d start_mach=%{public}llu thermal=%{public}d low_power=%{public}d",
+            Int32(index),
+            direction == .forward ? Int32(1) : Int32(-1),
+            startMach,
+            Int32(condition.thermal),
+            condition.lowPower ? 1 : 0
+        )
+    }
+
+    @MainActor
+    static func gestureEnded(index: Int, endMach: UInt64) {
+        os_signpost(
+            .event, log: log, name: "PerfTouchGestureEnded",
+            "index=%{public}d end_mach=%{public}llu", Int32(index), endMach
+        )
+    }
+
+    @MainActor
+    fileprivate static func fail(_ message: String) {
+        os_signpost(.event, log: log, name: "PerfFailed")
+        write("FST_PERF_DRIVER_ERROR \(message.replacingOccurrences(of: "\n", with: " "))")
+    }
+
+    @MainActor
+    private static func write(_ line: String) {
+        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+        fflush(stdout)
+    }
+}
+
+private struct UKPerfTouchError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+}
+#endif
