@@ -258,6 +258,14 @@ seven candidate p99s were about 25 ms, versus about 20.84 ms in seven
 controls. All eight speed handoffs were independently witnessed. The hint
 is not in the normal app. Receipts: `speed-handoff-fast-{a1,b1}`.
 
+This result is for the callback-order correction, not the initial proposed
+patch. The unmodified trial required the contact hint to still be armed
+in `scrollViewWillEndDragging`. On all eight ordinary releases UIKit still
+reported tracking, but the hint had already disarmed. Zero coasts exercised
+the initial treatment. Keeping the genuine contact eligibility until the
+release callback yielded eight witnessed starts and stops in the corrected
+arm (`fast-phase-treatment/ordinary-{native,ordered}.json`).
+
 A narrower handoff armed only above one viewport per second and returned
 control to UIKit below half a viewport per second. In A/B then B/A order,
 5/8 and 7/8 inputs matched the predeclared position, speed and travel
@@ -271,6 +279,18 @@ eight-flick negative never armed. The complete-workload hitch counts did
 not improve consistently (6 to 4, then 7 to 11), and whole-device GPU
 samples do not establish energy cost. Kept in the fixture, not the normal
 app: `screen-handoff-{a1,b1,b2,a2,ordinary}`.
+
+On **Songs**, the same binary and fast gesture driver also showed an
+early-only benefit. With 1,512 songs and no publication change, 13 of
+16 pairs matched across A/B and B/A. Twelve matched candidates met the
+first-400-ms sample budget, versus two controls. The other three pairs
+are retained but excluded from this matched comparison. None of the 16
+candidate or 16 control coasts met the full budget. Three candidate p99s
+were 16.67 ms rather than 20.84 ms in the first ordering; this did not
+repeat in reverse order. The candidates had two then one reported hitches
+over complete coasts, versus zero in both controls. Do not enable the
+shared hint based on its early result. Private receipts:
+`songs-screen-handoff-{a1,b1,b2,a2}`.
 
 Spreading exact UIKit fits for the first 43 continuation items over actual
 display updates reduced final snapshot time from **16.7 to 4.1 ms** in a
