@@ -156,11 +156,19 @@ def _interval(document: dict, kind: str, index: int) -> dict:
         or not _integer(value.get("travel"))
         or abs(value["travel"]) >= 1 << 31
         or (kind == "coast" and (
-            value.get("direction") not in (-1, 1)
+            value.get("direction") not in (-1, 0, 1)
             or not _integer(value.get("release_velocity_pt_s"))
             or abs(value["release_velocity_pt_s"]) >= 1 << 31
             or not _integer(value.get("deceleration_rate_ppm"))
             or not 0 < value["deceleration_rate_ppm"] < 1_000_000
+            or (
+                not value["completed"]
+                and (value["direction"] != 0 or value["travel"] != 0)
+            )
+            or (
+                value["completed"]
+                and (value["direction"] not in (-1, 1) or value["travel"] == 0)
+            )
         ))
     ):
         raise EvidenceError(f"invalid-{kind}-markers")
@@ -436,11 +444,16 @@ def _score(directory: Path) -> dict:
         gesture_issues = []
         contact_sign = (contact["travel"] > 0) - (contact["travel"] < 0)
         coast_sign = (coast["travel"] > 0) - (coast["travel"] < 0)
-        if not contact["completed"] or not coast["completed"]:
+        boundary_stop = (
+            not coast["completed"]
+            and coast["direction"] == 0
+            and coast["travel"] == 0
+        )
+        if not contact["completed"] or (not coast["completed"] and not boundary_stop):
             gesture_issues.append("incomplete-native-interval")
         if contact_sign != expected:
             gesture_issues.append("contact-direction-mismatch")
-        if coast["direction"] != expected or coast_sign != expected:
+        if not boundary_stop and (coast["direction"] != expected or coast_sign != expected):
             gesture_issues.append("coast-direction-mismatch")
         if (
             contact["start_ns"] < gesture_start - MAX_BOUNDARY_MATCH_NS
@@ -452,7 +465,7 @@ def _score(directory: Path) -> dict:
             gesture_issues.append("coast-not-paired-with-release")
         velocity = coast["release_velocity_pt_s"]
 
-        fast_end = _fast_coast_end(coast)
+        fast_end = coast["start_ns"] if boundary_stop else _fast_coast_end(coast)
         tail_start = fast_end if fast_end is not None else coast["start_ns"]
         fast_end = fast_end if fast_end is not None else coast["start_ns"]
 
@@ -478,7 +491,7 @@ def _score(directory: Path) -> dict:
                 "unavailable-no-offset-marker-before-threshold",
                 contact["start_ns"],
                 gate_role="fast-coast",
-                allow_empty=abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
+                allow_empty=boundary_stop or abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
             ),
             "tail": _window(
                 "modeled-fast-cut-to-settle",

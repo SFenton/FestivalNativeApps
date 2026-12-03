@@ -278,6 +278,26 @@ class LiveFlickScoreTests(unittest.TestCase):
         self.assertEqual(report["status"], "pass")
         self.assertTrue(all("gesture" in hitch for hitch in pooled["hitches"]))
 
+    def test_zero_travel_boundary_stop_is_excluded_from_fast_coast_pool(self):
+        write_capture(self.directory)
+        document = json.loads(self.directory.joinpath("page-markers.json").read_text())
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(document))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["gestures"][0]["issues"], [])
+        self.assertEqual(
+            report["gestures"][0]["windows"]["fast-coast"]["measurement_status"],
+            "not-applicable",
+        )
+        self.assertEqual(report["pooled"]["fast-coast"]["interval_count"], 84)
+
 
 if __name__ == "__main__":
     unittest.main()
