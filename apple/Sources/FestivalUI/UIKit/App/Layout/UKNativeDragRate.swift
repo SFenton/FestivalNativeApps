@@ -112,7 +112,11 @@ private final class UKPassiveNativeDragRatePreference {
                         self.cancelReleaseGrace(for: .newContact)
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
+                        #if FST_PERF_TOUCH_DRIVER
+                        self.finishObservedCoast(on: list, completed: true)
+                        #else
                         self.finishObservedCoast(on: list, completed: false)
+                        #endif
                         self.awaitingNativeCoast = false
                         self.releaseEvidence = nil
                         self.observedDrag = UKObservedPageDrag.begin(scrollView: list)

@@ -246,6 +246,18 @@ final class UKGlobalSearchViewController:
         if model.query != text { model.query = text }
     }
 
+    #if FST_PERF_TOUCH_DRIVER
+    /// Seeds the fixed song-only query used by the in-app physical-device perf driver.
+    func ukPerfPopulateSongResults() {
+        loadViewIfNeeded()
+        model.scope = .songs
+        model.query = "e"
+        scopeControl.selectedSegmentIndex = GlobalSearchScope.allCases.firstIndex(of: .songs) ?? 0
+        searchController.searchBar.text = model.query
+        bottomField?.text = model.query
+    }
+    #endif
+
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
         model.submit()
         searchBar.searchTextField.resignFirstResponder()

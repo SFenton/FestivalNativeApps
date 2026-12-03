@@ -156,7 +156,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 ## A/B queue (device, in-app driver; one arm change at a time vs. last kept build)
 | # | Candidate | Branch / commit | Pages to measure | Status |
 |---|---|---|---|---|
-| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf | suggestions (flicks ×2, sustained), songs | waiting on I6 |
+| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf `7f8251a41` | suggestions (flicks ×2, sustained), songs | smoke done; deep-flick baseline pending |
 | 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace `3f787af90` (P9) + `9e5a45bc0` (O1) | suggestions, songs, leaderboards, rivals | ready |
 | 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
 | 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
@@ -194,3 +194,36 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 11:55 — **I11 done**: P3 `0738dba24` (worktree t3-0374f199). Shared UKMeasuredHeightCache; migrated
   Suggestions card/item/row caches, fitted-card batches (Suggestions + Player Bands), Songs metadata plans
   (Songs, Shop, First Run). Builds/tests green. Rebase conflict surface with O3: Suggestions sizeForItemAt.
+- 13:00 — **I6 done**: in-app driver `7f8251a41` (FST_PERF_TOUCH_DRIVER-gated; `--driver inapp`).
+  First on-device numbers this campaign (prod backend, in-app driver):
+  | Capture | Contact p99 / n (per gesture) | Fast-coast p99 | Release pt/s |
+  |---|---|---|---|
+  | Suggestions flicks | 8.341/47, 8.342/47, **16.670/49**, 8.342/48 | 8.341, 8.339, 8.342, 8.342 (pass) | 1561,1591,1554,-1553 |
+  | Suggestions sustained | 8.342/196, 8.341/200, 8.342/200, 8.342/201 (797 total) | 8.338, 8.342, 8.336, 8.342 | ~395 |
+  | Songs flicks | **25.004/43**, 8.341/46, 8.342/45, 8.342/44 | 8.340, 8.342, 8.342, 8.342 | ~1560 |
+  Findings: (a) fast-coast gate already PASSES on Suggestions/Songs at ~1550 pt/s; tail is 20.84 ms
+  (48 Hz) report-only as expected. (b) flicks only travel ~1,440 pt → never reach continuation batches
+  (where Suggestions' append/fit work lives) → workload too gentle. (c) contact fails are single-frame
+  hitches (1 of ~47); per-gesture p99 == max at n<100 → need pooled contact grading (≥300 intervals).
+  Next: I12 adds `deep-flicks` workload (≥3,500 pt/s, chained forward flicks deep into continuations)
+  + pooled per-run gates; baseline ×2.
+- 13:03 — Dispatched **I12** (MAI, shared checkout + device): deep-flicks/deep-drags workloads, pooled gates, more pages registered, baseline (Suggestions ×2, Songs, each new page). Dispatched **T3** (Terra): merge driver 7f8251a41 into all 9 candidate branches/worktrees.
+- 13:05 — **T3 done**: driver 7f8251a41 merged into all candidates (O1 `87c66a3d4` — UKEdgeFades conflict
+  resolved keeping relocation + driver hooks; O2 `2efe6a943`; P1 `d109a34f7`; O4 `956eee1df`; O3 `63efd776d`;
+  O5 `c50bdbb02`; P5 `e48879bb6`; P6 `12b3f0f16`; P3 `d6d88b580`). macOS swift builds pass (iOS-only driver
+  code not compiled there — first A/B build per arm is the iOS check).
+- 14:49 — **I12 done** (HEAD `9ba50a828`): `deep-flicks` workload (16 flicks, release ~4,300–4,500 pt/s,
+  250–400 ms gaps), pooled gates, page registry (12 pages). **Baseline (in-app driver, prod)**:
+  | Capture | Depth / batches | Contact p99 / n / hitches | Fast-coast p99 / n / hitches | Tail |
+  |---|---|---|---|---|
+  | base-sugg-deep-1 | 18,793 / 6 | **16.67** / 312 / 22 | **20.84** / 813 / 513 | 20.84 |
+  | base-sugg-deep-2 | 18,798 / 6 | **16.67** / 306 / 22 | **20.84** / 808 / 514 | 20.84 |
+  | base-songs-deep-1 | 70,390 / 0 | **16.67** / 331 / 5 | **12.50** / 614 / 22 | 20.84 |
+  Run-to-run variance is tiny (hitches 22/22, 513/514) → A/B resolution is good.
+  Observations: Suggestions fast-coast is 63% at 48 Hz (20.84 ms) — a rate-selection problem, not
+  sporadic hitches; Songs fast-coast drops to 80 Hz (12.5 ms) 22×. Contact hitches cluster in first
+  ~28 ms of a gesture (catching a coasting list). Appends happen in gaps, not scored windows. Suspect:
+  Suggestions (18.8k pt total) may hit content end while the modeled window still counts as fast.
+  Pages not gradeable yet: Song Leaderboard (readiness timeout), Search (1-char query < 2 min),
+  Settings (no coast signpost), Song Detail (marker count 15/16).
+- 14:52 — Dispatched **R3** (Opus high, offline): is Suggestions' 48 Hz fast-coast real or content-end/next-contact artifact; touch-down hitch cause; ranked experiments. Dispatched **T4** (Terra, device): merge HEAD into O1 arm, A/B O1 deep-flicks (sugg ×2, songs ×1) + baseline re-check base-sugg-deep-3.

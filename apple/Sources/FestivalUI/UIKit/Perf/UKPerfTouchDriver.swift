@@ -74,6 +74,8 @@ private struct UKPerfTouchPage {
         case selectedPlayer
         case search
         case notifications
+        case songDetail
+        case songLeaderboard
     }
 
     let name: String
@@ -107,8 +109,20 @@ private struct UKPerfTouchPage {
             destination: .route(.shop)
         ),
         .init(
-            name: "search", observedPage: .globalSearch, scrollIdentifier: nil,
+            name: "global-search", observedPage: .globalSearch, scrollIdentifier: nil,
             destination: .search
+        ),
+        .init(
+            name: "settings", observedPage: .settings, scrollIdentifier: "fst.settings.page.scroll",
+            destination: .section(.settings)
+        ),
+        .init(
+            name: "song-detail", observedPage: .songDetail,
+            scrollIdentifier: "fst.song-detail.scroll", destination: .songDetail
+        ),
+        .init(
+            name: "song-leaderboard", observedPage: .songLeaderboard,
+            scrollIdentifier: "fst.song-leaderboard.rows", destination: .songLeaderboard
         ),
         .init(
             name: "player-profile", observedPage: .playerProfile,
@@ -120,7 +134,7 @@ private struct UKPerfTouchPage {
         ),
     ]
 
-    func open(on root: UKRootViewController) throws {
+    func open(on root: UKRootViewController) async throws {
         root.dismiss(animated: false)
         switch destination {
         case let .section(section):
@@ -134,9 +148,27 @@ private struct UKPerfTouchPage {
             root.openRoute(.player(accountId: player.accountId, displayName: player.displayName))
         case .search:
             root.openSearch()
+            root.searchController?.ukPerfPopulateSongResults()
         case .notifications:
             root.presentNotifications()
+        case .songDetail:
+            let song = try await Self.perfCatalogueSong(in: root)
+            root.openRoute(.songDetail(song))
+        case .songLeaderboard:
+            let song = try await Self.perfCatalogueSong(in: root)
+            root.openRoute(.songLeaderboard(song, .lead, 1))
         }
+    }
+
+    private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
+        root.select(.songs)
+        let songs = try await root.session.catalog().catalog.songs
+        guard let song = songs.first(where: {
+            $0.difficulty?.chartedValue(for: .lead) != nil
+        }) ?? songs.first else {
+            throw UKPerfTouchError("the production catalogue did not contain a song")
+        }
+        return song
     }
 
     func scroll(in window: UIWindow) -> UIScrollView? {
@@ -204,19 +236,23 @@ private final class UKPerfTouchRun {
             root.dismiss(animated: false)
             try await Task.sleep(for: .milliseconds(250))
         }
-        try page.open(on: root)
+        try await page.open(on: root)
         let scroll = try await readyScroll(timeout: 45)
         UKPerfTouchTrace.event("PerfReady", line: "FST_PERF_READY page=\(page.name)")
         try await Task.sleep(for: .seconds(2))
 
         var gestures: [UKPerfTouchGestureEvidence] = []
         var conditions: [UKPerfTouchCondition] = []
-        for step in plan.gestures {
+        for (offset, step) in plan.gestures.enumerated() {
             guard let window = scroll.window,
                   let activeScroll = page.scroll(in: window) else {
                 throw UKPerfTouchError("page \(page.name) disappeared before gesture \(gestures.count + 1)")
             }
-            try await prepareRange(step, on: activeScroll)
+            try await prepareRange(
+                step,
+                on: activeScroll,
+                allowBoundaryReset: !(plan.workload.isDeep && page.name == "suggestions")
+            )
             let runner = UKPerfTouchGestureRunner(injector: injector)
             gestureRunner = runner
             let condition = UKPerfTouchCondition.current
@@ -226,8 +262,13 @@ private final class UKPerfTouchRun {
             )
             gestures.append(evidence)
             gestureRunner = nil
-            try await waitForNativeCoast(activeScroll, timeout: 120)
-            try await Task.sleep(for: .milliseconds(250))
+            let isLast = offset == plan.gestures.count - 1
+            if !isLast, let gap = step.gapAfter {
+                try await Task.sleep(for: .milliseconds(Int((gap * 1_000).rounded())))
+            } else {
+                try await waitForNativeCoast(activeScroll, timeout: 120)
+                if !isLast { try await Task.sleep(for: .milliseconds(250)) }
+            }
         }
         let receipt = UKPerfTouchReceipt(
             page: page.name, gestures: gestures, conditions: conditions
@@ -237,18 +278,39 @@ private final class UKPerfTouchRun {
             "PerfPlanComplete",
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
+        exit(EXIT_SUCCESS)
     }
 
-    private func prepareRange(_ gesture: UKPerfTouchGesture, on scroll: UIScrollView) async throws {
+    private func prepareRange(
+        _ gesture: UKPerfTouchGesture,
+        on scroll: UIScrollView,
+        allowBoundaryReset: Bool
+    ) async throws {
+        let deadline = CACurrentMediaTime() + 5
         let inset = scroll.adjustedContentInset
         let lower = -inset.top
-        let upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        var upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
         let required = abs(gesture.endY - gesture.startY) * scroll.bounds.height
-        let offset = scroll.contentOffset.y
-        let needsReset = gesture.direction == .forward
+        var offset = scroll.contentOffset.y
+        var needsReset = gesture.direction == .forward
             ? upper - offset < required
             : offset - lower < required
+        while needsReset, !allowBoundaryReset, CACurrentMediaTime() < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            upper = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+            offset = scroll.contentOffset.y
+            needsReset = gesture.direction == .forward
+                ? upper - offset < required
+                : offset - lower < required
+        }
         guard needsReset else { return }
+        guard allowBoundaryReset else {
+            let available = gesture.direction == .forward ? upper - offset : offset - lower
+            throw UKPerfTouchError(
+                "page \(page.name) exhausted deep \(gesture.direction.rawValue) range: "
+                    + "\(Int(available.rounded())) of \(Int(required.rounded())) pt"
+            )
+        }
         let target = gesture.direction == .forward ? lower : upper
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: false)
         scroll.layoutIfNeeded()
@@ -726,6 +788,14 @@ enum UKPerfTouchTrace {
     static func event(_ name: StaticString, line: String) {
         os_signpost(.event, log: log, name: name)
         write(line)
+    }
+
+    @MainActor
+    static func suggestionsBatchAppend() {
+        event(
+            "PerfSuggestionsBatchAppend",
+            line: "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append"
+        )
     }
 
     @MainActor

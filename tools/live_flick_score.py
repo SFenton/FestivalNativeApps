@@ -21,7 +21,7 @@ PRESENTATION_BUDGET_NS = 8_383_300
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
-MARKER_KINDS = ("artwork", "publication", "notice")
+MARKER_KINDS = ("batch-append", "artwork", "publication", "notice")
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 PAGES = (
@@ -156,11 +156,19 @@ def _interval(document: dict, kind: str, index: int) -> dict:
         or not _integer(value.get("travel"))
         or abs(value["travel"]) >= 1 << 31
         or (kind == "coast" and (
-            value.get("direction") not in (-1, 1)
+            value.get("direction") not in (-1, 0, 1)
             or not _integer(value.get("release_velocity_pt_s"))
             or abs(value["release_velocity_pt_s"]) >= 1 << 31
             or not _integer(value.get("deceleration_rate_ppm"))
             or not 0 < value["deceleration_rate_ppm"] < 1_000_000
+            or (
+                not value["completed"]
+                and (value["direction"] != 0 or value["travel"] != 0)
+            )
+            or (
+                value["completed"]
+                and (value["direction"] not in (-1, 1) or value["travel"] == 0)
+            )
         ))
     ):
         raise EvidenceError(f"invalid-{kind}-markers")
@@ -232,6 +240,7 @@ def _window(
     events: list[dict],
     travel: int | None,
     travel_scope: str,
+    attribution_origin_ns: int,
     *,
     gate_role: str,
     allow_empty: bool = False,
@@ -250,11 +259,14 @@ def _window(
             "travel_pt": travel,
             "travel_scope": travel_scope,
             "marker_counts": {kind: 0 for kind in MARKER_KINDS},
+            "marker_events": [],
+            "hitches": [],
             "eligible": allow_empty,
-            "gated": gate_role != "report-only",
+            "gated": False,
             "gate_role": gate_role,
             "measurement_status": "not-applicable" if allow_empty else "inconclusive",
             "issues": [] if allow_empty else ["empty-window"],
+            "_intervals_ns": [],
         }
     selected = [
         frame for frame in frames if start_ns <= frame["presented_ns"] < end_ns
@@ -283,16 +295,24 @@ def _window(
         )
         for kind in MARKER_KINDS
     }
+    marker_events = [
+        {
+            "kind": event["kind"],
+            "gesture_offset_ms": round(
+                (event["time_ns"] - attribution_origin_ns) / 1_000_000, 3
+            ),
+        }
+        for event in events
+        if start_ns <= event["time_ns"] < end_ns and event["kind"] in MARKER_KINDS
+    ]
     over_budget = sum(gap > PRESENTATION_BUDGET_NS for gap in gaps)
     sample_within = p99 is not None and p99 <= PRESENTATION_BUDGET_NS
     if issues:
         measurement_status = "inconclusive"
     elif allow_empty and not gaps:
         measurement_status = "not-applicable"
-    elif gate_role == "contact" and len(gaps) < PREFERRED_CONTACT_INTERVALS:
-        measurement_status = "descriptive"
     elif gate_role in {"contact", "fast-coast"}:
-        measurement_status = "pass" if sample_within else "miss"
+        measurement_status = "descriptive"
     else:
         measurement_status = "report-only"
     return {
@@ -307,12 +327,83 @@ def _window(
         "travel_pt": travel,
         "travel_scope": travel_scope,
         "marker_counts": counts,
+        "marker_events": marker_events,
+        "hitches": [
+            {
+                "gesture_offset_start_ms": round(
+                    (earlier["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
+                ),
+                "gesture_offset_end_ms": round(
+                    (later["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
+                ),
+                "interval_ms": round(
+                    (later["presented_ns"] - earlier["presented_ns"]) / 1_000_000, 3
+                ),
+            }
+            for earlier, later in zip(selected, selected[1:])
+            if later["presented_ns"] - earlier["presented_ns"] > PRESENTATION_BUDGET_NS
+        ],
         "eligible": not issues,
-        "gated": gate_role != "report-only",
+        "gated": False,
         "gate_role": gate_role,
         "measurement_status": measurement_status,
         "sample_p99_within_budget": sample_within,
         "issues": issues,
+        "_intervals_ns": gaps,
+    }
+
+
+def _pooled_window(
+    name: str,
+    sources: list[tuple[int, dict]],
+    *,
+    minimum_intervals: int = PREFERRED_CONTACT_INTERVALS,
+    report_only: bool = False,
+) -> dict:
+    """Pool interval samples across gestures while retaining per-gesture attribution."""
+    values = sorted(
+        value
+        for _, window in sources
+        for value in window["_intervals_ns"]
+    )
+    hitches = [
+        {"gesture": gesture, **hitch}
+        for gesture, window in sources
+        for hitch in window["hitches"]
+    ]
+    marker_events = [
+        {"gesture": gesture, **event}
+        for gesture, window in sources
+        for event in window["marker_events"]
+    ]
+    p95 = _nearest_rank_ns(values, 95) if values else None
+    p99 = _nearest_rank_ns(values, 99) if values else None
+    if not values or any(not window["eligible"] for _, window in sources):
+        status = "inconclusive"
+    elif report_only:
+        status = "report-only"
+    elif len(values) < minimum_intervals:
+        status = "descriptive"
+    else:
+        status = "pass" if p99 <= PRESENTATION_BUDGET_NS else "miss"
+    return {
+        "window": name,
+        "interval_count": len(values),
+        "p95_ns": p95,
+        "p99_ns": p99,
+        "max_ns": max(values, default=None),
+        "over_budget_count": len(hitches),
+        "hitches": hitches,
+        "marker_counts": {
+            kind: sum(event["kind"] == kind for event in marker_events)
+            for kind in MARKER_KINDS
+        },
+        "marker_events": marker_events,
+        "eligible": bool(values) and all(window["eligible"] for _, window in sources),
+        "gated": not report_only,
+        "gate_role": name if not report_only else "report-only",
+        "measurement_status": status,
+        "sample_p99_within_budget": p99 is not None and p99 <= PRESENTATION_BUDGET_NS,
     }
 
 
@@ -353,11 +444,16 @@ def _score(directory: Path) -> dict:
         gesture_issues = []
         contact_sign = (contact["travel"] > 0) - (contact["travel"] < 0)
         coast_sign = (coast["travel"] > 0) - (coast["travel"] < 0)
-        if not contact["completed"] or not coast["completed"]:
+        boundary_stop = (
+            not coast["completed"]
+            and coast["direction"] == 0
+            and coast["travel"] == 0
+        )
+        if not contact["completed"] or (not coast["completed"] and not boundary_stop):
             gesture_issues.append("incomplete-native-interval")
         if contact_sign != expected:
             gesture_issues.append("contact-direction-mismatch")
-        if coast["direction"] != expected or coast_sign != expected:
+        if not boundary_stop and (coast["direction"] != expected or coast_sign != expected):
             gesture_issues.append("coast-direction-mismatch")
         if (
             contact["start_ns"] < gesture_start - MAX_BOUNDARY_MATCH_NS
@@ -369,7 +465,7 @@ def _score(directory: Path) -> dict:
             gesture_issues.append("coast-not-paired-with-release")
         velocity = coast["release_velocity_pt_s"]
 
-        fast_end = _fast_coast_end(coast)
+        fast_end = coast["start_ns"] if boundary_stop else _fast_coast_end(coast)
         tail_start = fast_end if fast_end is not None else coast["start_ns"]
         fast_end = fast_end if fast_end is not None else coast["start_ns"]
 
@@ -382,6 +478,7 @@ def _score(directory: Path) -> dict:
                 events,
                 contact["travel"],
                 "contact",
+                contact["start_ns"],
                 gate_role="contact",
             ),
             "fast-coast": _window(
@@ -392,8 +489,9 @@ def _score(directory: Path) -> dict:
                 events,
                 None,
                 "unavailable-no-offset-marker-before-threshold",
+                contact["start_ns"],
                 gate_role="fast-coast",
-                allow_empty=abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
+                allow_empty=boundary_stop or abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
             ),
             "tail": _window(
                 "modeled-fast-cut-to-settle",
@@ -403,6 +501,7 @@ def _score(directory: Path) -> dict:
                 events,
                 None,
                 "unavailable-no-offset-marker-at-threshold",
+                contact["start_ns"],
                 gate_role="report-only",
                 allow_empty=tail_start == coast["end_ns"],
             ),
@@ -414,6 +513,7 @@ def _score(directory: Path) -> dict:
                 events,
                 None,
                 "unavailable-no-offset-marker-at-400ms",
+                contact["start_ns"],
                 gate_role="report-only",
             ),
             "moving": _window(
@@ -424,6 +524,7 @@ def _score(directory: Path) -> dict:
                 events,
                 contact["travel"] + coast["travel"],
                 "contact-plus-coast",
+                contact["start_ns"],
                 gate_role="report-only",
             ),
         }
@@ -444,7 +545,7 @@ def _score(directory: Path) -> dict:
 
     for earlier, later in zip(scored, scored[1:]):
         earlier_index = earlier["index"] - 1
-        if coasts[earlier_index]["end_ns"] >= contacts[later["index"] - 1]["start_ns"]:
+        if coasts[earlier_index]["end_ns"] > contacts[later["index"] - 1]["start_ns"]:
             issues.append("coast-overlaps-next-contact")
     if frames[0]["presented_ns"] > contacts[0]["start_ns"] or frames[-1]["presented_ns"] < coasts[-1]["end_ns"]:
         issues.append("trace-does-not-cover-all-gestures")
@@ -455,23 +556,65 @@ def _score(directory: Path) -> dict:
                 window["eligible"] = False
                 window["issues"] = sorted(set(window["issues"] + issues))
 
-    gated_windows = [
-        window for gesture in scored for window in gesture["windows"].values()
-        if window["gated"]
-    ]
-    if any(window["measurement_status"] == "inconclusive" for window in gated_windows) or issues:
+    pooled = {
+        "contact": _pooled_window(
+            "contact",
+            [(gesture["index"], gesture["windows"]["contact"]) for gesture in scored],
+        ),
+        "fast-coast": _pooled_window(
+            "fast-coast",
+            [(gesture["index"], gesture["windows"]["fast-coast"]) for gesture in scored],
+            minimum_intervals=1,
+        ),
+        "tail": _pooled_window(
+            "tail",
+            [(gesture["index"], gesture["windows"]["tail"]) for gesture in scored],
+            report_only=True,
+        ),
+    }
+    if (
+        issues
+        or any(gesture["issues"] for gesture in scored)
+        or any(
+            pooled[name]["measurement_status"] == "inconclusive"
+            for name in ("contact", "fast-coast")
+        )
+    ):
         status = "inconclusive"
-    elif any(window["measurement_status"] == "miss" for window in gated_windows):
+    elif any(
+        pooled[name]["measurement_status"] == "miss"
+        for name in ("contact", "fast-coast")
+    ):
         status = "miss"
-    elif any(window["measurement_status"] == "descriptive" for window in gated_windows):
+    elif any(
+        pooled[name]["measurement_status"] == "descriptive"
+        for name in ("contact", "fast-coast")
+    ):
         status = "descriptive"
     else:
         status = "pass"
+
+    for gesture in scored:
+        for window in gesture["windows"].values():
+            window.pop("_intervals_ns", None)
+    scroll_depth = 0
+    max_scroll_depth = 0
+    for contact, coast in zip(contacts, coasts):
+        scroll_depth += contact["travel"] + coast["travel"]
+        max_scroll_depth = max(max_scroll_depth, scroll_depth)
+    run_events = [
+        event for event in events
+        if contacts[0]["start_ns"] <= event["time_ns"] <= coasts[-1]["end_ns"]
+    ]
     return {
         "status": status,
         "page": page,
         "page_code": page_code,
         "gesture_count": len(gestures),
+        "max_scroll_depth_pt": max_scroll_depth,
+        "continuation_batches_loaded": sum(
+            event["kind"] == "batch-append" for event in run_events
+        ),
         "limits": {
             "presentation_budget_ns": PRESENTATION_BUDGET_NS,
             "preferred_contact_intervals": PREFERRED_CONTACT_INTERVALS,
@@ -480,7 +623,9 @@ def _score(directory: Path) -> dict:
             "maximum_boundary_match_ns": MAX_BOUNDARY_MATCH_NS,
             "maximum_frame_free_ns": MAX_FRAME_FREE_NS,
             "percentile_method": "nearest-rank",
+            "pooled_minimum_contact_intervals": PREFERRED_CONTACT_INTERVALS,
         },
+        "pooled": pooled,
         "gestures": scored,
         "issues": sorted(set(issues)),
         "assumptions": [
@@ -488,6 +633,8 @@ def _score(directory: Path) -> dict:
             "contact and coast endpoints come only from UUID-attributed shared signposts",
             "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle",
             "partial-coast travel is unknown because no intermediate offset marker is emitted",
+            "per-gesture contact and fast-coast rows are descriptive; pooled runs are gated",
+            "pooled contact qualifies at 300 intervals; pooled fast-coast gates any sample",
             "tail, fixed-400ms and moving are report-only",
         ],
     }

@@ -30,8 +30,10 @@ OPEN_TAB_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpen
 OPEN_PAGE_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenNamedPage"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
-           "PublicationNotice": "notice", "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
+           "PublicationNotice": "notice",
+           "SuggestionsDragBegan": "began", "SuggestionsDragEnded": "ended"}
 PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
+PAGE_BATCH_MARKERS = {"PerfSuggestionsBatchAppend": "batch-append"}
 PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
 PERF_RECEIPT_MARKERS = {
@@ -140,12 +142,18 @@ def scoped_signposts(raw, pid, names, *, subsystem=SUBSYSTEM):
 def named_events(raw, pid, image_uuids=None):
     """Reduce only target-authored events to a timestamp and fixed kind before discarding the XML."""
     events = []
-    for stamp, fields, image_uuid in scoped_signposts(raw, pid, MARKERS):
-        if fields["event-type"].text != "Event":
-            continue
-        if image_uuids is not None and image_uuid is not None:
-            image_uuids.add(image_uuid)
-        events.append({"time_ns": stamp, "kind": MARKERS[fields["name"].text]})
+    for markers, subsystem in (
+        (MARKERS, SUBSYSTEM),
+        (PAGE_BATCH_MARKERS, PAGE_SUBSYSTEM),
+    ):
+        for stamp, fields, image_uuid in scoped_signposts(
+            raw, pid, markers, subsystem=subsystem
+        ):
+            if fields["event-type"].text != "Event":
+                continue
+            if image_uuids is not None and image_uuid is not None:
+                image_uuids.add(image_uuid)
+            events.append({"time_ns": stamp, "kind": markers[fields["name"].text]})
     return sorted(events, key=lambda e: e["time_ns"])
 
 
@@ -455,16 +463,29 @@ def validate_flick_pattern(value):
     """Normalize one bounded forward/reverse sequence for N native flicks."""
     pattern = value or "forward,forward,forward,reverse"
     tokens = [token.strip().lower() for token in pattern.split(",")]
-    require(1 <= len(tokens) <= 8 and all(token in {"forward", "reverse"} for token in tokens),
-            "Choose 1-8 comma-separated forward/reverse flicks.")
+    require(1 <= len(tokens) <= 20 and all(token in {"forward", "reverse"} for token in tokens),
+            "Choose 1-20 comma-separated forward/reverse flicks.")
     return ",".join(tokens)
 
 
 def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flicks"):
     """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
     if value is None:
-        directions = validate_flick_pattern(pattern).split(",")
-        speed = (400.0 if workload == "sustained-drags" else 700.0) if velocity is None else velocity
+        deep = workload in {"deep-flicks", "deep-drags"}
+        directions = (
+            ["forward"] * 12 + ["reverse"] * 4
+            if deep and pattern is None
+            else validate_flick_pattern(pattern).split(",")
+        )
+        if velocity is None:
+            speed = {
+                "flicks": 700.0,
+                "sustained-drags": 400.0,
+                "deep-flicks": 4_500.0,
+                "deep-drags": 2_000.0,
+            }[workload]
+        else:
+            speed = velocity
         require(math.isfinite(speed) and 250 <= speed <= 10_000,
                 "Native gesture velocity must be 250-10000 points/second.")
         value = {
@@ -472,11 +493,14 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             "gestures": [
                 {
                     "direction": direction,
-                    "start_y": 0.92 if direction == "forward" else 0.12,
-                    "end_y": 0.12 if direction == "forward" else 0.92,
+                    "start_y": (0.94 if direction == "forward" else 0.07)
+                    if deep else (0.92 if direction == "forward" else 0.12),
+                    "end_y": (0.07 if direction == "forward" else 0.94)
+                    if deep else (0.12 if direction == "forward" else 0.92),
                     "velocity": speed,
-                    "press_duration": 0.05,
+                    "press_duration": 0.01 if deep else 0.05,
                     "hold_duration": 0,
+                    **({"gap_after": 0.3 if workload == "deep-flicks" else 0.1} if deep else {}),
                 }
                 for direction in directions
             ],
@@ -489,22 +513,28 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             value = json.loads(value)
     require(isinstance(value, dict) and set(value) == {"workload", "gestures"},
             "Gesture plan must contain workload and gestures only.")
-    require(value["workload"] in {"flicks", "sustained-drags"},
-            "Gesture plan workload must be flicks or sustained-drags.")
+    require(value["workload"] in {"flicks", "sustained-drags", "deep-flicks", "deep-drags"},
+            "Gesture plan workload must be flicks, sustained-drags, deep-flicks or deep-drags.")
     gestures = value["gestures"]
-    require(isinstance(gestures, list) and 1 <= len(gestures) <= 8,
-            "Gesture plan must contain 1-8 gestures.")
-    expected = (
+    require(isinstance(gestures, list) and 1 <= len(gestures) <= 20,
+            "Gesture plan must contain 1-20 gestures.")
+    required = (
         "direction", "start_y", "end_y", "velocity",
         "press_duration", "hold_duration",
     )
+    optional = {"gap_after", "duration", "velocity_profile"}
     clean = []
     for gesture in gestures:
-        require(isinstance(gesture, dict) and set(gesture) == set(expected),
+        require(isinstance(gesture, dict) and set(required) <= set(gesture) <= set(required) | optional,
                 "Unexpected gesture plan fields.")
         require(gesture["direction"] in {"forward", "reverse"},
                 "Gesture direction must be forward or reverse.")
-        numeric = {key: gesture[key] for key in expected if key != "direction"}
+        numeric = {
+            key: gesture[key]
+            for key in ("start_y", "end_y", "velocity", "press_duration", "hold_duration",
+                        "gap_after", "duration")
+            if key in gesture
+        }
         require(all(isinstance(item, (int, float)) and not isinstance(item, bool)
                     and math.isfinite(item) for item in numeric.values()),
                 "Gesture plan values must be finite numbers.")
@@ -514,10 +544,14 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             and abs(gesture["start_y"] - gesture["end_y"]) >= 0.25
             and 250 <= gesture["velocity"] <= 10_000
             and 0 <= gesture["press_duration"] <= 1
-            and 0 <= gesture["hold_duration"] <= 0.25,
+            and 0 <= gesture["hold_duration"] <= 0.25
+            and 0 <= gesture.get("gap_after", 0) <= 0.75
+            and 0.1 <= gesture.get("duration", 1) <= 10
+            and gesture.get("velocity_profile", "constant")
+            in {"constant", "accelerating-release"},
             "Gesture plan values are out of bounds.",
         )
-        clean.append({key: gesture[key] for key in expected})
+        clean.append({key: gesture[key] for key in (*required, *optional) if key in gesture})
     return {"workload": value["workload"], "gestures": clean}
 
 
@@ -842,8 +876,7 @@ def inapp_record(
     attach_log = log_root / "inapp-launch.log"
     launch_command = [
         "xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
-        "--time-limit", "120s", "--output", trace,
-        "--instrument", "Core Animation FPS",
+        "--time-limit", "60s", "--output", trace,
         "--instrument", "Frame Lifetimes",
         "--instrument", "os_signpost",
         "--recording-options", options,
@@ -868,10 +901,10 @@ def inapp_record(
                 "--device", udid, "--destination", screenshot_before,
             ], "Launch screenshot", 45)
         capture_started = time.monotonic()
-        while recorder.poll() is None and time.monotonic() - capture_started < 135:
+        while recorder.poll() is None and time.monotonic() - capture_started < 75:
             if (screenshot_after is not None
                     and not screenshot_after.exists()
-                    and time.monotonic() - capture_started >= 45):
+                    and time.monotonic() - capture_started >= 25):
                 checked([
                     "xcrun", "devicectl", "device", "capture", "screenshot",
                     "--device", udid, "--destination", screenshot_after,
@@ -880,8 +913,6 @@ def inapp_record(
         require(recorder.returncode == 0, "In-app Instruments launch did not finalize.")
     if screenshot_before is not None:
         require(screenshot_before.is_file(), "Missing before screenshot.")
-    if screenshot_after is not None:
-        require(screenshot_after.is_file(), "Missing after screenshot.")
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
     process = toc.find("./run/info/target/process")
@@ -1009,25 +1040,90 @@ def save_flick_markdown(path, report):
         f"- Version: `{report.get('version', '')}` / build `{report.get('build', '')}`",
         f"- Input caveat: {report.get('driver_caveat', 'XCUITest native input')}",
         f"- Release velocities: `{','.join(map(str, report.get('release_velocities_pt_s', [])))}` pt/s",
+        f"- Maximum witnessed scroll depth: `{cadence.get('max_scroll_depth_pt', 0)}` pt",
+        f"- Continuation batches loaded: `{cadence.get('continuation_batches_loaded', 0)}`",
         "",
-        "| Gesture | Window | Gate | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Artwork | Publication | Notice |",
-        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "## Pooled",
+        "",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
+    for name in ("contact", "fast-coast", "tail"):
+        window = cadence.get("pooled", {}).get(name)
+        if window is None:
+            continue
+        markers = window["marker_counts"]
+        lines.append(
+            f"| {name} | {window['gate_role']} | {window['measurement_status']} | "
+            f"{window['interval_count']} | {milliseconds(window['p95_ns'])} | "
+            f"{milliseconds(window['p99_ns'])} | {milliseconds(window['max_ns'])} | "
+            f"{window['over_budget_count']} | {markers['batch-append']} | "
+            f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
+        )
+
+    hitches = [
+        (window_name, hitch)
+        for window_name in ("contact", "fast-coast", "tail")
+        for hitch in cadence.get("pooled", {}).get(window_name, {}).get("hitches", [])
+    ]
+    if hitches:
+        lines.extend([
+            "",
+            "## Hitch attribution",
+            "",
+            "| Window | Gesture | Start from gesture (ms) | End from gesture (ms) | Interval |",
+            "|:---|---:|---:|---:|---:|",
+        ])
+        for window_name, hitch in hitches:
+            lines.append(
+                f"| {window_name} | {hitch['gesture']} | "
+                f"{hitch['gesture_offset_start_ms']:.3f} | "
+                f"{hitch['gesture_offset_end_ms']:.3f} | "
+                f"{hitch['interval_ms']:.3f} ms |"
+            )
+
+    marker_events = [
+        (window_name, event)
+        for window_name in ("contact", "fast-coast", "tail")
+        for event in cadence.get("pooled", {}).get(window_name, {}).get("marker_events", [])
+    ]
+    if marker_events:
+        lines.extend([
+            "",
+            "## Page marker attribution",
+            "",
+            "| Window | Gesture | Marker | Time from gesture (ms) |",
+            "|:---|---:|:---|---:|",
+        ])
+        for window_name, event in marker_events:
+            lines.append(
+                f"| {window_name} | {event['gesture']} | {event['kind']} | "
+                f"{event['gesture_offset_ms']:.3f} |"
+            )
+
+    lines.extend([
+        "",
+        "## Per-gesture detail (descriptive)",
+        "",
+        "| Gesture | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
     for gesture in cadence.get("gestures", []):
         for name in ("contact", "fast-coast", "tail", "fixed-400ms", "moving"):
             window = gesture["windows"][name]
             markers = window["marker_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
             lines.append(
-                f"| {gesture['index']} | {name} | {window['gate_role']} | "
-                f"{window['measurement_status']} | {window['interval_count']} | "
+                f"| {gesture['index']} | {name} | {window['measurement_status']} | "
+                f"{window['interval_count']} | "
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
                 f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "
-                f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
+                f"{markers['batch-append']} | {markers['artwork']} | "
+                f"{markers['publication']} | {markers['notice']} |"
             )
     data = "\n".join(lines) + "\n"
     with path.open("x", encoding="utf-8") as stream:
@@ -1063,7 +1159,11 @@ def main(argv=None):
             cmd.add_argument("--flick-pattern", help="Comma-separated forward/reverse sequence (default: 3/1)")
             cmd.add_argument("--flick-velocity", type=float, help="High native gesture velocity in points/second")
             cmd.add_argument("--gesture-plan", help="JSON object or path describing sustained-drags/flicks")
-            cmd.add_argument("--workload", choices=("flicks", "sustained-drags"), default="flicks")
+            cmd.add_argument(
+                "--workload",
+                choices=("flicks", "sustained-drags"),
+                default="flicks",
+            )
             cmd.add_argument("--expected-marker-image-uuid", help="Exact installed Mach-O UUID for an attached flick run")
             cmd.add_argument("--include-passive-pages", action="store_true",
                              help="Also attribute any natural page drags; does not automate additional pages")
@@ -1075,7 +1175,9 @@ def main(argv=None):
             cmd.add_argument("--flick-pattern")
             cmd.add_argument("--flick-velocity", type=float)
             cmd.add_argument(
-                "--workload", choices=("flicks", "sustained-drags"), default="flicks"
+                "--workload",
+                choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
+                default="flicks",
             )
             cmd.add_argument("--expected-marker-image-uuid", required=True)
             cmd.add_argument("--output", type=Path, required=True)

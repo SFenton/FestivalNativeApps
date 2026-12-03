@@ -1,10 +1,14 @@
 #if FST_PERF_TOUCH_DRIVER
 import Foundation
 
-/// The two scroll workloads understood by the physical-device perf harness.
+/// The scroll workloads understood by the physical-device perf harness.
 enum UKPerfTouchWorkload: String, Codable, Sendable {
     case flicks
     case sustainedDrags = "sustained-drags"
+    case deepFlicks = "deep-flicks"
+    case deepDrags = "deep-drags"
+
+    var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -51,6 +55,7 @@ struct UKPerfTouchGesture: Sendable {
     let velocityPointsPerSecond: Double
     let pressDuration: TimeInterval
     let holdDuration: TimeInterval
+    let gapAfter: TimeInterval?
     let duration: TimeInterval?
     let velocityProfile: UKPerfTouchVelocityProfile
 
@@ -95,9 +100,9 @@ struct UKPerfTouchPlan: Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let raw = try decoder.decode(RawPlan.self, from: data)
-        guard (1...8).contains(raw.gestures.count) else {
+        guard (1...20).contains(raw.gestures.count) else {
             throw DecodingError.dataCorrupted(
-                .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-8 gestures.")
+                .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-20 gestures.")
             )
         }
         let gestures = try raw.gestures.map { try $0.validated() }
@@ -120,6 +125,7 @@ struct UKPerfTouchPlan: Sendable {
         let velocity: Double
         let pressDuration: Double
         let holdDuration: Double
+        let gapAfter: Double?
         let horizontalFraction: Double?
         let duration: Double?
         let velocityProfile: UKPerfTouchVelocityProfile?
@@ -127,7 +133,7 @@ struct UKPerfTouchPlan: Sendable {
         func validated() throws -> UKPerfTouchGesture {
             let values = [
                 startY, endY, velocity, pressDuration, holdDuration,
-                horizontalFraction ?? 0.72, duration ?? 1,
+                gapAfter ?? 0, horizontalFraction ?? 0.72, duration ?? 1,
             ]
             guard values.allSatisfy(\.isFinite),
                   (0.05...0.95).contains(startY),
@@ -136,8 +142,9 @@ struct UKPerfTouchPlan: Sendable {
                   (250...10_000).contains(velocity),
                   (0...1).contains(pressDuration),
                   (0...0.25).contains(holdDuration),
+                  (0...0.75).contains(gapAfter ?? 0),
                   (0.05...0.95).contains(horizontalFraction ?? 0.72),
-                  duration.map({ (0.25...10).contains($0) }) ?? true
+                  duration.map({ (0.1...10).contains($0) }) ?? true
             else {
                 throw DecodingError.dataCorrupted(
                     .init(codingPath: [], debugDescription: "Gesture values are out of bounds.")
@@ -157,6 +164,7 @@ struct UKPerfTouchPlan: Sendable {
                 velocityPointsPerSecond: velocity,
                 pressDuration: pressDuration,
                 holdDuration: holdDuration,
+                gapAfter: gapAfter,
                 duration: duration,
                 velocityProfile: velocityProfile ?? .constant
             )
