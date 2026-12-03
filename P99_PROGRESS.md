@@ -413,6 +413,19 @@ explanation of the remaining hitch labels. The diagnostic arms also
 differed in release position; this was not a latency A/B. Numeric evidence:
 `continuation-bind-witness/result.json`.
 
+The faster gesture was also run on the **already populated Suggestions
+page versus the nearly empty UIKit scroll view**, using the same signed
+binary, driver and coordinate (y=3,917). The first pair met all contact,
+speed, travel, duration and frame-coverage checks. After crossing,
+Suggestions had two reported hitches totalling 13.76 ms over 237 intervals;
+the static control had none over 233 intervals. In reverse order the counts
+were five and zero, but the static trace had a 37.24 ms unobserved window
+edge, so that comparison remains descriptive. All four complete third-coast
+p99s were 20.84 ms. This distinguishes remaining content-scene hitches
+from the adaptive tail; the static view changes the whole scene and does
+not identify a particular row, material or artwork layer as the cause.
+Receipts: `fast-runway-native-reference/result-{1,2}.json`.
+
 The deadline-specific visibility probe saw a new mounted title at six
 callbacks but its first strict through-settlement check was inconclusive:
 the model had generated 30 categories while the screen still showed 20.
