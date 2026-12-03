@@ -481,7 +481,7 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             speed = {
                 "flicks": 700.0,
                 "sustained-drags": 400.0,
-                "deep-flicks": 5_000.0,
+                "deep-flicks": 4_500.0,
                 "deep-drags": 2_000.0,
             }[workload]
         else:
