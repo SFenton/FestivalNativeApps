@@ -133,3 +133,8 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   arithmetic; affects Songs, Suggestions, Search, Song Detail, Settings, Profile/Bands, Band Detail,
   Compete, Rivals, Leaderboards. 120 height comparisons ≤0.5 pt; AX1 keeps Auto Layout. Awaiting device A/B
   (Suggestions + spot-check several affected pages).
+- 09:51 — I1 done (`2f819f033` coast witness, `416c4956c` runner, `22c9fd40d`+`bea6f2dd6` capture/grading,
+  `tools/ios_flick_ab.sh <commit> <label> --page suggestions --workload flicks|sustained-drags`).
+  Dispatched T2 (Terra): device baseline on `bea6f2dd6` (Suggestions flicks ×2, sustained, Songs flicks).
+  Dispatched I4 (O4 clips, branch `perf/o4-suggestions-noop-clips`) at 09:40 and I5 (P9 file move +
+  O1 100 ms release grace, branch `perf/o1-release-rate-grace`).
