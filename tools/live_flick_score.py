@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # 
 
 
 FORMAT_VERSION = 2
+PAGE_MARKER_FORMAT_VERSION = 3
 PRESENTATION_BUDGET_NS = 8_383_300
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
@@ -24,6 +26,7 @@ FIXED_COAST_CROSSCHECK_NS = 400_000_000
 MARKER_KINDS = ("batch-append", "artwork", "publication", "notice")
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
+LEGACY_BOUNDARY_OVERSHOOT_PT = 20
 PAGES = (
     "songs",
     "full-rankings",
@@ -175,13 +178,21 @@ def _interval(document: dict, kind: str, index: int) -> dict:
     return value
 
 
-def _markers(directory: Path, gesture_count: int, page_code: int) -> tuple[list[dict], list[dict]]:
-    """Validate exactly N shared contact and coast intervals for the named page."""
+def _markers(
+    directory: Path, gesture_count: int, page_code: int
+) -> tuple[list[dict], list[dict], dict[int, int], bool]:
+    """Validate N shared intervals and optional v3 coast-boundary events."""
     document = _read_json(directory, "page-markers.json")
+    version = document.get("version") if isinstance(document, dict) else None
+    expected_fields = (
+        {"version", "contacts", "coasts", "boundaries"}
+        if version == PAGE_MARKER_FORMAT_VERSION
+        else {"version", "contacts", "coasts"}
+    )
     if (
         not isinstance(document, dict)
-        or set(document) != {"version", "contacts", "coasts"}
-        or document.get("version") != FORMAT_VERSION
+        or set(document) != expected_fields
+        or version not in {FORMAT_VERSION, PAGE_MARKER_FORMAT_VERSION}
         or not isinstance(document.get("contacts"), list)
         or not isinstance(document.get("coasts"), list)
         or len(document["contacts"]) != gesture_count
@@ -192,7 +203,27 @@ def _markers(directory: Path, gesture_count: int, page_code: int) -> tuple[list[
     coasts = [_interval(document, "coast", index) for index in range(1, gesture_count + 1)]
     if any(item["route"] != page_code for item in [*contacts, *coasts]):
         raise EvidenceError("page-marker-route-mismatch")
-    return contacts, coasts
+    boundaries: dict[int, int] = {}
+    supports_boundaries = version == PAGE_MARKER_FORMAT_VERSION
+    if supports_boundaries:
+        values = document.get("boundaries")
+        if not isinstance(values, list):
+            raise EvidenceError("invalid-boundary-markers")
+        for value in values:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"coast_index", "time_ns"}
+                or not _integer(value.get("coast_index"))
+                or not _integer(value.get("time_ns"))
+                or not 1 <= value["coast_index"] <= len(coasts)
+                or value["coast_index"] in boundaries
+            ):
+                raise EvidenceError("invalid-boundary-markers")
+            coast = coasts[value["coast_index"] - 1]
+            if not coast["start_ns"] <= value["time_ns"] <= coast["end_ns"]:
+                raise EvidenceError("boundary-marker-outside-coast")
+            boundaries[value["coast_index"]] = value["time_ns"]
+    return contacts, coasts, boundaries, supports_boundaries
 
 
 def _events(directory: Path) -> list[dict]:
@@ -266,6 +297,7 @@ def _window(
             "gate_role": gate_role,
             "measurement_status": "not-applicable" if allow_empty else "inconclusive",
             "issues": [] if allow_empty else ["empty-window"],
+            "sample_p99_within_budget": None,
             "_intervals_ns": [],
         }
     selected = [
@@ -378,7 +410,9 @@ def _pooled_window(
     ]
     p95 = _nearest_rank_ns(values, 95) if values else None
     p99 = _nearest_rank_ns(values, 99) if values else None
-    if not values or any(not window["eligible"] for _, window in sources):
+    if report_only and not values:
+        status = "not-applicable"
+    elif not values or any(not window["eligible"] for _, window in sources):
         status = "inconclusive"
     elif report_only:
         status = "report-only"
@@ -399,7 +433,8 @@ def _pooled_window(
             for kind in MARKER_KINDS
         },
         "marker_events": marker_events,
-        "eligible": bool(values) and all(window["eligible"] for _, window in sources),
+        "eligible": (bool(values) or report_only)
+        and all(window["eligible"] for _, window in sources),
         "gated": not report_only,
         "gate_role": name if not report_only else "report-only",
         "measurement_status": status,
@@ -407,7 +442,7 @@ def _pooled_window(
     }
 
 
-def _fast_coast_end(coast: dict[str, Any]) -> int | None:
+def _modeled_fast_coast_end(coast: dict[str, Any]) -> int | None:
     """Find the modeled 300 pt/s cutoff, clamped to native settlement."""
     speed = abs(coast["release_velocity_pt_s"])
     if speed <= FAST_COAST_THRESHOLD_PT_S:
@@ -420,13 +455,106 @@ def _fast_coast_end(coast: dict[str, Any]) -> int | None:
     return min(coast["end_ns"], coast["start_ns"] + cutoff_ns)
 
 
+def _fast_coast_end(
+    coast: dict[str, Any], boundary_ns: int | None = None
+) -> int | None:
+    """Clamp the modeled fast-coast endpoint to an explicit boundary event."""
+    modeled = _modeled_fast_coast_end(coast)
+    if modeled is None:
+        return None
+    return min(modeled, boundary_ns) if boundary_ns is not None else modeled
+
+
+def _resolved(element: ET.Element | None, ids: dict[str, ET.Element]) -> ET.Element | None:
+    """Resolve one Instruments XML reference without assuming a column order."""
+    if element is None:
+        return None
+    return ids.get(element.get("ref", "")) if "ref" in element.attrib else element
+
+
+def _legacy_scroll_decelerations(directory: Path) -> list[tuple[int, float]] | None:
+    """Read old UIKit `sy` end metadata for the optional pre-boundary proxy."""
+    path = directory / "os-signpost.xml"
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, ET.ParseError):
+        return None
+    ids = {value.get("id"): value for value in root.iter() if value.get("id")}
+    values = []
+    for row in root.iter("row"):
+        name = _resolved(row.find("signpost-name"), ids)
+        event_type = _resolved(row.find("event-type"), ids)
+        if (
+            name is None
+            or event_type is None
+            or (name.get("fmt") or name.text) != "Scroll_Deceleration"
+            or (event_type.get("fmt") or event_type.text) != "End"
+        ):
+            continue
+        metadata = _resolved(row.find("os-log-metadata"), ids)
+        timestamp = _resolved(row.find("event-time"), ids)
+        if metadata is None or timestamp is None or timestamp.text is None:
+            return None
+        match = re.search(
+            r"\bsy=(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)",
+            metadata.get("fmt") or metadata.text or "",
+        )
+        if match is None:
+            return None
+        values.append((int(timestamp.text), abs(float(match[1].replace(",", "")))))
+    return values
+
+
+def _legacy_boundary_proxies(
+    directory: Path, coasts: list[dict[str, Any]]
+) -> tuple[dict[int, int], str]:
+    """Estimate first valid-range contact for v2 captures using UIKit deceleration metadata."""
+    decelerations = _legacy_scroll_decelerations(directory)
+    if decelerations is None or len(decelerations) != len(coasts):
+        return {}, "unavailable"
+    boundaries = {}
+    for coast, (_, sy) in zip(coasts, decelerations):
+        if (
+            not coast["completed"]
+            and coast["direction"] == 0
+            and coast["travel"] == 0
+        ):
+            continue
+        travel = abs(coast["travel"])
+        if sy - travel <= LEGACY_BOUNDARY_OVERSHOOT_PT:
+            continue
+        speed = abs(coast["release_velocity_pt_s"])
+        rate = coast["deceleration_rate_ppm"] / 1_000_000
+        if speed <= FAST_COAST_THRESHOLD_PT_S or not 0 < rate < 1:
+            continue
+        modeled_scale = speed / 1_000 / -math.log(rate)
+        fraction = 1 - travel / modeled_scale
+        if not 0 < fraction < 1:
+            continue
+        offset_ns = round(
+            math.log(fraction) / math.log(rate) * 1_000_000
+        )
+        timestamp = coast["start_ns"] + offset_ns
+        if coast["start_ns"] <= timestamp <= coast["end_ns"]:
+            boundaries[coast["index"]] = timestamp
+    return boundaries, "applied" if boundaries else "no-boundary"
+
+
 def _score(directory: Path) -> dict:
     """Grade one fully exported variable-length native flick trace."""
     receipt = _gestures(directory)
     page = receipt["page"]
     page_code = PAGES.index(page) + 1
     gestures = receipt["gestures"]
-    contacts, coasts = _markers(directory, len(gestures), page_code)
+    contacts, coasts, boundaries, supports_boundaries = _markers(
+        directory, len(gestures), page_code
+    )
+    legacy_proxies: dict[int, int] = {}
+    proxy_status = "not-needed"
+    if not supports_boundaries:
+        legacy_proxies, proxy_status = _legacy_boundary_proxies(directory, coasts)
     frames = _frames(directory)
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
@@ -464,10 +592,29 @@ def _score(directory: Path) -> dict:
         if abs(coast["start_ns"] - contact["end_ns"]) > MAX_BOUNDARY_MATCH_NS:
             gesture_issues.append("coast-not-paired-with-release")
         velocity = coast["release_velocity_pt_s"]
+        boundary_ns = boundaries.get(coast["index"])
+        boundary_source = "signpost" if boundary_ns is not None else None
+        if boundary_ns is None and not supports_boundaries:
+            boundary_ns = legacy_proxies.get(coast["index"])
+            boundary_source = "proxy" if boundary_ns is not None else None
+        if boundary_source is None:
+            boundary_source = "not-observed" if supports_boundaries else "missing"
 
-        fast_end = coast["start_ns"] if boundary_stop else _fast_coast_end(coast)
-        tail_start = fast_end if fast_end is not None else coast["start_ns"]
-        fast_end = fast_end if fast_end is not None else coast["start_ns"]
+        modeled_fast_end = (
+            coast["start_ns"]
+            if boundary_stop
+            else (_modeled_fast_coast_end(coast) or coast["start_ns"])
+        )
+        fast_end = (
+            coast["start_ns"]
+            if boundary_stop
+            else (_fast_coast_end(coast, boundary_ns) or coast["start_ns"])
+        )
+        post_boundary_start = (
+            min(boundary_ns, modeled_fast_end)
+            if boundary_ns is not None
+            else modeled_fast_end
+        )
 
         windows = {
             "contact": _window(
@@ -493,9 +640,21 @@ def _score(directory: Path) -> dict:
                 gate_role="fast-coast",
                 allow_empty=boundary_stop or abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
             ),
+            "post-boundary": _window(
+                "content-boundary-to-modeled-fast-cut",
+                post_boundary_start,
+                modeled_fast_end,
+                frames,
+                events,
+                None,
+                "unavailable-no-offset-marker-at-boundary",
+                contact["start_ns"],
+                gate_role="report-only",
+                allow_empty=True,
+            ),
             "tail": _window(
                 "modeled-fast-cut-to-settle",
-                tail_start,
+                modeled_fast_end,
                 coast["end_ns"],
                 frames,
                 events,
@@ -503,7 +662,7 @@ def _score(directory: Path) -> dict:
                 "unavailable-no-offset-marker-at-threshold",
                 contact["start_ns"],
                 gate_role="report-only",
-                allow_empty=tail_start == coast["end_ns"],
+                allow_empty=modeled_fast_end == coast["end_ns"],
             ),
             "fixed-400ms": _window(
                 "release-to-400ms",
@@ -539,6 +698,10 @@ def _score(directory: Path) -> dict:
                 "index": gesture["index"],
                 "direction": gesture["direction"],
                 "windows": windows,
+                "boundary": {
+                    "time_ns": boundary_ns,
+                    "source": boundary_source,
+                },
                 "issues": gesture_issues,
             }
         )
@@ -565,6 +728,11 @@ def _score(directory: Path) -> dict:
             "fast-coast",
             [(gesture["index"], gesture["windows"]["fast-coast"]) for gesture in scored],
             minimum_intervals=1,
+        ),
+        "post-boundary": _pooled_window(
+            "post-boundary",
+            [(gesture["index"], gesture["windows"]["post-boundary"]) for gesture in scored],
+            report_only=True,
         ),
         "tail": _pooled_window(
             "tail",
@@ -615,6 +783,15 @@ def _score(directory: Path) -> dict:
         "continuation_batches_loaded": sum(
             event["kind"] == "batch-append" for event in run_events
         ),
+        "boundary_evidence": {
+            "signposts_supported": supports_boundaries,
+            "signpost_count": len(boundaries),
+            "legacy_proxy_status": proxy_status,
+            "legacy_proxy_count": len(legacy_proxies),
+            "missing_count": sum(
+                gesture["boundary"]["source"] == "missing" for gesture in scored
+            ),
+        },
         "limits": {
             "presentation_budget_ns": PRESENTATION_BUDGET_NS,
             "preferred_contact_intervals": PREFERRED_CONTACT_INTERVALS,
@@ -631,7 +808,9 @@ def _score(directory: Path) -> dict:
         "assumptions": [
             "frame presentation time is Frame Lifetimes start plus duration",
             "contact and coast endpoints come only from UUID-attributed shared signposts",
-            "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle",
+            "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle and coast boundary",
+            "post-boundary is report-only and spans the boundary to the modeled fast-coast cutoff",
+            "v2 captures lack boundary signposts and may use the Scroll_Deceleration sy proxy",
             "partial-coast travel is unknown because no intermediate offset marker is emitted",
             "per-gesture contact and fast-coast rows are descriptive; pooled runs are gated",
             "pooled contact qualifies at 300 intervals; pooled fast-coast gates any sample",

@@ -66,6 +66,15 @@ struct UKObservedPageDragTests {
         #expect(reverse?.velocity == -420 && reverse?.rate == 990_000)
     }
 
+    @Test func coastBoundaryOnlyLeavesTheEligibilityRange() {
+        let range: ClosedRange<CGFloat> = -116...6400
+        #expect(!UKObservedPageCoast.isOutsideRange(-116, range))
+        #expect(!UKObservedPageCoast.isOutsideRange(6400, range))
+        #expect(UKObservedPageCoast.isOutsideRange(-116.25, range))
+        #expect(UKObservedPageCoast.isOutsideRange(6400.25, range))
+        #expect(!UKObservedPageCoast.isOutsideRange(.nan, range))
+    }
+
     @Test func sharedScrollEdgePreservesReleaseDelegateBehavior() {
         guard #available(iOS 26.0, *) else { return }
         let list = UIScrollView()
@@ -79,8 +88,9 @@ struct UKObservedPageDragTests {
             withVelocity: CGPoint(x: 0, y: 1.2),
             targetContentOffset: &target
         )
+        list.delegate?.scrollViewDidScroll?(list)
 
-        #expect(edge != nil && delegate.calls == 1)
+        #expect(edge != nil && delegate.calls == 1 && delegate.scrollCalls == 1)
         #expect(delegate.velocity == CGPoint(x: 0, y: 1.2))
         #expect(target.y == 900)
         edge = nil
@@ -90,6 +100,7 @@ struct UKObservedPageDragTests {
 
 private final class ScrollDelegateProbe: NSObject, UIScrollViewDelegate {
     var calls = 0
+    var scrollCalls = 0
     var velocity = CGPoint.zero
 
     func scrollViewWillEndDragging(
@@ -100,6 +111,10 @@ private final class ScrollDelegateProbe: NSObject, UIScrollViewDelegate {
         calls += 1
         self.velocity = velocity
         targetContentOffset.pointee.y = 900
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        scrollCalls += 1
     }
 }
 #endif

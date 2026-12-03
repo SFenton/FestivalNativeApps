@@ -115,6 +115,33 @@ struct UKPerfTouchPlanTests {
         #expect(profile.terminalVelocityMultiplier > 4)
     }
 
+    @Test func deepForwardRangeIncludesModeledCoastAndOneViewport() throws {
+        let plan = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "deep-flicks",
+              "gestures": [{
+                "direction": "forward",
+                "start_y": 0.94,
+                "end_y": 0.07,
+                "velocity": 4500,
+                "press_duration": 0.01,
+                "hold_duration": 0
+              }]
+            }
+            """.utf8
+        ))
+        let gesture = try #require(plan.gestures.first)
+        let coast = gesture.modeledFastCoastDistance(
+            distancePoints: 0.87 * 900,
+            decelerationRatePerMillisecond: 0.998
+        )
+
+        #expect(abs(coast - 2_097.899_299) < 0.001)
+        #expect(plan.workload.reservesModeledForwardCoast)
+        #expect(coast + 900 > 2_997)
+    }
+
     @Test func deepFlicksPreserveSixteenChainedContacts() throws {
         let gestures = (0..<16).map { index in
             """
