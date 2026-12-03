@@ -182,11 +182,35 @@ the first generated page, its four cards stayed put and later categories
 used recyclable continuation rows from the start. In A/B and B/A order,
 no append moved the reader; the fourth flick advanced **710 and 705 pt**.
 The improved representation also changed when native prefetch requested
-the append, so this is not a same-duration p99 comparison. The hosted
+the append, so this is not a same-duration p99 comparison. In those two
+pairs the first continuation's nonanimated snapshot call took 12–13 ms
+instead of 44–45 ms; these are wall times, not frame intervals. The hosted
 accessible-card regression failed on the preceding implementation and passed
 with the change. Private captures: `filtered-group-control{,-a2}` and
 `filtered-group-stable{,-b2}`. This is a fixture finding, not an inference
 about the production player's filter settings.
+
+### A flick that reaches an unprepared batch
+
+A distinct, faster fixture workload starts its third flick before the
+settled one-card lead was reached. Committing the already-generated page
+immediately during deceleration recovered **2,047 and 2,085 pt** past the
+old end in opposite-order A/Bs, with no synchronous jump. But in both
+candidates the first moving append took about 16 ms, overlapped a **25 ms**
+presentation interval and an Instruments GPU-rendering hitch. The controls
+installed only at rest. The recovered coasts cover more content; their p99s
+are not a matched-latency win. Do not retain the broad immediate commit.
+Requesting at the moving logical-card threshold alone still applied after
+settlement and did not recover the flick. Keep these separate from the
+retained between-flick prefetch. Receipts: `inflight-stock-{a1,a2}`,
+`inflight-prompt-{b1,b2}` and `inflight-logical-c1`.
+
+On a distinct fast-release pacing A/B, a passive high-rate hint limited to
+the faster part of deceleration met the **first 400 ms** sample budget on
+8/8 flicks versus 2/8 without it. It did **not** meet the full-coast gate:
+seven candidate p99s were about 25 ms, versus about 20.84 ms in seven
+controls. All eight speed handoffs were independently witnessed. The hint
+is not in the normal app. Receipts: `speed-handoff-fast-{a1,b1}`.
 
 ### Production-backed coast confirmation (December 2)
 
@@ -201,7 +225,7 @@ descriptive results, not a 120 Hz qualification. Do not pool the coasts or
 repeat the same production workloads until a passing result appears. The
 private aggregate is `apple/build/perf/pro18-postrelease-20261202/ordinary-live-confirmation/observed.json`.
 
-The currently installed Release is `606e2f871` plus the passive witness,
+The latest live recording used Release `606e2f871` plus the passive witness,
 image `13E7E2D7-88BB-38DD-B695-7292AE8163B6`. Its single bounded repeat
 kept the existing profile and normal service traffic. Three complete
 coasts had 217, 201 and 198 intervals; all three sample p99s were **20.84
@@ -210,6 +234,11 @@ the new grouped-prefetch path did not claim it in this recording. The
 640–838 pt crossing gain is therefore established on the matched physical
 fixture, not independently on this live profile. Private aggregate:
 `apple/build/perf/pro18-postrelease-20261202/continuity-live-confirmation/observed.json`.
+
+The current normal installation also includes the filtered first-batch fix:
+`77efd2161`, image `2279D8F4-2527-369A-81BC-05280C6D99FB`. It was
+installed in place without generating another production workload. The
+previous live figure is not a measurement of this later build.
 
 ### Remaining scrolling destinations (December 2)
 
