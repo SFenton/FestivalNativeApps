@@ -227,3 +227,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   Pages not gradeable yet: Song Leaderboard (readiness timeout), Search (1-char query < 2 min),
   Settings (no coast signpost), Song Detail (marker count 15/16).
 - 14:52 — Dispatched **R3** (Opus high, offline): is Suggestions' 48 Hz fast-coast real or content-end/next-contact artifact; touch-down hitch cause; ranked experiments. Dispatched **T4** (Terra, device): merge HEAD into O1 arm, A/B O1 deep-flicks (sugg ×2, songs ×1) + baseline re-check base-sugg-deep-3.
+- 14:53 — Dispatched **I13** (MAI, worktree, no device): make Song Leaderboard / Search / Settings / Song Detail gradeable (bind Settings to shared scroll owner if missing); audit other registry entries. Running: R3, T4, I13.
