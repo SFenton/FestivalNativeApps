@@ -152,3 +152,18 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   `perf/o3-suggestions-arith-heights`) and **I8** (O5/P4 shared visible-range callback in
   UKScrollReflowCollectionView, branch `perf/o5-visible-range-callbacks`), both MAI-Code-2 xhigh in
   worktrees, no device use. Running: I4, I5, I6, I7, I8.
+
+## A/B queue (device, in-app driver; one arm change at a time vs. last kept build)
+| # | Candidate | Branch / commit | Pages to measure | Status |
+|---|---|---|---|---|
+| 0 | Baseline HEAD (+driver) | users/stefen/ios-perf | suggestions (flicks ×2, sustained), songs | waiting on I6 |
+| 1 | O1+P9 release rate grace (shared) | perf/o1-release-rate-grace (I5) | suggestions, songs, leaderboards, rivals | building |
+| 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
+| 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
+| 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips (I4) | suggestions | building |
+| 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights (I7) | suggestions | building |
+| 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks (I8) | suggestions + migrated pages | building |
+| 7+ | P3, P5 (compact warm-up), P6, P2, P7, P10 | — | per change | not started |
+
+Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
+Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, Notifications, Settings.
