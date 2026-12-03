@@ -426,6 +426,31 @@ from the adaptive tail; the static view changes the whole scene and does
 not identify a particular row, material or artwork layer as the cause.
 Receipts: `fast-runway-native-reference/result-{1,2}.json`.
 
+The spatial check on four previous deadline-aware coasts retained all
+14 Instruments GPU-rendering hitch lifetimes. All 14 had confirmed display
+swaps; none overlapped the actual snapshot apply. In three runs, presentation
+samples bracketed similar positions about 550 pt **before** the old bottom
+and 1,320 and 1,850 pt beyond it. The fourth had a different pattern. Three
+of the four coasts stopped inside the 1,500–2,000 pt band, so it is not a
+fully traversed comparison band in those runs. A bracket is two observed
+offsets, not an exact position, visible row identity, or cause. Private tool
+and evidence: `spatial-hitch-evidence/{spatial.py,report.json,findings.md}`.
+
+**Middle-row clipping trial.** Giving the two already rectangular clipping
+layers an explicit radius of zero did not earn a change to the shared card.
+In a foreground UIKit test, control and candidate produced identical RGBA
+pixels for middle → first → last → middle reuse. The test also proved that
+the different corner states actually painted differently; a detached layer
+render had failed that sensitivity check. Existing row geometry, reading order
+and rebinding tests passed. On the physical Pro, an actual middle row about
+to display during the third coast witnessed two treated layers, versus zero
+in control. Each arm still reported two post-cross hitches and 20.84 ms
+complete-coast p99. The largest observed gap was 41.67 ms in the candidate
+and 20.84 ms in control, but finger-contact distances were outside the
+predeclared match, so this is not proof of a regression either. The repeat
+gate failed; the trial remains disabled. Receipts:
+`rectangular-middle-physical/{first-result,pixel-result}.json`.
+
 The deadline-specific visibility probe saw a new mounted title at six
 callbacks but its first strict through-settlement check was inconclusive:
 the model had generated 30 categories while the screen still showed 20.
