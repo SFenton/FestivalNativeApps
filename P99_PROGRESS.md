@@ -172,7 +172,7 @@ had a qualifying per-coast sample p99. The shared artwork policy is unchanged.
 
 ### Production-backed coast confirmation (December 2)
 
-The normal developer-signed Release contains the append fix from `b3cd932e8`
+The first normal developer-signed Release measured here contained the append fix from `b3cd932e8`
 and passive release/settlement signposts (image `EDDACEAF-6317-3AF3-A15A-A15E82556814`).
 One bounded recording on the USB Pro used the existing profile and normal
 networking: three actual flicks, no forced refresh or production route grid.
@@ -182,6 +182,16 @@ presentation intervals; none reached the predeclared 300 per coast. These are
 descriptive results, not a 120 Hz qualification. Do not pool the coasts or
 repeat the same production workloads until a passing result appears. The
 private aggregate is `apple/build/perf/pro18-postrelease-20261202/ordinary-live-confirmation/observed.json`.
+
+The currently installed Release is `606e2f871` plus the passive witness,
+image `13E7E2D7-88BB-38DD-B695-7292AE8163B6`. Its single bounded repeat
+kept the existing profile and normal service traffic. Three complete
+coasts had 217, 201 and 198 intervals; all three sample p99s were **20.84
+ms**, again descriptive only. One first continuation was installed, but
+the new grouped-prefetch path did not claim it in this recording. The
+640–838 pt crossing gain is therefore established on the matched physical
+fixture, not independently on this live profile. Private aggregate:
+`apple/build/perf/pro18-postrelease-20261202/continuity-live-confirmation/observed.json`.
 
 ### Remaining scrolling destinations (December 2)
 
