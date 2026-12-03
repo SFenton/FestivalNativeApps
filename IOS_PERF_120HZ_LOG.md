@@ -145,3 +145,6 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
   UITouch/IOHIDEvent injection, compiled only with `FST_PERF_DRIVER`, launched via xctrace launch args).
   Caveat: in-process touches bypass backboardd HID touch boost — results labeled "in-app driver".
   Before each device run, re-check via screenshot whether XCTest automation became available.
+- 09:58 — Dispatched **I6** (MAI-Code-2 xhigh, shared checkout): `FST_PERF_TOUCH_DRIVER`-gated in-app
+  UITouch/IOHIDEvent driver + `ios_flick_ab.sh --driver inapp`, songs/suggestions page registry, on-device
+  smoke captures. I4 (O4) and I5 (O1+P9) still running in worktrees.
