@@ -212,7 +212,7 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   resolved keeping relocation + driver hooks; O2 `2efe6a943`; P1 `d109a34f7`; O4 `956eee1df`; O3 `63efd776d`;
   O5 `c50bdbb02`; P5 `e48879bb6`; P6 `12b3f0f16`; P3 `d6d88b580`). macOS swift builds pass (iOS-only driver
   code not compiled there — first A/B build per arm is the iOS check).
-- 14:49 — **I12 done** (HEAD `f9a0af44c`): `deep-flicks` workload (16 flicks, release ~4,300–4,500 pt/s,
+- 14:49 — **I12 done** (HEAD `9ba50a828`): `deep-flicks` workload (16 flicks, release ~4,300–4,500 pt/s,
   250–400 ms gaps), pooled gates, page registry (12 pages). **Baseline (in-app driver, prod)**:
   | Capture | Depth / batches | Contact p99 / n / hitches | Fast-coast p99 / n / hitches | Tail |
   |---|---|---|---|---|
