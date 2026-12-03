@@ -281,6 +281,15 @@ distance is repeatable; hitch-free preparation and first-frame row painting
 are not qualified. The normal app remains unchanged. Receipts:
 `stock-exact-{a1,b1,b2,a2}`.
 
+A separate Time Profiler capture attributed 24 ms of sampled main-thread
+CPU to exact item preparation over 139 ms of wall time. Heading fitting
+accounted for 14 ms inclusive and heading construction for 8 ms inclusive;
+row construction accounted for 2 ms. The final snapshot used 4 ms of
+sampled main-thread CPU. These are sampled stacks, not additive frame
+durations. Target the heading path or defer work when UIKit has little
+submission time left; do not alter row heights to improve this metric.
+Diagnostic only: `stock-exact-prep-profile-retry`.
+
 ### Production-backed coast confirmation (December 2)
 
 The first normal developer-signed Release measured here contained the append fix from `b3cd932e8`
