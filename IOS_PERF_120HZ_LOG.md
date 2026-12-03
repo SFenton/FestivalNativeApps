@@ -233,3 +233,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 15:04 — T4 session wedged after ENOSPC (no events since 14:57; task_cancel unavailable). Dispatched **T4b** (Terra, device): ab-o1-songs-deep-1 + base-sugg-deep-3, deleting derived-data after each capture.
 - 15:04 — **T5** done: perf/harness-dd-cleanup (9151616d3 + orchestrator fix 71336839c: rsync also excluded apple/DerivedData, which made worktree-arm source/ copies ~1.1 GB). Merge into users/stefen/ios-perf deferred until T4b's captures finish (don't edit the running bash script).
 - 15:05 — Dispatched **T6** (Terra, no device): merge harness 9ba50a828 into the 8 remaining candidate branches. Running: T4b, R3b, I13, T6.
+- 15:06 — Dispatched **I14** (MAI xhigh, worktree, perf/p2-artwork-pipeline) and **I15** (MAI xhigh, worktree, perf/p7-grouped-section-material; simulator only). P8/P10 deferred: correctness / sheet-open only, no scroll-p99 gain per R1.
