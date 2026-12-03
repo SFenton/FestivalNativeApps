@@ -174,7 +174,12 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
         self.assertEqual(PAGES, live_scroll_observation.ROUTES)
 
-    def page_export(self, image="AABBCCDD-1122-3344-5566-001122334455"):
+    def page_export(
+        self,
+        image="AABBCCDD-1122-3344-5566-001122334455",
+        *,
+        boundary=False,
+    ):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
             "identifier", "message", "emit-location",
@@ -182,14 +187,22 @@ class MarkerTests(unittest.TestCase):
         node = ET.fromstring("<node><schema/></node>")
         for col in cols:
             ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
-        rows = (
+        rows = [
             ("10", "Begin", "NativePageDrag", "7", "route=15"),
             ("20", "End", "NativePageDrag", "7", "route=15 completed=1 travel=180"),
             ("20", "Begin", "NativePageCoast", "8",
              "route=15 velocity=1,250 rate=998,000"),
             ("30", "End", "NativePageCoast", "8",
              "route=15 completed=1 direction=1 travel=720"),
-        )
+        ]
+        if boundary:
+            rows.append((
+                "25",
+                "Event",
+                "NativePageCoastBoundary",
+                "8",
+                "route=15",
+            ))
         for stamp, event_type, name, identifier, message in rows:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
                 <process><pid>12</pid></process><event-type>{event_type}</event-type>
@@ -210,12 +223,26 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(parsed["coasts"][0]["release_velocity_pt_s"], 1_250)
         self.assertEqual(parsed["coasts"][0]["deceleration_rate_ppm"], 998_000)
         self.assertEqual(parsed["coasts"][0]["travel"], 720)
+        self.assertEqual(parsed["version"], 3)
+        self.assertEqual(parsed["boundaries"], [])
         self.assertNotIn("identifier", json.dumps(parsed))
         with self.assertRaisesRegex(capture.CaptureError, "marker image"):
             capture.named_page_intervals(
                 self.page_export(image), 12, "00112233-4455-6677-8899-AABBCCDDEEFF",
                 "suggestions",
             )
+
+    def test_shared_coast_boundary_is_attributed_by_signpost_identity(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, boundary=True), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["boundaries"], [{
+            "coast_index": 1,
+            "time_ns": 25,
+        }])
 
     def test_scoped_marker_image_is_resolved_across_instruments_references(self):
         image = "aabbccdd-1122-3344-5566-001122334455"
