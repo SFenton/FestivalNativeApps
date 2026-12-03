@@ -162,7 +162,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
 | 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips `9011c2ba5` | suggestions | ready (0 px diff /36, offscreen layers 2→1) |
 | 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights `9ff453b2a` (contains O2+P1 cherry-picks) | suggestions | ready |
-| 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks (I8) | suggestions + migrated pages | building |
+| 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks `f9d298d7d` | suggestions, songs | ready |
 | 7+ | P3, P5 (compact warm-up), P6, P2, P7, P10 | — | per change | not started |
 
 Page coverage target (all must pass contact + fast-coast gates): Songs, Suggestions, Leaderboards,
@@ -176,3 +176,6 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 10:17 — **I7 done**: O3 `9ff453b2a` on top of O2 `4aedc927b` + P1 `342a29e69`/`326bf3980` (worktree
   t3-b80d2f19). 273 arithmetic-vs-AutoLayout height comparisons within 0.5 pt; row-shape height cache; AX
   sizes keep fitter. Builds/guards green. A/B order: measure after O2 and P1 are judged (stacked).
+- 10:24 — **I8 done**: `f9d298d7d` (worktree t3-1d945505). Shared visible-range callback; migrated
+  Suggestions refreshVisibleBatch + Songs artwork lookahead. Not migrated (every-frame geometry): Songs /
+  Notifications row fades, Leaderboards reflow/fade/probe. Builds/tests/guards green.
