@@ -51,7 +51,37 @@ methodology from earlier sessions: [P99_PROGRESS.md](P99_PROGRESS.md),
 
 ## Coalescing map (which code lives where)
 
-_To be filled from research R1._
+Source: `session-state/…/research/R1-coalescing.md` (28 techniques inventoried). Status column
+is tracked in the attempt log above; proposals land only after an on-device A/B keeps them.
+Key facts: the shared drag-rate owner (`UKEdgeFades.swift`, bound via `ukRegisterScrollReflow`) already
+covers every page except the Drawer and First Run; ~10 duplicated "rebuild only when shape changes" slots;
+four ad-hoc height caches; artwork lookahead duplicated in Songs + Suggestions; only Songs measures arithmetically.
+
+Ranked: P1 shared text/heading measurement → P2 one artwork lookahead pipeline → P3 shared measured-height
+cache → P4 visible-range callbacks on the reflow collection view → P5 frame-yield warmer → P6 reuse slot /
+rebind protocol → P7 grouped section material → P8 append anchor restore → P9 drag-rate owner file
+(+ O1 grace) → P10 sheet pre-fit.
+
+| From (current) | To (proposed) | Proposal |
+|---|---|---|
+| `UKSongInfoView.lineHeight(of:forWidth:)` UKSongRowView.swift:82-87 | `UKTextMeasure.height(_:font:width:maxLines:scale:)` in new `apple/Sources/FestivalUI/UIKit/Design/UKTextMeasure.swift` | P1 |
+| `UKSectionHeaderView` stack layout, UKSections.swift:11-58 | frame layout plus `static func UKSectionHeaderView.height(title:subtitle:width:traits:)` (same file) | P1 |
+| Suggestions heading fit, UKSuggestionsViewController.swift:968-969 | `UKSuggestionCardView.headingHeight(for:width:traits:)` (UKSuggestionCardView.swift) | P1 |
+| Continuation row fit via `makeRow` + `fittedBody`, UKSuggestionsViewController.swift:976-979 / UKSuggestionContinuation.swift:69-80 | `static func UKSuggestionSongRowView.height(for:key:width:traits:)` | P1 / gap 2 |
+| `Features/Songs/SongsArtworkLookahead.swift` (`SongsArtwork*`) | `apple/Sources/FestivalUI/Common/ArtworkLookahead.swift` (`ArtworkLookahead*`, with typealiases) | P2 |
+| Songs driver UKSongsViewController+List.swift:585-692; Suggestions driver UKSuggestionsViewController.swift:344-393 | `UKArtworkLookahead` in new `apple/Sources/FestivalUI/UIKit/Background/UKArtworkLookahead.swift` | P2 |
+| `UKSuggestionSongRowView.defersArtwork` / `beginDeferredArtwork` UKSuggestionCardView.swift:396-400 | `UKArtworkTileView.configure(raw:session:deferred:)` / `beginLoad()` | P2 |
+| `UKShopGridCell.loadImage` UKShopViewController.swift:101-115; tile body UKArtworkTileView.swift:115-140 | `UKArtworkImageLoader` (UKArtworkTileView.swift) | P2 |
+| `UKFittedCardBatchCell.fit` UKPageChrome.swift:425-463; `UKSuggestionCardView.measuredCell` :566-579; `UKSuggestionCell.preferredLayoutAttributesFitting` UKSuggestionsViewController.swift:30-43; Suggestions `heights`/`rowHeights`/`measuredAt` :947-990 | `UKMeasuredHeightCache<Key>` (UKPageChrome.swift, beside `UKSelfSizing`) and `UKSelfSizingCell.measurementKey` | P3 |
+| `refreshVisibleBatch` trigger UKSuggestionsViewController.swift:1085-1097 | `UKScrollReflowCollectionView.onVisibleRangeChange` (UKScrollReflowCoordinator.swift) | P4 |
+| `warmAppendedCards` / `cancelCardWarmup` UKSuggestionsViewController.swift:788-850 | `UKFrameYieldWarmer` in new `apple/Sources/FestivalUI/UIKit/Common/UKFrameYieldWarmer.swift`; the policy stays in `SuggestionCardWarmupPolicy` | P5 |
+| `UKRowHostView` UKLeaderboardKit.swift:138; `UKSuggestionHeadingCell` UKSuggestionContinuation.swift:93; `UKSuggestionFooterCell` UKSuggestionsViewController.swift:66; `UKSearchResultCardSlot`; `UKBandViews` cards | `UKReuseSlot<V: UKRebindable>` in new `apple/Sources/FestivalUI/UIKit/Common/UKReuseSlot.swift` | P6 |
+| `UKBoardMaterialDecorationView` / `UKBoardMaterialPolicy` (Leaderboards) | `UKGroupedSectionMaterial` in `apple/Sources/FestivalUI/UIKit/Design/`; adopted by `UKSuggestionCompactLayout` | P7 |
+| Append anchor restore UKSuggestionsViewController.swift:686-707 | `UKScrollReflowCollectionView.ukApplyAppend(_:previousItemCount:isPureAppend:)` | P8 |
+| `UKPassiveNativeDragRate*` + `UKNativeDragRate` UKEdgeFades.swift:7-201 | `apple/Sources/FestivalUI/UIKit/App/Layout/UKNativeDragRate.swift`; bind the Drawer and First Run | P9 |
+| Notifications pre-fit (UKRootViewController+Navigation.swift) and Privacy preparation (UKSettingsPages.swift) | `UKModalScrollProviding.prepareForPresentation(width:)`, called by `UKSheet` | P10 |
+
+Registry follow-up: after P1, P2 and P6 land, record the new canonical components in `contracts/patterns.json` (`section-headers`, `artwork-background`, `leaderboard-row` or a new `row-reuse` pattern), and add a `pattern_guard.py` rule against new page-local `prefetchArtwork(` drivers and `systemLayoutSizeFitting` inside `sizeForItemAt`.
 
 ## Metric decision (2026-12-03, from R2)
 
@@ -93,3 +123,5 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 - 09:06 — R2 done (metric + O1–O6). Steered I1 to grade contact / fast-coast(<300 pt/s) / tail.
   Dispatched I2 (MAI-Code-2 xhigh, worktree branch `perf/o2-suggestions-inplace-metadata`) for O2.
   O1 waits for I1 (same shared scroll owner file).
+- 09:07 — R1 done. Plan order: harness → baseline → O1 (+P9) shared → O2 → P1 shared measure
+  (Suggestions headings + 11 section-header pages) → O3/P3 → P2/P4–P6; each A/B'd on device.
