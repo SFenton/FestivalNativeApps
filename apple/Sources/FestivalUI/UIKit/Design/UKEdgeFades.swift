@@ -43,11 +43,14 @@ private final class UKPassiveNativeDragRatePreference {
     private weak var scrollView: UIScrollView?
     private var updateLink: UIUpdateLink?
     private var panObservation: NSKeyValueObservation?
+    private var decelerationObservation: NSKeyValueObservation?
     private var hierarchyObservations: [NSKeyValueObservation] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var accessibilityObserver: UKAccessibilityObserver?
     private var armed = false
     private var observedDrag: UKObservedPageDrag?
+    private var observedCoast: UKObservedPageCoast?
+    private var awaitingNativeCoast = false
 
     /// Share the preference when the same viewport owns both a top and a bottom edge.
     static func acquire(scrollView: UIScrollView) -> UKPassiveNativeDragRatePreference {
@@ -65,14 +68,36 @@ private final class UKPassiveNativeDragRatePreference {
                 guard let self, !(self.armed && pan.state == .changed) else { return }
                 if let list = self.scrollView {
                     switch pan.state {
-                    case .began: self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
-                    case .ended, .cancelled, .failed:
-                        self.observedDrag?.finish(scrollView: list, completed: pan.state == .ended)
+                    case .began:
+                        self.finishObservedCoast(on: list, completed: false)
+                        self.awaitingNativeCoast = false
+                        self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
+                    case .ended:
+                        self.observedDrag?.finish(scrollView: list, completed: true)
                         self.observedDrag = nil
+                        self.awaitingNativeCoast = true
+                        self.beginObservedCoastIfEligible(on: list)
+                    case .cancelled, .failed:
+                        self.observedDrag?.finish(scrollView: list, completed: false)
+                        self.observedDrag = nil
+                        self.awaitingNativeCoast = false
+                        self.finishObservedCoast(on: list, completed: false)
                     default: break
                     }
                 }
                 self.refresh()
+            }
+        }
+        decelerationObservation = scrollView.observe(\.isDecelerating, options: [.old, .new]) {
+            [weak self] scroll, change in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if change.newValue == true, change.oldValue != true {
+                    self.beginObservedCoastIfEligible(on: scroll)
+                } else if change.newValue == false, change.oldValue != false {
+                    self.finishObservedCoast(on: scroll, completed: true)
+                    self.awaitingNativeCoast = false
+                }
             }
         }
         let names: [Notification.Name] = [
@@ -97,7 +122,20 @@ private final class UKPassiveNativeDragRatePreference {
 
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
+        observedCoast?.finish(scrollView: nil, completed: false)
         disarm()
+    }
+
+    private func beginObservedCoastIfEligible(on scrollView: UIScrollView) {
+        guard awaitingNativeCoast, scrollView.isDecelerating else { return }
+        awaitingNativeCoast = false
+        guard observedCoast == nil else { return }
+        observedCoast = UKObservedPageCoast.begin(scrollView: scrollView)
+    }
+
+    private func finishObservedCoast(on scrollView: UIScrollView, completed: Bool) {
+        observedCoast?.finish(scrollView: scrollView, completed: completed)
+        observedCoast = nil
     }
 
     private func observeHierarchy() {

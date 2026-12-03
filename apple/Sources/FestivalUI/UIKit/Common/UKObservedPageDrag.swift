@@ -111,7 +111,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
 /// Records a natural pan in Instruments only. It never schedules a frame, navigates, requests data or writes to the device.
 @MainActor
 final class UKObservedPageDrag {
-    private static let log = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: .dynamicTracing)
+    fileprivate static let log = OSLog(subsystem: "com.sfenton.fst.page-scroll", category: .dynamicTracing)
     private weak var originalView: UIScrollView?
     private weak var originalController: UIViewController?
     private weak var originalWindow: UIWindow?
@@ -176,7 +176,9 @@ final class UKObservedPageDrag {
             && overlapLow <= min(start, end) && max(start, end) <= overlapHigh
     }
 
-    private static func eligibility(_ scroll: UIScrollView) -> (UIViewController, UKObservedScrollPage, ClosedRange<CGFloat>)? {
+    fileprivate static func eligibility(
+        _ scroll: UIScrollView
+    ) -> (UIViewController, UKObservedScrollPage, ClosedRange<CGFloat>)? {
         guard scroll.isScrollEnabled, !scroll.isZooming, !scroll.bounds.isEmpty, let window = scroll.window,
               window.isKeyWindow, window.windowScene?.activationState == .foregroundActive else { return nil }
         var view: UIView? = scroll
@@ -199,6 +201,88 @@ final class UKObservedPageDrag {
             responder = current.next
         }
         return nil
+    }
+}
+
+// MARK: - Passive coast witness
+
+/// Records the native release-to-rest interval without scheduling any scrolling work.
+@MainActor
+final class UKObservedPageCoast {
+    private weak var originalView: UIScrollView?
+    private weak var originalController: UIViewController?
+    private weak var originalWindow: UIWindow?
+    private let id = OSSignpostID(log: UKObservedPageDrag.log)
+    private let page: UKObservedScrollPage
+    private let releaseOffset: CGFloat
+    private let viewport: CGSize
+    private let range: ClosedRange<CGFloat>
+    private var finished = false
+
+    private init(
+        _ scroll: UIScrollView, _ controller: UIViewController, _ page: UKObservedScrollPage,
+        _ range: ClosedRange<CGFloat>
+    ) {
+        originalView = scroll
+        originalController = controller
+        originalWindow = scroll.window
+        self.page = page
+        self.range = range
+        releaseOffset = scroll.contentOffset.y
+        viewport = scroll.bounds.size
+    }
+
+    /// Called when UIKit transitions the released scroll view into native deceleration.
+    static func begin(scrollView: UIScrollView) -> UKObservedPageCoast? {
+        guard UKObservedPageDrag.log.signpostsEnabled else { return nil }
+        #if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+        return nil
+        #else
+        guard scrollView.isDecelerating,
+              let (controller, page, range) = UKObservedPageDrag.eligibility(scrollView) else { return nil }
+        let witness = UKObservedPageCoast(scrollView, controller, page, range)
+        os_signpost(
+            .begin, log: UKObservedPageDrag.log, name: "NativePageCoast",
+            signpostID: witness.id, "route=%{public}d", page.rawValue
+        )
+        return witness
+        #endif
+    }
+
+    /// End the same physical scroll interval after deceleration settles or is interrupted.
+    func finish(scrollView: UIScrollView?, completed: Bool) {
+        guard !finished else { return }
+        finished = true
+        var valid: Int32 = 0
+        var direction: Int32 = 0
+        var travel: Int32 = 0
+        if completed, let scrollView, scrollView === originalView, scrollView.window === originalWindow,
+           let (controller, endPage, endRange) = UKObservedPageDrag.eligibility(scrollView),
+           controller === originalController, endPage == page, scrollView.bounds.size == viewport,
+           let movement = Self.movement(
+               from: releaseOffset, to: scrollView.contentOffset.y, was: range, now: endRange
+           ) {
+            valid = 1
+            direction = movement.direction
+            travel = movement.travel
+        }
+        os_signpost(
+            .end, log: UKObservedPageDrag.log, name: "NativePageCoast", signpostID: id,
+            "route=%{public}d completed=%{public}d direction=%{public}d travel=%{public}d",
+            page.rawValue, valid, direction, travel
+        )
+    }
+
+    /// Resolve signed point travel only when it is a bounded, unclamped native movement.
+    static func movement(
+        from start: CGFloat, to end: CGFloat, was: ClosedRange<CGFloat>, now: ClosedRange<CGFloat>
+    ) -> (direction: Int32, travel: Int32)? {
+        guard UKObservedPageDrag.provesTravel(from: start, to: end, was: was, now: now) else {
+            return nil
+        }
+        let delta = (end - start).rounded()
+        guard delta != 0, abs(delta) < CGFloat(Int32.max) else { return nil }
+        return (delta > 0 ? 1 : -1, Int32(delta))
     }
 }
 #endif

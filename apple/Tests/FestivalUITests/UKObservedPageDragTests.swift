@@ -39,5 +39,18 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedPageDrag.provesTravel(from: 50, to: 62, was: original, now: -116...6392))
         #expect(!UKObservedPageDrag.provesTravel(from: 20, to: 660, was: original, now: -10...6400))
     }
+
+    @Test func coastMovementUsesBoundedSignedIntegerPoints() {
+        let original: ClosedRange<CGFloat> = -116...6400
+        let forward = UKObservedPageCoast.movement(from: 100, to: 640, was: original, now: -116...6400)
+        #expect(forward?.direction == 1 && forward?.travel == 540)
+        let reverse = UKObservedPageCoast.movement(from: 640, to: 105.4, was: original, now: -116...6400)
+        #expect(reverse?.direction == -1 && reverse?.travel == -535)
+        #expect(UKObservedPageCoast.movement(from: 100, to: 104, was: original, now: -116...6400) == nil)
+    }
+
+    @Test func suggestionsHasAStaticRouteInTheSharedWitness() {
+        #expect(UKObservedScrollPage.resolve(UKSuggestionsViewController.self, route: .suggestions) == .suggestions)
+    }
 }
 #endif
