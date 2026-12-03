@@ -203,6 +203,22 @@ fi
 
 DEVICE="${FST_PERF_DEVICE_UDID:-$DEFAULT_DEVICE_UDID}"
 mkdir -p "$RUN"
+DERIVED="$RUN/derived-data"
+XCODEGEN_CACHE="$RUN/xcodegen-cache"
+cleanup_build_artifacts() {
+  local status=$?
+  if [[ "${FST_PERF_KEEP_DERIVED_DATA:-0}" != "1" ]]; then
+    if ! rm -rf -- "$DERIVED" "$XCODEGEN_CACHE" "$SOURCE_DIR/apple/DerivedData"; then
+      echo "Failed to clean capture build artifacts in $RUN." >&2
+      if (( status == 0 )); then
+        status=1
+      fi
+    fi
+  fi
+  exit "$status"
+}
+trap cleanup_build_artifacts EXIT
+
 mkdir -p "$SOURCE_DIR"
 if [[ "$SOURCE_MODE" == "commit" ]]; then
   git -C "$ROOT" archive "$SOURCE_SHA" apple | tar -x -C "$SOURCE_DIR"
@@ -211,12 +227,11 @@ else
     --exclude='.build/' \
     --exclude='.swiftpm/' \
     --exclude='build/' \
+    --exclude='DerivedData/' \
     --exclude='FestivalNativeApple.xcodeproj/' \
     "$SOURCE_ORIGIN/apple/" "$SOURCE_DIR/apple/"
 fi
 
-DERIVED="$RUN/derived-data"
-XCODEGEN_CACHE="$RUN/xcodegen-cache"
 APP_PROJECT="$SOURCE_DIR/apple/FestivalNativeApple.xcodeproj"
 BUILD_LOG="$RUN/build-release.log"
 xcodegen generate \

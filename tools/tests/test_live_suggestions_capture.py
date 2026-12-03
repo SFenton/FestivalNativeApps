@@ -4,8 +4,11 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import json
+import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
 import tempfile
 
 from tools import live_suggestions_capture as capture
@@ -114,6 +117,89 @@ class ReportTests(unittest.TestCase):
         self.assertIn("flick_velocity=4500", deep)
         self.assertEqual(deep.count("forward"), 12)
         self.assertEqual(deep.count("reverse"), 4)
+
+    def test_harness_cleans_capture_builds_on_success_and_failure(self):
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools" / "ios_flick_ab.sh").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            output = temp / "captures"
+            output.mkdir()
+            self.assertIn('ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"', script)
+            self.assertIn(
+                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
+                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                script,
+            )
+            script = script.replace(
+                'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+                f"ROOT={shlex.quote(str(root))}",
+            ).replace(
+                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
+                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                f"OUTPUT_ROOT={shlex.quote(str(output))}",
+            )
+            harness = temp / "harness.sh"
+            harness.write_text(script)
+            bin_dir = temp / "bin"
+            bin_dir.mkdir()
+            stub = bin_dir / "stub"
+            stub.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import sys
+
+name = Path(sys.argv[0]).name
+run = Path(os.environ["FST_TEST_RUN"])
+if name == "python3":
+    if not sys.argv[1].endswith("/tools/devcap.py"):
+        os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
+    if "--pool" in sys.argv:
+        binary = run / "derived-data/Build/Products/Release-iphoneos/FestivalMobile.app/FestivalMobile"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"test binary")
+        sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "build" else 0)
+    if not Path(os.environ["FST_FLICK_APP"]).is_dir():
+        sys.exit(20)
+    for artifact in ("report.json", "report.md", "os-signpost.xml", "page-markers.json",
+                     "frames.trace", "screenshot-before.png", "capture.exit"):
+        (run / artifact).write_text("0")
+    sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "capture" else 0)
+elif name == "xcodegen":
+    (run / "xcodegen-cache").mkdir()
+    sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "xcodegen" else 0)
+elif name == "xcrun":
+    print("UUID: 12345678-1234-1234-1234-123456789ABC (arm64) test")
+""")
+            stub.chmod(0o755)
+            for name in ("python3", "xcodegen", "xcrun", "codesign", "rsync"):
+                (bin_dir / name).symlink_to(stub)
+            for failure, keep in ((None, False), ("capture", False), ("build", False),
+                                  ("xcodegen", False), (None, True), ("capture", True)):
+                with self.subTest(failure=failure, keep=keep):
+                    label = f"{failure or 'success'}-{'keep' if keep else 'clean'}"
+                    run = output / label
+                    env = os.environ.copy()
+                    env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", FST_TEST_RUN=str(run))
+                    env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
+                    env.pop("FST_TEST_FAIL", None)
+                    if keep:
+                        env["FST_PERF_KEEP_DERIVED_DATA"] = "1"
+                    if failure:
+                        env["FST_TEST_FAIL"] = failure
+                    result = subprocess.run(
+                        ["bash", str(harness), str(root), label],
+                        cwd=root, env=env, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 19 if failure else 0, result.stderr)
+                    self.assertEqual((run / "derived-data").exists(), keep)
+                    self.assertEqual((run / "xcodegen-cache").exists(), keep)
+                    if failure != "xcodegen":
+                        self.assertTrue((run / "build-release.log").exists())
+                    if failure in (None, "capture"):
+                        for artifact in ("identity.json", "report.json", "report.md", "os-signpost.xml",
+                                         "page-markers.json", "frames.trace", "screenshot-before.png"):
+                            self.assertTrue((run / artifact).exists(), artifact)
 
 
 class TargetTests(unittest.TestCase):
