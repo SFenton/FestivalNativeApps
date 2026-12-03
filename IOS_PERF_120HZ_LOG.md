@@ -161,7 +161,7 @@ rate link disarms before UIKit's coast vote) → fails gate 2 on stock builds.
 | 2 | O2 in-place metadata rebind | perf/o2-suggestions-inplace-metadata `26f52d294` | suggestions | ready |
 | 3 | P1 shared text measure (shared) | perf/p1-shared-text-measure `ae7de4961` | suggestions, songs, search, settings | ready |
 | 4 | O4 no-op clip removal | perf/o4-suggestions-noop-clips `9011c2ba5` | suggestions | ready (0 px diff /36, offscreen layers 2→1) |
-| 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights (I7) | suggestions | building |
+| 5 | O3 arithmetic heights (on O2) | perf/o3-suggestions-arith-heights `9ff453b2a` (contains O2+P1 cherry-picks) | suggestions | ready |
 | 6 | O5/P4 visible-range callback (shared) | perf/o5-visible-range-callbacks (I8) | suggestions + migrated pages | building |
 | 7+ | P3, P5 (compact warm-up), P6, P2, P7, P10 | — | per change | not started |
 
@@ -173,3 +173,6 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
 - 10:16 — **I5 done**: P9 `3f787af90` (drag-rate owner → UKNativeDragRate.swift), O1 `9e5a45bc0`
   (100 ms post-release rate grace), worktree t3-9155bbf8. 3/3 unit tests, iOS/macOS builds, guards green.
 - 10:17 — Dispatched **I9** (P5 shared UKFrameYieldWarmer; enable compact Suggestions warm-up), MAI xhigh, worktree. Running: I6, I7, I8, I9.
+- 10:17 — **I7 done**: O3 `9ff453b2a` on top of O2 `4aedc927b` + P1 `342a29e69`/`326bf3980` (worktree
+  t3-b80d2f19). 273 arithmetic-vs-AutoLayout height comparisons within 0.5 pt; row-shape height cache; AX
+  sizes keep fitter. Builds/guards green. A/B order: measure after O2 and P1 are judged (stacked).
