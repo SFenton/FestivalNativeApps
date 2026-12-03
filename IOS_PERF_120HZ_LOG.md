@@ -172,3 +172,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   Pre-existing sim failure `settledGroupedCardsPrefetchBeforeNextFlick` (also fails on base).
 - 10:16 — **I5 done**: P9 `3f787af90` (drag-rate owner → UKNativeDragRate.swift), O1 `9e5a45bc0`
   (100 ms post-release rate grace), worktree t3-9155bbf8. 3/3 unit tests, iOS/macOS builds, guards green.
+- 10:17 — Dispatched **I9** (P5 shared UKFrameYieldWarmer; enable compact Suggestions warm-up), MAI xhigh, worktree. Running: I6, I7, I8, I9.
