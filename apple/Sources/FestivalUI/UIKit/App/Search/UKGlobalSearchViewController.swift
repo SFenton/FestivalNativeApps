@@ -250,8 +250,7 @@ final class UKGlobalSearchViewController:
     /// Seeds the fixed song-only query used by the in-app physical-device perf driver.
     func ukPerfPopulateSongResults() {
         loadViewIfNeeded()
-        model.scope = .songs
-        model.query = "e"
+        model.ukPerfPopulateSongSearch()
         scopeControl.selectedSegmentIndex = GlobalSearchScope.allCases.firstIndex(of: .songs) ?? 0
         searchController.searchBar.text = model.query
         bottomField?.text = model.query

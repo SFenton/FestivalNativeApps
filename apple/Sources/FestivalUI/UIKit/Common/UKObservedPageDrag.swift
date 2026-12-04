@@ -75,6 +75,12 @@ enum UKObservedScrollPage: Int32, CaseIterable {
     /// Reject alternate scroll owners and loading, empty and error states. The bounded scan runs only under Instruments.
     @MainActor
     func hasProof(_ scroll: UIScrollView, in controller: UIViewController) -> Bool {
+        let inset = scroll.adjustedContentInset
+        let minimumOffset = -inset.top
+        let maximumOffset = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        guard minimumOffset.isFinite, maximumOffset.isFinite, maximumOffset > minimumOffset + 1 else {
+            return false
+        }
         let (viewport, prefixes) = contract
         if self == .songPaths {
             guard scroll.accessibilityIdentifier?.hasPrefix("fst.paths.text.") == true else { return false }

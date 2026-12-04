@@ -58,6 +58,20 @@ PAGE_CODES = {
     "settings": 20, "global-search": 21, "privacy-policy": 22,
     "notifications": 23, "song-paths": 24, "leaderboards": 25,
 }
+PAGE_ALIASES = {"search": "global-search"}
+PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
+
+
+def canonical_page(page):
+    """Resolve a public CLI alias to the shared numeric marker route."""
+    return PAGE_ALIASES.get(page, page)
+
+
+def page_code(page):
+    """Return the marker route code for a registered page or alias."""
+    native_page = canonical_page(page)
+    require(native_page in PAGE_CODES, "Unknown native page.")
+    return PAGE_CODES[native_page]
 
 
 class CaptureError(ValueError):
@@ -439,7 +453,7 @@ def named_page_intervals(raw, pid, expected_image, page):
     """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
             "Expected marker Mach-O UUID is invalid.")
-    require(page in PAGE_CODES, "Unknown native page.")
+    require(page in PAGE_NAMES, "Unknown native page.")
     expected_image = expected_image.upper()
     active = {}
     finished = {"contact": [], "coast": []}
@@ -467,7 +481,7 @@ def named_page_intervals(raw, pid, expected_image, page):
                 )
             require(match, f"Unknown {kind} begin format.")
             route = int(match[1])
-            require(route == PAGE_CODES[page], "Unexpected page route marker.")
+            require(route == page_code(page), "Unexpected page route marker.")
             active[key] = {"route": route, "start_ns": stamp}
             if kind == "coast":
                 velocity = int(match[2].replace(",", ""))
@@ -509,7 +523,7 @@ def named_page_intervals(raw, pid, expected_image, page):
         if (1 << 64) - (1 << 31) <= travel < 1 << 64:
             travel -= 1 << 64
         require(-(1 << 31) <= travel < 1 << 31, "Page travel is out of range.")
-        require(int(match[1]) == prior["route"] == PAGE_CODES[page], "Page route changed mid-interval.")
+        require(int(match[1]) == prior["route"] == page_code(page), "Page route changed mid-interval.")
         prior.update({"end_ns": stamp, "completed": match[2] == "1", "travel": travel})
         if direction is not None:
             prior["direction"] = direction
@@ -546,7 +560,7 @@ def named_page_intervals(raw, pid, expected_image, page):
         require(identifier not in boundaries, "Duplicate coast boundary event.")
         message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
         match = re.fullmatch(r"route=(\d+)", message)
-        require(match and int(match[1]) == coast["route"] == PAGE_CODES[page],
+        require(match and int(match[1]) == coast["route"] == page_code(page),
                 "Unknown coast boundary format or route.")
         require(coast["start_ns"] <= stamp <= coast["end_ns"],
                 "Coast boundary falls outside its interval.")
@@ -678,7 +692,7 @@ def run_test(
     else:
         env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_GESTURES"] = "1"
     if test_id in {OPEN_PAGE_TEST_ID, FLICK_TEST_ID}:
-        require(flick_page in PAGE_CODES, "A registered native page is required.")
+        require(flick_page in PAGE_NAMES, "A registered native page is required.")
         env["TEST_RUNNER_FST_LIVE_PAGE"] = flick_page
     if test_id == FLICK_TEST_ID:
         pattern = validate_flick_pattern(flick_pattern)
@@ -986,7 +1000,7 @@ def write_inapp_receipt(data, directory, *, page, plan):
     )
     (directory / "gestures.json").write_text(json.dumps({
         "version": data["version"],
-        "page": page,
+        "page": canonical_page(page),
         "gestures": clean,
     }), encoding="utf-8")
     return conditions
@@ -1174,7 +1188,7 @@ def inapp_record(
 ):
     """Launch and grade one xctrace-owned app using the perf-only in-process touch stream."""
     require_usb_pro(udid)
-    require(page in PAGE_CODES, "Unknown in-app native page.")
+    require(page in PAGE_NAMES, "Unknown in-app native page.")
     require(re.fullmatch(
         r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_marker_uuid
     ), "Expected marker Mach-O UUID is invalid.")
@@ -1694,7 +1708,7 @@ def main(argv=None):
             cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
             cmd.add_argument("--markdown", type=Path, help="New markdown summary (native flicks only)")
         if name == "inapp-record":
-            cmd.add_argument("--page", required=True, choices=tuple(PAGE_CODES))
+            cmd.add_argument("--page", required=True, choices=PAGE_NAMES)
             cmd.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
             cmd.add_argument("--flick-pattern")
             cmd.add_argument("--flick-velocity", type=float)
@@ -1782,7 +1796,7 @@ def main(argv=None):
             require_usb_pro(args.device)
             app, pid = installed_identity(args.device, launch_if_stopped=True, wait_seconds=10)
             page = args.page.lower()
-            require(page in PAGE_CODES, "Unknown native page.")
+            require(page in PAGE_NAMES, "Unknown native page.")
             with tempfile.TemporaryDirectory(prefix="fst-native-page-") as private:
                 run_test(
                     manifest,

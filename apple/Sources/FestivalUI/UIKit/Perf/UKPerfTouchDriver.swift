@@ -74,7 +74,7 @@ protocol UKPerfTouchContentExtending: AnyObject {
 
 /// Fixed route contracts that can be added without changing touch injection.
 @MainActor
-private struct UKPerfTouchPage {
+struct UKPerfTouchPage {
     enum Destination {
         case section(FestivalSection)
         case route(AppRoute)
@@ -117,6 +117,10 @@ private struct UKPerfTouchPage {
         ),
         .init(
             name: "global-search", observedPage: .globalSearch, scrollIdentifier: nil,
+            destination: .search
+        ),
+        .init(
+            name: "search", observedPage: .globalSearch, scrollIdentifier: nil,
             destination: .search
         ),
         .init(
@@ -170,10 +174,8 @@ private struct UKPerfTouchPage {
     private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
         root.select(.songs)
         let songs = try await root.session.catalog().catalog.songs
-        guard let song = songs.first(where: {
-            $0.difficulty?.chartedValue(for: .lead) != nil
-        }) ?? songs.first else {
-            throw UKPerfTouchError("the production catalogue did not contain a song")
+        guard let song = UKPerfTouchPageDefaults.catalogueSong(in: songs) else {
+            throw UKPerfTouchError("the production catalogue did not contain a lead-chartable song")
         }
         return song
     }
