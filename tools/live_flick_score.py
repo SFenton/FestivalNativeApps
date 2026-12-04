@@ -253,6 +253,7 @@ def _markers(
     bool,
     list[dict],
     list[dict],
+    list[dict],
     bool,
     dict[int, dict],
 ]:
@@ -266,6 +267,8 @@ def _markers(
         expected_fields.update({"resets", "reset_wait_timeouts"})
     if isinstance(document, dict) and "holds" in document:
         expected_fields.add("holds")
+    if isinstance(document, dict) and "range_primes" in document:
+        expected_fields.add("range_primes")
     if (
         not isinstance(document, dict)
         or set(document) != expected_fields
@@ -381,6 +384,34 @@ def _markers(
                 for timeout in reset_wait_timeouts
             ):
                 raise EvidenceError("missing-reset-timeout-marker")
+    range_primes = []
+    if "range_primes" in document:
+        values = document["range_primes"]
+        if version != PAGE_MARKER_FORMAT_VERSION or not isinstance(values, list):
+            raise EvidenceError("invalid-range-prime-markers")
+        for value in values:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {
+                    "gesture_index",
+                    "time_ns",
+                    "before_maximum_pt",
+                    "after_maximum_pt",
+                }
+                or value.get("gesture_index") != 0
+                or not _integer(value.get("time_ns"))
+                or value["time_ns"] < 0
+                or value["time_ns"] > contacts[0]["start_ns"]
+                or not _integer(value.get("before_maximum_pt"))
+                or abs(value["before_maximum_pt"]) >= 1 << 31
+                or not _integer(value.get("after_maximum_pt"))
+                or abs(value["after_maximum_pt"]) >= 1 << 31
+            ):
+                raise EvidenceError("invalid-range-prime-markers")
+            range_primes.append(value)
+        range_primes.sort(key=lambda value: value["time_ns"])
+        if len(range_primes) > 1:
+            raise EvidenceError("invalid-range-prime-markers")
     holds = {}
     if "holds" in document:
         values = document["holds"]
@@ -423,6 +454,7 @@ def _markers(
         supports_boundaries,
         resets,
         reset_wait_timeouts,
+        range_primes,
         version == PAGE_MARKER_FORMAT_VERSION,
         holds,
     )
@@ -1584,6 +1616,7 @@ def _score(directory: Path) -> dict:
         supports_boundaries,
         resets,
         reset_wait_timeouts,
+        range_primes,
         supports_driver_markers,
         holds,
     ) = _markers(directory, len(gestures), page_code)
@@ -1876,6 +1909,17 @@ def _score(directory: Path) -> dict:
                 "reason_label": DRAG_RATE_HOLD_REASONS[hold["reason"]],
             }
         if supports_driver_markers:
+            attributed_range_primes = [
+                {
+                    **prime,
+                    "contact_offset_ms": round(
+                        (prime["time_ns"] - contact["start_ns"]) / 1_000_000,
+                        3,
+                    ),
+                }
+                for prime in range_primes
+                if gesture["index"] == 1
+            ]
             attributed_resets = [
                 {
                     **reset,
@@ -1899,10 +1943,14 @@ def _score(directory: Path) -> dict:
                 if timeout["gesture_index"] == gesture["index"]
             ]
             gesture_report.update({
+                "driver_range_primes": attributed_range_primes,
                 "driver_resets": attributed_resets,
                 "driver_reset_wait_timeouts": attributed_timeouts,
                 "driver_markers": sorted(
                     [
+                        {"kind": "PerfRangePrimed", **marker}
+                        for marker in attributed_range_primes
+                    ] + [
                         {"kind": "PerfDriverReset", **marker}
                         for marker in attributed_resets
                     ] + [
@@ -2124,9 +2172,10 @@ def _score(directory: Path) -> dict:
         result.update({
             "driver_reset_count": len(resets),
             "driver_reset_wait_timeout_count": len(reset_wait_timeouts),
+            "driver_range_prime_count": len(range_primes),
         })
         assumptions.append(
-            "driver scroll resets are report-only and retain numeric offsets plus wait time",
+            "driver range priming and scroll resets are report-only numeric diagnostics",
         )
     if holds:
         assumptions.append(

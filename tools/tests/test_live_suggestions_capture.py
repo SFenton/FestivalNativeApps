@@ -147,6 +147,42 @@ class ReportTests(unittest.TestCase):
                 "gestures": receipt["gestures"],
             })
 
+    def test_inapp_failure_writes_bounded_capture_diagnostic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            with (
+                patch.object(
+                    capture,
+                    "inapp_record",
+                    side_effect=capture.CaptureError(
+                        "In-app perf driver did not emit one ordered ready/complete pair."
+                    ),
+                ),
+                redirect_stderr(io.StringIO()),
+            ):
+                status = capture.main([
+                    "inapp-record",
+                    "--device", "A",
+                    "--page", "songs",
+                    "--expected-marker-image-uuid",
+                    "AABBCCDD-1122-3344-5566-001122334455",
+                    "--output", str(output / "report.json"),
+                    "--markdown", str(output / "report.md"),
+                ])
+
+            self.assertEqual(status, 2)
+            diagnostic = json.loads(
+                (output / "capture-diagnostics.json").read_text()
+            )
+            self.assertEqual(diagnostic, {
+                "stage": "inapp-record",
+                "error_type": "CaptureError",
+                "reason": (
+                    "In-app perf driver did not emit one ordered "
+                    "ready/complete pair."
+                ),
+            })
+
     def test_search_alias_preserves_receipt_name_but_scores_the_shared_route(self):
         plan = capture.validated_gesture_plan(
             None, pattern="forward", velocity=700, workload="flicks"
@@ -569,6 +605,7 @@ class MarkerTests(unittest.TestCase):
         reset_timeout=False,
         hold=False,
         hold_reason=3,
+        range_prime=False,
         coast=True,
     ):
         cols = (
@@ -613,6 +650,14 @@ class MarkerTests(unittest.TestCase):
                 "PerfDriverResetWaitTimeout",
                 "",
                 "index=1 waited_ms=2,001",
+            ))
+        if range_prime:
+            rows.append((
+                "5",
+                "Event",
+                "PerfRangePrimed",
+                "",
+                "index=0 before=591 after=735",
             ))
         if hold:
             rows.extend([
@@ -692,6 +737,20 @@ class MarkerTests(unittest.TestCase):
             "to_offset_pt": 1_200,
             "waited_ms": 1_302,
             "timed_out": 0,
+        }])
+
+    def test_driver_range_prime_is_preserved_as_report_only_geometry(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, range_prime=True), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["range_primes"], [{
+            "gesture_index": 0,
+            "time_ns": 5,
+            "before_maximum_pt": 591,
+            "after_maximum_pt": 735,
         }])
 
     def test_driver_reset_reads_xctrace_unsigned_negative_offset(self):
@@ -802,6 +861,38 @@ class MarkerTests(unittest.TestCase):
         images = set()
         self.assertEqual(capture.named_events(ET.tostring(root), 12, images), [{"time_ns": 20, "kind": "began"}])
         self.assertEqual(images, {image.upper()})
+
+    def test_perf_completion_accepts_an_exact_duplicate_terminal_export(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem",
+            "category", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(
+                ET.SubElement(node.find("schema"), "col"), "mnemonic"
+            ).text = col
+        for stamp, name in (
+            ("10", "PerfReady"),
+            ("20", "PerfPlanComplete"),
+            ("20", "PerfPlanComplete"),
+        ):
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+
+        self.assertEqual(
+            capture.named_perf_events(ET.tostring(root), 12, image),
+            [
+                {"time_ns": 10, "kind": "ready"},
+                {"time_ns": 20, "kind": "complete"},
+            ],
+        )
 
     def test_only_fixed_names_on_the_target_leave_the_trace(self):
         cols = ("time", "process", "event-type", "name", "subsystem", "category", "message")

@@ -42,8 +42,15 @@ struct UKPerfTouchPlanTests {
         #expect(search.observedPage == .globalSearch && globalSearch.observedPage == .globalSearch)
         #expect(search.scrollIdentifier == nil && globalSearch.scrollIdentifier == nil)
         #expect(search.primesSelfSizingRange && globalSearch.primesSelfSizingRange)
+        #expect(registry["song-leaderboard"]?.primesSelfSizingRange == true)
         let notifications = try #require(registry["notifications"])
         #expect(!notifications.primesSelfSizingRange)
+        #expect(
+            registry.values
+                .filter(\.primesSelfSizingRange)
+                .map(\.name)
+                .sorted() == ["global-search", "search", "song-leaderboard"]
+        )
     }
     #endif
 

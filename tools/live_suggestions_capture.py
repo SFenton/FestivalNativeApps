@@ -41,6 +41,7 @@ PAGE_BOUNDARY_MARKERS = {"NativePageCoastBoundary": "boundary"}
 PAGE_HOLD_MARKERS = {"NativeDragRateHold": "hold"}
 PERF_RESET_MARKERS = {"PerfDriverReset": "reset"}
 PERF_RESET_TIMEOUT_MARKERS = {"PerfDriverResetWaitTimeout": "reset-wait-timeout"}
+PERF_RANGE_PRIME_MARKERS = {"PerfRangePrimed": "range-primed"}
 PAGE_MARKER_FORMAT_VERSION = 4
 MAX_HOLD_RELEASE_MATCH_NS = 100_000_000
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
@@ -114,6 +115,16 @@ def _write_new_bytes(path, data):
     require(not path.exists(), f"Artifact already exists: {path.name}.")
     with path.open("xb") as stream:
         stream.write(data)
+
+
+def write_inapp_failure_diagnostic(directory, error):
+    """Persist the bounded reason an in-app capture stopped before emitting its report."""
+    reason = str(error) if isinstance(error, CaptureError) else type(error).__name__
+    _write_new_bytes(directory / "capture-diagnostics.json", (json.dumps({
+        "stage": "inapp-record",
+        "error_type": type(error).__name__,
+        "reason": reason,
+    }, sort_keys=True, indent=2) + "\n").encode("utf-8"))
 
 
 def persist_exported_xml(source, artifact_directory, *, threshold=ARTIFACT_XML_GZIP_THRESHOLD):
@@ -237,7 +248,9 @@ def named_perf_events(raw, pid, expected_image):
     ):
         require(fields["event-type"].text == "Event", "Invalid in-app perf driver marker.")
         require(image == expected_image.upper(), "In-app perf marker image mismatch.")
-        values.append({"time_ns": stamp, "kind": PERF_MARKERS[fields["name"].text]})
+        value = {"time_ns": stamp, "kind": PERF_MARKERS[fields["name"].text]}
+        if value not in values:
+            values.append(value)
     values.sort(key=lambda value: value["time_ns"])
     require(values and [item["kind"] for item in values] == ["ready", "complete"],
             "In-app perf driver did not emit one ordered ready/complete pair.")
@@ -308,6 +321,35 @@ def named_perf_reset_wait_timeouts(raw, pid, expected_image):
             "waited_ms": int(match[2].replace(",", "")),
         })
     return sorted(values, key=lambda value: value["time_ns"])
+
+
+def named_perf_range_primes(raw, pid, expected_image):
+    """Reduce pre-plan range stabilization to one anonymous maximum-offset measurement."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_RANGE_PRIME_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event", "Invalid in-app perf range-prime marker.")
+        require(image == expected_image.upper(), "In-app perf range-prime image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        match = re.fullmatch(
+            r"index=(\d+) "
+            r"before=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
+            r"after=(-?(?:\d{1,3}(?:,\d{3})+|\d+))",
+            message,
+        )
+        require(match and match[1] == "0", "Invalid in-app perf range-prime format.")
+        value = {
+            "gesture_index": 0,
+            "time_ns": stamp,
+            "before_maximum_pt": _signed_signpost_integer(match[2]),
+            "after_maximum_pt": _signed_signpost_integer(match[3]),
+        }
+        if value not in values:
+            values.append(value)
+    values.sort(key=lambda value: value["time_ns"])
+    require(len(values) <= 1, "Duplicate in-app perf range-prime marker.")
+    return values
 
 
 def named_perf_receipt(raw, pid, expected_image, page, plan=None):
@@ -594,6 +636,12 @@ def named_page_intervals(raw, pid, expected_image, page):
         matched_holds.append({"coast_index": coast["index"], **hold})
     resets = named_perf_resets(raw, pid, expected_image)
     reset_wait_timeouts = named_perf_reset_wait_timeouts(raw, pid, expected_image)
+    range_primes = named_perf_range_primes(raw, pid, expected_image)
+    if range_primes:
+        require(
+            range_primes[0]["time_ns"] <= finished["contact"][0]["start_ns"],
+            "Perf range-prime marker follows the first gesture.",
+        )
     for marker in [*resets, *reset_wait_timeouts]:
         index = marker["gesture_index"]
         require(index <= len(finished["contact"]), "Perf driver marker has no matching gesture.")
@@ -623,6 +671,8 @@ def named_page_intervals(raw, pid, expected_image, page):
         "resets": resets,
         "reset_wait_timeouts": reset_wait_timeouts,
     }
+    if range_primes:
+        result["range_primes"] = range_primes
     if matched_holds:
         result["holds"] = matched_holds
     return result
@@ -1563,12 +1613,17 @@ def save_flick_markdown(path, report, *, replace=False):
                 lines.append(f"| {gesture['index']} | - | - | - | - | - | - |")
                 continue
             for marker in markers:
+                timed_out = marker.get(
+                    "timed_out",
+                    1 if marker["kind"] == "PerfDriverResetWaitTimeout" else "-",
+                )
                 lines.append(
                     f"| {gesture['index']} | `{marker['kind']}` | "
-                    f"{marker['contact_offset_ms']:.3f} | {marker['waited_ms']} | "
-                    f"{marker.get('from_offset_pt', '-')} | "
-                    f"{marker.get('to_offset_pt', '-')} | "
-                    f"{marker.get('timed_out', 1)} |"
+                    f"{marker['contact_offset_ms']:.3f} | "
+                    f"{marker.get('waited_ms', '-')} | "
+                    f"{marker.get('from_offset_pt', marker.get('before_maximum_pt', '-'))} | "
+                    f"{marker.get('to_offset_pt', marker.get('after_maximum_pt', '-'))} | "
+                    f"{timed_out} |"
                 )
 
     lines.extend([
@@ -1779,18 +1834,28 @@ def main(argv=None):
                 page=args.page,
             )
             with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
-                report = inapp_record(
-                    args.device,
-                    Path(private),
-                    page=args.page,
-                    plan=plan,
-                    expected_marker_uuid=args.expected_marker_image_uuid,
-                    screenshot_before=args.screenshot_before,
-                    screenshot_after=args.screenshot_after,
-                    artifact_directory=args.output.parent,
-                )
-                save_report(args.output, report)
-                save_flick_markdown(args.markdown, report)
+                try:
+                    report = inapp_record(
+                        args.device,
+                        Path(private),
+                        page=args.page,
+                        plan=plan,
+                        expected_marker_uuid=args.expected_marker_image_uuid,
+                        screenshot_before=args.screenshot_before,
+                        screenshot_after=args.screenshot_after,
+                        artifact_directory=args.output.parent,
+                    )
+                    save_report(args.output, report)
+                    save_flick_markdown(args.markdown, report)
+                except (
+                    OSError,
+                    ValueError,
+                    KeyError,
+                    ET.ParseError,
+                    subprocess.TimeoutExpired,
+                ) as error:
+                    write_inapp_failure_diagnostic(args.output.parent, error)
+                    raise
             status = report["cadence"]["status"]
             print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
             return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
