@@ -1399,8 +1399,8 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Per-gesture detail (descriptive)",
         "",
-        "| Gesture | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Batches | Artwork | Publication | Notice |",
-        "|---:|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
@@ -1410,7 +1410,8 @@ def save_flick_markdown(path, report, *, replace=False):
             markers = window["marker_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
             lines.append(
-                f"| {gesture['index']} | {name} | {window['measurement_status']} | "
+                f"| {gesture['index']} | {gesture.get('coast_status', 'observed')} | "
+                f"{name} | {window['measurement_status']} | "
                 f"{window['interval_count']} | "
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
                 f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "

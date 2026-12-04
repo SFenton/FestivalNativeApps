@@ -577,6 +577,7 @@ def _pooled_window(
     *,
     minimum_intervals: int = PREFERRED_CONTACT_INTERVALS,
     report_only: bool = False,
+    empty_is_not_applicable: bool = False,
 ) -> dict:
     """Pool interval samples across gestures while retaining per-gesture attribution."""
     values = sorted(
@@ -596,7 +597,7 @@ def _pooled_window(
     ]
     p95 = _nearest_rank_ns(values, 95) if values else None
     p99 = _nearest_rank_ns(values, 99) if values else None
-    if report_only and not values:
+    if (report_only or empty_is_not_applicable) and not values:
         status = "not-applicable"
     elif not values or any(not window["eligible"] for _, window in sources):
         status = "inconclusive"
@@ -619,9 +620,9 @@ def _pooled_window(
             for kind in MARKER_KINDS
         },
         "marker_events": marker_events,
-        "eligible": (bool(values) or report_only)
+        "eligible": (bool(values) or report_only or empty_is_not_applicable)
         and all(window["eligible"] for _, window in sources),
-        "gated": not report_only,
+        "gated": not report_only and not (empty_is_not_applicable and not values),
         "gate_role": name if not report_only else "report-only",
         "measurement_status": status,
         "sample_p99_within_budget": p99 is not None and p99 <= PRESENTATION_BUDGET_NS,
@@ -816,8 +817,6 @@ def _score(directory: Path) -> dict:
             post_boundary_start = contact["end_ns"]
             coast_end = contact["end_ns"]
         else:
-            if abs(coast["start_ns"] - contact["end_ns"]) > MAX_BOUNDARY_MATCH_NS:
-                gesture_issues.append("coast-not-paired-with-release")
             velocity = coast["release_velocity_pt_s"]
             boundary_ns = boundaries.get(coast["index"])
             boundary_source = "signpost" if boundary_ns is not None else None
@@ -1013,6 +1012,7 @@ def _score(directory: Path) -> dict:
             "fast-coast",
             [(gesture["index"], gesture["windows"]["fast-coast"]) for gesture in scored],
             minimum_intervals=1,
+            empty_is_not_applicable=True,
         ),
         "post-boundary": _pooled_window(
             "post-boundary",

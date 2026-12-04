@@ -329,6 +329,14 @@ class LiveFlickScoreTests(unittest.TestCase):
             report["gestures"][1]["windows"]["fast-coast"]["measurement_status"],
             "not-applicable",
         )
+        save_flick_markdown(
+            self.directory / "report.md",
+            {"cadence": report},
+        )
+        self.assertIn(
+            "| 2 | no-coast | fast-coast | not-applicable |",
+            (self.directory / "report.md").read_text(),
+        )
 
     def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
         write_capture(self.directory, late=True)
