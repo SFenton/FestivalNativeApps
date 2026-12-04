@@ -155,11 +155,11 @@ fi
 IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
 if [[ $VELOCITY_SET -eq 0 ]]; then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    if [[ "$PAGE" == "notifications" ]]; then
-      VELOCITY="3800"
-    else
-      VELOCITY="4500"
-    fi
+    case "$PAGE" in
+      notifications) VELOCITY="3800" ;;
+      search|global-search) VELOCITY="3000" ;;
+      *) VELOCITY="4500" ;;
+    esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     VELOCITY="2000"
   elif [[ "$WORKLOAD" == "sustained-drags" ]]; then

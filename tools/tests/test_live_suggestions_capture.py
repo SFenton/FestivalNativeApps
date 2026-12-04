@@ -73,6 +73,24 @@ class ReportTests(unittest.TestCase):
         )
         self.assertGreaterEqual(modeled_intervals, 330)
 
+    def test_search_deep_flicks_keep_contact_sample_margin(self):
+        for page in ("search", "global-search"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="deep-flicks", page=page
+                )
+
+                self.assertEqual(len(plan["gestures"]), 18)
+                self.assertTrue(
+                    all(gesture["velocity"] == 3_000 for gesture in plan["gestures"])
+                )
+                modeled_intervals = sum(
+                    abs(gesture["end_y"] - gesture["start_y"]) * 700
+                    / gesture["velocity"] * 120
+                    for gesture in plan["gestures"]
+                )
+                self.assertGreaterEqual(modeled_intervals, 330)
+
     def test_gesture_plan_encodes_and_bounds_dwell_duration(self):
         plan = capture.validated_gesture_plan(
             None,
@@ -248,6 +266,11 @@ class ReportTests(unittest.TestCase):
         ).stdout
         self.assertIn("flick_velocity=3800", notifications)
         self.assertEqual(notifications.count("forward"), 14)
+        search = subprocess.run(
+            common + ["--page", "search", "--workload", "deep-flicks"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("flick_velocity=3000", search)
         dwell = subprocess.run(
             common + ["--workload", "deep-flicks", "--dwell-ms", "80"],
             cwd=root, check=True, text=True, capture_output=True,
