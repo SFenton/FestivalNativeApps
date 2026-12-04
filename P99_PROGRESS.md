@@ -7,6 +7,72 @@ are executable SHA-256 prefixes, not source commits. The scroll gate is
 nearest-rank p99 at 120 Hz-class cadence on **each** of two moving windows;
 opening, launch and transition hitches are separate measurements.
 
+## Current state: 120 Hz deep-flick campaign
+
+Status on `users/stefen/ios-perf` at `6ae3a2d23` (2026-12-04). Every page passes
+both gates on its latest capture. The sections after this one are earlier history.
+Code moves: [IOS_PERF_CODE_MAP.md](IOS_PERF_CODE_MAP.md). Chronological log:
+[IOS_PERF_120HZ_LOG.md](IOS_PERF_120HZ_LOG.md).
+
+**Gates** (per run, pooled over every gesture; nearest-rank p99 of target-scoped
+frame-lifetime presentation intervals ≤ `1000/120 + 0.05` = **8.3833 ms**):
+
+1. **Contact** (drag-begin → release): graded n must be at least 300, otherwise the
+   run is inconclusive. Only the strict static-press, touch-down-ramp and R16
+   stationary-hold exclusions apply, and the raw contact figures stay in the report.
+2. **Fast coast** (release → the earliest of settle, the modeled 300 pt/s point and
+   the first content boundary).
+3. Post-boundary, tail, release +400 ms and `masked_late_app_frames` are report-only.
+
+**Workload:** `deep-flicks` through the in-app driver (`FST_PERF_TOUCH_DRIVER`) on the
+iPhone 18 Pro against the production service. Thermal state nominal, Low Power Mode off.
+Each run is 14 forward and 4 reverse contacts covering 87% of the viewport, with a
+10 ms press and a 300 ms gap; finite pages reset to the top or bottom between flicks. The default
+release speed is 4,500 pt/s. The exceptions are Notifications (3,800 pt/s), Search
+(3,000 pt/s) and Song Leaderboard (3,000 pt/s, stroke `0.74 → 0.10`).
+
+Values are p99 ms / graded n / slow; "—" means the log has no p99, only the counts.
+Revisions are the captured build. T20 and T21 used the scorer from before R12
+(I28b), and T20–T22 predate the I33 stationary-hold exclusion. Neither rescore
+changed a non-dwell verdict.
+
+| Page (`--page`) | Release pt/s | Evidence | Contact | Fast coast | T28 final sweep |
+|---|---:|---|---|---|---|
+| `songs` | 4,500 | T20 `89d4713ce` | — / 373 / 1 | — / 906 / 1 | pending |
+| `suggestions` | 4,500 | T21 `89d4713ce` | — / 348 / 0 | — / 2066 / 0 | pending |
+| `leaderboards` | 4,500 | T20 `89d4713ce` | — / 345 / 0 | — / 2870 / 0 | pending |
+| `rivals` | 4,500 | T20 `89d4713ce` | — / 334 / 0 | — / 2863 / 0 | pending |
+| `compete` | 4,500 | T20 `89d4713ce` | — / 343 / 0 | — / 2863 / 0 | pending |
+| `shop` | 4,500 | T22 `a70154db4` | — / 356 / 1 | — / 963 / 0 | pending |
+| `settings` | 4,500 | T27 `ba33b711f` (P4 regression check) | 8.3417 / 306 / 0 | n/a (no fast-coast window) | pending |
+| `song-detail` | 4,500 | T21 `89d4713ce` | — / 365 / 1 | — / 1418 / 0 | pending |
+| `player-profile` | 4,500 | T22 `a70154db4` | — / 367 / 1 | — / 1079 / 0 | pending |
+| `search` | 3,000 | T25 `9c366b49b` | 8.3420 / 371 / 0 | 8.3409 / 97 / 0 | pending |
+| `notifications` | 3,800 | T27 `ba33b711f` (P4), ×2 | 8.3417 / 340 / 0; 8.3420 / 337 / 0 | 8.3419 / 2520 / 0; 8.3419 / 2518 / 0 | pending |
+| `song-leaderboard` | 3,000 | T26 `6c08205f6`, ×2 | 8.3419 / 326 / 1; 8.3420 / 324 / 1 | 8.3416 / 127 / 0; 8.3420 / 180 / 0 | pending |
+
+TODO(orchestrator): fill in the T28 final sweep column (every page on the merged head).
+
+**What moved the gates:** O1b's shared fast-coast hold took fast-coast slow intervals
+to 0 on every page. On Suggestions they had been 570 of about 1,500 at 80 Hz. P4's
+per-identity Notifications cell reuse took contact from 16.67 ms / 14 slow to
+8.342 ms / 0. The remaining fixes were harness and scorer corrections (see the code map).
+
+**Reproduce** (one device workload per host; the script takes the `devcap` lease).
+Suggestions, Rivals, Compete, Player Profile and Notifications need an existing
+selected profile on the phone; Notifications also needs a populated feed:
+
+```bash
+tools/ios_flick_ab.sh --dry-run <commit-or-worktree> <label> --page <page> --workload deep-flicks
+tools/ios_flick_ab.sh <commit-or-worktree> <label> --page <page> --workload deep-flicks
+python3 tools/live_suggestions_capture.py rescore <capture-dir>   # offline, no device
+```
+
+Artefacts go to `apple/build/perf/pro18-120hz-20261203/<label>/` in the operator
+checkout. The script exits with 0 for a pass, 1 for a miss and 2 for inconclusive
+evidence. Compare A/B arms with the same gestures and device conditions, changing one
+thing at a time ([uikit-perf: Native flick A/B](.agents/testing/apple/uikit-perf.md#native-flick-ab)).
+
 ## Live Suggestions: physical iPhone 18 Pro
 
 **The shared preference can meet the target; a live pass is not yet repeatable on every drag.** On build

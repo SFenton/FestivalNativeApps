@@ -622,3 +622,7 @@ Commit 3fac8804d: 60 bounded reuse identifiers, full binding equality, rebind on
 | P4 Settings (regression) | ba33b711f | PASS | 8.3417/306/0 | n/a |
 
 P4's worst contact interval is 8.342 ms, and R17's app-late frames are gone. Release build OK, guards 0 errors.
+
+## Code map
+
+Where the campaign's code moved, what each harness file owns, and the accepted and rejected candidates: [IOS_PERF_CODE_MAP.md](IOS_PERF_CODE_MAP.md). Per-page current state: [P99_PROGRESS.md](P99_PROGRESS.md#current-state-120-hz-deep-flick-campaign).
