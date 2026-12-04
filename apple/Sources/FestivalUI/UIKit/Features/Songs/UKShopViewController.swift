@@ -7,7 +7,38 @@ import UIKit
 
 /// One Item Shop grid card (`gridOffer`): square cover art under a bottom scrim with the
 /// title and artist, a status border and the Leaving Tomorrow badge; opens the official Shop.
-final class UKShopGridCell: UICollectionViewCell {
+final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
+    struct BindingKey: Equatable {
+        let songID: String
+        let title: String
+        let artist: String
+        let year: Int?
+        let albumArt: String?
+        let shopURL: URL
+        let leavingTomorrow: Bool
+        let isNew: Bool
+        let highlight: ShopHighlight?
+        let session: ObjectIdentifier
+        let publicationRevision: Int
+        let traits: UKRenderedTraitInputs
+
+        @MainActor
+        init(offer: ShopSong, highlight: ShopHighlight?, session: FestivalSession, traits: UITraitCollection) {
+            songID = offer.songId
+            title = offer.title
+            artist = offer.artist
+            year = offer.year
+            albumArt = offer.albumArt
+            shopURL = offer.shopUrl
+            leavingTomorrow = offer.leavingTomorrow
+            isNew = offer.isNew
+            self.highlight = highlight
+            self.session = ObjectIdentifier(session)
+            publicationRevision = session.publicationRevision
+            self.traits = UKRenderedTraitInputs(traits)
+        }
+    }
+
     private let image = UIImageView()
     private let scrim = CAGradientLayer()
     private let titleLabel = UILabel()
@@ -18,6 +49,10 @@ final class UKShopGridCell: UICollectionViewCell {
     private var task: Task<Void, Never>?
     private var offer: ShopSong?
     private var highlight: ShopHighlight?
+    var ukLastBindingKey: BindingKey?
+#if DEBUG
+    private(set) var debugFullConfigureCount = 0
+#endif
     private let mainProxy = UKRowAccessibilityView()
     private let badgeProxy = UKRowAccessibilityView()
     /// Opens the official Shop page.
@@ -60,38 +95,46 @@ final class UKShopGridCell: UICollectionViewCell {
 
     /// Fills the card.
     func configure(offer: ShopSong, highlight: ShopHighlight?, session: FestivalSession) {
+        let key = BindingKey(
+            offer: offer, highlight: highlight, session: session, traits: traitCollection
+        )
         self.offer = offer
         self.highlight = highlight
-        titleLabel.text = offer.title
-        artistLabel.text = offer.artist
-        let color: UIColor
-        switch highlight {
-        case .leavingTomorrow: color = BrandUIColors.statusRed
-        case .new: color = BrandUIColors.gold
-        case nil: color = BrandUIColors.glassBorder
-        }
-        border.borderColor = color.cgColor
-        badge.subviews.forEach { $0.removeFromSuperview() }
-        badge.backgroundColor = .clear
-        if highlight == .leavingTomorrow {
-            let content = UIStackView()
-            content.spacing = 4
-            content.alignment = .center
-            let icon = UIImageView(image: UIImage(systemName: "clock"))
-            icon.tintColor = BrandUIColors.textPrimary
-            let text = UKLabel(ShopHighlight.leavingTomorrow.label, style: .caption1, weight: .bold, lines: 1)
-            content.addArrangedSubview(icon)
-            content.addArrangedSubview(text)
-            content.isLayoutMarginsRelativeArrangement = true
-            content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-            content.backgroundColor = BrandUIColors.statusRed
-            content.layer.cornerRadius = 14
-            content.layer.masksToBounds = true
-            content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
-            badge.addSubview(content)
-            badge.bounds.size = content.frame.size
-        } else {
-            badge.bounds.size = CGSize(width: 1, height: 1)
+        if ukBindingDidChange(key) {
+            #if DEBUG
+            debugFullConfigureCount += 1
+            #endif
+            titleLabel.text = offer.title
+            artistLabel.text = offer.artist
+            let color: UIColor
+            switch highlight {
+            case .leavingTomorrow: color = BrandUIColors.statusRed
+            case .new: color = BrandUIColors.gold
+            case nil: color = BrandUIColors.glassBorder
+            }
+            border.borderColor = color.cgColor
+            badge.subviews.forEach { $0.removeFromSuperview() }
+            badge.backgroundColor = .clear
+            if highlight == .leavingTomorrow {
+                let content = UIStackView()
+                content.spacing = 4
+                content.alignment = .center
+                let icon = UIImageView(image: UIImage(systemName: "clock"))
+                icon.tintColor = BrandUIColors.textPrimary
+                let text = UKLabel(ShopHighlight.leavingTomorrow.label, style: .caption1, weight: .bold, lines: 1)
+                content.addArrangedSubview(icon)
+                content.addArrangedSubview(text)
+                content.isLayoutMarginsRelativeArrangement = true
+                content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+                content.backgroundColor = BrandUIColors.statusRed
+                content.layer.cornerRadius = 14
+                content.layer.masksToBounds = true
+                content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
+                badge.addSubview(content)
+                badge.bounds.size = content.frame.size
+            } else {
+                badge.bounds.size = CGSize(width: 1, height: 1)
+            }
         }
         loadImage(raw: offer.albumArt, session: session)
         setNeedsLayout()

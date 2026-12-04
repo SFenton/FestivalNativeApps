@@ -405,8 +405,15 @@ enum UKLeaderboardRowMetrics {
 class UKSelfSizingCell: UICollectionViewCell {
     /// Rounding scale for the fitted height. Use the display scale to match pixel-aligned native lists.
     var fittingHeightScale: CGFloat { 1 }
+    #if DEBUG
+    /// Number of direct self-sizing measurements, for fit-path regression tests.
+    private(set) var debugSelfSizingFitCount = 0
+    #endif
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        #if DEBUG
+        debugSelfSizingFitCount += 1
+        #endif
         // Keep the layout's attributes, but don't fit the cell twice at the proposed width.
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
         attributes.size = CGSize(

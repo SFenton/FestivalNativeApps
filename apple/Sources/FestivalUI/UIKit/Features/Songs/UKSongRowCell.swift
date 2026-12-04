@@ -102,14 +102,97 @@ final class UKRowPulseBorderView: UIView {
 // MARK: - Cell
 
 /// One Songs row (or Item Shop row): the shared material card with ``UKSongRowView`` in it.
-final class UKSongRowCell: UICollectionViewCell {
+final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     static let reuseIdentifier = "UKSongRowCell"
+
+    struct BindingKey: Equatable {
+        struct SessionState: Equatable {
+            let session: ObjectIdentifier
+            let publicationRevision: Int
+            let selectedPlayer: SelectedPlayerIdentity?
+            let selectedBand: SelectedBandIdentity?
+            let playerScores: [Instrument: PlayerScore]?
+            let playerScoreObservation: Int?
+            let playerLoadState: SelectedPlayerLoadState
+            let bandScore: BandSongPerformanceEntry?
+            let bandScoreObservation: Int?
+            let bandLoadState: SelectedPlayerLoadState
+            let allowsSymbolMotion: Bool
+        }
+
+        let song: Song
+        let instrument: Instrument?
+        let highContrast: Bool
+        let shopHighlight: ShopHighlight?
+        let inShop: Bool
+        let profileChart: Instrument?
+        let catalogueObservation: Int?
+        let metadata: SongMetadataVisibility
+        let fieldOrder: [MetadataField]
+        let invalidScoreLeeway: Double?
+        let overThresholdCharts: Set<Instrument>
+        let showInstrumentIcons: Bool
+        let visibleInstruments: Set<Instrument>
+        let currentSeason: Int?
+        let shopOffer: SongRowShopOffer?
+        let allowsProfilePanel: Bool
+        let profilePanelFoldBand: HingeBand?
+        let allowsArtwork: Bool
+        let showsProfile: Bool
+        let sessionState: SessionState
+        let width: CGFloat
+        let traits: UKRenderedTraitInputs
+
+        @MainActor
+        init(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection) {
+            song = input.song
+            instrument = input.instrument
+            highContrast = input.highContrast
+            shopHighlight = input.shopHighlight
+            inShop = input.inShop
+            profileChart = input.profileChart
+            catalogueObservation = input.catalogueObservation
+            metadata = input.metadata
+            fieldOrder = input.fieldOrder
+            invalidScoreLeeway = input.invalidScoreLeeway
+            overThresholdCharts = input.overThresholdCharts
+            showInstrumentIcons = input.showInstrumentIcons
+            visibleInstruments = input.visibleInstruments
+            currentSeason = input.currentSeason
+            shopOffer = input.shopOffer
+            allowsProfilePanel = input.allowsProfilePanel
+            profilePanelFoldBand = input.profilePanelFoldBand
+            allowsArtwork = input.allowsArtwork
+            showsProfile = input.showsProfile
+            #if DEBUG
+            let allowsSymbolMotion = !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground
+            #else
+            let allowsSymbolMotion = !UKAccessibility.reduceMotion
+            #endif
+            sessionState = SessionState(
+                session: ObjectIdentifier(input.session),
+                publicationRevision: input.session.publicationRevision,
+                selectedPlayer: input.session.selectedPlayer,
+                selectedBand: input.session.selectedBand,
+                playerScores: input.session.selectedPlayerScores[input.song.songId],
+                playerScoreObservation: input.session.selectedPlayerScoreObservation,
+                playerLoadState: input.session.playerLoadState,
+                bandScore: input.session.selectedBandScores[input.song.songId],
+                bandScoreObservation: input.session.selectedBandScoreObservation,
+                bandLoadState: input.session.bandLoadState,
+                allowsSymbolMotion: allowsSymbolMotion
+            )
+            self.width = width
+            self.traits = UKRenderedTraitInputs(traits)
+        }
+    }
 
     let card = UKCardView(cornerRadius: 12)
     let row = UKSongRowView()
     private var pulse: UKRowPulseBorderView?
     private let contrastRim = UIView()
     private var songId = ""
+    var ukLastBindingKey: BindingKey?
     private let rowProxy = UKRowAccessibilityView()
     private var childProxies: [UKRowAccessibilityView] = []
     private let invalidButton = UIButton(type: .custom)
@@ -131,11 +214,26 @@ final class UKSongRowCell: UICollectionViewCell {
         var below: Bool
     }
 
-    var shopLink: ShopLink? { didSet { configureShopLink() } }
+    var shopLink: ShopLink? {
+        didSet {
+            let placementChanged = oldValue?.identifier != shopLink?.identifier
+                || oldValue?.below != shopLink?.below
+            if placementChanged { configureShopLink() }
+            refreshShopLinkAccessibility()
+        }
+    }
     /// Overrides the row element's identifier (`fst.shop.song.<id>` for a navigable Shop row).
-    var rowIdentifierOverride: String?
+    var rowIdentifierOverride: String? {
+        didSet {
+            if rowIdentifierOverride != oldValue { refreshRowAccessibility() }
+        }
+    }
     /// Whether the row opens something (a Shop offer without a catalogue match does not).
-    var rowOpens = true
+    var rowOpens = true {
+        didSet {
+            if rowOpens != oldValue { refreshRowAccessibility() }
+        }
+    }
     private var bagButton: UIButton?
     private var linkButton: UIButton?
     private static let linkHeight: CGFloat = 44
@@ -185,12 +283,17 @@ final class UKSongRowCell: UICollectionViewCell {
     ///   - input: The row's inputs.
     ///   - width: The cell's width.
     func configure(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil) {
-        #if DEBUG
-        let measurement = UIKitLayoutCostProbe.begin(.songCellConfigure)
-        defer { UIKitLayoutCostProbe.end(measurement) }
-        #endif
+        let key = BindingKey(input, width: width, traits: traits ?? traitCollection)
         songId = input.song.songId
-        row.configure(input, width: width, traits: traits)
+        if ukBindingDidChange(key) {
+            #if DEBUG
+            let measurement = UIKitLayoutCostProbe.begin(.songCellConfigure)
+            defer { UIKitLayoutCostProbe.end(measurement) }
+            #endif
+            row.configure(input, width: width, traits: traits)
+        } else {
+            row.refreshArtwork(input: input)
+        }
         if input.shopOffer?.reservesBag == true, let bagButton {
             bagButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal)
         }
@@ -317,6 +420,8 @@ final class UKSongRowCell: UICollectionViewCell {
     #if DEBUG
     /// Number of Core Animation writes issued by the row fade.
     var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    /// Number of complete accessibility-tree rebuilds.
+    private(set) var debugAccessibilityRebuildCount = 0
     #endif
 
     // MARK: Accessibility
@@ -326,12 +431,11 @@ final class UKSongRowCell: UICollectionViewCell {
     /// button and the profile cards.
     private func rebuildAccessibility() {
         guard row.input != nil else { return }
+        #if DEBUG
+        debugAccessibilityRebuildCount += 1
+        #endif
         let voiceOver = UIAccessibility.isVoiceOverRunning
-        rowProxy.set(
-            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
-            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
-        )
-        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+        refreshRowAccessibility()
         var specs: [(String, String, CGRect, UIAccessibilityTraits)] = []
         if !voiceOver {
             for child in row.childElements(songId: songId) {
@@ -369,6 +473,20 @@ final class UKSongRowCell: UICollectionViewCell {
             invalidButton.isHidden = true
             invalidButton.isAccessibilityElement = false
         }
+        refreshShopLinkAccessibility()
+    }
+
+    private func refreshRowAccessibility() {
+        guard row.input != nil else { return }
+        rowProxy.set(
+            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
+            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
+        )
+        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+    }
+
+    private func refreshShopLinkAccessibility() {
+        guard row.input != nil else { return }
         if let link = shopLink, let button = link.below ? linkButton : bagButton {
             button.isAccessibilityElement = true
             button.accessibilityIdentifier = link.identifier

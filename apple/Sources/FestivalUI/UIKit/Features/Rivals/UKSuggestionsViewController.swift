@@ -114,6 +114,14 @@ private final class UKSuggestionFooterCell: UKSelfSizingCell {
 /// ``DualSourcePolicy``, so only the page itself is drawn.
 final class UKSuggestionsViewController:
     UKRivalsPageViewController, UICollectionViewDelegateFlowLayout, UICollectionViewDataSourcePrefetching, UKPageMenuProviding {
+    /// Above the generator's 282 current non-rival category slots, with room for rival families.
+    private static let cardCacheCapacity = 384
+
+    private struct CachedCard {
+        let category: SuggestionCategory
+        let view: UKSuggestionCardView
+    }
+
     private enum Section: Hashable { case cards, continuations, footer }
     private enum Item: Hashable {
         case categories([String])
@@ -141,7 +149,9 @@ final class UKSuggestionsViewController:
     private var gate: UKReloadGate?
     private var inner: UIView?
     private var mode: Mode?
-    private var cards: [String: (category: SuggestionCategory, view: UKSuggestionCardView)] = [:]
+    private var cards = UKIdentityLRU<String, CachedCard>(
+        capacity: UKSuggestionsViewController.cardCacheCapacity
+    )
     private var visibleList: [SuggestionCategory] = []
     private var groupSize = 1
     private var usesCompactRows: Bool { groupSize > 1 && collection.traitCollection.userInterfaceIdiom == .phone }
@@ -233,6 +243,11 @@ final class UKSuggestionsViewController:
                 MainActor.assumeIsolated { self?.updateArtworkWindow() }
             }
         }
+        artworkObservers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.purgeNonVisibleCards() }
+        })
         observations.observe { [weak self] in self?.refreshState() }
         observations.observe { [weak self] in
             guard let self else { return }
@@ -772,7 +787,7 @@ final class UKSuggestionsViewController:
     }
 
     private func card(for category: SuggestionCategory, defersArtwork: Bool = false) -> UKSuggestionCardView {
-        if let cached = cards[category.id], cached.category == category { return cached.view }
+        if let cached = cards.value(for: category.id), cached.category == category { return cached.view }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionCardBuild)
         defer { UIKitLayoutCostProbe.end(measurement) }
@@ -780,8 +795,56 @@ final class UKSuggestionsViewController:
         let card = UKSuggestionCardView(
             category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
         )
-        cards[category.id] = (category, card)
+        let protected = cards.count >= cards.capacity ? protectedCardIDs() : []
+        let evicted = cards.set(CachedCard(category: category, view: card), for: category.id, protected: protected)
+        evicted.forEach { $0.view.removeFromSuperview() }
         return card
+    }
+
+    /// Keeps one page before and after the visible logical cards during a pressure purge.
+    private func protectedCardIDs() -> Set<String> {
+        guard let dataSource, !visibleList.isEmpty else { return [] }
+        var visibleIndices: [Int] = []
+        for path in collection.indexPathsForVisibleItems {
+            guard let item = dataSource.itemIdentifier(for: path) else { continue }
+            if let categoryID = item.continuationCategory {
+                if let index = logicalIndices[categoryID] { visibleIndices.append(index) }
+            } else if case let .categories(ids) = item {
+                visibleIndices.append(contentsOf: ids.compactMap { logicalIndices[$0] })
+            }
+        }
+        guard let first = visibleIndices.min(), let last = visibleIndices.max() else { return [] }
+        return Self.protectedCardIDs(
+            visibleIDs: visibleList.map(\.id), visibleIndices: [first, last],
+            radius: SuggestionsViewModel.pageSize
+        )
+    }
+
+    /// Clamps a visible-card window to the IDs that still exist.
+    ///
+    /// - Parameters:
+    ///   - visibleIDs: Current logical card order.
+    ///   - visibleIndices: Logical indices collected before the latest list assignment.
+    ///   - radius: Number of adjacent cards to protect on either side.
+    /// - Returns: IDs inside the bounded protection window.
+    static func protectedCardIDs(
+        visibleIDs: [String], visibleIndices: [Int], radius: Int
+    ) -> Set<String> {
+        guard !visibleIDs.isEmpty, radius >= 0,
+              let first = visibleIndices.min(), let last = visibleIndices.max() else { return [] }
+        let maximum = visibleIDs.count - 1
+        let lower = min(max(0, first - radius), maximum)
+        let upper = min(max(0, last + radius), maximum)
+        guard lower <= upper else { return [] }
+        return Set(visibleIDs[lower...upper])
+    }
+
+    /// Releases cached cards outside the visible and prefetch window under memory pressure.
+    private func purgeNonVisibleCards() {
+        cancelCardWarmup()
+        cards.removeAll(except: protectedCardIDs()).forEach {
+            $0.view.removeFromSuperview()
+        }
     }
 
     /// Builds a newly appended page before native recycling asks for it during a fast fling.
@@ -802,7 +865,7 @@ final class UKSuggestionsViewController:
             categories: visibleList,
             latestBatchIDs: viewModel.latestBatchIds,
             previousIDs: previousIDs,
-            builtIDs: Set(cards.keys),
+            builtIDs: cards.identities,
             maximum: SuggestionsViewModel.pageSize
         )
         guard !pending.isEmpty else { return }
@@ -826,7 +889,7 @@ final class UKSuggestionsViewController:
                 }
                 guard let self else { return }
                 guard self.canWarm(token) else { return }
-                guard self.cards[category.id]?.category != category,
+                guard self.cards.value(for: category.id)?.category != category,
                       self.renderedCategories[category.id] == category else { continue }
                 _ = self.card(for: category, defersArtwork: true)
             }
@@ -1214,7 +1277,7 @@ final class UKSuggestionsViewController:
         lastArtworkOffset = nil
         artworkDirection = .forward
         stopBatchEntrances()
-        cards = [:]
+        cards.removeAll()
         entered = []
         settledGenerations = []
         continuationClaims.reset()

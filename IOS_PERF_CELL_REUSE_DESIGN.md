@@ -85,7 +85,7 @@ All three candidates keep the parts that are already proven:
 
 ### A. Generalize P4 (per-identity reuse identifiers)
 
-**Mechanism.** One shared `UKIdentityReusePool` maps an item identity to one of N reuse identifiers, either manual identifiers or a pre-created array of N `CellRegistration`s. Identities stay stable until reset. Overflow shares the last slot. A `UKBindable` protocol adds the `BindingKey` early-out. Add a fitted-height cache keyed by `(bindingKey, width, contentSizeCategory)`.
+**Mechanism.** One shared `UKIdentityReusePool` maps an item identity to one of N reuse identifiers, either manual identifiers or a pre-created array of N `CellRegistration`s. Identities stay stable until reset. Overflow shares the last slot. A `UKBindable` protocol adds the `BindingKey` early-out. Notifications keeps P4's direct fitting call rather than adding a height cache.
 
 **Memory bound.** Up to N cells plus UIKit's visible and prepared cells. Each cell keeps its text backing stores, roughly 0.3–1 MB per row at 3x (to be measured). At N = 60 that is about 20–60 MB worst case. UIKit's per-identifier queues **cannot be purged** on a memory warning. The only reset is replacing the collection view or data source.
 
@@ -103,10 +103,9 @@ All three candidates keep the parts that are already proven:
 - New `apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift`:
   - `UKIdentityReusePool<ID: Hashable>`, lifted from `UKNotificationReuseIdentifierPool`, with capacity, `identifier(for:)`, `allIdentifiers`, `reset()`.
   - `protocol UKBindable { associatedtype BindingKey: Equatable; var bindingKey: BindingKey? { get } }`.
-  - `UKFittedHeightCache<Key: Hashable>`: bounded LRU of `CGFloat`, purged on a content-size change.
-- `UKNotifications.swift`: replace the private pool with the shared one, and add a height cache in `UKNotificationCell.preferredLayoutAttributesFitting`.
+- `UKNotifications.swift`: replace the private pool with the shared one and retain P4's direct fitting path.
 - Optional consumer: `UKBoardView.swift` head cells. Rows already reuse structurally and cheaply.
-- Tests: move the P4 tests in `apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift` (lines 1154–1321+) onto the generic pool, and add height-cache invalidation tests.
+- Tests: move the P4 tests in `apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift` (lines 1154–1321+) onto the generic pool, including repeated direct fitting.
 
 ### B. Apple-, Signal- and Epoxy-aligned: structural reuse IDs + precomputed immutable models + manual layout
 
@@ -173,7 +172,7 @@ All three candidates keep the parts that are already proven:
 - **Animated diffs.** The page applies without animation (current behavior), so no cross-fade snapshots of moved views are needed.
 - Suggestions already does exactly this, which lowers the risk.
 
-**Code size.** About 200 lines shared (cache, host cell, height cache), about 60 lines changed in Notifications, and Suggestions *loses* code by migrating onto the shared cache.
+**Code size.** About 200 lines shared (cache and host cell), about 60 lines changed in Notifications, and Suggestions *loses* code by migrating onto the shared cache.
 
 **Generalization.** One canonical component for every "expensive, heterogeneous row" list:
 - Notifications.
@@ -190,8 +189,7 @@ All three candidates keep the parts that are already proven:
 - New `UKIdentityHostCell` in `UIKit/Common/UKPageChrome.swift`, next to `UKSelfSizingCell` and subclassing it:
   - `host(_ view:)` and `prepareForReuse` with the ownership check.
   - Cell-state resets.
-  - Height from `UKFittedHeightCache` (shared with A) in `preferredLayoutAttributesFitting`.
-- New `UKFittedHeightCache` (shared helper, same as in A).
+  - Height from the hosted row's accepted self-sizing path.
 - `UKNotifications.swift`:
   - Split `UKNotificationCell` into `UKNotificationRowView`, which is the existing content plus `BindingKey`, `setRail` and flags, moved as-is.
   - Register one `UKIdentityHostCell` ID and delete `UKNotificationReuseIdentifierPool` (lines 7–32) and the per-identity registration at 130–143.

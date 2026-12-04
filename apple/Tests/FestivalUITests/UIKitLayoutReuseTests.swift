@@ -1187,20 +1187,6 @@ struct UIKitLayoutReuseTests {
         #expect(view.isHidden && view.arrangedSubviews.isEmpty)
     }
 
-    @Test("Notification identity reuse keeps stable mappings inside its bounded pool")
-    func notificationReusePoolIsStableAndBounded() {
-        var pool = UKNotificationReuseIdentifierPool()
-        let ids = (0..<(UKNotificationReuseIdentifierPool.capacity + 4)).map { "notification-\($0)" }
-        let identifiers = ids.map { pool.reuseIdentifier(for: $0) }
-        #expect(Set(identifiers).count == UKNotificationReuseIdentifierPool.capacity)
-        #expect(Set(UKNotificationReuseIdentifierPool.registeredIdentifiers).count == UKNotificationReuseIdentifierPool.capacity)
-        #expect(identifiers[UKNotificationReuseIdentifierPool.capacity - 1]
-            == identifiers[UKNotificationReuseIdentifierPool.capacity])
-        #expect(pool.reuseIdentifier(for: ids[0]) == identifiers[0])
-        #expect(pool.reuseIdentifier(for: ids[UKNotificationReuseIdentifierPool.capacity])
-            == identifiers[UKNotificationReuseIdentifierPool.capacity])
-    }
-
     @Test("Notification identity dequeue returns a row to the same prepared cell")
     func notificationIdentityReuseReturnsTheSameCell() throws {
         let host = UIViewController()
@@ -1213,17 +1199,19 @@ struct UIKitLayoutReuseTests {
         layout.minimumLineSpacing = 0
         let collection = UICollectionView(frame: host.view.bounds, collectionViewLayout: layout)
         host.view.addSubview(collection)
-        UKNotificationReuseIdentifierPool.registeredIdentifiers.forEach {
+        var pool = UKIdentityReusePool<String>(
+            identifierPrefix: "UKNotificationCell", capacity: 60
+        )
+        pool.allIdentifiers.forEach {
             collection.register(UKNotificationCell.self, forCellWithReuseIdentifier: $0)
         }
-        var pool = UKNotificationReuseIdentifierPool()
-        let ids = (0..<UKNotificationReuseIdentifierPool.capacity).map { "row-\($0)" }
-        ids.forEach { _ = pool.reuseIdentifier(for: $0) }
+        let ids = (0..<pool.capacity).map { "row-\($0)" }
+        ids.forEach { _ = pool.identifier(for: $0) }
         let dataSource = UICollectionViewDiffableDataSource<Int, String>(
             collectionView: collection
         ) { collection, indexPath, id in
             collection.dequeueReusableCell(
-                withReuseIdentifier: pool.reuseIdentifier(for: id),
+                withReuseIdentifier: pool.identifier(for: id),
                 for: indexPath
             )
         }
@@ -1318,15 +1306,34 @@ struct UIKitLayoutReuseTests {
         #expect(cell.debugFullConfigureCount == 3)
     }
 
+    @Test("Notification fitting always follows P4's direct super measurement")
+    func notificationFittingDoesNotCacheHeight() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationReuseFixture(
+                id: "fitting-p4", title: "P4 Fitting", kind: .grid, previous: false
+            ),
+            isUnread: true,
+            session: session
+        ) {}
+        let before = cell.debugSelfSizingFitCount
+
+        let first = fitNotificationCell(cell, width: 402)
+        let second = fitNotificationCell(cell, width: 402)
+
+        #expect(first == second)
+        #expect(cell.debugSelfSizingFitCount - before == 2)
+    }
+
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
     func notificationReuseCollisionsMatchFreshCells() throws {
-        var pool = UKNotificationReuseIdentifierPool()
-        let ids = (0...(UKNotificationReuseIdentifierPool.capacity)).map { "collision-\($0)" }
-        let identifiers = ids.map { pool.reuseIdentifier(for: $0) }
-        let previousID = ids[UKNotificationReuseIdentifierPool.capacity - 1]
-        let nextID = ids[UKNotificationReuseIdentifierPool.capacity]
-        #expect(identifiers[UKNotificationReuseIdentifierPool.capacity - 1]
-            == identifiers[UKNotificationReuseIdentifierPool.capacity])
+        var pool = UKIdentityReusePool<String>(identifierPrefix: "UKNotificationCell", capacity: 60)
+        let ids = (0...pool.capacity).map { "collision-\($0)" }
+        let identifiers = ids.map { pool.identifier(for: $0) }
+        let previousID = ids[pool.capacity - 1]
+        let nextID = ids[pool.capacity]
+        #expect(identifiers[pool.capacity - 1] == identifiers[pool.capacity])
 
         let host = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -2181,6 +2188,137 @@ struct UIKitLayoutReuseTests {
         #expect(UIKitLayoutCostProbe.snapshot.songRowSubviewRemoves == beforeRemoves)
         #expect(UIKitLayoutCostProbe.snapshot.songRowLayoutBuilds == 1)
         #expect(UIKitLayoutCostProbe.snapshot.songPreferredHeightMatches >= 1)
+    }
+
+    @Test("An equal Songs binding skips row work and refreshes the accessible action")
+    func songsCellEqualBindingEarlyOutPreservesAccessibility() throws {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let song = try songsReuseFixture(id: "fixture-equal-binding", title: "Equal Binding")
+        var input = UKSongRowInput(song: song, session: session)
+        input.allowsArtwork = false
+        let traits = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .large
+            mutable.displayScale = 3
+        }
+        let cell = UKSongRowCell()
+        var firstAction = false
+        var secondAction = false
+        cell.configure(input, width: 360, traits: traits)
+        cell.onOpen = { firstAction = true }
+        #expect(UIKitLayoutCostProbe.snapshot.songRowConfigures == 1)
+
+        cell.prepareForReuse()
+        cell.configure(input, width: 360, traits: traits)
+        cell.onOpen = { secondAction = true }
+        #expect(UIKitLayoutCostProbe.snapshot.songRowConfigures == 1)
+
+        let proxy = try #require(descendants(of: UKRowAccessibilityView.self, in: cell).first)
+        #expect(proxy.accessibilityIdentifier == "fst.songs.row.fixture-equal-binding")
+        #expect(proxy.accessibilityTraits.contains(.button))
+        #expect(proxy.accessibilityActivate())
+        #expect(!firstAction && secondAction)
+    }
+
+    @Test("Unchanged Songs Shop accessibility setters do not rebuild the tree")
+    func songsAccessibilitySettersAvoidUnchangedRebuilds() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let song = try songsReuseFixture(id: "fixture-a11y-noop", title: "Accessibility No-op")
+        var input = UKSongRowInput(song: song, session: session)
+        input.allowsArtwork = false
+        let cell = UKSongRowCell()
+        cell.configure(input, width: 360)
+        cell.shopLink = UKSongRowCell.ShopLink(
+            label: "Fixture Offer, Open Official Item Shop",
+            identifier: "fst.shop.external.fixture-a11y-noop", action: {}, below: true
+        )
+        cell.rowIdentifierOverride = "fst.shop.song.fixture-a11y-noop"
+        cell.rowOpens = false
+        let proxy = try #require(descendants(of: UKRowAccessibilityView.self, in: cell).first {
+            $0.accessibilityIdentifier == "fst.shop.song.fixture-a11y-noop"
+        })
+        let link = try #require(descendants(of: UIButton.self, in: cell).first {
+            $0.accessibilityIdentifier == "fst.shop.external.fixture-a11y-noop"
+        })
+        let before = (
+            cell.debugAccessibilityRebuildCount,
+            proxy.accessibilityLabel,
+            proxy.accessibilityIdentifier,
+            proxy.accessibilityTraits,
+            link.accessibilityLabel,
+            link.accessibilityIdentifier,
+            link.accessibilityTraits
+        )
+
+        cell.shopLink = UKSongRowCell.ShopLink(
+            label: "Fixture Offer, Open Official Item Shop",
+            identifier: "fst.shop.external.fixture-a11y-noop", action: {}, below: true
+        )
+        cell.rowIdentifierOverride = "fst.shop.song.fixture-a11y-noop"
+        cell.rowOpens = false
+
+        #expect(cell.debugAccessibilityRebuildCount == before.0)
+        #expect(proxy.accessibilityLabel == before.1)
+        #expect(proxy.accessibilityIdentifier == before.2)
+        #expect(proxy.accessibilityTraits == before.3)
+        #expect(link.accessibilityLabel == before.4)
+        #expect(link.accessibilityIdentifier == before.5)
+        #expect(link.accessibilityTraits == before.6)
+    }
+
+    @Test("Suggestions clamps stale logical indices before protecting cards")
+    func suggestionsProtectedCardIDsClampStaleIndices() {
+        #expect(UKSuggestionsViewController.protectedCardIDs(
+            visibleIDs: ["first", "second", "third"],
+            visibleIndices: [12, 15],
+            radius: 1
+        ) == Set(["third"]))
+        #expect(UKSuggestionsViewController.protectedCardIDs(
+            visibleIDs: [],
+            visibleIndices: [12, 15],
+            radius: 1
+        ).isEmpty)
+    }
+
+    @Test("An equal Shop grid binding skips content work and refreshes activation")
+    func shopGridEqualBindingEarlyOutPreservesAccessibility() throws {
+        let offer = try JSONDecoder().decode(ShopSong.self, from: Data(
+            """
+            {
+              "songId": "fixture-shop-reuse",
+              "title": "Fixture Offer",
+              "artist": "Fixture Artist",
+              "year": 2026,
+              "albumArt": null,
+              "shopUrl": "https://example.com/item",
+              "leavingTomorrow": false,
+              "isNew": true
+            }
+            """.utf8
+        ))
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let host = UIViewController()
+        let cell = UKShopGridCell(frame: CGRect(x: 0, y: 0, width: 180, height: 180))
+        host.view.addSubview(cell)
+        var firstAction = false
+        var secondAction = false
+        cell.configure(offer: offer, highlight: .new, session: session)
+        cell.onOpen = { firstAction = true }
+        #expect(cell.debugFullConfigureCount == 1)
+
+        cell.prepareForReuse()
+        cell.configure(offer: offer, highlight: .new, session: session)
+        cell.onOpen = { secondAction = true }
+        #expect(cell.debugFullConfigureCount == 1)
+
+        let proxy = try #require(descendants(of: UKRowAccessibilityView.self, in: cell).first {
+            $0.accessibilityIdentifier == "fst.shop.external.fixture-shop-reuse"
+        })
+        #expect(proxy.accessibilityLabel == "Fixture Offer, Fixture Artist, New, Open Official Item Shop")
+        #expect(proxy.accessibilityTraits.contains(.link))
+        #expect(proxy.accessibilityActivate())
+        #expect(!firstAction && secondAction)
     }
 
     @Test("Songs estimates retain AX5 wrapping and the below-card Shop link")
