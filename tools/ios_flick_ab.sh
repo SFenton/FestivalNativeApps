@@ -155,7 +155,11 @@ fi
 IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
 if [[ $VELOCITY_SET -eq 0 ]]; then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    VELOCITY="4500"
+    if [[ "$PAGE" == "notifications" ]]; then
+      VELOCITY="3800"
+    else
+      VELOCITY="4500"
+    fi
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     VELOCITY="2000"
   elif [[ "$WORKLOAD" == "sustained-drags" ]]; then
@@ -196,17 +200,18 @@ fi
 SOURCE_DIR="$RUN/source"
 
 PYTHONPATH="$ROOT/tools" python3 - \
-  "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" "$DWELL_MS" <<'PY'
+  "$PAGE" "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" "$DWELL_MS" <<'PY'
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
-pattern, velocity, workload, plan_value, dwell_ms = sys.argv[1:]
+page, pattern, velocity, workload, plan_value, dwell_ms = sys.argv[1:]
 validated_gesture_plan(
     plan_value or None,
     pattern=pattern,
     velocity=float(velocity),
     workload=workload,
     dwell_ms=float(dwell_ms) if dwell_ms else None,
+    page=page,
 )
 PY
 
@@ -324,6 +329,7 @@ plan = validated_gesture_plan(
     velocity=float(velocity),
     workload=workload,
     dwell_ms=float(dwell_ms) if dwell_ms else None,
+    page=page,
 )
 with open(path, "x", encoding="utf-8") as stream:
     json.dump({

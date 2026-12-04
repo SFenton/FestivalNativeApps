@@ -60,6 +60,7 @@ PAGE_CODES = {
 }
 PAGE_ALIASES = {"search": "global-search"}
 PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
+DEEP_FLICK_PAGE_VELOCITIES = {"notifications": 3_800.0}
 
 
 def canonical_page(page):
@@ -775,7 +776,7 @@ def validate_flick_pattern(value):
 
 
 def validated_gesture_plan(
-    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None
+    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None, page=None
 ):
     """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
     if dwell_ms is not None:
@@ -797,7 +798,7 @@ def validated_gesture_plan(
             speed = {
                 "flicks": 700.0,
                 "sustained-drags": 400.0,
-                "deep-flicks": 4_500.0,
+                "deep-flicks": DEEP_FLICK_PAGE_VELOCITIES.get(page, 4_500.0),
                 "deep-drags": 2_000.0,
             }[workload]
         else:
@@ -1761,6 +1762,7 @@ def main(argv=None):
                 velocity=args.flick_velocity,
                 workload=args.workload,
                 dwell_ms=args.dwell_ms,
+                page=args.page,
             )
             with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
                 report = inapp_record(

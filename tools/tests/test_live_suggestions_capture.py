@@ -59,6 +59,20 @@ class ReportTests(unittest.TestCase):
             for gesture in plan["gestures"]
         ))
 
+    def test_notifications_deep_flicks_keep_contact_sample_margin(self):
+        plan = capture.validated_gesture_plan(
+            None, workload="deep-flicks", page="notifications"
+        )
+
+        self.assertEqual(len(plan["gestures"]), 18)
+        self.assertTrue(all(gesture["velocity"] == 3_800 for gesture in plan["gestures"]))
+        modeled_intervals = sum(
+            abs(gesture["end_y"] - gesture["start_y"]) * 700
+            / gesture["velocity"] * 120
+            for gesture in plan["gestures"]
+        )
+        self.assertGreaterEqual(modeled_intervals, 330)
+
     def test_gesture_plan_encodes_and_bounds_dwell_duration(self):
         plan = capture.validated_gesture_plan(
             None,
@@ -228,6 +242,12 @@ class ReportTests(unittest.TestCase):
         self.assertIn("flick_velocity=4500", deep)
         self.assertEqual(deep.count("forward"), 14)
         self.assertEqual(deep.count("reverse"), 4)
+        notifications = subprocess.run(
+            common + ["--page", "notifications", "--workload", "deep-flicks"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("flick_velocity=3800", notifications)
+        self.assertEqual(notifications.count("forward"), 14)
         dwell = subprocess.run(
             common + ["--workload", "deep-flicks", "--dwell-ms", "80"],
             cwd=root, check=True, text=True, capture_output=True,

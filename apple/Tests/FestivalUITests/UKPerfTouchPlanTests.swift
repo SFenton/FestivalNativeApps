@@ -210,9 +210,9 @@ struct UKPerfTouchPlanTests {
         ))
     }
 
-    @Test func resetWaitUsesABoundedTwoSecondTimeoutPolicy() {
+    @Test func resetWaitAllowsFullNativeCoastWithinBoundedTimeout() {
         let started = 10.0
-        #expect(UKPerfTouchScrollSettlePolicy.timeout == 2)
+        #expect(UKPerfTouchScrollSettlePolicy.timeout == 3)
 
         let settled = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
@@ -221,24 +221,24 @@ struct UKPerfTouchPlanTests {
         )
         #expect(settled == .init(waitedMilliseconds: 0, timedOut: false))
 
-        let deadline = UKPerfTouchScrollSettlePolicy.outcome(
+        let finitePageCoast = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
-            settledAt: 12,
-            finishedAt: 12
+            settledAt: 12.03,
+            finishedAt: 12.04
         )
-        #expect(!deadline.timedOut)
+        #expect(finitePageCoast == .init(waitedMilliseconds: 2_040, timedOut: false))
 
         let timedOut = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
             settledAt: nil,
-            finishedAt: 12.01
+            finishedAt: 13.01
         )
-        #expect(timedOut == .init(waitedMilliseconds: 2_010, timedOut: true))
+        #expect(timedOut == .init(waitedMilliseconds: 3_010, timedOut: true))
 
         let lateFrame = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
-            settledAt: 12.01,
-            finishedAt: 12.01
+            settledAt: 13.01,
+            finishedAt: 13.01
         )
         #expect(lateFrame.timedOut)
     }
