@@ -184,6 +184,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("flick_velocity=4500", deep)
         self.assertEqual(deep.count("forward"), 12)
         self.assertEqual(deep.count("reverse"), 4)
+        trailing_dry_run = subprocess.run(
+            [
+                str(script), "HEAD", "driver-trailing-dry-run",
+                "--page", "songs", "--dry-run",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("driver=inapp", trailing_dry_run)
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]

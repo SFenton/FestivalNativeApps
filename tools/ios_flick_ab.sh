@@ -17,7 +17,8 @@ Usage:
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
     [--workload flicks|sustained-drags|deep-flicks|deep-drags] \
-    [--gesture-plan plan.json]
+    [--gesture-plan plan.json] \
+    [--dry-run]
 
 Build and sign FestivalMobile Release, install it in place on
 $FST_PERF_DEVICE_UDID (or the authorized iPhone 18 Pro default), open the named
@@ -73,6 +74,10 @@ while [[ $# -gt 0 ]]; do
     --driver)
       DRIVER="${2:-}"
       shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
       ;;
     --help|-h)
       usage
