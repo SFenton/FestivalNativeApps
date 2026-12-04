@@ -342,6 +342,7 @@ class MarkerTests(unittest.TestCase):
         boundary=False,
         reset=False,
         reset_timed_out=False,
+        reset_from="-2,400",
         reset_timeout=False,
         hold=False,
         hold_reason=3,
@@ -379,7 +380,7 @@ class MarkerTests(unittest.TestCase):
                 "Event",
                 "PerfDriverReset",
                 "",
-                "index=1 from_offset=-2,400 to_offset=1,200 "
+                f"index=1 from_offset={reset_from} to_offset=1,200 "
                 f"waited_ms=1,302 timed_out={int(reset_timed_out)}",
             ))
         if reset_timeout:
@@ -469,6 +470,20 @@ class MarkerTests(unittest.TestCase):
             "waited_ms": 1_302,
             "timed_out": 0,
         }])
+
+    def test_driver_reset_reads_xctrace_unsigned_negative_offset(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(
+                image, reset=True, reset_from="18,446,744,073,709,551,500"
+            ),
+            12,
+            image,
+            "suggestions",
+        )
+
+        self.assertEqual(parsed["resets"][0]["from_offset_pt"], -116)
 
     def test_driver_reset_timeout_is_an_exact_numeric_marker(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"
