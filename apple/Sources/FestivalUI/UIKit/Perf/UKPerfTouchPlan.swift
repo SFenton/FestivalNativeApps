@@ -197,6 +197,79 @@ enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
     }
 }
 
+// MARK: - Synthetic touch frame schedule
+
+/// One action selected by a synthetic contact's UI update callback.
+enum UKPerfTouchFrameAction: Equatable, Sendable {
+    case preArm(updateIndex: Int)
+    case began
+    case moved(elapsed: TimeInterval)
+    case ended
+}
+
+/// Deterministic pre-arm and touch-phase decisions for each UI update.
+struct UKPerfTouchFrameSchedule: Sendable {
+    /// UI update callbacks that vote for 120 Hz before the synthetic touch begins.
+    static let preArmUpdateCount = 3
+
+    private let pressDuration: TimeInterval
+    private let movingDuration: TimeInterval
+    private let holdDuration: TimeInterval
+    private var observedUpdateCount = 0
+    private var beganAt: TimeInterval?
+    private var finalMoveAt: TimeInterval?
+
+    /// Creates one contact schedule with the plan's validated durations.
+    ///
+    /// - Parameters:
+    ///   - pressDuration: Stationary contact duration before movement begins.
+    ///   - movingDuration: Frame-sampled travel duration.
+    ///   - holdDuration: Stationary duration after the final move.
+    init(
+        pressDuration: TimeInterval,
+        movingDuration: TimeInterval,
+        holdDuration: TimeInterval
+    ) {
+        precondition(pressDuration.isFinite && pressDuration >= 0)
+        precondition(movingDuration.isFinite && movingDuration > 0)
+        precondition(holdDuration.isFinite && holdDuration >= 0)
+        self.pressDuration = pressDuration
+        self.movingDuration = movingDuration
+        self.holdDuration = holdDuration
+    }
+
+    /// Resolves the action to dispatch synchronously from the current UI update.
+    ///
+    /// - Parameter timestamp: Monotonic callback time in seconds.
+    /// - Returns: One pre-arm, began, moved, or ended action.
+    mutating func action(at timestamp: TimeInterval) -> UKPerfTouchFrameAction {
+        precondition(timestamp.isFinite)
+        observedUpdateCount += 1
+        guard let beganAt else {
+            guard observedUpdateCount > Self.preArmUpdateCount else {
+                return .preArm(updateIndex: observedUpdateCount)
+            }
+            self.beganAt = timestamp
+            return .began
+        }
+        let elapsed = max(0, timestamp - beganAt - pressDuration)
+        guard timestamp >= beganAt + pressDuration else {
+            return .moved(elapsed: 0)
+        }
+        guard elapsed >= movingDuration else {
+            return .moved(elapsed: elapsed)
+        }
+        guard let finalMoveAt else {
+            self.finalMoveAt = timestamp
+            return .moved(elapsed: movingDuration)
+        }
+        guard timestamp - finalMoveAt >= holdDuration else {
+            return .moved(elapsed: movingDuration)
+        }
+        return .ended
+    }
+}
+
 /// One deterministic touch contact from a harness plan.
 struct UKPerfTouchGesture: Sendable {
     let direction: UKPerfTouchDirection
