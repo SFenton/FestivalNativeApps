@@ -16,11 +16,29 @@ from tools.live_flick_score import (
     VSYNC_120_NS,
     _graded_static_press_intervals,
     _graded_touch_down_ramp_intervals,
+    _optional_signpost_evidence,
     _static_press_intervals,
     _touch_down_ramp_intervals,
     _touch_down_ramp_motion_lost_intervals,
     _update_owning_frame,
     score,
+)
+
+
+SIGNPOST_COLUMNS = (
+    "event-time",
+    "thread",
+    "process",
+    "event-type",
+    "scope",
+    "identifier",
+    "signpost-name",
+    "format",
+    "backtrace",
+    "subsystem",
+    "category",
+    "message",
+    "location",
 )
 
 
@@ -36,6 +54,57 @@ def table(columns, rows):
     return f'<trace-query-result><node><schema>{schema}</schema>{body}</node></trace-query-result>'
 
 
+def signpost_span(started, ended, name, identifier, *, category="Display"):
+    """Build one paired main-thread signpost interval."""
+    return [
+        (
+            started,
+            "Main Thread 0x1",
+            "FestivalMobile",
+            "Begin",
+            "Interval",
+            identifier,
+            name,
+            None,
+            None,
+            "com.apple.quartzcore",
+            category,
+            None,
+            None,
+        ),
+        (
+            ended,
+            "Main Thread 0x1",
+            "FestivalMobile",
+            "End",
+            "Interval",
+            identifier,
+            name,
+            None,
+            None,
+            "com.apple.quartzcore",
+            category,
+            None,
+            None,
+        ),
+    ]
+
+
+def write_move_start_evidence(directory: Path, first_move_started_ns: int) -> None:
+    """Upgrade a synthetic receipt with exact first-move timestamps."""
+    path = directory / "gestures.json"
+    receipt = json.loads(path.read_text())
+    receipt["version"] = 3
+    for gesture in receipt["gestures"]:
+        gesture["move_started_ns"] = (
+            first_move_started_ns
+            if gesture["index"] == 1
+            else gesture["start_mach"] + 11_000_000
+        )
+        gesture["move_start_source"] = "signpost"
+    path.write_text(json.dumps(receipt))
+
+
 def add_presentations(rows, swap_id, start, intervals):
     """Append one bounded presentation sequence and return the next swap ID."""
     presented = start
@@ -45,6 +114,32 @@ def add_presentations(rows, swap_id, start, intervals):
         if interval is not None:
             presented += interval
     return swap_id
+
+
+def first_slow_contact_interval(directory: Path):
+    """Return the frames surrounding the first slow contact interval."""
+    lifetime_rows = read_trace_table(
+        directory.joinpath("coreanimation-lifetime-interval.xml").read_text()
+    )
+    frames = frame_presentations(lifetime_rows)
+    markers = json.loads(directory.joinpath("page-markers.json").read_text())
+    contact = markers["contacts"][0]
+    selected = [
+        frame for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    for previous, earlier, later in (
+        (selected[index - 1] if index else None, selected[index], selected[index + 1])
+        for index in range(len(selected) - 1)
+    ):
+        if (
+            later["presented_ns"] - earlier["presented_ns"]
+            > PRESENTATION_BUDGET_NS
+        ):
+            if previous is None:
+                raise AssertionError("expected a frame before the slow interval")
+            return contact, previous, earlier, later
+    raise AssertionError("expected a classified contact interval")
 
 
 def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
@@ -288,6 +383,7 @@ def write_capture(
     resets=None,
     reset_wait_timeouts=None,
     native_hold=False,
+    contact_hitch_position=10,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -330,7 +426,10 @@ def write_capture(
             for position in range(10, 20):
                 contact_gaps[position] += 1
         elif contact_hitch_count and index == 1:
-            for position in range(10, 10 + contact_hitch_count):
+            for position in range(
+                contact_hitch_position,
+                contact_hitch_position + contact_hitch_count,
+            ):
                 contact_gaps[position] = (
                     contact_hitch_interval_ns
                     if contact_hitch_interval_ns is not None
@@ -432,26 +531,18 @@ def write_capture(
     ))
 
 
-def write_contact_attribution(directory: Path, classification: str) -> None:
+def write_contact_attribution(
+    directory: Path,
+    classification: str,
+    *,
+    category: str = "Display",
+):
     """Add retained swap and signpost evidence for the first slow contact interval."""
     lifetime_rows = read_trace_table(
         directory.joinpath("coreanimation-lifetime-interval.xml").read_text()
     )
     frames = frame_presentations(lifetime_rows)
-    markers = json.loads(directory.joinpath("page-markers.json").read_text())
-    contact = markers["contacts"][0]
-    selected = [
-        frame for frame in frames
-        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
-    ]
-    previous, earlier, later = None, None, None
-    for position, (left, right) in enumerate(zip(selected, selected[1:])):
-        if right["presented_ns"] - left["presented_ns"] > PRESENTATION_BUDGET_NS:
-            previous = selected[position - 1] if position else None
-            earlier, later = left, right
-            break
-    if previous is None or earlier is None or later is None:
-        raise AssertionError("expected a classified contact interval")
+    _, previous, earlier, later = first_slow_contact_interval(directory)
 
     desired = {frame["swap_id"]: frame["presented_ns"] for frame in frames}
     if classification == "rate-transition":
@@ -486,71 +577,39 @@ def write_contact_attribution(directory: Path, classification: str) -> None:
 
     if classification not in {"hole", "app-late"}:
         return
-    def signpost_span(started, ended, name, identifier):
-        return [
-            (
-                started,
-                "Main Thread 0x1",
-                "FestivalMobile",
-                "Begin",
-                "Interval",
-                identifier,
-                name,
-                None,
-                None,
-                "com.apple.quartzcore",
-                "Display",
-                None,
-                None,
-            ),
-            (
-                ended,
-                "Main Thread 0x1",
-                "FestivalMobile",
-                "End",
-                "Interval",
-                identifier,
-                name,
-                None,
-                None,
-                "com.apple.quartzcore",
-                "Display",
-                None,
-                None,
-            ),
-        ]
-
     if classification == "hole":
         started = earlier["presented_ns"] - 17_000_000
         ended = started + 1_000_000
         signposts = [
-            *signpost_span(started, ended, "UpdateSequence", "diagnostic-update"),
-            *signpost_span(started, ended, "Commit", "diagnostic-commit"),
+            *signpost_span(
+                started,
+                ended,
+                "UpdateSequence",
+                "diagnostic-update",
+                category=category,
+            ),
+            *signpost_span(
+                started,
+                ended,
+                "Commit",
+                "diagnostic-commit",
+                category=category,
+            ),
         ]
     else:
         started = earlier["presented_ns"] - 1_000_000
         ended = started + PRESENTATION_BUDGET_NS + 1
         signposts = signpost_span(
-            started, ended, "UpdateSequence", "diagnostic-1"
+            started,
+            ended,
+            "UpdateSequence",
+            "diagnostic-1",
+            category=category,
         )
-    directory.joinpath("os-signpost.xml").write_text(table(
-        (
-            "event-time",
-            "thread",
-            "process",
-            "event-type",
-            "scope",
-            "identifier",
-            "signpost-name",
-            "format",
-            "backtrace",
-            "subsystem",
-            "category",
-            "message",
-            "location",
-        ),
-        signposts,
-    ))
+    directory.joinpath("os-signpost.xml").write_text(
+        table(SIGNPOST_COLUMNS, signposts)
+    )
+    return started, ended
 
 
 class LiveFlickScoreTests(unittest.TestCase):
@@ -562,6 +621,138 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_lone_stalls_span_classifies_app_late_without_ramp_override(self):
+        write_capture(
+            self.directory,
+            contact_hitch_count=1,
+            contact_hitch_interval_ns=2 * VSYNC_120_NS,
+        )
+        started, _ = write_contact_attribution(
+            self.directory,
+            "app-late",
+            category="UpdateCycle.Stalls",
+        )
+        write_move_start_evidence(
+            self.directory,
+            started + 300_000,
+        )
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]
+        hitch = gesture["windows"]["contact_raw"]["hitches"][0]
+
+        self.assertEqual(hitch["classification"], "app-late")
+        self.assertFalse(gesture["ramp_motion_lost"])
+        self.assertEqual(
+            report["pooled"]["contact_raw"]
+            ["slow_interval_classification_counts"]["app-late"],
+            1,
+        )
+
+    def test_matching_plain_and_stalls_signposts_are_deduplicated(self):
+        rows = [
+            *signpost_span(
+                1_000,
+                12_000,
+                "UpdateSequence",
+                "duplicate",
+                category="Display",
+            ),
+            *signpost_span(
+                1_000,
+                12_000,
+                "UpdateSequence",
+                "duplicate",
+                category="UpdateCycle.Stalls",
+            ),
+        ]
+        self.directory.joinpath("os-signpost.xml").write_text(
+            table(SIGNPOST_COLUMNS, rows)
+        )
+
+        spans, offsets, status = _optional_signpost_evidence(self.directory)
+
+        self.assertEqual(status, "available")
+        self.assertEqual(spans, [{
+            "name": "UpdateSequence",
+            "start_ns": 1_000,
+            "end_ns": 12_000,
+            "duration_ns": 11_000,
+            "main": True,
+            "stalled": False,
+        }])
+        self.assertEqual(offsets, [])
+
+    def test_mid_contact_slow_interval_is_not_ramp_motion_lost(self):
+        write_capture(
+            self.directory,
+            contact_hitch_count=1,
+            contact_hitch_interval_ns=2 * VSYNC_120_NS,
+            contact_hitch_position=10,
+        )
+        write_contact_attribution(self.directory, "unknown")
+        contact, _, _, _ = first_slow_contact_interval(self.directory)
+        dispatch_start = contact["start_ns"] + 1_000_000
+        self.directory.joinpath("os-signpost.xml").write_text(
+            table(
+                SIGNPOST_COLUMNS,
+                signpost_span(
+                    dispatch_start,
+                    dispatch_start + 1_000_000,
+                    "UpdateSequence",
+                    "dispatch",
+                ),
+            )
+        )
+        write_move_start_evidence(
+            self.directory,
+            dispatch_start + 300_000,
+        )
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]
+
+        self.assertEqual(
+            gesture["windows"]["contact_raw"]["hitches"][0]["classification"],
+            "unknown",
+        )
+        self.assertFalse(gesture["ramp_motion_lost"])
+
+    def test_at_dispatch_gap_is_ramp_motion_lost(self):
+        write_capture(
+            self.directory,
+            contact_hitch_count=1,
+            contact_hitch_interval_ns=2 * VSYNC_120_NS,
+            contact_hitch_position=1,
+        )
+        write_contact_attribution(self.directory, "unknown")
+        _, _, earlier, _ = first_slow_contact_interval(self.directory)
+        dispatch_start = earlier["presented_ns"] + 1_000_000
+        self.directory.joinpath("os-signpost.xml").write_text(
+            table(
+                SIGNPOST_COLUMNS,
+                signpost_span(
+                    dispatch_start,
+                    dispatch_start + 1_000_000,
+                    "UpdateSequence",
+                    "dispatch",
+                ),
+            )
+        )
+        write_move_start_evidence(
+            self.directory,
+            dispatch_start + 300_000,
+        )
+
+        report = score(self.directory)
+        gesture = report["gestures"][0]
+
+        self.assertEqual(
+            gesture["windows"]["contact_raw"]["hitches"][0]["classification"],
+            "ramp-motion-lost",
+        )
+        self.assertTrue(gesture["ramp_motion_lost"])
 
     def test_touch_down_ramp_excludes_first_motion_interval(self):
         contact, swaps, frames = touch_down_ramp_fixture()
