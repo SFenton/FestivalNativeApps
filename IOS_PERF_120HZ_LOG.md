@@ -358,3 +358,17 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
   - Live scoring gets the signposts.
   - Rejected: keeping the looser rules, which would claim a pass while the user sees a 16.7 ms hold and then a jump.
 - Cancelled I28 (wrong premise). Dispatched **I28b** (MAI, harness) for R10 and R9 fixes plus a full rescore, and **R11** (Opus) on the root cause of the catch first-move lost frame and product fixes.
+
+## I13b: make the remaining pages gradeable (MAI-Code-2), reviewed
+
+- `perf/harness-page-fixes-2` `bade9a505`, `3d04ba07f`. Not merged yet: T18 is using the shared checkout.
+- **Pages:**
+  - Song Leaderboard: deterministic catalogue song and row readiness.
+  - Search: the perf-only seed (`FST_PERF_TOUCH_DRIVER`) is query `the`, song scope only, with no player or band reads.
+  - Settings: root scroll owner and real-range readiness.
+  - Song Detail: hero readiness.
+  - All four use the finite reset.
+- **Notifications** now adopts the shared scroll-reflow pattern (`UKScrollReflowSource`), which also gives the driver its scroll binding.
+- `hasProof` (Instruments-only) now rejects scroll views without a real range.
+- **Validation:** 588 tool tests, Swift tests, release build, unsigned perf build and 4 dry-runs pass. Not yet captured on the device.
+- **R9 completion:** see the R9/R10 entry above. I28b and R11 are in flight.
