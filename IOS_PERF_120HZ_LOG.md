@@ -298,3 +298,16 @@ R8 (Opus): the Songs catch hole is NOT a slow commit. The driver holds 10 ms sti
 Dispatched: I25 (MAI, harness) static-press + PerfTouchMoveStarted; I26 (MAI, perf/p2-symbol-effect-reuse) symbol-effect reuse fix; T15 (Terra) h7-y baseline on shared 32baf36f3.
 
 I26 (MAI, perf/p2-symbol-effect-reuse e7fbe342e, worktree t3-d1f26556-937d3fb8d1b2c81c): shared UKRepeatingSymbolPulse installs the repeating pulse only on transition into pulsing and removes it on transition out (previously every row reuse did removeAll + add). Call sites UKSongRowView invalid glyph, UKServiceStatusView. Reviewed: OK. Pending Songs A/B (base 32baf36f3 vs e7fbe342e, 3 runs each).
+
+## T15 (h7-y baseline on merged harness 32baf36f3)
+
+| Capture | Status | Raw contact p99/n/slow | Graded p99/n/slow | Ramp | Fast-coast p99/n/slow | Reset timeouts |
+|---|---|---|---|---:|---|---:|
+| suggestions-1 | PASS | 16.67/349/9 | 8.342/340/0 | 9 | 8.342/2002/0 | 0 |
+| suggestions-2 | PASS | 16.67/342/8 | 8.342/334/0 | 8 | 8.342/2065/0 | 0 |
+| compete-1 | PASS | 16.67/340/6 | 8.342/334/0 | 6 | 8.342/2396/0 | 13 |
+| leaderboards-1 | PASS | 16.67/357/6 | 8.342/351/0 | 6 | 8.342/2388/0 | 13 |
+| notifications-3 | inconclusive (g17 no fast-coast) | 8.342/295/2 | 8.342/295/2 | 0 | 8.342/1425/0 | 13 |
+| notifications-4 | inconclusive (g17 no fast-coast) | 16.67/297/3 | 8.342/294/0 | 3 | 8.342/1425/0 | 13 |
+
+Suggestions, Compete and Leaderboards PASS both gates (graded contact 0 slow). Notifications pooled graded contact 589/2 (passes); inconclusive only because reverse g17 starts at ~666 pt after g16 and reaches the top within 736 pt (no fast-coast): harness bug, finite reverse gestures need a reset to the bottom when the remaining range is short. Also every forward finite-page reset waits the full 2 s timeout (settle wait does not see a boundary-ending coast): harness bug. Both queued as I27 after I25. T16 dispatched: Songs I26 A/B (3+3) plus Rivals and Shop baseline.
