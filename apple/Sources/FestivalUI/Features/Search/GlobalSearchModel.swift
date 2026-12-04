@@ -43,6 +43,7 @@ final class GlobalSearchModel {
     private var catalogue: [Song]?
     /// Publication the catalogue was read under; a new publication reloads it.
     private var catalogueRevision: Int?
+    private var allowsNetworkSearch = true
 
     /// Create the state for one surface.
     ///
@@ -67,8 +68,22 @@ final class GlobalSearchModel {
     func reset() {
         query = ""
         scope = .all
+        allowsNetworkSearch = true
         clearResults()
     }
+
+    #if FST_PERF_TOUCH_DRIVER
+    /// Seeds a song-only, keyless catalogue search for the in-app perf driver.
+    func ukPerfPopulateSongSearch() {
+        allowsNetworkSearch = false
+        scope = .songs
+        query = UKPerfTouchPageDefaults.searchQuery
+        retryRevision &+= 1
+    }
+
+    /// Whether the perf seed still admits player or band reads.
+    var ukPerfUsesNetworkSearch: Bool { allowsNetworkSearch }
+    #endif
 
     /// Run the search again after a failure.
     func retry() {
@@ -103,6 +118,13 @@ final class GlobalSearchModel {
             return
         }
         if targets.searchesSongs { await searchSongs(query, session: session) }
+        if !allowsNetworkSearch {
+            players = []
+            bands = []
+            playerState = .ready
+            bandState = .ready
+            return
+        }
         playerState = .loading
         bandState = .loading
         do {

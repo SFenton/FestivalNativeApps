@@ -17,7 +17,10 @@ struct UKObservedPageDragTests {
     }
 
     @Test func primaryViewportRequiresVisibleContentProof() {
-        let page = UIViewController(), list = UIScrollView(), row = UIView()
+        let page = UIViewController()
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let row = UIView()
+        list.contentSize = CGSize(width: 320, height: 900)
         page.view.addSubview(list)
         list.addSubview(row)
         list.accessibilityIdentifier = "fst.rivals.page.scroll"
@@ -25,6 +28,9 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
         row.accessibilityIdentifier = "fst.all-rivals.row.synthetic"
         #expect(UKObservedScrollPage.allRivals.hasProof(list, in: page))
+        list.contentSize.height = 199
+        #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
+        list.contentSize.height = 900
         row.isHidden = true
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
         row.isHidden = false

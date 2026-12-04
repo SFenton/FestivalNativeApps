@@ -1,10 +1,49 @@
 #if FST_PERF_TOUCH_DRIVER
+import FestivalCore
 import Foundation
 import Testing
 @testable import FestivalUI
 
 /// Offline coverage for the perf-only plan parser and per-frame velocity interpolation.
 struct UKPerfTouchPlanTests {
+    @Test func perfCatalogueRouteIsStableAcrossServiceRowOrder() throws {
+        let songs = try JSONDecoder().decode([Song].self, from: Data(
+            """
+            [
+              {"songId":"z-song","title":"Later","artist":"Fixture","difficulty":{"guitar":4}},
+              {"songId":"0-unavailable","title":"Uncharted","artist":"Fixture"},
+              {"songId":"a-song","title":"Earlier","artist":"Fixture","difficulty":{"guitar":3}}
+            ]
+            """.utf8
+        ))
+
+        #expect(UKPerfTouchPageDefaults.catalogueSong(in: songs)?.songId == "a-song")
+        #expect(UKPerfTouchPageDefaults.catalogueSong(in: Array(songs.reversed()))?.songId == "a-song")
+    }
+
+    @Test @MainActor func perfSearchUsesAValidSongOnlyQueryWithoutNetworkReads() {
+        let model = GlobalSearchModel()
+        model.ukPerfPopulateSongSearch()
+
+        #expect(GlobalSearch.effectiveQuery(model.query) == UKPerfTouchPageDefaults.searchQuery)
+        #expect(model.scope == .songs)
+        #expect(!model.ukPerfUsesNetworkSearch)
+    }
+
+    #if os(iOS)
+    @Test @MainActor func perfRegistryExposesTheFourAdditionalPages() throws {
+        let registry = Dictionary(uniqueKeysWithValues: UKPerfTouchPage.all.map { ($0.name, $0) })
+
+        #expect(registry["song-leaderboard"]?.scrollIdentifier == "fst.song-leaderboard.rows")
+        #expect(registry["settings"]?.scrollIdentifier == "fst.settings.page.scroll")
+        #expect(registry["song-detail"]?.scrollIdentifier == "fst.song-detail.scroll")
+        let search = try #require(registry["search"])
+        let globalSearch = try #require(registry["global-search"])
+        #expect(search.observedPage == .globalSearch && globalSearch.observedPage == .globalSearch)
+        #expect(search.scrollIdentifier == nil && globalSearch.scrollIdentifier == nil)
+    }
+    #endif
+
     @Test func resetWaitRequiresRestingInRangeWithoutActiveTouchMotion() {
         #expect(UKPerfTouchScrollRest.isSatisfied(
             offset: 100,

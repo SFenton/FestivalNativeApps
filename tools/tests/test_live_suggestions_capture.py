@@ -115,6 +115,30 @@ class ReportTests(unittest.TestCase):
                 "gestures": receipt["gestures"],
             })
 
+    def test_search_alias_preserves_receipt_name_but_scores_the_shared_route(self):
+        plan = capture.validated_gesture_plan(
+            None, pattern="forward", velocity=700, workload="flicks"
+        )
+        receipt = {
+            "version": 2,
+            "page": "search",
+            "gestures": [{
+                "index": 1,
+                "direction": "forward",
+                "start_mach": 10,
+                "end_mach": 20,
+                "moved": True,
+            }],
+            "conditions": [{"thermal": 0, "low_power": False}],
+        }
+        self.assertEqual(capture.page_code("search"), capture.PAGE_CODES["global-search"])
+        with tempfile.TemporaryDirectory() as directory:
+            capture.write_inapp_receipt(
+                receipt, Path(directory), page="search", plan=plan
+            )
+            scored = json.loads((Path(directory) / "gestures.json").read_text())
+            self.assertEqual(scored["page"], "global-search")
+
     def test_exported_xml_and_rescore_support_gzip_artifacts(self):
         with tempfile.TemporaryDirectory() as private:
             directory = Path(private)
@@ -365,6 +389,8 @@ class MarkerTests(unittest.TestCase):
     def test_host_page_codes_match_shared_native_route_order(self):
         self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
         self.assertEqual(PAGES, live_scroll_observation.ROUTES)
+        self.assertIn("search", capture.PAGE_NAMES)
+        self.assertEqual(capture.page_code("search"), capture.page_code("global-search"))
 
     def page_export(
         self,
