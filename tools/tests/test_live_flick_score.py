@@ -14,13 +14,18 @@ from tools.live_suggestions_capture import save_flick_markdown
 from tools.live_flick_score import (
     PRESENTATION_BUDGET_NS,
     VSYNC_120_NS,
+    _contact_exclusion_evidence,
     _graded_static_press_intervals,
     _graded_touch_down_ramp_intervals,
+    _masked_late_app_frame_offsets,
     _optional_signpost_evidence,
+    _pooled_window,
     _static_press_intervals,
+    _stationary_hold_motion,
     _touch_down_ramp_intervals,
     _touch_down_ramp_motion_lost_intervals,
     _update_owning_frame,
+    _window,
     score,
 )
 
@@ -88,6 +93,25 @@ def signpost_span(started, ended, name, identifier, *, category="Display"):
             None,
         ),
     ]
+
+
+def signpost_event(timestamp, name, identifier, message):
+    """Build one target-scoped signpost event row."""
+    return (
+        timestamp,
+        "Main Thread 0x1",
+        "FestivalMobile",
+        "Event",
+        "Thread",
+        identifier,
+        name,
+        None,
+        None,
+        "com.sfenton.fst.live-scroll",
+        "Touch",
+        message,
+        None,
+    )
 
 
 def write_move_start_evidence(directory: Path, first_move_started_ns: int) -> None:
@@ -283,6 +307,111 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         spans,
         {(left_presented, right_presented): "unknown"},
     )
+
+
+def stationary_hold_fixture(
+    *,
+    delayed=False,
+    offset_count=None,
+    omit_offsets=False,
+    next_update_delta_ns=VSYNC_120_NS,
+    motion_latency_ns=26_000_000,
+    stalled=False,
+):
+    """Build direct R16 evidence with M at D or D+1."""
+    touch_started = 1_000_000_000
+    contact = {
+        "start_ns": touch_started,
+        "end_ns": touch_started + 150_000_000,
+    }
+    dispatch_start = touch_started + 80_000_000
+    motion_start = (
+        dispatch_start + next_update_delta_ns
+        if delayed
+        else dispatch_start
+    )
+    motion_presented = motion_start + motion_latency_ns
+    earlier_presented = motion_presented - 2 * VSYNC_120_NS
+    slot_update_start = earlier_presented + VSYNC_120_NS - 25_500_000
+    spans = [{
+        "name": "UpdateSequence",
+        "start_ns": dispatch_start,
+        "end_ns": dispatch_start + 2_000_000,
+        "duration_ns": 2_000_000,
+        "main": True,
+        "stalled": stalled,
+    }]
+    if delayed:
+        spans.insert(0, spans[0])
+        spans[1] = {
+            "name": "UpdateSequence",
+            "start_ns": motion_start,
+            "end_ns": motion_start + 2_000_000,
+            "duration_ns": 2_000_000,
+            "main": True,
+            "stalled": stalled,
+        }
+    else:
+        spans.insert(0, {
+            "name": "UpdateSequence",
+            "start_ns": slot_update_start,
+            "end_ns": slot_update_start + 2_000_000,
+            "duration_ns": 2_000_000,
+            "main": True,
+            "stalled": False,
+        })
+    frames = [
+        {
+            "swap_id": 1,
+            "presented_ns": touch_started - 3 * VSYNC_120_NS,
+            "lifetime_start_ns": touch_started - 3 * VSYNC_120_NS - 1,
+            "render_start_ns": touch_started - 3 * VSYNC_120_NS - 1,
+            "hitch_ms": 0,
+        },
+        {
+            "swap_id": 2,
+            "presented_ns": earlier_presented,
+            "lifetime_start_ns": earlier_presented - 16_000_000,
+            "render_start_ns": earlier_presented - 16_000_000,
+            "hitch_ms": 0,
+        },
+        {
+            "swap_id": 3,
+            "presented_ns": motion_presented,
+            "lifetime_start_ns": motion_start + 1_000_000,
+            "render_start_ns": motion_start + 9_000_000,
+            "hitch_ms": 0,
+        },
+        {
+            "swap_id": 4,
+            "presented_ns": motion_presented + VSYNC_120_NS,
+            "lifetime_start_ns": motion_presented - 8_000_000,
+            "render_start_ns": motion_presented - 8_000_000,
+            "hitch_ms": 0,
+        },
+    ]
+    interval = (
+        earlier_presented,
+        motion_presented,
+    )
+    if offset_count is None:
+        offset_count = 0
+    offsets = [] if omit_offsets else [{
+        "start_ns": touch_started,
+        "end_ns": contact["end_ns"],
+        "offset_count": offset_count,
+    }]
+    return {
+        "contact": contact,
+        "touch_started_ns": touch_started,
+        "move_started_ns": dispatch_start + 300_000,
+        "swaps": [{"swap-id": "3"}],
+        "frames": frames,
+        "spans": spans,
+        "offsets": offsets,
+        "interval": interval,
+        "classifications": {interval: "unknown"},
+    }
 
 
 def touch_down_ramp_dispatch_evidence(
@@ -679,7 +808,9 @@ class LiveFlickScoreTests(unittest.TestCase):
             table(SIGNPOST_COLUMNS, rows)
         )
 
-        spans, offsets, status = _optional_signpost_evidence(self.directory)
+        spans, offsets, touch_begans, status = _optional_signpost_evidence(
+            self.directory
+        )
 
         self.assertEqual(status, "available")
         self.assertEqual(spans, [{
@@ -691,6 +822,33 @@ class LiveFlickScoreTests(unittest.TestCase):
             "stalled": False,
         }])
         self.assertEqual(offsets, [])
+        self.assertEqual(touch_begans, {})
+
+    def test_touch_began_signpost_retains_exact_indexed_timestamp(self):
+        self.directory.joinpath("os-signpost.xml").write_text(table(
+            SIGNPOST_COLUMNS,
+            [
+                signpost_event(
+                    1_234,
+                    "PerfTouchGestureBegan",
+                    "touch",
+                    "index=1 direction=1 start_mach=42",
+                ),
+                signpost_event(
+                    1_234,
+                    "PerfTouchGestureBegan",
+                    "touch-duplicate",
+                    "index=1 direction=1 start_mach=42",
+                ),
+            ],
+        ))
+
+        _, _, touch_begans, status = _optional_signpost_evidence(
+            self.directory
+        )
+
+        self.assertEqual(status, "available")
+        self.assertEqual(touch_begans, {1: 1_234})
 
     def test_mid_contact_slow_interval_is_not_ramp_motion_lost(self):
         write_capture(
@@ -1213,6 +1371,293 @@ class LiveFlickScoreTests(unittest.TestCase):
             [],
         )
 
+    def test_stationary_hold_resolves_m_at_dispatch_or_next_update(self):
+        for delayed, stalled in ((False, False), (False, True), (True, False)):
+            with self.subTest(delayed=delayed, stalled=stalled):
+                fixture = stationary_hold_fixture(
+                    delayed=delayed,
+                    stalled=stalled,
+                )
+                motion = _stationary_hold_motion(
+                    fixture["contact"],
+                    fixture["touch_started_ns"],
+                    fixture["move_started_ns"],
+                    fixture["frames"],
+                    fixture["spans"],
+                    fixture["offsets"],
+                )
+
+                self.assertIsNotNone(motion)
+                self.assertEqual(motion["d_plus_one"], delayed)
+                self.assertIs(
+                    motion["motion"],
+                    fixture["spans"][-1],
+                )
+                evidence = _contact_exclusion_evidence(
+                    fixture["contact"],
+                    fixture["touch_started_ns"],
+                    fixture["move_started_ns"],
+                    fixture["swaps"],
+                    fixture["frames"],
+                    fixture["spans"],
+                    fixture["classifications"],
+                    fixture["offsets"],
+                )
+                self.assertEqual(
+                    evidence["stationary_hold_intervals"],
+                    [fixture["interval"]],
+                )
+
+    def test_stationary_hold_has_no_m_without_complete_exact_evidence(self):
+        fixtures = (
+            stationary_hold_fixture(omit_offsets=True),
+            stationary_hold_fixture(offset_count=2),
+            stationary_hold_fixture(
+                delayed=True,
+                next_update_delta_ns=13_090_000,
+            ),
+            stationary_hold_fixture(motion_latency_ns=26_600_001),
+            stationary_hold_fixture(
+                delayed=True,
+                motion_latency_ns=26_600_001,
+            ),
+        )
+
+        for index, fixture in enumerate(fixtures):
+            with self.subTest(index=index):
+                self.assertIsNone(_stationary_hold_motion(
+                    fixture["contact"],
+                    fixture["touch_started_ns"],
+                    fixture["move_started_ns"],
+                    fixture["frames"],
+                    fixture["spans"],
+                    fixture["offsets"],
+                ))
+
+        fallback = stationary_hold_fixture()
+        self.assertIsNone(_stationary_hold_motion(
+            fallback["contact"],
+            fallback["touch_started_ns"],
+            fallback["move_started_ns"],
+            fallback["frames"],
+            fallback["spans"],
+            fallback["offsets"],
+            move_start_is_fallback=True,
+        ))
+        self.assertIsNone(_stationary_hold_motion(
+            fallback["contact"],
+            None,
+            fallback["move_started_ns"],
+            fallback["frames"],
+            fallback["spans"],
+            fallback["offsets"],
+        ))
+
+    def test_stationary_hold_keeps_app_late_interval_graded(self):
+        fixture = stationary_hold_fixture()
+        fixture["classifications"][fixture["interval"]] = "app-late"
+
+        evidence = _contact_exclusion_evidence(
+            fixture["contact"],
+            fixture["touch_started_ns"],
+            fixture["move_started_ns"],
+            fixture["swaps"],
+            fixture["frames"],
+            fixture["spans"],
+            fixture["classifications"],
+            fixture["offsets"],
+        )
+
+        self.assertEqual(evidence["stationary_hold_intervals"], [])
+        self.assertNotIn(fixture["interval"], evidence["excluded_intervals"])
+
+    def test_stationary_hold_labels_union_with_touch_down_ramp(self):
+        fixture = stationary_hold_fixture()
+
+        evidence = _contact_exclusion_evidence(
+            fixture["contact"],
+            fixture["touch_started_ns"],
+            fixture["move_started_ns"],
+            fixture["swaps"],
+            fixture["frames"],
+            fixture["spans"],
+            fixture["classifications"],
+            fixture["offsets"],
+        )
+
+        self.assertIn(fixture["interval"], evidence["ramp_intervals"])
+        self.assertIn(
+            fixture["interval"],
+            evidence["stationary_hold_intervals"],
+        )
+        self.assertEqual(
+            evidence["classifications"][fixture["interval"]],
+            "stationary-hold",
+        )
+
+    def test_stationary_hold_reduction_below_300_is_inconclusive(self):
+        start = 1_000_000_000
+        frames = [
+            {
+                "swap_id": index + 1,
+                "presented_ns": start + index * VSYNC_120_NS,
+            }
+            for index in range(301)
+        ]
+        excluded = (
+            frames[100]["presented_ns"],
+            frames[101]["presented_ns"],
+        )
+        window = _window(
+            "drag-begin-to-release",
+            start - 1,
+            frames[-1]["presented_ns"] + 1,
+            frames,
+            [],
+            100,
+            "contact",
+            start,
+            gate_role="contact",
+            excluded_intervals={excluded},
+        )
+
+        pooled = _pooled_window("contact", [(1, window)])
+
+        self.assertEqual(pooled["interval_count"], 299)
+        self.assertEqual(pooled["measurement_status"], "inconclusive")
+
+    def test_masked_late_app_frame_is_report_only(self):
+        write_capture(self.directory)
+        lifetime_path = self.directory / "coreanimation-lifetime-interval.xml"
+        rows = read_trace_table(lifetime_path.read_text())
+        markers = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        contact = markers["contacts"][0]
+        frames = frame_presentations(rows)
+        target = next(
+            frame for frame in frames[10:]
+            if (
+                contact["start_ns"]
+                < frame["presented_ns"]
+                < contact["end_ns"]
+            )
+        )
+        owner_start = target["presented_ns"] - 27_000_000
+        rewritten = []
+        for row in rows:
+            presented = int(row["start"]) + int(row["duration"])
+            selected = row.get("swap-id") == target["swap_id"]
+            lifetime_start = (
+                owner_start + 1_000_000
+                if selected
+                else int(row["start"])
+            )
+            rewritten.append((
+                lifetime_start,
+                presented - lifetime_start,
+                row.get("swap-id"),
+                row.get("render-duration"),
+                row.get("hitch-duration"),
+                row.get("type-label"),
+                owner_start + 9_000_000 if selected else None,
+            ))
+        lifetime_path.write_text(table(
+            (
+                "start",
+                "duration",
+                "swap-id",
+                "render-duration",
+                "hitch-duration",
+                "type-label",
+                "render-start",
+            ),
+            rewritten,
+        ))
+        self.directory.joinpath("os-signpost.xml").write_text(table(
+            SIGNPOST_COLUMNS,
+            signpost_span(
+                owner_start,
+                owner_start + 2_000_000,
+                "UpdateSequence",
+                "masked-late",
+            ),
+        ))
+
+        report = score(self.directory)
+        expected_offset = round(
+            (
+                target["presented_ns"]
+                - json.loads(
+                    self.directory.joinpath("gestures.json").read_text()
+                )["gestures"][0]["start_mach"]
+            ) / 1_000_000,
+            3,
+        )
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(
+            report["pooled"]["masked_late_app_frames"],
+            {
+                "count": 1,
+                "gestures": [{
+                    "gesture": 1,
+                    "offsets_ms": [expected_offset],
+                }],
+            },
+        )
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        rendered = markdown.read_text()
+        self.assertIn("## Masked late app frames (report-only)", rendered)
+        self.assertIn(f"`[{expected_offset}]`", rendered)
+        self.assertIn("## Stationary-hold (strict exclusion)", rendered)
+
+    def test_masked_late_app_frame_includes_hitch_at_on_time_latency(self):
+        touch_started = 1_000_000_000
+        owner = {
+            "name": "UpdateSequence",
+            "start_ns": touch_started + 22_333_333,
+            "end_ns": touch_started + 24_333_333,
+            "duration_ns": 2_000_000,
+            "main": True,
+        }
+        frames = []
+        for index, offset in enumerate(
+            (40_000_000, 48_333_333, 56_666_666),
+            1,
+        ):
+            owned = index == 2
+            frames.append({
+                "swap_id": index,
+                "presented_ns": touch_started + offset,
+                "lifetime_start_ns": (
+                    owner["start_ns"] + 1_000_000
+                    if owned
+                    else touch_started + offset - 16_000_000
+                ),
+                "render_start_ns": (
+                    owner["start_ns"] + 9_000_000
+                    if owned
+                    else touch_started + offset - 16_000_000
+                ),
+                "hitch_ms": 8.333 if owned else 0,
+            })
+
+        self.assertEqual(
+            _masked_late_app_frame_offsets(
+                {
+                    "start_ns": touch_started,
+                    "end_ns": touch_started + 100_000_000,
+                },
+                touch_started,
+                frames,
+                [owner],
+                set(),
+            ),
+            [48.333],
+        )
+
     def test_two_complete_gestures_score_all_four_windows(self):
         write_capture(self.directory)
 
@@ -1267,7 +1712,7 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
-            "8f7af25f19e538a2ee76c0d62b5bab80462e18b2b399090e6b66bbc7b9b754f1",
+            "74bcc76e44aae974117ce5ca1f1d1609bc95f7f67f44fe73f5187c8c1a93255f",
         )
 
     def test_slow_contact_intervals_have_report_only_classifications(self):
@@ -1367,7 +1812,11 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         report = score(self.directory)
 
-        self.assertNotEqual(report["status"], "inconclusive")
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(
+            report["pooled"]["contact"]["measurement_status"],
+            "inconclusive",
+        )
         self.assertEqual(report["issues"], [])
         self.assertEqual(report["gesture_count"], 3)
         self.assertEqual(
@@ -1468,15 +1917,15 @@ class LiveFlickScoreTests(unittest.TestCase):
             "report-only",
         )
 
-    def test_short_contact_is_descriptive_even_at_budget(self):
+    def test_short_contact_is_inconclusive_even_at_budget(self):
         write_capture(self.directory, short_contact=True)
 
         report = score(self.directory)
 
-        self.assertEqual(report["status"], "descriptive")
+        self.assertEqual(report["status"], "inconclusive")
         self.assertEqual(
             report["pooled"]["contact"]["measurement_status"],
-            "descriptive",
+            "inconclusive",
         )
 
     def test_pooled_contact_passes_when_single_gesture_p99_is_descriptive_miss(self):

@@ -1478,13 +1478,19 @@ def save_flick_markdown(path, report, *, replace=False):
         f"`{cadence.get('slow_interval_evidence', {}).get('static_press', 'unavailable')}` "
         f"(move-start={cadence.get('slow_interval_evidence', {}).get('move_start', 'unavailable')}, "
         f"{cadence.get('pooled', {}).get('static_press', {}).get('count', 0)} excluded)",
+        "- Stationary-hold: "
+        f"`{cadence.get('slow_interval_evidence', {}).get('stationary_hold', 'unavailable')}` "
+        f"({cadence.get('pooled', {}).get('stationary_hold', {}).get('count', 0)} excluded, "
+        f"{cadence.get('pooled', {}).get('stationary_hold', {}).get('slow', 0)} slow)",
+        "- Masked late app frames: "
+        f"`{cadence.get('pooled', {}).get('masked_late_app_frames', {}).get('count', 0)}`",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
         "## Pooled",
         "",
-        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Static press | Ramp motion lost | Unknown | Batches | Artwork | Publication | Notice |",
-        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Stationary hold | Static press | Ramp motion lost | Unknown | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
@@ -1502,6 +1508,7 @@ def save_flick_markdown(path, report, *, replace=False):
             f"{milliseconds(window['p99_ns'])} | {milliseconds(window['max_ns'])} | "
             f"{window['over_budget_count']} | {classifications['hole']} | "
             f"{classifications['rate-transition']} | {classifications['app-late']} | "
+            f"{classifications['stationary-hold']} | "
             f"{classifications['static-press']} | "
             f"{classifications['ramp-motion-lost']} | "
             f"{classifications['unknown']} | {markers['batch-append']} | "
@@ -1538,6 +1545,37 @@ def save_flick_markdown(path, report, *, replace=False):
             f"- Interval ms: `{static_press.get('interval_ms', [])}`",
             f"- Gestures: `{static_press.get('gestures', [])}`",
         ])
+
+    stationary_hold = cadence.get("pooled", {}).get("stationary_hold", {})
+    if stationary_hold:
+        lines.extend([
+            "",
+            "## Stationary-hold (strict exclusion)",
+            "",
+            f"- Availability: `{cadence.get('slow_interval_evidence', {}).get('stationary_hold', 'unavailable')}`",
+            f"- Count: `{stationary_hold.get('count', 0)}`",
+            f"- Slow: `{stationary_hold.get('slow', 0)}`",
+            f"- Gestures: `{stationary_hold.get('gestures', [])}`",
+        ])
+
+    masked_late = cadence.get("pooled", {}).get("masked_late_app_frames", {})
+    if masked_late:
+        lines.extend([
+            "",
+            "## Masked late app frames (report-only)",
+            "",
+            f"- Count: `{masked_late.get('count', 0)}`",
+            "",
+            "| Gesture | Offsets from gesture (ms) |",
+            "|---:|:---|",
+        ])
+        if masked_late.get("gestures"):
+            for row in masked_late["gestures"]:
+                lines.append(
+                    f"| {row['gesture']} | `{row.get('offsets_ms', [])}` |"
+                )
+        else:
+            lines.append("| - | `[]` |")
 
     hitches = [
         (window_name, hitch)
@@ -1630,8 +1668,8 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Per-gesture detail (descriptive)",
         "",
-        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Ramp motion lost | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
-        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Stationary hold | Ramp motion lost | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
@@ -1652,6 +1690,7 @@ def save_flick_markdown(path, report, *, replace=False):
                 f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | "
                 f"{classifications['hole']} | {classifications['rate-transition']} | "
                 f"{classifications['app-late']} | "
+                f"{classifications['stationary-hold']} | "
                 f"{classifications['ramp-motion-lost']} | "
                 f"{classifications['unknown']} | "
                 f"{travel} | "
