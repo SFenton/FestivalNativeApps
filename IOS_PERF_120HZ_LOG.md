@@ -380,3 +380,14 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - **Display rate:** never drops at a catch (`arm()` is already armed), so neither a longer 120 Hz hold nor P1 helps these 28 cases.
 - **Remaining pan-began cases:** 8 drags that start from rest (mostly Suggestions). P1 is the candidate fix there.
 - **Decision:** I28b was steered to implement the corrected pairing (by lifetime start) under R9's dispatch-anchored rules, reporting both pairings. **R12** (Opus review) independently adjudicates R9 against R11 before anything is accepted.
+
+## R12 adjudication, R9 against R11 (Opus 5.5 review): R11 is right about the 28
+
+- **Pairing:** lifetime start comes 0.95 ms after the update starts; presentation comes at 25.96 ms.
+  - Pairing by swap generation (about 9.6 ms) credits each frame to the next update. It breaks causality in 3818 of 9822 frames; pairing by lifetime start breaks it in 0 of 7655.
+- **The 28:** all are press-slot gaps. The dispatch update presents its own frame at the normal latency. R9's `offsets=N` count leaves out the press update in 28 of 28 cases, so it was the dispatch update that moved content, and it was on time. Not visible to the user.
+- **Rules adopted** (R12 §3) and sent to I28b:
+  - Pair frames by lifetime start within [-1.5, +2.5] ms of the update start.
+  - Start a check only on a real gap between presented frames.
+  - Static-press requires every update behind the gap to have ended before the dispatch update, the dispatch frame at 26.0 ± 0.6 ms with no flags, and a matching `offsets` count.
+  - The ramp grades every gap at or after the dispatch frame.
