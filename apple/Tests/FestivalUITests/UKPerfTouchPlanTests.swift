@@ -222,6 +222,17 @@ struct UKPerfTouchPlanTests {
         #expect(first.y == 20 && last.y == 60)
     }
 
+    @Test func moveStartMarkerIsEmittedOnceAtTheFirstMovingFrame() {
+        var policy = UKPerfTouchMoveStartPolicy()
+        let stationary = policy.shouldEmit(now: 0.009, moveStarted: 0.01)
+        let moving = policy.shouldEmit(now: 0.01, moveStarted: 0.01)
+        let repeated = policy.shouldEmit(now: 0.018, moveStarted: 0.01)
+
+        #expect(!stationary)
+        #expect(moving)
+        #expect(!repeated)
+    }
+
     @Test func parserRejectsDirectionThatDisagreesWithEndpoints() {
         #expect(throws: DecodingError.self) {
             try UKPerfTouchPlan.decode(Data(
