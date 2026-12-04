@@ -90,6 +90,12 @@ struct UKPerfTouchPage {
     let scrollIdentifier: String?
     let destination: Destination
 
+    /// Search results use self-sizing cells whose bottom bound must be realized before gesture one.
+    var primesSelfSizingRange: Bool {
+        if case .search = destination { return true }
+        return false
+    }
+
     static let all: [Self] = [
         .init(
             name: "songs", observedPage: .songs, scrollIdentifier: "fst.songs.list",
@@ -253,6 +259,9 @@ private final class UKPerfTouchRun {
         }
         try await page.open(on: root)
         let scroll = try await readyScroll(timeout: 45)
+        if page.primesSelfSizingRange {
+            primeSelfSizingRange(on: scroll)
+        }
         UKPerfTouchTrace.event("PerfReady", line: "FST_PERF_READY page=\(page.name)")
         try await Task.sleep(for: .seconds(2))
 
@@ -316,6 +325,29 @@ private final class UKPerfTouchRun {
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
         exit(EXIT_SUCCESS)
+    }
+
+    private func primeSelfSizingRange(on scroll: UIScrollView) {
+        let before = scrollOffsetRange(scroll).maximum
+        var policy = UKPerfTouchRangePrimePolicy(maximumOffset: before)
+        var after = before
+        repeat {
+            let maximum = scrollOffsetRange(scroll).maximum
+            scroll.setContentOffset(
+                CGPoint(x: scroll.contentOffset.x, y: maximum),
+                animated: false
+            )
+            scroll.layoutIfNeeded()
+            after = scrollOffsetRange(scroll).maximum
+        } while !policy.isComplete(after: after)
+
+        let minimum = scrollOffsetRange(scroll).minimum
+        scroll.setContentOffset(
+            CGPoint(x: scroll.contentOffset.x, y: minimum),
+            animated: false
+        )
+        scroll.layoutIfNeeded()
+        UKPerfTouchTrace.rangePrimed(index: 0, beforeMaximum: before, afterMaximum: after)
     }
 
     private func prepareRange(
@@ -1088,6 +1120,23 @@ enum UKPerfTouchTrace {
             "FST_PERF_RANGE_WAIT_SKIPPED index=\(index) "
                 + "required=\(Int(requiredPoints.rounded())) "
                 + "available=\(Int(availablePoints.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func rangePrimed(index: Int, beforeMaximum: CGFloat, afterMaximum: CGFloat) {
+        let before = Int32(clamping: Int(beforeMaximum.rounded()))
+        let after = Int32(clamping: Int(afterMaximum.rounded()))
+        os_signpost(
+            .event, log: log, name: "PerfRangePrimed",
+            "index=%{public}d before=%{public}d after=%{public}d",
+            Int32(index),
+            before,
+            after
+        )
+        write(
+            "FST_PERF_RANGE_PRIMED perf-range-primed index=\(index) "
+                + "before=\(before) after=\(after)"
         )
     }
 

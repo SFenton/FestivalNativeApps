@@ -85,6 +85,39 @@ struct UKPerfTouchRangePolicy {
     }
 }
 
+/// Pure stability policy for realizing a self-sizing scroll view before a perf plan.
+struct UKPerfTouchRangePrimePolicy {
+    static let stabilityTolerance = 0.5
+    static let requiredStablePasses = 2
+    static let maximumPasses = 10
+
+    private var previousMaximumOffset: Double
+    private var stablePasses = 0
+    private(set) var passCount = 0
+
+    /// Starts the policy from the range observed before the first jump to the bottom.
+    ///
+    /// - Parameter maximumOffset: The initial adjusted-content maximum.
+    init(maximumOffset: Double) {
+        previousMaximumOffset = maximumOffset
+    }
+
+    /// Records one jump-and-layout pass.
+    ///
+    /// - Parameter maximumOffset: The adjusted-content maximum after the pass.
+    /// - Returns: Whether the range has stabilized or the bounded pass cap is reached.
+    mutating func isComplete(after maximumOffset: Double) -> Bool {
+        passCount += 1
+        if abs(maximumOffset - previousMaximumOffset) <= Self.stabilityTolerance {
+            stablePasses += 1
+        } else {
+            stablePasses = 0
+        }
+        previousMaximumOffset = maximumOffset
+        return stablePasses >= Self.requiredStablePasses || passCount >= Self.maximumPasses
+    }
+}
+
 /// Pure policy for waiting on content extension before a deep gesture.
 struct UKPerfTouchRangeWaitPolicy {
     enum Decision: Equatable, Sendable {

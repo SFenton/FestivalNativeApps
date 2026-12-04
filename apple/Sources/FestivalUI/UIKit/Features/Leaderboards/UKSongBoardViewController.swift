@@ -128,6 +128,15 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         backgroundRegistration.viewDidDisappear()
     }
 
+    /// Proves the visible board has bound song rows without scanning nested block-cell trees.
+    ///
+    /// - Parameter scroll: The proposed native scroll owner.
+    /// - Returns: Whether this controller owns the scroll view and has visible bound rows.
+    func ukDisplaysBoardRows(in scroll: UIScrollView) -> Bool {
+        scroll === boardView.collectionView && !boardView.rowIDs.isEmpty
+            && !boardView.collectionView.visibleCells.isEmpty
+    }
+
     // MARK: Header
 
     /// Whether the song header leads the board: not in a split beside Song Detail.

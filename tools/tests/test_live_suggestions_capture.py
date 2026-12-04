@@ -73,6 +73,24 @@ class ReportTests(unittest.TestCase):
         )
         self.assertGreaterEqual(modeled_intervals, 330)
 
+    def test_search_deep_flicks_keep_contact_sample_margin(self):
+        for page in ("search", "global-search"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="deep-flicks", page=page
+                )
+
+                self.assertEqual(len(plan["gestures"]), 18)
+                self.assertTrue(
+                    all(gesture["velocity"] == 3_000 for gesture in plan["gestures"])
+                )
+                modeled_intervals = sum(
+                    abs(gesture["end_y"] - gesture["start_y"]) * 700
+                    / gesture["velocity"] * 120
+                    for gesture in plan["gestures"]
+                )
+                self.assertGreaterEqual(modeled_intervals, 330)
+
     def test_gesture_plan_encodes_and_bounds_dwell_duration(self):
         plan = capture.validated_gesture_plan(
             None,
@@ -343,6 +361,11 @@ class ReportTests(unittest.TestCase):
         ).stdout
         self.assertIn("flick_velocity=3800", notifications)
         self.assertEqual(notifications.count("forward"), 14)
+        search = subprocess.run(
+            common + ["--page", "search", "--workload", "deep-flicks"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("flick_velocity=3000", search)
         dwell = subprocess.run(
             common + ["--workload", "deep-flicks", "--dwell-ms", "80"],
             cwd=root, check=True, text=True, capture_output=True,
@@ -407,8 +430,11 @@ if name == "python3":
     if not Path(os.environ["FST_FLICK_APP"]).is_dir():
         sys.exit(20)
     for artifact in ("report.json", "report.md", "os-signpost.xml", "page-markers.json",
-                     "frames.trace", "screenshot-before.png", "capture.exit"):
+                     "frames.trace", "screenshot-before.png"):
         (run / artifact).write_text("0")
+    (run / "capture.exit").write_text(
+        os.environ.get("FST_TEST_CAPTURE_STATUS", "0")
+    )
     sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "capture" else 0)
 elif name == "xcodegen":
     (run / "xcodegen-cache").mkdir()
@@ -428,6 +454,7 @@ elif name == "xcrun":
                     env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", FST_TEST_RUN=str(run))
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
+                    env.pop("FST_TEST_CAPTURE_STATUS", None)
                     if keep:
                         env["FST_PERF_KEEP_DERIVED_DATA"] = "1"
                     if failure:
@@ -445,6 +472,30 @@ elif name == "xcrun":
                         for artifact in ("identity.json", "report.json", "report.md", "os-signpost.xml",
                                          "page-markers.json", "frames.trace", "screenshot-before.png"):
                             self.assertTrue((run / artifact).exists(), artifact)
+            for capture_status, expected in (("1", 1), ("2", 2), ("invalid", 2)):
+                with self.subTest(capture_status=capture_status):
+                    label = f"capture-status-{capture_status}"
+                    run = output / label
+                    env = os.environ.copy()
+                    env.update(
+                        PATH=f"{bin_dir}{os.pathsep}{env['PATH']}",
+                        FST_TEST_RUN=str(run),
+                        FST_TEST_CAPTURE_STATUS=capture_status,
+                    )
+                    env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
+                    env.pop("FST_TEST_FAIL", None)
+                    result = subprocess.run(
+                        ["bash", str(harness), str(root), label],
+                        cwd=root, env=env, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertFalse((run / "derived-data").exists())
+                    self.assertFalse((run / "xcodegen-cache").exists())
+                    for artifact in (
+                        "report.json", "report.md", "os-signpost.xml",
+                        "page-markers.json", "frames.trace", "screenshot-before.png",
+                    ):
+                        self.assertTrue((run / artifact).exists(), artifact)
 
 
 class TargetTests(unittest.TestCase):

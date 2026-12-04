@@ -499,3 +499,13 @@ Dispatched P3 (MAI: in-place cell rebind) and I31 (MAI: scorer labels).
 - Player Profile PASS: graded 1/367, fast-coast 0/1079. Signposts available.
 
 Status: 9 of 12 pages pass on the current shared build. Notifications needs P3. Search and Song Leaderboard need I30.
+
+## I30: new-page harness fixes (`perf/harness-new-page-fixes`)
+
+- **Song Leaderboard:** the shared witness uses a typed `UKSongBoardViewController`
+  proof, so four-row block cells no longer depend on the bounded generic tree scan.
+- **Search:** the driver primes the finite self-sizing range before `PerfReady`, and
+  both `search` aliases use 3,000 pt/s for `deep-flicks`; modeled contact sample
+  remains at least 330 even with one lost gesture.
+- **Exit propagation:** `ios_flick_ab.sh` now returns the capture status after
+  preserving its artifacts. Validation is in the implementation branch.

@@ -60,7 +60,11 @@ PAGE_CODES = {
 }
 PAGE_ALIASES = {"search": "global-search"}
 PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
-DEEP_FLICK_PAGE_VELOCITIES = {"notifications": 3_800.0}
+DEEP_FLICK_PAGE_VELOCITIES = {
+    "notifications": 3_800.0,
+    "global-search": 3_000.0,
+    "search": 3_000.0,
+}
 
 
 def canonical_page(page):

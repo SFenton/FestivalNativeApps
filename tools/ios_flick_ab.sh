@@ -155,11 +155,11 @@ fi
 IFS=',' read -r -a PATTERN_ITEMS <<< "$PATTERN"
 if [[ $VELOCITY_SET -eq 0 ]]; then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    if [[ "$PAGE" == "notifications" ]]; then
-      VELOCITY="3800"
-    else
-      VELOCITY="4500"
-    fi
+    case "$PAGE" in
+      notifications) VELOCITY="3800" ;;
+      search|global-search) VELOCITY="3000" ;;
+      *) VELOCITY="4500" ;;
+    esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     VELOCITY="2000"
   elif [[ "$WORKLOAD" == "sustained-drags" ]]; then
@@ -461,4 +461,11 @@ if [[ "$DRIVER" == "inapp" ]]; then
   echo "  screenshots=$RUN/screenshot-before.png$(if [[ -f "$RUN/screenshot-after.png" ]]; then printf ",%s" "$RUN/screenshot-after.png"; fi)"
   echo "  caveat=in-process touches; compare only with in-app-driver captures"
 fi
-echo "  capture_status=$(cat "$CAPTURE_STATUS")"
+capture_status="$(cat "$CAPTURE_STATUS" 2>/dev/null || true)"
+echo "  capture_status=$capture_status"
+if [[ ! "$capture_status" =~ ^[0-9]+$ ]]; then
+  exit 2
+fi
+if (( capture_status != 0 )); then
+  exit "$capture_status"
+fi

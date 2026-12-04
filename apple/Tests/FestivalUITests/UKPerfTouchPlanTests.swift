@@ -41,8 +41,30 @@ struct UKPerfTouchPlanTests {
         let globalSearch = try #require(registry["global-search"])
         #expect(search.observedPage == .globalSearch && globalSearch.observedPage == .globalSearch)
         #expect(search.scrollIdentifier == nil && globalSearch.scrollIdentifier == nil)
+        #expect(search.primesSelfSizingRange && globalSearch.primesSelfSizingRange)
+        let notifications = try #require(registry["notifications"])
+        #expect(!notifications.primesSelfSizingRange)
     }
     #endif
+
+    @Test func selfSizingRangePrimingRequiresTwoStablePassesAndStopsAtTen() {
+        var changing = UKPerfTouchRangePrimePolicy(maximumOffset: 591)
+        let firstPass = changing.isComplete(after: 700)
+        let stablePassOne = changing.isComplete(after: 700.25)
+        let stablePassTwo = changing.isComplete(after: 700.5)
+        #expect(!firstPass)
+        #expect(!stablePassOne)
+        #expect(stablePassTwo)
+
+        var capped = UKPerfTouchRangePrimePolicy(maximumOffset: 0)
+        for maximum in stride(from: 1.0, through: 9.0, by: 1) {
+            let complete = capped.isComplete(after: maximum)
+            #expect(!complete)
+        }
+        let cappedAtTen = capped.isComplete(after: 10)
+        #expect(cappedAtTen)
+        #expect(capped.passCount == UKPerfTouchRangePrimePolicy.maximumPasses)
+    }
 
     @Test func resetWaitRequiresRestingWithoutActiveTouchMotion() {
         #expect(UKPerfTouchScrollRest.isSatisfied(
