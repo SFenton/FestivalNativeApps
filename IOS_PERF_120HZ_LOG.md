@@ -286,3 +286,13 @@ Dispatched: I23 (MAI, harness worktree): revert I22 driver, H1 scorer exclusion,
 ## T14 (Y, Notifications x2 pooled): inconclusive
 
 h7-y-notifications-1/2: contact 270/5 and 270/2 (pooled 540/7, over the floor(n/100)=5 limit, descriptive only); fast-coast 76/0 and 77/0 (ineligible, too few intervals); 11 reset timeouts per run. Max depth 1418 pt: the list is short, so most forward flicks push against the end (no coast) and resets time out. Retest after I23 (finite-page reset-and-flick, 18 gestures, touch-down-ramp scorer).
+
+## I23 / I24 / R8 results (2026-12-03 evening)
+
+I23 (MAI, harness 1481846a5..7f692e067; merged into shared as 32baf36f3): reverted I22 driver; strict touch-down-ramp exclusion (graded + raw reported); finite pages reset-and-flick instead of list-end pushes; deep-flicks 16 -> 18 gestures; optional 0-300 ms --dwell-ms. Offline h6 rescore raw -> graded slow/n (ramps): Y sugg 7/313->0/306 (7), 5/307->0/302 (5); F1 sugg 10/306->3/299, 9/310->3/304; Y songs 3/325->2/324, 5/326->5/326; F1 songs 4/331->3/330, 1/335->1/335; Y compete 7/303->4/300; Y LB 8/305->2/299; F1 compete 9/301->3/295; F1 LB 7/302->3/298. 581 tool tests pass.
+
+I24 (MAI, perf/p1-touchdown-vote 9125d9a06..c2623afca, worktree t3-5135f655-f8f769a1fce0b716): touch-down 120 Hz vote via a non-recognising simultaneous observer, up to 300 ms, hands off at pan-began. 11 policy tests, builds green. Awaiting A/B (needs the 80 ms dwell arm).
+
+R8 (Opus): the Songs catch hole is NOT a slow commit. The driver holds 10 ms still; a catch stops the coast, so the next update has no damage and CA presents no frame (empty-update/static press); the next frame is on time (25.0 ms latency). 39 such intervals across 14 runs on all pages; on Songs catches they land at +22-24 ms. DESIGN DECISION: add a report-only static-press label (excluded from the contact gate, raw still reported) plus a driver PerfTouchMoveStarted signpost; rejected press_duration 0 for catches (hides a real-finger behaviour); rejected forcing frames (power, render-on-change guidance). Separate real candidate: y-songs-2 g15 14 ms commit stall with RenderBox commits, suspect addSymbolEffect(.pulse, .repeating) re-added on every row reuse (UKSongRowView, UKStates).
+
+Dispatched: I25 (MAI, harness) static-press + PerfTouchMoveStarted; I26 (MAI, perf/p2-symbol-effect-reuse) symbol-effect reuse fix; T15 (Terra) h7-y baseline on shared 32baf36f3.
