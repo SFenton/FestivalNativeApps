@@ -517,3 +517,19 @@ Swift perf tests 23/23, tool tests OK, release build OK, guards 0 errors. T23 (S
 ## R15: dwell Songs misses are a stationary-hold artefact
 
 Of 102 slow intervals across three dwell Songs runs, 81 fall in the stationary press/dwell, 21 end on the first moving frame, and 0 are mid-drag. Songs catches a coasting list, so dragging starts at touch-down and the whole hold enters the graded window. Hold frames are render-server only (no app damage); the first moving frame is on time (25.85–26.0 ms latency). R15 proposes a `stationary-hold` exclusion, under which all 14 dwell runs would pass. Before any implementation, R16 (Opus) is reviewing the rule adversarially, given the R9→R11 precedent.
+
+## T23: Search and Song Leaderboard on 80f8d55ad
+
+| Capture | Exit | Status | Graded p99/n/slow | Fast-coast n/slow |
+|---|---|---|---|---|
+| Search 1 | 0 | PASS | 8.3417/369/0 | 90/0 |
+| Search 2 | 0 | PASS | 8.3417/369/0 | 90/0 |
+| Song Leaderboard 1 | 2 | INCONCLUSIVE | 8.3420/308/1 | 12/0 |
+| Song Leaderboard 2 | 2 | unscored | no receipt, despite PerfPlanComplete | — |
+| Song Leaderboard 2 retry | 2 | INCONCLUSIVE | 8.3421/305/1 | 12/0 |
+
+- **Search:** I30 fixed it. Gesture 1 is clean and `PerfRangePrimed` is present.
+- **Song Leaderboard:** the typed proof works. The page is inconclusive only because gesture 1 is ineligible (incomplete-native-interval + direction mismatch, the same signature as Search).
+- **Exit propagation:** confirmed (exit 2).
+
+Dispatched I32 (MAI): range priming for song-leaderboard plus the missing-receipt investigation.
