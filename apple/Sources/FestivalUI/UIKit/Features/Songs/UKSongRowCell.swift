@@ -191,6 +191,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     let row = UKSongRowView()
     private var pulse: UKRowPulseBorderView?
     private let contrastRim = UIView()
+    private var fontRefresh: UKFontRefresh?
     private var songId = ""
     var ukLastBindingKey: BindingKey?
     private let rowProxy = UKRowAccessibilityView()
@@ -265,6 +266,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
         contentView.addSubview(invalidButton)
         isAccessibilityElement = false
         accessibilityElementsHidden = false
+        fontRefresh = UKFontRefresh(self) { [weak self] in self?.refreshFonts() }
         voiceOver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.rebuildAccessibility() } }
@@ -293,9 +295,6 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             row.configure(input, width: width, traits: traits)
         } else {
             row.refreshArtwork(input: input)
-        }
-        if input.shopOffer?.reservesBag == true, let bagButton {
-            bagButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal)
         }
         let tone: ShopStatusTone?
         if let offer = input.shopOffer { tone = offer.pulseTone } else { tone = input.inShop ? ShopStatusTone(highlight: input.shopHighlight) : nil }
@@ -341,8 +340,10 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
                 config.baseForegroundColor = BrandUIColors.textPrimary
                 config.background.backgroundColor = BrandUIColors.cardBackground
                 config.background.cornerRadius = 12
+                config.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
                 button.configuration = config
                 button.contentHorizontalAlignment = .leading
+                button.titleLabel?.adjustsFontForContentSizeCategory = true
                 linkButton = button
             } else if !link.below && bagButton == nil {
                 let button = makeShopButton()
@@ -362,6 +363,19 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
         button.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
         contentView.addSubview(button)
         return button
+    }
+
+    private func refreshFonts() {
+        if let bagButton {
+            bagButton.setPreferredSymbolConfiguration(
+                UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal
+            )
+        }
+        if let linkButton, var configuration = linkButton.configuration {
+            configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
+            linkButton.configuration = configuration
+            linkButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        }
     }
 
     // MARK: Layout

@@ -716,6 +716,26 @@ final class UKPurpleActionButton: UIControl {
 
 @MainActor
 enum UKSplitSelection {
+    /// Every bound control, weakly held, so a reflowing page can find its selected one.
+    private static let bound = NSHashTable<UIControl>.weakObjects()
+
+    /// Scrolls `scrollView` so its selected split control sits in the visible area.
+    ///
+    /// - Parameter scrollView: The page's scroll view after a reflow.
+    static func revealSelected(in scrollView: UIScrollView) {
+        guard let control = bound.allObjects.first(where: {
+            $0.isSelected && $0.window != nil && $0.isDescendant(of: scrollView)
+        }) else { return }
+        let rect = control.convert(control.bounds, to: scrollView)
+        let inset = scrollView.adjustedContentInset
+        let visible = scrollView.bounds.inset(by: inset)
+        guard !visible.contains(rect) else { return }
+        let minY = -inset.top
+        let maxY = max(minY, scrollView.contentSize.height + inset.bottom - scrollView.bounds.height)
+        let y = rect.midY - inset.top - visible.height / 2
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: min(max(y, minY), maxY)), animated: false)
+    }
+
     /// Marks a control only while its exact route is open in the current section's split.
     ///
     /// - Parameters:
@@ -744,9 +764,15 @@ enum UKSplitSelection {
             control.layer.cornerRadius = 12
             control.layer.cornerCurve = .continuous
         }
+        bound.add(control)
         return UKObservation { [weak control, weak marker, weak shell = context.shell, section = context.section] in
             guard let control, let shell else { return }
             let selected = shell.selectedSection == section && shell.splitSelection == route
+            if selected, !control.isSelected {
+                var view = control.superview
+                while let candidate = view, !(candidate is UKControlScrollView) { view = candidate.superview }
+                (view as? UKControlScrollView)?.keepSelectionVisible()
+            }
             control.isSelected = selected
             marker?.isHidden = !selected
             if selected { control.accessibilityTraits.insert(.selected) }
@@ -875,6 +901,7 @@ final class UKSongLeaderboardEntryRowView: UIButton {
     private var layout: Layout?
     private var content: Content?
     private var isPlayerRow = false
+    private var passesTouches = false
 
     /// Creates a row.
     ///
@@ -897,13 +924,14 @@ final class UKSongLeaderboardEntryRowView: UIButton {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let accessibilitySize = UKFont.isAccessibilitySize(UITraitCollection.current)
+        let stacksName = columns?.stacksName == true && !accessibilitySize && probeNameWidth == nil
         let name = SongLeaderboardEntryRow.displayName(entry)
         let rankText = SongLeaderboardEntryRow.spokenRank(entry.rank, isPlayer: isPlayer)
 
         let rank = UKLabel("#\(entry.rank.formatted())", style: .body, weight: isPlayer ? .bold : nil, monospacedDigit: true, lines: 1)
         rank.accessibilityLabel = rankText
         let rankSlot = UKLeaderboardColumnSlot(template: columns?.rankLabel, content: rank)
-        let nameView = UKLeaderboardNameView(name: name, emphasized: isPlayer, wraps: accessibilitySize)
+        let nameView = UKLeaderboardNameView(name: name, emphasized: isPlayer, wraps: accessibilitySize || stacksName)
         if let probeNameWidth {
             nameView.widthAnchor.constraint(equalToConstant: probeNameWidth).isActive = true
         }
@@ -969,6 +997,14 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             tail.spacing = 8
             line.addArrangedSubview(head)
             line.addArrangedSubview(tail)
+        } else if stacksName {
+            line.axis = .vertical
+            line.spacing = SongLeaderboardEntryRow.stackedLineSpacing
+            let tail = UIStackView(arrangedSubviews: [rankSlot, UIView()] + values)
+            tail.alignment = .center
+            tail.spacing = 8
+            line.addArrangedSubview(nameView)
+            line.addArrangedSubview(tail)
         } else {
             line.axis = .horizontal
             line.alignment = .center
@@ -992,7 +1028,7 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             outer.addArrangedSubview(image)
         }
         addSubview(outer)
-        let vertical: CGFloat = accessibilitySize ? 8 : 0
+        let vertical = stacksName ? SongLeaderboardEntryRow.stackedVerticalPadding : (accessibilitySize ? 8 : 0)
         NSLayoutConstraint.activate([
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalPadding),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontalPadding),
@@ -1012,9 +1048,13 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             isAccessibilityElement = true
             accessibilityTraits = .button
         } else {
+            // Touches fall through to the list cell (`hitTest`), but the group itself stays
+            // enabled and named for assistive tech: disabling interaction marked it not enabled (#710).
+            passesTouches = true
             isAccessibilityElement = false
-            isUserInteractionEnabled = false
             line.isUserInteractionEnabled = false
+            if separateParts { accessibilityLabel = spokenParts.joined(separator: ", ") }
+            if stacksName { accessibilityElements = [rank, nameView] + values.map { $0 === scoreSlot ? score : $0 } }
         }
         if chevron == true {
             accessibilityLabel = spokenParts.joined(separator: ", ")
@@ -1029,6 +1069,10 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             stars: starView, accuracy: accuracyView
         )
         applySurface(isPlayer: isPlayer)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        passesTouches ? nil : super.hitTest(point, with: event)
     }
 
     @available(*, unavailable)

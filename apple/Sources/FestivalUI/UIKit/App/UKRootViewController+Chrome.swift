@@ -198,10 +198,13 @@ extension UKRootViewController {
     }
 
     /// Keeps the row above the tab bar, which is measured expanded so the buttons stay put
-    /// while scrolling minimizes the bar.
+    /// while scrolling minimizes the bar. A vertical system bar (the folded Duo's rail, kept
+    /// while a Debug Duo window simulates an unfolded pose) is beside the row, not under it,
+    /// so only a bar wider than tall counts (#710).
     func positionFloatingTools() {
         guard let host = floatingTools.superview else { return }
-        let bar = max(tabs.tabBar.frame.height, 0)
+        let barFrame = tabs.tabBar.frame
+        let bar = barFrame.width > barFrame.height ? max(barFrame.height, 0) : 0
         let inset = tabs.selectedViewController?.view.safeAreaInsets.bottom ?? 0
         expandedBarInset = max(expandedBarInset, inset - (stacks[selected]?.additionalSafeAreaInsets.bottom ?? 0))
         let height = max(bar, expandedBarInset)

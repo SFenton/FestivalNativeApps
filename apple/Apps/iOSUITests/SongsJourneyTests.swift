@@ -2230,12 +2230,25 @@ final class SongsJourneyTests: XCTestCase {
             .matching(identifier: "fst.songs.shop-section.in-shop").firstMatch
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
         let list = app.collectionViews["fst.songs.list"]
-        for _ in 0..<6 where !(inShop.exists && pulse.exists && pulse.isHittable) {
-            list.swipeUp(velocity: .slow)
+        // At AX5 Orbit and Pulse do not fit on screen together, and the list drops rows it
+        // has scrolled away (#710): read In Shop against Orbit while both are on screen.
+        var orbitEnd: (title: CGFloat, song: CGFloat)?
+        func readOrder() {
+            if orbitEnd == nil, inShop.exists, orbit.exists { orbitEnd = (inShop.frame.minY, orbit.frame.maxY) }
+        }
+        readOrder()
+        // A quarter-list drag held at its end has no momentum: a swipe's fling carried the
+        // AX5 Orbit row off screen before In Shop arrived on the CI runner (#712).
+        for _ in 0..<16 where !(inShop.exists && pulse.exists && pulse.isHittable) {
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -list.frame.height / 4)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            readOrder()
         }
         XCTAssertTrue(inShop.exists && pulse.exists)
         XCTAssertEqual(inShop.label, "In Shop")
-        XCTAssertGreaterThanOrEqual(inShop.frame.minY, orbit.frame.maxY - 1, "In Shop must read after Leaving Tomorrow's song")
+        let order = try XCTUnwrap(orbitEnd, "In Shop and Orbit were never on screen together")
+        XCTAssertGreaterThanOrEqual(order.title, order.song - 1, "In Shop must read after Leaving Tomorrow's song")
         XCTAssertLessThanOrEqual(inShop.frame.maxY, pulse.frame.minY + 1, "In Shop must read above its song")
         try auditSectionTitlePage(app)
     }

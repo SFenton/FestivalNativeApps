@@ -362,9 +362,11 @@ final class UKGroupSectionView: UIView {
         return (card, group)
     }
 
-    /// The secondary heading used by a plain native Form section, rather than a Festival heading.
+    /// A plain Form section's heading: headline weight in primary white (the white-text
+    /// rule, `architecture.md`), not the system's grey `secondaryLabel`, which the iOS 27.2
+    /// accessibility audit fails for contrast on the dark sheet (#710).
     static func formHeading(_ title: String) -> UKLabel {
-        UKLabel(title, style: .headline, color: .secondaryLabel).asHeader()
+        UKLabel(title, style: .headline).asHeader()
     }
 
     /// A native Form footer aligns with the row content, not the outside of the card.

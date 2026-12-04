@@ -4859,6 +4859,10 @@
             "symbol": "UKSectionStack"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
+            "symbol": "placeBand"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
             "symbol": "UKScrollEdge"
           },

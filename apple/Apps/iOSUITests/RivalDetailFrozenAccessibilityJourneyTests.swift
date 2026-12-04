@@ -457,7 +457,15 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
     ///   returned as pending, and the same launch's AX5 audit, which accepts no unattributed
     ///   clipping, must pass (#558's marquee rows draw whole at the default size);
     /// - Dynamic Type on static text inside the shown pinned bar title (`system-bar-title-size`,
-    ///   #604): UIKit caps bar text and the title offers the Large Content Viewer.
+    ///   #604): UIKit caps bar text and the title offers the Large Content Viewer;
+    /// - "partially unsupported" Dynamic Type without an element
+    ///   (`unattributed-dynamic-type-page-growth`): every page text shown at both sizes must be
+    ///   ≥ 1.35× taller at AX5 (`pageGrowth`); a default-size audit returns it as pending for
+    ///   the AX5 launch, an AX5 audit checks it against `baseline`. The audit reports the rows'
+    ///   `.caption2` status pills and rank deltas this way (inside each row's single VoiceOver
+    ///   element, so without an element): the style stays at the HIG's 11 pt minimum from
+    ///   xSmall to Large and leaves body's proportions at other sizes, even as
+    ///   `preferredFont(forTextStyle: .caption2)` (#710). The rows themselves must grow 1.35×.
     /// Every accepted issue is attached with its measurement; anything else fails.
     ///
     /// - Parameters:
@@ -490,6 +498,7 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
         var evidence: [String] = []
         var open: [String] = []
         var unattributedContrast = 0
+        var unattributedDynamicType = 0
         var pending: [Growth] = []
         try app.performAccessibilityAudit(for: types) { issue in
             // Snapshot the flagged element once (testing/apple/xcuitest.md, #500).
@@ -512,6 +521,13 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
                     return true
                 }
                 evidence.append("contrast-rendered: \(summary), rendered \(String(format: "%.2f", ratio)):1")
+                return true
+            case (.dynamicType, nil):
+                if baseline == nil {
+                    pending.append(Growth(key: "", height: 0, summary: summary, rule: Self.pageGrowth))
+                } else {
+                    unattributedDynamicType += 1
+                }
                 return true
             case (.textClipped, nil) where baseline == nil:
                 // A default-size prediction that text "may be clipped at larger sizes", with no
@@ -562,6 +578,12 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
             open += floor.map { "unattributed contrast (\(unattributedContrast)): \($0)" }
             if floor.isEmpty { evidence.append("unattributed-contrast-page-floor: \(unattributedContrast) flags, every text ≥ 4.5:1") }
         }
+        if unattributedDynamicType > 0, let baseline {
+            let growth = try pageGrowth(from: baseline, in: root)
+            evidence.append("\(Self.pageGrowth): \(unattributedDynamicType) flags without an element")
+            evidence += growth.evidence
+            open += growth.open
+        }
         attach(evidence, name: "audit-evidence")
         XCTAssertEqual(open, [], "open audit issues", file: file, line: line)
         return pending
@@ -583,6 +605,9 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
     /// Rule of an unattributed default-size clipping prediction, resolved by the AX5 audit.
     private static let predictedClipping = "predicted-clipping"
 
+    /// Rule of an unattributed default-size Dynamic Type flag, resolved by the page's growth.
+    private static let pageGrowth = "unattributed-dynamic-type-page-growth"
+
     /// Depth below the top bar that the page's scroll-edge treatment dims once content scrolls
     /// under it: `TopEdgeScrim` ends by the Quick Links landing line, bar + 32 pt
     /// (`QuickLinks.defaultActivationOffset`, `scroll-edge` R6).
@@ -602,16 +627,25 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - pending: The flags `audit` returned at the default size.
     ///   - large: `textHeights` of the same page at AX5, at the top of the page.
+    ///   - regular: `textHeights` of the page at the default size.
+    ///   - settled: The AX5 snapshot `large` was read from.
     @MainActor
     private func resolveGrowth(
-        _ pending: [Growth], at large: [String: CGFloat], file: StaticString = #filePath, line: UInt = #line
-    ) {
+        _ pending: [Growth], at large: [String: CGFloat], from regular: [String: CGFloat],
+        in settled: any XCUIElementSnapshot, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         guard !pending.isEmpty else { return }
         var evidence: [String] = []
         var open: [String] = []
+        if pending.contains(where: { $0.rule == Self.pageGrowth }) {
+            let growth = try pageGrowth(from: regular, in: settled)
+            evidence += growth.evidence
+            open += growth.open
+        }
         for text in pending {
-            if text.rule == Self.predictedClipping {
-                evidence.append("\(text.rule): \(text.summary) → checked by this launch's AX5 clipping audit")
+            if text.rule == Self.predictedClipping || text.rule == Self.pageGrowth {
+                let check = text.rule == Self.pageGrowth ? "the page's growth and " : ""
+                evidence.append("\(text.rule): \(text.summary) → checked by \(check)this launch's AX5 audit")
                 continue
             }
             guard let height = large[text.key], height >= text.height * 1.35 else {
@@ -622,6 +656,37 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
         }
         attach(evidence, name: "audit-evidence-ax5-growth")
         XCTAssertEqual(open, [], "default-size audit issues that do not grow at AX5", file: file, line: line)
+    }
+
+    /// `unattributed-dynamic-type-page-growth`: every page text shown both at the default
+    /// size and in `root` (an AX5 snapshot) must be ≥ 1.35× taller in `root`. Bar texts are
+    /// left out: UIKit caps them (`system-bar-title-size`).
+    ///
+    /// - Parameters:
+    ///   - regular: `textHeights` of the page at the default size.
+    ///   - root: A snapshot of the page at AX5.
+    /// - Returns: Evidence lines for grown texts and open issues for the rest.
+    @MainActor
+    private func pageGrowth(
+        from regular: [String: CGFloat], in root: any XCUIElementSnapshot
+    ) throws -> (evidence: [String], open: [String]) {
+        var large: [String: CGFloat] = [:]
+        for text in try screenTexts(in: root).texts where !text.chrome && text.identifier != Self.pinnedTitle {
+            let key = text.identifier.isEmpty ? text.label : text.identifier
+            large[key] = min(large[key] ?? .infinity, text.frame.height)
+        }
+        let both = large.keys.filter { regular[$0] != nil }.sorted()
+        guard !both.isEmpty else { return ([], ["\(Self.pageGrowth): no page text shown at both sizes"]) }
+        var evidence: [String] = [], open: [String] = []
+        for key in both {
+            let before = regular[key]!, after = large[key]!
+            if after >= before * 1.35 {
+                evidence.append("\(Self.pageGrowth): '\(key)' \(before) → \(after) pt")
+            } else {
+                open.append("\(Self.pageGrowth): '\(key)' grew only \(before) → \(after) pt")
+            }
+        }
+        return (evidence, open)
     }
 
     /// Keep audit evidence lines in the result bundle.
@@ -807,7 +872,7 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
         _ app: XCUIApplication, settled: any XCUIElementSnapshot, regularHeight: CGFloat,
         baseline: [String: CGFloat], pending: [Growth]
     ) throws {
-        resolveGrowth(pending, at: try textHeights(in: settled))
+        try resolveGrowth(pending, at: try textHeights(in: settled), from: baseline, in: settled)
         let window = try windowFrame(in: settled)
         let row = try XCTUnwrap(firstRowFrame(in: settled))
         let restingTop = row.minY
@@ -878,7 +943,7 @@ final class RivalDetailFrozenAccessibilityJourneyTests: XCTestCase {
                 baseline = heights
                 pending = try audit(app, for: .all)
             } else {
-                resolveGrowth(pending, at: heights)
+                try resolveGrowth(pending, at: heights, from: baseline, in: shown)
                 try audit(app, for: [.dynamicType, .textClipped, .hitRegion], baseline: baseline)
             }
             try retryNowTakesATap(app, "Retry Now takes a tap")

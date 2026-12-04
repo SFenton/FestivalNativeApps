@@ -231,8 +231,8 @@ private final class UKPagerPlacement {
 /// The discoverable first/previous/next/last pager under the song boards and Full Rankings
 /// (``RankingsPagerView``): four 44 pt frosted circle arrows around an adjustable
 /// `page / total` badge on the rows' card surface.
-final class UKRankingsPagerView: UIView {
-    private let stack = UIStackView()
+final class UKRankingsPagerView: UKChromeContainerView {
+    private let stack = UKChromeContainerStack()
     private let placement = UKPagerPlacement()
     private let badge: UKPagerBadge
     private var buttons: [RankingsPagerAction: UKPagerArrowButton] = [:]
@@ -328,7 +328,7 @@ enum UKRankingsPagerSymbols {
 /// The material pager capsule `« ‹ 1 / 34,757 › »` beside the board's switcher menu
 /// (``RankingsFloatingBar``): Band Rankings' bottom bar. Layout falls back in order: one row
 /// with the menu's title, one row with an icon-only menu, then pager above menu.
-final class UKRankingsFloatingBar: UIView {
+final class UKRankingsFloatingBar: UKChromeContainerView {
     private let placement = UKPagerPlacement()
     private let capsule = UKCardView(cornerRadius: 22, capsule: true)
     private let capsuleStack = UIStackView()
@@ -339,12 +339,12 @@ final class UKRankingsFloatingBar: UIView {
     private let pillStack = UIStackView()
     private let pillIcon = UIImageView()
     private let pillTitle = UKLabel(nil, style: .subheadline, weight: .semibold, lines: 1)
-    private let holder = UIStackView()
+    private let holder = UKChromeContainerStack()
     private lazy var menuMinHeight = menuButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
     private lazy var menuMinWidth = menuButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
     private var state: RankingsPagerState?
     private var verticalBar = false
-    private let pagerHolder = UIView()
+    private let pagerHolder = UKChromeContainerView()
     /// Called with the destination page.
     var onChange: ((Int) -> Void)?
 

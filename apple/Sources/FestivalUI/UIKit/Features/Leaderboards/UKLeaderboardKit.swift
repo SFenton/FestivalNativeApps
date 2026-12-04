@@ -451,7 +451,7 @@ final class UKRankingRowView: UIView {
     private let line = UIStackView()
     private let accessibilityLine = UIStackView()
     private let valuesLine = UIStackView()
-    private let valueSpacer = UIView()
+    private let valuesGap = UIView()
     private var model: Model?
     private var arrangement: Arrangement?
 
@@ -504,21 +504,8 @@ final class UKRankingRowView: UIView {
     }
 
     override func layoutSubviews() {
+        fitValuesLine()
         super.layoutSubviews()
-        guard arrangement?.stacked == true, bounds.width > 0 else { return }
-        let valueWidth = max(ratingLabel.intrinsicContentSize.width, bayesianLabel.isHidden ? 0 : bayesianLabel.intrinsicContentSize.width)
-        let usable = bounds.width - 2 * UKLeaderboardMetrics.horizontalPadding
-        let vertical = songsLabel.intrinsicContentSize.width + 24 + valueWidth > usable
-        let axis: NSLayoutConstraint.Axis = vertical ? .vertical : .horizontal
-        guard valuesLine.axis != axis else { return }
-        valueSpacer.isHidden = vertical
-        valuesLine.axis = axis
-        valuesLine.spacing = vertical ? 2 : 8
-        valuesLine.alignment = vertical ? .fill : .firstBaseline
-        ratingColumn.alignment = vertical ? .fill : .trailing
-        ratingLabel.textAlignment = vertical ? .natural : .right
-        bayesianLabel.textAlignment = vertical ? .natural : .right
-        songsLabel.textAlignment = vertical ? .natural : .right
     }
 
     /// Fills the row.
@@ -596,16 +583,17 @@ final class UKRankingRowView: UIView {
             head.alignment = .firstBaseline
             head.spacing = 8
             valuesLine.addArrangedSubview(songsSlot)
-            valuesLine.addArrangedSubview(valueSpacer)
+            valuesLine.addArrangedSubview(valuesGap)
             valuesLine.addArrangedSubview(ratingSlot)
             accessibilityLine.addArrangedSubview(head)
             accessibilityLine.addArrangedSubview(valuesLine)
             // The AX row has no template columns: the slots shrink to their content.
+            setNeedsLayout()
         } else {
             valuesLine.axis = .horizontal
             valuesLine.spacing = 8
             valuesLine.alignment = .firstBaseline
-            valueSpacer.isHidden = false
+            valuesGap.isHidden = false
             ratingColumn.alignment = .trailing
             ratingLabel.textAlignment = .right
             bayesianLabel.textAlignment = .right
@@ -622,6 +610,36 @@ final class UKRankingRowView: UIView {
                 line.addArrangedSubview(chevron)
             }
         }
+        rankSlot.applyTemplate()
+        songsSlot.applyTemplate()
+        ratingSlot.applyTemplate()
+        fitValuesLine()
+    }
+
+    /// The one-line values' spacing; the fit measures with it in both axes so it cannot
+    /// flip-flop with the stacked spacing.
+    private static let valuesSpacing: CGFloat = 8
+
+    /// At accessibility sizes, songs and the value share a line when it fits; otherwise they
+    /// stack and the value may scale down to half rather than run past the row, as
+    /// ``AccountRankingRow``'s `ViewThatFits` does (Compete at AX5, #710).
+    private func fitValuesLine() {
+        let stacked = !accessibilityLine.isHidden
+        let available = bounds.width - UKLeaderboardMetrics.horizontalPadding * 2
+        let needed = songsSlot.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+            + Self.valuesSpacing * 2 + 8 + ratingColumn.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        let shares = !stacked || available <= 0 || needed <= available
+        let axis: NSLayoutConstraint.Axis = shares ? .horizontal : .vertical
+        guard valuesLine.axis != axis || valuesGap.isHidden == shares else { return }
+        valuesLine.axis = axis
+        valuesLine.alignment = shares ? .firstBaseline : .leading
+        valuesLine.spacing = shares ? Self.valuesSpacing : 2
+        valuesGap.isHidden = !shares
+        ratingColumn.alignment = shares ? .trailing : .leading
+        let resistance: UILayoutPriority = shares ? .required : .defaultHigh
+        ratingLabel.setContentCompressionResistancePriority(resistance, for: .horizontal)
+        bayesianLabel.setContentCompressionResistancePriority(resistance, for: .horizontal)
+        invalidateIntrinsicContentSize()
     }
 
     #if DEBUG

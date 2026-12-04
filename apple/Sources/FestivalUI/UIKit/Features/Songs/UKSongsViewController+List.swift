@@ -188,6 +188,7 @@ extension UKSongsViewController {
         ) { [weak self] header, _, indexPath in
             guard let self, case let ids = self.dataSource.snapshot().sectionIdentifiers, ids.indices.contains(indexPath.section), case let id = ids[indexPath.section],
                   case let .group(key) = id, let group = self.groups?.first(where: { "\($0.id)" == key }) else { return }
+            header.trailingReserve = self.scrubberExtraInset
             header.configure(group: group)
         }
         dataSource.supplementaryViewProvider = { collection, _, indexPath in
@@ -452,6 +453,11 @@ extension UKSongsViewController {
         guard fit != previous else { return false }
         let hadLayout = previous != nil
         lastGridFit = fit
+        for case let header as UKSongsSectionHeaderView in collectionView.visibleSupplementaryViews(
+            ofKind: UKSongsSectionHeaderView.kind
+        ) {
+            header.trailingReserve = scrubberExtraInset
+        }
         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
             && !UIAccessibility.isReduceMotionEnabled
         if let previous, usesDuoLandscapeGrid, fit.columns == 2, previous.columns == fit.columns,
@@ -579,6 +585,7 @@ extension UKSongsViewController {
         _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
         forItemAt indexPath: IndexPath
     ) {
+        applyRowSectionFade(to: cell)
         lookAheadSongArtwork(after: indexPath)
     }
 
@@ -709,8 +716,10 @@ extension UKSongsViewController {
     }
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        layoutChrome()
         updateScrollChrome()
     }
+
 }
 
 extension UKSongsViewController.Presented {

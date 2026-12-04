@@ -55,6 +55,23 @@ enum UKFont {
         return metrics.scaledFont(for: UIFont(descriptor: descriptor, size: baseSize))
     }
 
+    /// A configured button's title in a scaled font. Pair it with the button's
+    /// `titleLabel?.adjustsFontForContentSizeCategory = true`: a fixed `attributedTitle`
+    /// font, or a title label that doesn't adjust, is reported by the accessibility audit
+    /// as partially unsupported Dynamic Type (#710).
+    ///
+    /// - Parameters:
+    ///   - style: The text style.
+    ///   - weight: A weight override.
+    /// - Returns: A transformer that sets the font for the current content size category.
+    static func titleTransformer(_ style: UIFont.TextStyle, weight: UIFont.Weight? = nil) -> UIConfigurationTextAttributesTransformer {
+        UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = font(style, weight: weight)
+            return outgoing
+        }
+    }
+
     /// The preferred text style with SwiftUI's optical spacing, optionally emphasized.
     ///
     /// - Parameters:
@@ -101,6 +118,43 @@ enum UKFont {
     }
 }
 
+// MARK: - Hidden reusable views
+
+/// Re-applies a view's fonts at each new text size, even while the view is hidden. UIKit
+/// adjusts a label's font only when it updates that label's traits, which it skips for the
+/// cells and headers a collection view keeps hidden in its reuse pool: those labels keep the
+/// old size, and the accessibility audit reports them as partially unsupported (#710).
+@MainActor
+final class UKFontRefresh {
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
+
+    /// Starts re-applying fonts for `view`.
+    ///
+    /// - Parameters:
+    ///   - view: The reusable view; it is laid out again after each change.
+    ///   - apply: Sets the view's fonts; it runs with the new text size as the current traits.
+    init(_ view: UIView, apply: @escaping @MainActor () -> Void) {
+        observer = NotificationCenter.default.addObserver(
+            forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main
+        ) { [weak view] notification in
+            let category = notification.userInfo?[UIContentSizeCategory.newValueUserInfoKey] as? UIContentSizeCategory
+            MainActor.assumeIsolated {
+                guard let view else { return }
+                var traits = view.traitCollection
+                if let category {
+                    traits = UITraitCollection(traitsFrom: [traits, UITraitCollection(preferredContentSizeCategory: category)])
+                }
+                traits.performAsCurrent(apply)
+                view.setNeedsLayout()
+            }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
 // MARK: - Label
 
 /// A label in the app's text rules: Dynamic Type, white by default (`FestivalText`),
@@ -136,7 +190,17 @@ final class UKLabel: UILabel {
         textAlignment = alignment
         lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
         translatesAutoresizingMaskIntoConstraints = false
-        if wrapsToLayoutWidth { setContentCompressionResistancePriority(.required, for: .vertical) }
+        if wrapsToLayoutWidth {
+            setContentCompressionResistancePriority(.required, for: .vertical)
+            // The wrap width measured at the old text size caps the label's own width: release
+            // it, or a label that a smaller size narrowed stays narrow and wraps a letter per
+            // line in a stack that doesn't stretch it (#709).
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (label: UKLabel, _) in
+                label.preferredMaxLayoutWidth = 0
+                label.invalidateIntrinsicContentSize()
+                label.setNeedsLayout()
+            }
+        }
         if usesSwiftUILeading, let text {
             func updateLeading(_ label: UKLabel) {
                 let paragraph = UKFont.swiftUILeading(style, traits: label.traitCollection)

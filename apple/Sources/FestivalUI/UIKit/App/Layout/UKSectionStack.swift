@@ -125,6 +125,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
     var onSplitOpenChanged: ((Bool) -> Void)?
     private var reportedOpen = false
+    /// Moves VoiceOver to the open item's title when the trailing pane opens.
+    private let paneFocusAnchor = AccessibilityFocusAnchor.AnchorView()
+    private var paneFocusToken = 0
+    /// The whole band between the panes (the fold in book pose, the 1 pt midpoint when flat),
+    /// clear and silent, carrying the band's automation identifier as the SwiftUI
+    /// `SplitDivider` did. The Fenton divider is only the centred hairline, never the fold.
+    private let band = UIView()
 
     /// Creates a stack.
     ///
@@ -136,7 +143,6 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         self.section = section
         self.host = host
         super.init(leading: leading)
-        dividerAccessibilityIdentifier = "fst.split.divider"
         configure(leading)
         leading.setViewControllers([root], animated: false)
     }
@@ -163,6 +169,12 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        band.accessibilityIdentifier = "fst.split.divider"
+        band.isUserInteractionEnabled = false
+        band.isAccessibilityElement = false
+        band.backgroundColor = .clear
+        band.isHidden = true
+        view.addSubview(band)
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.view.setNeedsLayout() }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
@@ -439,8 +451,28 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         if open != reportedOpen {
             reportedOpen = open
             onSplitOpenChanged?(open)
+            if open { requestPaneHeadingFocus() }
         }
         host.stackDidChangePath(self)
+    }
+
+    /// Sends VoiceOver focus to the top heading of the trailing pane once it has slid in, as
+    /// the SwiftUI split did (`AccessibilityFocusMove`; HIG VoiceOver: inform VoiceOver of
+    /// layout changes). Only the person's own open asks for it, never a page update.
+    private func requestPaneHeadingFocus() {
+        guard let pane = trailing else { return }
+        if paneFocusAnchor.superview !== pane.view {
+            paneFocusAnchor.removeFromSuperview()
+            paneFocusAnchor.isUserInteractionEnabled = false
+            paneFocusAnchor.isAccessibilityElement = false
+            paneFocusAnchor.frame = pane.view.bounds
+            paneFocusAnchor.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            pane.view.insertSubview(paneFocusAnchor, at: 0)
+        }
+        paneFocusToken += 1
+        let request = AccessibilityFocusRequest(target: .topHeading, token: paneFocusToken)
+        paneFocusAnchor.handled = request
+        paneFocusAnchor.schedule(request, attempt: 0)
     }
 
     private func applyFrames(
@@ -521,6 +553,22 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
                 finishSplitTransition(detachesPaneWhenSettled: detachesPaneWhenSettled)
             }
         }
+        placeBand(panes)
+    }
+
+    /// Frames ``band`` over the whole band between the panes, hidden without a side-by-side split.
+    ///
+    /// - Parameter panes: The laid-out geometry, nil for one full-width stack.
+    private func placeBand(_ panes: FentonSplitGeometry?) {
+        guard let panes, trailing != nil, cut?.cover != .overSplit else {
+            band.isHidden = true
+            return
+        }
+        let bounds = view.bounds
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let minX = rtl ? bounds.maxX - panes.leadingWidth - panes.bandWidth : bounds.minX + panes.leadingWidth
+        band.frame = CGRect(x: minX, y: bounds.minY, width: panes.bandWidth, height: bounds.height)
+        band.isHidden = false
     }
 
     private func animatePaneChange(

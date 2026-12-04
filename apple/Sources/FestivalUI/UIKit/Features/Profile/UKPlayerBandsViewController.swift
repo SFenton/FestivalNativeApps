@@ -50,7 +50,9 @@ final class UKPlayerBandsViewController:
     private let picker = UISegmentedControl()
     private let gate: UKReloadGate
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
-    private lazy var pagerHost = ukPadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
+    private lazy var pagerHost = ukChromePadded(
+        pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0)
+    )
     private lazy var collection = UKScrollReflowCollectionView(
         frame: .zero, collectionViewLayout: makeLayout()
     )
@@ -147,6 +149,7 @@ final class UKPlayerBandsViewController:
     private func buildContent() {
         gate.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(gate)
+        pagerHost.scrollTarget = collection
         view.addSubview(pagerHost)
         NSLayoutConstraint.activate([
             gate.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 12),

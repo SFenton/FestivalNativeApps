@@ -258,7 +258,10 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         let element = field(in: app)
         let sort = app.buttons[Self.sort]
         let filter = app.buttons[Self.filterAction]
-        XCTAssertTrue(element.waitForExistence(timeout: FestivalApp.budget(10)), "\(label): field missing")
+        XCTAssertTrue(
+            FestivalApp.waitForElement(Self.field, in: app, timeout: FestivalApp.budget(10)),
+            "\(label): field missing"
+        )
 
         // Flat poses keep the one field/action row. Book pose splits the field onto the
         // leading pane and the actions onto the trailing pane when both fit; a narrow

@@ -275,10 +275,19 @@ final class FeedbackSentJourneyTests: XCTestCase {
         // the Songs floating tools type cap.
         var alertIssues: [String] = []
         let alertFrame = alert.frame
+        let message = alert.staticTexts["Thank you! It was filed as issue #1."]
+        try SongsUITestSupport.assertHeaderContrast(alert.staticTexts[title], in: app, isStaticHeading: true)
+        let messageContrast = try Self.renderedContrast(of: message, in: app)
         try app.performAccessibilityAudit(for: .all) { issue in
             guard let element = issue.element,
                   alertFrame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) else { return true }
             if issue.auditType == .dynamicType, element.elementType == .staticText { return true }
+            // The audit misjudges the system alert's text on its glass (#710,
+            // `system-alert-contrast`): the title, which renders at least 4.5:1 (asserted
+            // above, as the Paths warning's), and the message, which iOS 27 draws in vibrant
+            // secondary text over the Settings rows. Accept the message only at 3:1 or more.
+            if issue.auditType == .contrast, element.elementType == .staticText,
+               element.label == title || (element.label == message.label && messageContrast >= 3) { return true }
             alertIssues.append("\(element.identifier) \(element.label): \(issue.compactDescription)")
             return true
         }
@@ -317,6 +326,28 @@ final class FeedbackSentJourneyTests: XCTestCase {
     private func requireFixture() throws {
         try XCTSkipUnless(FeedbackJourney.fixtureReachable(origin: Self.origin),
                           "Start `mock_service.py` (default port 8765) from this revision")
+    }
+
+    /// Measure a text element's rendered contrast in an app screenshot, recording it.
+    ///
+    /// - Parameters:
+    ///   - element: A static text on screen.
+    ///   - app: The running app.
+    /// - Returns: The glyph-to-surface contrast ratio (`SongsUITestSupport.measuredTextContrast`).
+    /// - Throws: A screenshot or crop XCTest cannot read.
+    @MainActor
+    private static func renderedContrast(of element: XCUIElement, in app: XCUIApplication) throws -> Double {
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let window = app.windows.firstMatch.frame
+        let scale = Double(image.width) / window.width
+        let frame = element.frame.offsetBy(dx: -window.minX, dy: -window.minY)
+        let crop = try XCTUnwrap(image.cropping(to: CGRect(
+            x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale, height: frame.height * scale
+        ).integral))
+        let measured = try SongsUITestSupport.measuredTextContrast(in: SongsUITestSupport.bitmapPixels(crop))
+        XCTAssertGreaterThan(measured.brightPixels, 100, "\(element.label) has no readable text pixels")
+        XCTContext.runActivity(named: "contrast-rendered \(element.label): \(measured.ratio)") { _ in }
+        return measured.ratio
     }
 }
 
