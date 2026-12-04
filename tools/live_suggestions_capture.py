@@ -503,6 +503,10 @@ def named_page_intervals(raw, pid, expected_image, page):
             coast for coast in finished["coast"]
             if abs(hold["start_ns"] - coast["start_ns"]) <= MAX_HOLD_RELEASE_MATCH_NS
         ]
+        # A release clamped at a finite-list boundary may arm and disarm a hold
+        # without a native coast; holds are report-only, so drop it.
+        if not candidates:
+            continue
         require(len(candidates) == 1, "Drag-rate hold has no unique release.")
         coast = candidates[0]
         require(coast["index"] not in matched_coasts, "Duplicate drag-rate hold for one coast.")
