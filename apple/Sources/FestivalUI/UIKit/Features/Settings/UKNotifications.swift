@@ -12,7 +12,8 @@ import UIKit
 /// and dismisses the sheet. Rows are decorated like the SwiftUI rows: media rail, marquee
 /// title, bold-run message, colour-coded flag chips and the unread dot / chevron column.
 @MainActor
-final class UKNotificationsViewController: UIViewController, UICollectionViewDelegate, UKModalScrollProviding {
+final class UKNotificationsViewController:
+    UIViewController, UICollectionViewDelegate, UKModalScrollProviding, UKScrollReflowSource {
     private enum Section: Hashable { case new, older, allRead }
 
     private let session: FestivalSession
@@ -81,7 +82,10 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             return NSCollectionLayoutSection.list(using: list, layoutEnvironment: environment)
         }
         collection = UKNotificationsCollectionView(frame: .zero, collectionViewLayout: layout)
-        collection.didLayOutRows = { [weak self] in self?.updatePinnedRows() }
+        collection.didLayOutRows = { [weak self] in
+            self?.collection.ukScrollReflowLayoutDidFinish()
+            self?.updatePinnedRows()
+        }
         if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = true }
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
@@ -90,6 +94,7 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.accessibilityIdentifier = "fst.notifications.list"
         view.addSubview(collection)
+        ukRegisterScrollReflow(collection, source: self)
         NSLayoutConstraint.activate([
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor), collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collection.topAnchor.constraint(equalTo: view.topAnchor), collection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -121,6 +126,49 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         center.setExperimentalRanks(UserDefaults.standard.object(forKey: ExperimentalRanks.storageKey) as? Bool ?? ExperimentalRanks.defaultValue)
         observations.observe { [weak self] in self?.render() }
         Task { await center.refresh(session: session) }
+    }
+
+    /// Captures the leading visible notification for a fold reflow.
+    ///
+    /// - Parameter scrollView: The registered Notifications collection.
+    /// - Returns: A stable notification anchor and its viewport offset.
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let id = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return ("notification:\(id)", frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    /// Resolves a previously captured notification after reflow.
+    ///
+    /// - Parameters:
+    ///   - anchor: The captured notification.
+    ///   - scrollView: The registered Notifications collection.
+    /// - Returns: The current content frame, or `nil` after the row was removed.
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView,
+              let id = dataSource.snapshot().itemIdentifiers.first(where: {
+                  anchor.identifier == "notification:\($0)"
+              }),
+              let indexPath = dataSource.indexPath(for: id) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     override func viewWillLayoutSubviews() {
