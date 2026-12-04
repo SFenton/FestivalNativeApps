@@ -158,6 +158,7 @@ if [[ $VELOCITY_SET -eq 0 ]]; then
     case "$PAGE" in
       notifications) VELOCITY="3800" ;;
       search|global-search) VELOCITY="3000" ;;
+      song-leaderboard) VELOCITY="3000" ;;
       *) VELOCITY="4500" ;;
     esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
