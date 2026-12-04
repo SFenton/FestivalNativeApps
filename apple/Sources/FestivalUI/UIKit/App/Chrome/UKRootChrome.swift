@@ -33,15 +33,6 @@ protocol UKChromeActions: AnyObject {
 enum UKRootChrome {
     // MARK: Drawer button
 
-    /// The hamburger button that opens the drawer.
-    ///
-    /// - Parameter actions: The shell.
-    /// - Returns: The leading bar item.
-    static func drawerItem(actions: any UKChromeActions) -> UIBarButtonItem {
-        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
-        return configureDrawerItem(item, actions: actions)
-    }
-
     /// Updates a stable drawer item without replacing the object that owns an open menu.
     private static func configureDrawerItem(
         _ item: UIBarButtonItem, actions: any UKChromeActions
@@ -90,15 +81,6 @@ enum UKRootChrome {
         return items
     }
 
-    /// The notifications bell.
-    ///
-    /// - Parameter actions: The shell.
-    /// - Returns: The bar item with its unread badge.
-    static func bellItem(actions: any UKChromeActions) -> UIBarButtonItem {
-        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
-        return configureBellItem(item, actions: actions)
-    }
-
     /// Updates a stable bell item as unread state changes.
     private static func configureBellItem(
         _ item: UIBarButtonItem, actions: any UKChromeActions
@@ -121,15 +103,6 @@ enum UKRootChrome {
             item.badge = text.map { UIBarButtonItem.Badge.string($0) }
         }
         return item
-    }
-
-    /// The profile button: the selected player's monogram or the add-profile glyph.
-    ///
-    /// - Parameter actions: The shell.
-    /// - Returns: The bar item.
-    static func profileItem(actions: any UKChromeActions) -> UIBarButtonItem {
-        let item = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
-        return configureProfileItem(item, actions: actions)
     }
 
     /// Updates a stable profile item as identity and rail presentation change.

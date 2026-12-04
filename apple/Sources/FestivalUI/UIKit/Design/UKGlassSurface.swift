@@ -27,15 +27,6 @@ final class UKGlassView: UIView {
     /// ``cornerRadius``.
     var concentricMinimumRadius: CGFloat? { didSet { applyShape() } }
 
-    /// The resolved top-leading corner radius: concentric corners resolve against the
-    /// window, so a caller that cuts a matching hole (the drawer scrim) reads it here.
-    var effectiveCornerRadius: CGFloat {
-        if #available(iOS 26.0, *), concentricMinimumRadius != nil {
-            return effectView.effectiveRadius(corner: .topLeft)
-        }
-        return isCapsule ? bounds.height / 2 : cornerRadius
-    }
-
     /// Creates a glass surface.
     ///
     /// - Parameters:

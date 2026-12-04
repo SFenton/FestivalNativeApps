@@ -96,13 +96,6 @@ extension DrawerPlacement {
         )
     }
 
-    /// The panel's padding from the window edges as UIKit insets.
-    var uikitPanelPadding: UIEdgeInsets {
-        UIEdgeInsets(
-            top: panelPadding.top, left: panelPadding.leading,
-            bottom: panelPadding.bottom, right: panelPadding.trailing
-        )
-    }
 }
 #endif
 
