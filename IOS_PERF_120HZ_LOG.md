@@ -324,3 +324,11 @@ T16 (Terra): Songs BASE 32baf36f3 x3 vs I26 FIX e7fbe342e x3, plus Rivals and Sh
 All gradeable pages now PASS both gates on graded contact. I26 symbol-effect reuse: no measurable gain (both arms 0 graded; raw 3.67 vs 4.00 mean) and the g15 stall did not reproduce on BASE -> REJECTED per the no-gain rule (branch kept).
 
 I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/harness-page-fixes-2). Dispatched R9 (Opus review: are the ramp/static-press exclusions principled or gaming; empirical per-interval audit). T17 (Terra): 62990a60b with real PerfTouchMoveStarted on Player Profile x2, Suggestions, Songs. P1 branch merged with shared (e2c7ce525), waiting on I27 for the dwell A/B.
+
+## I27 harness: finite-page reset wait and reverse reset (MAI-Code-2), merged
+
+- `4082a984d` on `perf/harness-boundary-driver`, merged into shared as `c8fa8a3bc`.
+- **Bug 1:** the reset wait rejected stable clamped-edge offsets and ignored native settle state, so every finite forward reset waited the full 2 s timeout. Fixed.
+- **Bug 2:** the deep range now requires contact plus modeled coast (fallback: contact plus one viewport), and a shortage resets to the top or bottom by direction. The old reverse g17 started at about 666 pt and had no fast coast.
+- **Validation:** 587 tool tests, 20 Swift perf-plan tests, release build and unsigned perf-driver build passed. Not yet verified on the device; T18 covers that.
+- `perf/p1-touchdown-vote` now includes shared as `2ffdd3c0b`. The one conflict, in the `UKNativeDragRate` pan-began branch, was resolved by keeping both the touch-down vote end and the `perfHasSettled` reset. Release build passes.
