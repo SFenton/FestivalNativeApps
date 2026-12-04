@@ -18,6 +18,7 @@ from tools.live_flick_score import (
     _graded_touch_down_ramp_intervals,
     _static_press_intervals,
     _touch_down_ramp_intervals,
+    _touch_down_ramp_motion_lost_intervals,
     score,
 )
 
@@ -86,7 +87,8 @@ def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
 
 
 def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
-                         empty_update_after_move=False):
+                         empty_update_after_move=False,
+                         move_inside_dispatch=False):
     """Build resolved no-damage UpdateSequence and lifetime evidence."""
     start = 1_000_000_000
     contact = {"start_ns": start, "end_ns": start + 100_000_000}
@@ -94,7 +96,7 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
     left_presented = start + 30_000_000
     right_presented = left_presented + interval_ns
     move_started = (
-        start + (10_000_000 if missing_slots == 1 else 30_000_000)
+        start + (10_000_001 if missing_slots == 1 else 30_000_000)
     )
     presentations = [
         left_presented - 2 * VSYNC_120_NS,
@@ -142,6 +144,8 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
             "main": True,
         })
     motion_start = max(move_started, right_generation - 1_000_000)
+    if move_inside_dispatch:
+        move_started = motion_start + 300_000
     spans = [
         *empty_updates,
         {
@@ -162,6 +166,59 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         spans,
         {(left_presented, right_presented): "unknown"},
     )
+
+
+def touch_down_ramp_dispatch_evidence(
+    contact, swaps, frames, *, motion_lost=False
+):
+    """Build UpdateSequence evidence for the first contact interval."""
+    start = contact["start_ns"]
+    _, right_frame = next(
+        (earlier, later)
+        for earlier, later in zip(frames, frames[1:])
+        if start <= earlier["presented_ns"]
+        and later["presented_ns"] - earlier["presented_ns"]
+        > PRESENTATION_BUDGET_NS
+    )
+    right = next(
+        row for row in swaps if row["swap-id"] == str(right_frame["swap_id"])
+    )
+    if motion_lost:
+        right["generation-time"] = str(start + 10_000_000)
+        dispatch_start = start + 1_000_000
+        dispatch_end = start + 3_000_000
+        spans = [
+            {
+                "name": "UpdateSequence",
+                "start_ns": dispatch_start,
+                "end_ns": dispatch_end,
+                "duration_ns": dispatch_end - dispatch_start,
+                "main": True,
+            },
+            {
+                "name": "UpdateSequence",
+                "start_ns": start + 9_000_000,
+                "end_ns": start + 11_000_000,
+                "duration_ns": 2_000_000,
+                "main": True,
+            },
+        ]
+    else:
+        first_motion_generation = min(
+            int(row["generation-time"])
+            for row in swaps
+            if int(row["generation-time"]) >= start
+        )
+        dispatch_start = first_motion_generation - 1_000_000
+        dispatch_end = first_motion_generation + 1_000_000
+        spans = [{
+            "name": "UpdateSequence",
+            "start_ns": dispatch_start,
+            "end_ns": dispatch_end,
+            "duration_ns": dispatch_end - dispatch_start,
+            "main": True,
+        }]
+    return dispatch_start + 300_000, spans
 
 
 def write_capture(
@@ -452,35 +509,60 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def test_touch_down_ramp_excludes_first_motion_interval(self):
         contact, swaps, frames = touch_down_ramp_fixture()
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
 
-        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+        ramp = _touch_down_ramp_intervals(
+            contact, swaps, frames, move_started, spans
+        )
 
         self.assertEqual(len(ramp), 1)
         self.assertEqual(ramp[0][1], contact["start_ns"] + 17_667_667)
 
     def test_touch_down_ramp_does_not_exclude_120_hz_touch_down(self):
         contact, swaps, frames = touch_down_ramp_fixture(pre_touch_at_120=True)
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
 
         self.assertEqual(
-            _touch_down_ramp_intervals(contact, swaps, frames),
+            _touch_down_ramp_intervals(
+                contact, swaps, frames, move_started, spans
+            ),
             [],
         )
 
     def test_touch_down_ramp_does_not_exclude_second_mid_motion_interval(self):
         contact, swaps, frames = touch_down_ramp_fixture(second_slow=True)
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
 
         self.assertEqual(
-            _touch_down_ramp_intervals(contact, swaps, frames),
+            _touch_down_ramp_intervals(
+                contact, swaps, frames, move_started, spans
+            ),
             [],
         )
 
     def test_touch_down_ramp_does_not_exclude_app_late_interval(self):
         contact, swaps, frames = touch_down_ramp_fixture()
-        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
+        ramp = _touch_down_ramp_intervals(
+            contact, swaps, frames, move_started, spans
+        )
 
         self.assertEqual(
             _graded_touch_down_ramp_intervals(
-                contact, swaps, frames, {ramp[0]: "app-late"}
+                contact,
+                swaps,
+                frames,
+                {ramp[0]: "app-late"},
+                move_started_ns=move_started,
+                spans=spans,
             ),
             [],
         )
@@ -488,10 +570,42 @@ class LiveFlickScoreTests(unittest.TestCase):
     def test_touch_down_ramp_ignores_driver_pre_arm_inside_45_ms(self):
         baseline = touch_down_ramp_fixture()
         pre_armed = touch_down_ramp_fixture(with_pre_arm=True)
+        baseline_move, baseline_spans = touch_down_ramp_dispatch_evidence(
+            *baseline
+        )
+        pre_armed_move, pre_armed_spans = touch_down_ramp_dispatch_evidence(
+            *pre_armed
+        )
 
         self.assertEqual(
-            _touch_down_ramp_intervals(*pre_armed),
-            _touch_down_ramp_intervals(*baseline),
+            _touch_down_ramp_intervals(
+                *pre_armed, pre_armed_move, pre_armed_spans
+            ),
+            _touch_down_ramp_intervals(
+                *baseline, baseline_move, baseline_spans
+            ),
+        )
+
+    def test_touch_down_ramp_grades_lost_motion_update(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames, motion_lost=True
+        )
+        lost = _touch_down_ramp_motion_lost_intervals(
+            contact, swaps, frames, move_started, spans
+        )
+
+        self.assertEqual(len(lost), 1)
+        self.assertEqual(
+            _graded_touch_down_ramp_intervals(
+                contact,
+                swaps,
+                frames,
+                {lost[0]: "hole"},
+                move_started_ns=move_started,
+                spans=spans,
+            ),
+            [],
         )
 
     def test_static_press_excludes_no_damage_interval_before_motion(self):
@@ -510,6 +624,41 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(len(static_press), 1)
         self.assertEqual(static_press[0][1] - static_press[0][0], 2 * VSYNC_120_NS)
+
+    def test_static_press_signpost_inside_dispatch_stays_excluded(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture(move_inside_dispatch=True)
+        )
+
+        self.assertEqual(
+            len(_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            )),
+            1,
+        )
+
+    def test_static_press_fallback_resolves_dispatch_without_grace(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+
+        self.assertEqual(
+            len(_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+                move_start_is_fallback=True,
+            )),
+            1,
+        )
 
     def test_static_press_keeps_app_late_next_frame_graded(self):
         contact, move_started, swaps, frames, spans, classifications = (
@@ -545,6 +694,25 @@ class LiveFlickScoreTests(unittest.TestCase):
             [],
         )
 
+    def test_static_press_does_not_relabel_frameless_motion_hole(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture(empty_update_after_move=True)
+        )
+        interval = next(iter(classifications))
+        classifications[interval] = "hole"
+
+        self.assertEqual(
+            _graded_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            ),
+            [],
+        )
+
     def test_static_press_excludes_one_multi_slot_dwell_gap(self):
         contact, move_started, swaps, frames, spans, classifications = (
             static_press_fixture(missing_slots=2)
@@ -564,7 +732,12 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def test_static_press_takes_precedence_over_touch_down_ramp(self):
         contact, swaps, frames = touch_down_ramp_fixture()
-        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
+        ramp = _touch_down_ramp_intervals(
+            contact, swaps, frames, move_started, spans
+        )
 
         self.assertEqual(
             _graded_touch_down_ramp_intervals(
@@ -573,6 +746,8 @@ class LiveFlickScoreTests(unittest.TestCase):
                 frames,
                 {ramp[0]: "rate-transition"},
                 static_press_intervals={ramp[0]},
+                move_started_ns=move_started,
+                spans=spans,
             ),
             [],
         )
@@ -631,7 +806,7 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
-            "7b8f45e1977e2fc3331d3fadc5ceaa5c0c637606ae38af244bab7c779df0a842",
+            "652c859b8fae801f2df63169fa4c6772c8f1b43f2bfd9f84561cac4a2495f0de",
         )
 
     def test_slow_contact_intervals_have_report_only_classifications(self):

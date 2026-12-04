@@ -1112,6 +1112,7 @@ def record(
         selector = ('/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and '
                     '@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems]')
         raw = checked(export + ["--xpath", selector], "Export target markers", 150)
+        (tmp / "os-signpost.xml").write_bytes(raw)
         events = named_events(raw, pid, image_uuids)
         (tmp / "live-markers.json").write_text(json.dumps(events))
         if flicks:
@@ -1272,6 +1273,7 @@ def inapp_record(
         '@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems]'
     )
     raw = checked(export + ["--xpath", selector], "Export in-app markers", 150)
+    (tmp / "os-signpost.xml").write_bytes(raw)
     if artifact_directory is not None:
         _write_new_bytes(artifact_directory / "os-signpost.xml", raw)
     image_uuids = set()
@@ -1298,6 +1300,10 @@ def inapp_record(
             "FST installation changed during the in-app capture.")
     from live_flick_score import score
     scored = score(tmp)
+    require(
+        scored["slow_interval_evidence"]["commit_signposts"] == "available",
+        "In-app commit signposts were not available to the scorer.",
+    )
     report = {
         "device": MODEL,
         "os": run.find("info/target/device").get("os-version"),
@@ -1407,8 +1413,8 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Pooled",
         "",
-        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Static press | Unknown | Batches | Artwork | Publication | Notice |",
-        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Static press | Ramp motion lost | Unknown | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
@@ -1427,6 +1433,7 @@ def save_flick_markdown(path, report, *, replace=False):
             f"{window['over_budget_count']} | {classifications['hole']} | "
             f"{classifications['rate-transition']} | {classifications['app-late']} | "
             f"{classifications['static-press']} | "
+            f"{classifications['ramp-motion-lost']} | "
             f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
@@ -1548,8 +1555,8 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Per-gesture detail (descriptive)",
         "",
-        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
-        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Ramp motion lost | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
@@ -1569,7 +1576,9 @@ def save_flick_markdown(path, report, *, replace=False):
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
                 f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | "
                 f"{classifications['hole']} | {classifications['rate-transition']} | "
-                f"{classifications['app-late']} | {classifications['unknown']} | "
+                f"{classifications['app-late']} | "
+                f"{classifications['ramp-motion-lost']} | "
+                f"{classifications['unknown']} | "
                 f"{travel} | "
                 f"{markers['batch-append']} | {markers['artwork']} | "
                 f"{markers['publication']} | {markers['notice']} |"

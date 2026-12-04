@@ -115,6 +115,101 @@ class ReportTests(unittest.TestCase):
                 "gestures": receipt["gestures"],
             })
 
+    def test_inapp_scoring_sees_exported_commit_signposts_in_tmp(self):
+        app = {
+            "url": "/Applications/FestivalMobile.app",
+            "version": "1.0",
+            "bundleVersion": "1",
+        }
+        toc = b"""\
+        <trace-toc>
+          <run number="1">
+            <info><target><process pid="42" type="launched"/></target></info>
+          </run>
+        </trace-toc>
+        """
+        run = ET.fromstring("""\
+        <run number="1">
+          <info><target><device os-version="18.0"/></target></info>
+          <data>
+            <table schema="coreanimation-lifetime-interval"
+                   target-pid="SINGLE"/>
+            <table schema="time-info" target-pid="SINGLE"/>
+            <table schema="display-surface-swap" target-pid="SINGLE"/>
+            <table schema="os-signpost" target-pid="SINGLE"
+                   dynamic-tracing-enabled-subsystems="yes"/>
+          </data>
+        </run>
+        """)
+        raw = b"<trace-query-result><node/></trace-query-result>"
+
+        class Recorder:
+            returncode = 0
+
+            def __init__(self, *args, stdout, **kwargs):
+                stdout.write(b"ctrl-c to stop")
+                stdout.flush()
+
+            def poll(self):
+                return None
+
+        def exported(command, *_args, **_kwargs):
+            return toc if "--toc" in command else raw if "--xpath" in command else b""
+
+        with tempfile.TemporaryDirectory() as private:
+            tmp = Path(private)
+
+            def scored(directory):
+                self.assertEqual(directory, tmp)
+                self.assertEqual(
+                    (directory / "os-signpost.xml").read_bytes(),
+                    raw,
+                )
+                return {
+                    "slow_interval_evidence": {
+                        "commit_signposts": "available",
+                    },
+                }
+
+            with (
+                patch.object(capture, "require_usb_pro"),
+                patch.object(capture, "installed_app", return_value=app),
+                patch.object(
+                    capture,
+                    "device_info",
+                    return_value={"runningProcesses": []},
+                ),
+                patch.object(capture, "checked", side_effect=exported),
+                patch.object(capture, "check_target", return_value=run),
+                patch.object(capture, "named_events", return_value=[]),
+                patch.object(
+                    capture,
+                    "named_page_intervals",
+                    return_value={"coasts": []},
+                ),
+                patch.object(capture, "named_perf_events", return_value={}),
+                patch.object(capture, "named_perf_receipt", return_value={}),
+                patch.object(capture, "write_inapp_receipt", return_value=[]),
+                patch.object(capture.subprocess, "Popen", Recorder),
+                patch.object(capture, "INAPP_RECORD_SECONDS", 0),
+                patch.object(capture, "INAPP_SAVE_GRACE_SECONDS", 0),
+                patch("live_flick_score.score", side_effect=scored) as scorer,
+            ):
+                capture.inapp_record(
+                    "A",
+                    tmp,
+                    page="songs",
+                    plan={
+                        "workload": "flicks",
+                        "gestures": [{"direction": "forward"}],
+                    },
+                    expected_marker_uuid=(
+                        "AABBCCDD-1122-3344-5566-001122334455"
+                    ),
+                )
+
+            scorer.assert_called_once_with(tmp)
+
     def test_exported_xml_and_rescore_support_gzip_artifacts(self):
         with tempfile.TemporaryDirectory() as private:
             directory = Path(private)

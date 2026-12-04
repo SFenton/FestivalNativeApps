@@ -47,7 +47,12 @@ MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 LEGACY_BOUNDARY_OVERSHOOT_PT = 20
 SLOW_INTERVAL_CLASSIFICATIONS = (
-    "hole", "rate-transition", "app-late", "static-press", "unknown"
+    "hole",
+    "rate-transition",
+    "app-late",
+    "static-press",
+    "ramp-motion-lost",
+    "unknown",
 )
 PAGES = (
     "songs",
@@ -741,8 +746,100 @@ def _touch_down_ramp_intervals(
     contact: dict[str, Any],
     swaps: list[dict[str, str | None]],
     frames: list[dict],
+    move_started_ns: int | None = None,
+    spans: list[dict[str, Any]] | None = None,
+    *,
+    move_start_is_fallback: bool = False,
 ) -> list[tuple[int, int]]:
-    """Return at most one strict touch-down-ramp interval for one contact."""
+    """Return the strict touch-down-ramp interval after the dispatch update."""
+    excluded, _ = _touch_down_ramp_evidence(
+        contact,
+        swaps,
+        frames,
+        move_started_ns,
+        spans or [],
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    return excluded
+
+
+def _touch_down_ramp_motion_lost_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    move_started_ns: int | None,
+    spans: list[dict[str, Any]],
+    *,
+    move_start_is_fallback: bool = False,
+) -> list[tuple[int, int]]:
+    """Return ramp candidates whose dispatch update did not produce a frame."""
+    _, motion_lost = _touch_down_ramp_evidence(
+        contact,
+        swaps,
+        frames,
+        move_started_ns,
+        spans,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    return motion_lost
+
+
+def _dispatch_update(
+    spans: list[dict[str, Any]],
+    move_started_ns: int | None,
+    *,
+    move_start_is_fallback: bool = False,
+) -> dict[str, Any] | None:
+    """Resolve the main UpdateSequence that dispatched the first displaced move."""
+    if move_started_ns is None:
+        return None
+    updates = sorted(
+        (
+            span for span in spans
+            if span["name"] == "UpdateSequence" and span["main"]
+        ),
+        key=lambda span: span["start_ns"],
+    )
+    if move_start_is_fallback:
+        return next(
+            (
+                update for update in updates
+                if update["start_ns"] >= move_started_ns - 1_000_000
+            ),
+            None,
+        )
+    return next(
+        (
+            update for update in updates
+            if update["start_ns"] <= move_started_ns <= update["end_ns"]
+        ),
+        None,
+    ) or next(
+        (
+            update for update in updates
+            if update["start_ns"] > move_started_ns
+        ),
+        None,
+    )
+
+
+def _touch_down_ramp_evidence(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    move_started_ns: int | None,
+    spans: list[dict[str, Any]],
+    *,
+    move_start_is_fallback: bool = False,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Resolve one ramp exclusion and any candidate with lost motion."""
+    dispatch = _dispatch_update(
+        spans,
+        move_started_ns,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    if dispatch is None or not swaps:
+        return [], []
     swap_by_frame, _ = _swap_evidence(frames, swaps)
     evidence = []
     for frame in frames:
@@ -754,7 +851,7 @@ def _touch_down_ramp_intervals(
             })
     evidence.sort(key=lambda value: value["timestamp_ns"])
     if len(evidence) < 3:
-        return []
+        return [], []
 
     contact_start = contact["start_ns"]
     pre_start = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[0]
@@ -766,13 +863,13 @@ def _touch_down_ramp_intervals(
         and later["timestamp_ns"] >= pre_start
     ]
     if len(pre_intervals) < 2:
-        return []
+        return [], []
     pre_intervals = pre_intervals[-2:]
     if any(
         later["desired_ns"] - earlier["desired_ns"] <= RATE_TRANSITION_REQUEST_NS
         for earlier, later in pre_intervals
     ):
-        return []
+        return [], []
 
     selected = [
         frame
@@ -789,31 +886,51 @@ def _touch_down_ramp_intervals(
         None,
     )
     if first_slow is None:
-        return []
-    later = first_slow[1]
-    ending_evidence = swap_by_frame.get(
+        return [], []
+    earlier, later = first_slow
+    left = swap_by_frame.get(
+        (str(earlier["swap_id"]), earlier["presented_ns"])
+    )
+    right = swap_by_frame.get(
         (str(later["swap_id"]), later["presented_ns"])
     )
-    if ending_evidence is None:
-        return []
-    generations_after_touch = [
-        value["generation_ns"]
-        for value in evidence
-        if value["generation_ns"] > contact_start
+    if left is None or right is None:
+        return [], []
+    updates = [
+        span
+        for span in spans
+        if span["name"] == "UpdateSequence" and span["main"]
     ]
-    if not generations_after_touch and ending_evidence["generation_ns"] >= contact_start:
-        return []
-    first_motion = min(generations_after_touch, default=None)
-    ends_on_first_motion = (
-        first_motion is not None
-        and ending_evidence["generation_ns"] == first_motion
+    slot_updates = [
+        update
+        for update in updates
+        if left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
+        <= update["start_ns"]
+        <= right["generation_ns"] + HOLE_COMMIT_TOLERANCE_NS
+    ]
+    generations = [value["generation_ns"] for value in evidence]
+    lost_motion = any(
+        update["start_ns"] >= dispatch["start_ns"]
+        and not any(
+            update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
+            <= generation
+            <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
+            for generation in generations
+        )
+        for update in slot_updates
     )
-    ends_on_stale = ending_evidence["generation_ns"] < contact_start
+    interval = (earlier["presented_ns"], later["presented_ns"])
+    ends_on_first_motion = (
+        dispatch["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
+        <= right["generation_ns"]
+        <= dispatch["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
+    )
+    ends_on_stale = right["generation_ns"] < contact_start
+    if lost_motion:
+        return [], [interval]
     if not ends_on_first_motion and not ends_on_stale:
-        return []
-    return [
-        (first_slow[0]["presented_ns"], later["presented_ns"])
-    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+        return [], []
+    return [interval][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT], []
 
 
 def _graded_touch_down_ramp_intervals(
@@ -823,14 +940,25 @@ def _graded_touch_down_ramp_intervals(
     slow_interval_classifications: dict[tuple[int, int], str],
     *,
     static_press_intervals: set[tuple[int, int]] | None = None,
+    move_started_ns: int | None = None,
+    spans: list[dict[str, Any]] | None = None,
+    move_start_is_fallback: bool = False,
 ) -> list[tuple[int, int]]:
     """Return eligible ramp intervals after applying static-press precedence."""
     if static_press_intervals:
         return []
     return [
         interval
-        for interval in _touch_down_ramp_intervals(contact, swaps, frames)
-        if slow_interval_classifications.get(interval) not in {"app-late", "hole"}
+        for interval in _touch_down_ramp_intervals(
+            contact,
+            swaps,
+            frames,
+            move_started_ns,
+            spans or [],
+            move_start_is_fallback=move_start_is_fallback,
+        )
+        if slow_interval_classifications.get(interval)
+        not in {"app-late", "hole", "ramp-motion-lost"}
     ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
 
 
@@ -853,7 +981,12 @@ def _static_press_intervals(
         for span in spans
         if span["name"] == "UpdateSequence" and span["main"]
     ]
-    if not updates:
+    dispatch = _dispatch_update(
+        updates,
+        move_started_ns,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    if dispatch is None or not updates:
         return []
 
     def evidence(frame: dict[str, Any]) -> dict[str, int] | None:
@@ -898,7 +1031,7 @@ def _static_press_intervals(
         ]
         if not ending_updates or min(
             update["start_ns"] for update in ending_updates
-        ) < move_started_ns:
+        ) < dispatch["start_ns"]:
             continue
 
         slot_updates = [
@@ -923,12 +1056,7 @@ def _static_press_intervals(
             not missing_updates
             or any(
                 update["start_ns"]
-                >= move_started_ns
-                + (
-                    VSYNC_120_NS
-                    if move_start_is_fallback
-                    else 0
-                )
+                >= dispatch["start_ns"]
                 for update in missing_updates
             )
         ):
@@ -1426,6 +1554,20 @@ def _score(directory: Path) -> dict:
         contact_classifications = dict(slow_interval_classifications)
         for interval in static_press_intervals:
             contact_classifications[interval] = "static-press"
+        ramp_motion_lost_intervals = (
+            []
+            if static_press_intervals
+            else _touch_down_ramp_motion_lost_intervals(
+                contact,
+                swap_rows,
+                frames,
+                move_starts.get(gesture["index"]),
+                signpost_spans,
+                move_start_is_fallback=move_start_evidence == "fallback",
+            )
+        )
+        for interval in ramp_motion_lost_intervals:
+            contact_classifications[interval] = "ramp-motion-lost"
         raw_contact = _window(
             "drag-begin-to-release",
             contact["start_ns"],
@@ -1444,6 +1586,9 @@ def _score(directory: Path) -> dict:
             frames,
             slow_interval_classifications,
             static_press_intervals=set(static_press_intervals),
+            move_started_ns=move_starts.get(gesture["index"]),
+            spans=signpost_spans,
+            move_start_is_fallback=move_start_evidence == "fallback",
         )
         excluded_contact_intervals = set(static_press_intervals)
         excluded_contact_intervals.update(excluded_ramp_intervals)
@@ -1549,6 +1694,7 @@ def _score(directory: Path) -> dict:
         gesture_report["static_press_excluded"] = bool(static_press_intervals)
         if swap_evidence_status == "available":
             gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
+            gesture_report["ramp_motion_lost"] = bool(ramp_motion_lost_intervals)
         if gesture["index"] in move_starts:
             gesture_report["move_start"] = {
                 "time_ns": move_starts[gesture["index"]],
@@ -1661,6 +1807,9 @@ def _score(directory: Path) -> dict:
                 contacts[gesture["index"] - 1],
                 swap_rows,
                 frames,
+                move_starts.get(gesture["index"]),
+                signpost_spans,
+                move_start_is_fallback=move_start_evidence == "fallback",
             )
             if slow_interval_classifications.get((left, right))
             not in {"app-late", "hole"}
@@ -1670,6 +1819,9 @@ def _score(directory: Path) -> dict:
             "interval_ms": [row["interval_ms"] for row in ramp_rows],
             "gestures": [row["gesture"] for row in ramp_rows],
             "availability": "available",
+            "motion_lost_count": sum(
+                gesture.get("ramp_motion_lost", False) for gesture in scored
+            ),
         }
         static_press_rows = [
             {
@@ -1828,7 +1980,7 @@ def _score(directory: Path) -> dict:
         )
         assumptions.append(
             "legacy move-start evidence uses gesture-began plus press_duration plus dwell_duration "
-            "with one 120 Hz slot of callback uncertainty",
+            "resolved to the first main update at or after the inferred time minus 1 ms",
         )
     if move_start_evidence == "signpost":
         assumptions.append(
