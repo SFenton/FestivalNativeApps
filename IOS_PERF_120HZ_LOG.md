@@ -611,3 +611,14 @@ There were no ineligible gestures and 0 reset timeouts. The report-only masked l
 ## P4 (Notifications per-identity reuse) done
 
 Commit 3fac8804d: 60 bounded reuse identifiers, full binding equality, rebind on Dynamic Type change, and a retained rail. Tests: 49/49 on the iOS simulator and 863 on the host; release and unsigned iOS builds OK. T27 is running the A/B: candidate ba33b711f (shared + P4) against base 58ab910a5.
+
+## T27: P4 A/B on Notifications — ACCEPTED (merged 9f0432623)
+
+| Capture | Rev | Status | Graded p99/n/slow | Fast-coast p99/n/slow |
+|---|---|---|---|---|
+| P4 1 | ba33b711f | PASS | 8.3417/340/0 | 8.3419/2520/0 |
+| Base | 58ab910a5 | MISS | 16.6695/322/14 | 8.3420/2544/18 |
+| P4 2 | ba33b711f | PASS | 8.3420/337/0 | 8.3419/2518/0 |
+| P4 Settings (regression) | ba33b711f | PASS | 8.3417/306/0 | n/a |
+
+P4's worst contact interval is 8.342 ms, and R17's app-late frames are gone. Release build OK, guards 0 errors.
