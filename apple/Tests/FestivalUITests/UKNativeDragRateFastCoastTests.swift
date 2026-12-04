@@ -5,6 +5,55 @@ import Testing
 @MainActor
 @Suite("Native drag-rate fast coast")
 struct UKNativeDragRateFastCoastTests {
+    @Test("Release tracking must clear before a later contact counts")
+    func releaseTrackingLatch() {
+        var trackingReleasedSinceRelease = false
+        let touching = [true, false, false, true].map { tracking in
+            trackingReleasedSinceRelease =
+                trackingReleasedSinceRelease || !tracking
+            return UKPassiveNativeDragRateFastCoastPolicy.isNewContact(
+                tracking: tracking,
+                trackingReleasedSinceRelease: trackingReleasedSinceRelease
+            )
+        }
+
+        #expect(touching == [false, false, false, true])
+    }
+
+    @Test("Release remains armed before the new-contact latch drops")
+    func releaseOrderingRemainsArmed() {
+        for elapsed in [0.0, 0.05] {
+            let tracking = true
+            let trackingReleasedSinceRelease = false
+            #expect(UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+                .init(
+                    speedPointsPerSecond: UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed,
+                    atBoundary: false,
+                    elapsed: elapsed,
+                    touching: UKPassiveNativeDragRateFastCoastPolicy.isNewContact(
+                        tracking: tracking,
+                        trackingReleasedSinceRelease: trackingReleasedSinceRelease
+                    )
+                )
+            ))
+        }
+    }
+
+    @Test("A new contact disarms during the coast")
+    func newContactDisarms() {
+        let context = UKPassiveNativeDragRateFastCoastPolicy.Context(
+            speedPointsPerSecond: 1_000,
+            atBoundary: false,
+            elapsed: 0.2,
+            touching: UKPassiveNativeDragRateFastCoastPolicy.isNewContact(
+                tracking: true,
+                trackingReleasedSinceRelease: true
+            )
+        )
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(context) == .touchDown)
+        #expect(!UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(context))
+    }
+
     @Test("The 100 ms grace remains a minimum after release")
     func minimumGraceOutlivesSlowSpeed() {
         let slow = UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed - 1

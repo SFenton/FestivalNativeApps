@@ -36,9 +36,11 @@ PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
 PAGE_BATCH_MARKERS = {"PerfSuggestionsBatchAppend": "batch-append"}
 PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
 PAGE_BOUNDARY_MARKERS = {"NativePageCoastBoundary": "boundary"}
+PAGE_HOLD_MARKERS = {"NativeDragRateHold": "hold"}
 PERF_RESET_MARKERS = {"PerfDriverReset": "reset"}
 PERF_RESET_TIMEOUT_MARKERS = {"PerfDriverResetWaitTimeout": "reset-wait-timeout"}
 PAGE_MARKER_FORMAT_VERSION = 4
+MAX_HOLD_RELEASE_MATCH_NS = 100_000_000
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
 PERF_RECEIPT_MARKERS = {
     "PerfTouchGestureBegan": "gesture-began",
@@ -297,6 +299,41 @@ def named_perf_receipt(raw, pid, expected_image, page):
     }
 
 
+def named_drag_rate_holds(raw, pid, expected_image):
+    """Parse report-only fast-coast hold intervals and numeric end metadata."""
+    active = {}
+    holds = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PAGE_HOLD_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(image == expected_image, "Drag-rate hold image does not match the signed executable.")
+        event_type = fields["event-type"].text
+        require(event_type in {"Begin", "End"}, "Invalid drag-rate hold interval event.")
+        identifier = fields["identifier"].text
+        require(identifier and identifier.isdecimal() and int(identifier) > 0,
+                "Invalid drag-rate hold identity.")
+        if event_type == "Begin":
+            require(identifier not in active, "Duplicate drag-rate hold interval begin.")
+            active[identifier] = stamp
+            continue
+        started = active.pop(identifier, None)
+        require(started is not None and stamp >= started, "Unpaired drag-rate hold interval end.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        match = re.fullmatch(
+            r"reason=([1-7]) heldMs=(\d{1,3}(?:,\d{3})+|\d+)",
+            message,
+        )
+        require(match, "Invalid drag-rate hold end metadata.")
+        holds.append({
+            "start_ns": started,
+            "end_ns": stamp,
+            "reason": int(match[1]),
+            "held_ms": int(match[2].replace(",", "")),
+        })
+    require(not active, "Missing drag-rate hold interval end.")
+    return sorted(holds, key=lambda value: value["start_ns"])
+
+
 def named_page_intervals(raw, pid, expected_image, page):
     """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
@@ -413,6 +450,19 @@ def named_page_intervals(raw, pid, expected_image, page):
         }
     for coast in finished["coast"]:
         coast.pop("_identifier")
+    hold_values = named_drag_rate_holds(raw, pid, expected_image)
+    matched_holds = []
+    matched_coasts = set()
+    for hold in hold_values:
+        candidates = [
+            coast for coast in finished["coast"]
+            if abs(hold["start_ns"] - coast["start_ns"]) <= MAX_HOLD_RELEASE_MATCH_NS
+        ]
+        require(len(candidates) == 1, "Drag-rate hold has no unique release.")
+        coast = candidates[0]
+        require(coast["index"] not in matched_coasts, "Duplicate drag-rate hold for one coast.")
+        matched_coasts.add(coast["index"])
+        matched_holds.append({"coast_index": coast["index"], **hold})
     resets = named_perf_resets(raw, pid, expected_image)
     reset_wait_timeouts = named_perf_reset_wait_timeouts(raw, pid, expected_image)
     for marker in [*resets, *reset_wait_timeouts]:
@@ -437,13 +487,16 @@ def named_page_intervals(raw, pid, expected_image, page):
                 ),
                 "Timed-out perf reset has no matching timeout marker.",
             )
-    return {
+    result = {
         "version": PAGE_MARKER_FORMAT_VERSION,
         **{kind + "s": values for kind, values in finished.items()},
         "boundaries": sorted(boundaries.values(), key=lambda value: value["coast_index"]),
         "resets": resets,
         "reset_wait_timeouts": reset_wait_timeouts,
     }
+    if matched_holds:
+        result["holds"] = matched_holds
+    return result
 
 
 def device_info(device, noun, *extra):
@@ -1239,6 +1292,24 @@ def save_flick_markdown(path, report):
             )
 
     gestures = cadence.get("gestures", [])
+    if any("drag_rate_hold" in gesture for gesture in gestures):
+        lines.extend([
+            "",
+            "## Native drag-rate hold (report-only)",
+            "",
+            "| Gesture | Held (ms) | Reason |",
+            "|---:|---:|:---|",
+        ])
+        for gesture in gestures:
+            hold = gesture.get("drag_rate_hold")
+            if hold is None:
+                lines.append(f"| {gesture['index']} | - | not recorded |")
+                continue
+            lines.append(
+                f"| {gesture['index']} | {hold['held_ms']} | "
+                f"`{hold['reason']}` {hold['reason_label']} |"
+            )
+
     if any("driver_markers" in gesture for gesture in gestures):
         lines.extend([
             "",

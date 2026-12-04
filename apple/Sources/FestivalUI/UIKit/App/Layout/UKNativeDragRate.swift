@@ -1,5 +1,8 @@
 #if os(iOS)
 import UIKit
+#if FST_PERF_TOUCH_DRIVER
+import OSLog
+#endif
 
 // MARK: - Passive native-drag rate
 
@@ -29,7 +32,29 @@ enum UKPassiveNativeDragRatePolicy {
 
     /// Returns whether a released coast has all of its shared policy inputs.
     static func releaseEligible(_ context: Context) -> Bool {
-        eligibleRange(context) != nil
+        releaseDisarmReason(context) == nil
+    }
+
+    /// Resolves the shared eligibility reason for an active release preference.
+    ///
+    /// - Parameter context: Current platform, visibility and accessibility inputs.
+    /// - Returns: The disarm reason, or `nil` while release remains eligible.
+    static func releaseDisarmReason(
+        _ context: Context
+    ) -> UKNativeDragRateFastCoastDisarmReason? {
+        guard context.attached,
+              context.visible,
+              context.sceneActive,
+              context.physicalDevice,
+              context.maximumFramesPerSecond >= 120 else {
+            return .visibilityOrLifecycle
+        }
+        guard !context.lowPower,
+              context.thermalState == .nominal,
+              !context.reduceMotion else {
+            return .powerThermalOrReduceMotion
+        }
+        return nil
     }
 
     /// Prefer the same display maximum while an observed fast coast is active.
@@ -42,11 +67,7 @@ enum UKPassiveNativeDragRatePolicy {
     }
 
     private static func eligibleRange(_ context: Context) -> CAFrameRateRange? {
-        guard context.attached, context.visible, context.sceneActive,
-              context.physicalDevice, context.maximumFramesPerSecond >= 120,
-              !context.lowPower, context.thermalState == .nominal, !context.reduceMotion else {
-            return nil
-        }
+        guard releaseDisarmReason(context) == nil else { return nil }
         let maximum = Float(context.maximumFramesPerSecond)
         return CAFrameRateRange(minimum: 60, maximum: maximum, preferred: maximum)
     }
@@ -77,6 +98,15 @@ private final class UKPassiveNativeDragRatePreference {
     private var fastCoastSpeed2: Double = 0
     private var fastCoastSpeed3: Double = 0
     private var fastCoastSampleCount: UInt8 = 0
+    private var fastCoastTrackingReleased = false
+    #if FST_PERF_TOUCH_DRIVER
+    private static let holdLog = OSLog(
+        subsystem: "com.sfenton.fst.page-scroll",
+        category: .dynamicTracing
+    )
+    private var fastCoastHoldSignpostID: OSSignpostID?
+    private var fastCoastHoldStartedAt: TimeInterval?
+    #endif
     private var armed = false
     private var observedDrag: UKObservedPageDrag?
     private var observedCoast: UKObservedPageCoast?
@@ -118,7 +148,7 @@ private final class UKPassiveNativeDragRatePreference {
                 if let list = self.scrollView {
                     switch pan.state {
                     case .began:
-                        self.endFastCoast()
+                        self.endFastCoast(reason: .touchDown)
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
                         #if FST_PERF_TOUCH_DRIVER
@@ -143,7 +173,7 @@ private final class UKPassiveNativeDragRatePreference {
                         }
                         return
                     case .cancelled, .failed:
-                        self.endFastCoast()
+                        self.endFastCoast(reason: .decelerationEnd)
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
                         self.observedDrag?.finish(scrollView: list, completed: false)
@@ -167,7 +197,7 @@ private final class UKPassiveNativeDragRatePreference {
                     }
                     self.beginObservedCoastIfEligible(on: scroll)
                 } else if change.newValue == false, change.oldValue != false {
-                    self.endFastCoast()
+                    self.endFastCoast(reason: .decelerationEnd)
                     self.finishObservedCoast(on: scroll, completed: true)
                     self.awaitingNativeCoast = false
                     self.refresh()
@@ -196,7 +226,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
-        fastCoastExpiryTimer?.cancel()
+        endFastCoast(reason: .visibilityOrLifecycle)
         observedCoast?.finish(scrollView: nil, completed: false)
         delegateObservation?.invalidate()
         if scrollView?.delegate === delegateProxy {
@@ -247,7 +277,7 @@ private final class UKPassiveNativeDragRatePreference {
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
         awaitingReleaseDecision = false
-        endFastCoast()
+        endFastCoast(reason: .decelerationEnd)
         refresh()
     }
 
@@ -258,7 +288,7 @@ private final class UKPassiveNativeDragRatePreference {
     fileprivate func finishPerfCoast(on scrollView: UIScrollView) {
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
-        endFastCoast()
+        endFastCoast(reason: .decelerationEnd)
         refresh()
     }
 
@@ -310,7 +340,7 @@ private final class UKPassiveNativeDragRatePreference {
 
     private func refresh() {
         guard let scrollView else {
-            endFastCoast()
+            endFastCoast(reason: .visibilityOrLifecycle)
             disarm()
             return
         }
@@ -334,9 +364,11 @@ private final class UKPassiveNativeDragRatePreference {
         )
         let releaseEligible = UKPassiveNativeDragRatePolicy.releaseEligible(context)
         awaitingReleaseDecision = awaitingReleaseDecision && releaseEligible
-        if fastCoastStartedAt != nil,
-           (!releaseEligible || !fastCoastShouldContinue(in: scrollView)) {
-            endFastCoast()
+        if fastCoastStartedAt != nil {
+            if let reason = UKPassiveNativeDragRatePolicy.releaseDisarmReason(context)
+                ?? fastCoastDisarmReason(in: scrollView) {
+                endFastCoast(reason: reason)
+            }
         }
         let range = UKPassiveNativeDragRatePolicy.preferredRange(context)
             ?? UKPassiveNativeDragRatePolicy.preferredReleaseRange(
@@ -356,7 +388,7 @@ private final class UKPassiveNativeDragRatePreference {
     private func beginFastCoast(willDecelerate: Bool, in scrollView: UIScrollView) {
         awaitingReleaseDecision = false
         guard willDecelerate, let pendingReleaseStartedAt else {
-            endFastCoast()
+            endFastCoast(reason: .decelerationEnd)
             refresh()
             return
         }
@@ -369,11 +401,18 @@ private final class UKPassiveNativeDragRatePreference {
         fastCoastSpeed2 = 0
         fastCoastSpeed3 = 0
         fastCoastSampleCount = 0
+        fastCoastTrackingReleased = !scrollView.isTracking
+        #if FST_PERF_TOUCH_DRIVER
+        beginFastCoastHoldSignpost()
+        #endif
         scheduleFastCoastExpiry()
         refresh()
     }
 
-    private func endFastCoast() {
+    private func endFastCoast(reason: UKNativeDragRateFastCoastDisarmReason) {
+        #if FST_PERF_TOUCH_DRIVER
+        endFastCoastHoldSignpost(reason: reason)
+        #endif
         awaitingReleaseDecision = false
         fastCoastExpiryTimer?.cancel()
         fastCoastExpiryTimer = nil
@@ -382,6 +421,7 @@ private final class UKPassiveNativeDragRatePreference {
         fastCoastLastOffset = nil
         fastCoastLastTime = nil
         fastCoastSampleCount = 0
+        fastCoastTrackingReleased = false
         pendingReleaseStartedAt = nil
         pendingReleaseSpeed = nil
     }
@@ -391,7 +431,7 @@ private final class UKPassiveNativeDragRatePreference {
         let remaining = UKPassiveNativeDragRateFastCoastPolicy.maximumDuration
             - (CACurrentMediaTime() - fastCoastStartedAt)
         guard remaining > 0 else {
-            endFastCoast()
+            endFastCoast(reason: .maximumDuration)
             return
         }
         let expectedStart = fastCoastStartedAt
@@ -399,7 +439,7 @@ private final class UKPassiveNativeDragRatePreference {
             MainActor.assumeIsolated {
                 guard let self, self.fastCoastStartedAt == expectedStart else { return }
                 self.fastCoastExpiryTimer = nil
-                self.endFastCoast()
+                self.endFastCoast(reason: .maximumDuration)
                 self.refresh()
             }
         }
@@ -407,10 +447,13 @@ private final class UKPassiveNativeDragRatePreference {
         DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
     }
 
-    private func fastCoastShouldContinue(in scrollView: UIScrollView) -> Bool {
+    /// Resolves whether and why the current scroll state should end the active hold.
+    private func fastCoastDisarmReason(
+        in scrollView: UIScrollView
+    ) -> UKNativeDragRateFastCoastDisarmReason? {
         guard let fastCoastStartedAt,
               let fastCoastReleaseSpeed else {
-            return false
+            return .decelerationEnd
         }
         let elapsed = CACurrentMediaTime() - fastCoastStartedAt
         let modeledSpeed = UKPassiveNativeDragRateFastCoastPolicy.modeledSpeed(
@@ -418,12 +461,17 @@ private final class UKPassiveNativeDragRatePreference {
             elapsed: elapsed
         ) ?? 0
         let speed = fastCoastSampleSpeed ?? modeledSpeed
-        return UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+        let tracking = scrollView.isTracking
+        fastCoastTrackingReleased = fastCoastTrackingReleased || !tracking
+        return UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
             .init(
                 speedPointsPerSecond: speed,
                 atBoundary: scrollViewIsAtContentBoundary(scrollView),
                 elapsed: elapsed,
-                touching: scrollView.isTracking
+                touching: UKPassiveNativeDragRateFastCoastPolicy.isNewContact(
+                    tracking: tracking,
+                    trackingReleasedSinceRelease: fastCoastTrackingReleased
+                )
             )
         )
     }
@@ -465,12 +513,54 @@ private final class UKPassiveNativeDragRatePreference {
         }
         fastCoastLastOffset = offset
         fastCoastLastTime = now
-        guard fastCoastShouldContinue(in: scrollView) else {
-            endFastCoast()
+        if let reason = fastCoastDisarmReason(in: scrollView) {
+            endFastCoast(reason: reason)
             refresh()
             return
         }
     }
+
+    #if FST_PERF_TOUCH_DRIVER
+    // MARK: - Driver hold diagnostics
+
+    /// Starts one diagnostic interval for the scalar fast-coast hold.
+    private func beginFastCoastHoldSignpost() {
+        guard fastCoastHoldSignpostID == nil else { return }
+        let signpostID = OSSignpostID(log: Self.holdLog)
+        fastCoastHoldSignpostID = signpostID
+        fastCoastHoldStartedAt = CACurrentMediaTime()
+        os_signpost(
+            .begin,
+            log: Self.holdLog,
+            name: "NativeDragRateHold",
+            signpostID: signpostID
+        )
+    }
+
+    /// Ends the diagnostic interval with stable numeric reason and duration metadata.
+    private func endFastCoastHoldSignpost(
+        reason: UKNativeDragRateFastCoastDisarmReason
+    ) {
+        guard let signpostID = fastCoastHoldSignpostID,
+              let startedAt = fastCoastHoldStartedAt else {
+            return
+        }
+        let heldMilliseconds = Int32(
+            clamping: Int(((CACurrentMediaTime() - startedAt) * 1_000).rounded())
+        )
+        os_signpost(
+            .end,
+            log: Self.holdLog,
+            name: "NativeDragRateHold",
+            signpostID: signpostID,
+            "reason=%{public}d heldMs=%{public}d",
+            reason.rawValue,
+            heldMilliseconds
+        )
+        fastCoastHoldSignpostID = nil
+        fastCoastHoldStartedAt = nil
+    }
+    #endif
 
     private func hierarchyVisible(_ scrollView: UIScrollView) -> Bool {
         var candidate: UIView? = scrollView
