@@ -450,3 +450,25 @@ Search p99 is within budget but the sample is too small. Song Leaderboard has a 
 ## I29 merged (a399c6cb3)
 
 `perf/harness-reset-fixes-3` a12004bc0. Swift perf tests 22/22, tool tests OK, release build OK, guards 0 errors.
+
+## T20: I29 verification (shared 89d4713ce, old scorer)
+
+| Page | Status | Graded slow/n | Fast-coast slow/n | Reset timeouts |
+|---|---|---|---|---|
+| Notifications 1 | MISS | 13/335 (p99 16.67) | 11/2550 | 0 |
+| Notifications 2 | MISS | 12/341 (p99 16.67) | 9/2552 | 0 |
+| Compete | PASS | 0/343 | 0/2863 | 0 |
+| Leaderboards | PASS | 0/345 | 0/2870 | 0 |
+| Rivals | PASS | 0/334 | 0/2863 | 0 |
+| Songs | PASS | 1/373 | 1/906 | 0 |
+
+I29 confirmed: 0 reset timeouts, and Notifications n ≥ 300. At 3,800 pt/s Notifications shows 12–13 slow contact intervals of unknown cause; R14 is investigating.
+
+## R13: new-page harness diagnosis
+
+- Song Leaderboard: the `hasProof` breadth-first search (cap 96) never reaches rows nested in 4-row `UKScoreBlockCell`s. Fix: a typed proof.
+- Search: the range grows 591→735 pt during gesture 1, so the window is ineligible. Fix: prime the range before PerfReady. Raise n with 3,000 pt/s.
+- `ios_flick_ab.sh` always exits 0. Fix: exit with the capture status.
+- Song Detail timeouts: the h9 build predates the 3 s wait. Coast is about 3.04 s, settling about 2.75 s after the wait starts. No change needed.
+
+I30 (MAI) is implementing the first three fixes.
