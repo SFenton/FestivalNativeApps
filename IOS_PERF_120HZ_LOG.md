@@ -647,3 +647,191 @@ Where the campaign's code moved, what each harness file owns, and the accepted a
 There were no retries, 0 reset timeouts and no ineligible gestures. Every fast-coast p99 is ≤ 8.3420 ms. The report-only masked late app frames are 0–4 per page, but 10 on Song Leaderboard; that is a candidate for a follow-up and is not gated.
 
 R19's code map (IOS_PERF_CODE_MAP.md) and P99_PROGRESS.md's current-state section are merged.
+
+## Commit ID map (email rewrite before push)
+
+Before the first push, the unpushed commits were rewritten to use the GitHub noreply author email. Their trees are unchanged. The commit IDs cited above are the pre-rewrite IDs; the published ID for each is listed below.
+
+<details><summary>Old → new (177 commits)</summary>
+
+| Old | New | Subject |
+|---|---|---|
+| `1546d27ba` | `4e5525cd3` | Start the 120 Hz p99 campaign log with standing instructions |
+| `1c657c3d0` | `9e179931c` | Record the uniform scroll metric and Suggestions opportunities |
+| `da7edba36` | `b26d4a99f` | Record the coalescing map from the cross-page research |
+| `2f819f033` | `e9476d167` | Add shared native page coast witness |
+| `416c4956c` | `b1ce58b1f` | Add native page flick gesture runner |
+| `22c9fd40d` | `2ee96744d` | Add native flick capture and A/B tooling |
+| `345ba0056` | `569039734` | Log O2 candidate |
+| `e8e804c33` | `98ec297c9` | Log P1 candidate |
+| `bea6f2dd6` | `ab07e943b` | Adopt uniform native scroll grading |
+| `f16fedbc1` | `37e443e05` | Log harness completion and baseline dispatch |
+| `c6ffd470f` | `8e94a8f56` | Log the device automation-mode blocker |
+| `69584d754` | `b16019c1f` | Log in-app touch driver dispatch |
+| `2ed2d6771` | `d5bb9dd18` | Log O3 and O5 dispatch |
+| `2204b3a8f` | `f10d1f558` | Add A/B queue and page coverage target to perf log |
+| `7c6f085d3` | `bee75849e` | Log O4 completion |
+| `3d5ddede3` | `152d7446d` | Log O1/P9 completion |
+| `255bea199` | `57bd439d2` | Log P5 dispatch |
+| `8f260ede0` | `edfa9b361` | Log O3 completion |
+| `7be6589b9` | `06c7452b9` | Log O5/P4 completion |
+| `a60afc356` | `4829c9f2b` | Log P5 completion |
+| `6a898ee66` | `e745f04f0` | Log P6 dispatch |
+| `45c05cbb4` | `26a6a9156` | Log P6 completion |
+| `ef290f950` | `035c409f7` | Log P3 dispatch |
+| `e7262a542` | `fa62efbab` | Log P3 completion |
+| `7f8251a41` | `e54e28101` | Add in-app iOS perf touch driver |
+| `d78803c32` | `6012d19af` | Log in-app driver results |
+| `993640ab0` | `277f2aa86` | Log deep-flick baseline and candidate merge dispatch |
+| `4a0b784f2` | `bbfdafbea` | Log candidate driver merges |
+| `f9a0af44c` | `acbc3e88d` | Add deep iOS perf workload pooling |
+| `0f2f5aa75` | `260b2f14e` | Wait for Suggestions perf continuations |
+| `1e9b5f72b` | `ebcbe6671` | Bound in-app performance trace duration |
+| `ab2072179` | `f3dc3ded4` | Reduce in-app perf trace footprint |
+| `d0719c86e` | `0c31dd400` | Qualify pooled deep contact samples |
+| `4bf8df8e9` | `d836ebed0` | Handle clamped coast boundaries in perf scoring |
+| `bfb8a97b1` | `2e7c1abf1` | Stop perf traces at plan completion |
+| `9ba50a828` | `96e6c7c88` | Allow slow perf route readiness |
+| `078b27a2c` | `e1cb888ae` | Log deep-flick baseline |
+| `955b505b6` | `42de68ac8` | Fix baseline HEAD in perf log |
+| `ec4625227` | `f9d7380d6` | Log R3 and O1 A/B dispatch |
+| `5f31c13d3` | `b388e17f7` | Log harness page-fix dispatch |
+| `e13c63e0c` | `e3cdeb987` | Log R3 disk failure and re-dispatch |
+| `8c3dd6446` | `78c1df914` | Log O1 partial A/B |
+| `f4309754f` | `bfeda5f96` | Log T4b dispatch |
+| `292e51a1b` | `8c694295b` | Log T5 harness cleanup |
+| `9bf374ca3` | `83d939889` | Log T6 dispatch |
+| `8cedfb280` | `4e3c22557` | Log I14/I15 dispatch |
+| `5df942991` | `05fbc97b9` | Log R3b findings and I16-I18 dispatch |
+| `9151616d3` | `08a43c143` | perf harness: delete per-capture derived-data after install |
+| `71336839c` | `9ebadb9da` | perf harness: exclude DerivedData from worktree source copies |
+| `5def87650` | `7920c4f2c` | Merge branch 'perf/harness-dd-cleanup' into users/stefen/ios-perf |
+| `0ed568998` | `8a754c951` | Log O1 rejection and T5 merge |
+| `c294d88f0` | `e548c1f9f` | Log T6/T7 |
+| `5b7f12fff` | `5af01cadf` | Log T7 Songs variance |
+| `bce23a22a` | `4cba06ff6` | Log I14 P2 |
+| `bc5d81e6e` | `f864f65d6` | Log T8/R4 |
+| `82677b0b0` | `a96ce87b4` | Log I17 O1b |
+| `bec2621fc` | `4ba16d0b9` | Log I16 |
+| `12aa38c38` | `1ec824f13` | Log R4 and I19 |
+| `8f7773a07` | `daff3ec26` | Log I15 P7 |
+| `f5e04e1dc` | `1c9f3cb5a` | Log I18 O6 |
+| `23299dff2` | `7aa6b8a2b` | Log T8 survey |
+| `1bb967509` | `9a237f8a1` | Prime perf touch driver and emit coast boundaries |
+| `61c2ffd91` | `142b813bb` | Cut flick scoring at content boundaries |
+| `35be311ff` | `752123314` | Merge branch 'users/stefen/ios-perf' into perf/harness-boundary-driver |
+| `d90810fa3` | `9842d2b2b` | Merge commit '35be311ff' into users/stefen/ios-perf |
+| `b62c1952c` | `a542691d7` | Log I16 merge, T9 dispatch |
+| `0d2e1fbf1` | `572ca6ce8` | Log candidate harness merges |
+| `94d4d020a` | `21d065b04` | Extend in-app perf recording window to 150 s |
+| `41e6487f0` | `b82706c32` | Log T9 round-1 failure, I19b |
+| `1bd7dbf5d` | `325ebd097` | Log T9 partial results, R5 |
+| `c879678df` | `a6d2c326f` | Fix perf driver boundary settling |
+| `b9b74eb8a` | `ef41cabb3` | Merge commit 'c879678df' into users/stefen/ios-perf |
+| `d5e6d715e` | `557e46f46` | Log T9 final, I19b merge, T10 |
+| `3fc08a0ac` | `22bcde5f6` | Log R5, I20 |
+| `fdcdccd89` | `3e0191608` | Log I20, T10 failure, I21 |
+| `1ffa4b6fa` | `bc98e59e1` | Log T10 final, T11 |
+| `616632189` | `a34baf3a3` | Log I21 |
+| `e4747d64a` | `1019dec02` | Log T11 partial, R6 |
+| `a9e574c3f` | `04390d862` | Adopt NativeDragRateHold report-only parsing |
+| `9d350e9c7` | `1e5470ea6` | Score native flicks without coast markers |
+| `1196f4baa` | `854dedeb3` | Retain flick artifacts for offline rescore |
+| `8a28c7b2b` | `fd5b33fd8` | Complete no-coast report handling |
+| `e226ea37f` | `d7e19de71` | Skip deep range waits on finite pages |
+| `931c5ffac` | `38b933eee` | Merge commit 'e226ea37f' into users/stefen/ios-perf |
+| `3f787af90` | `db1ed9188` | Refactor native drag rate owner |
+| `9e5a45bc0` | `93f9b143f` | Add native drag rate release grace |
+| `87c66a3d4` | `8c2962100` | Merge in-app perf touch driver for A/B |
+| `7d01ef89c` | `0d63339ef` | Merge perf harness HEAD for A/B |
+| `2019c1ac6` | `0ce010c3c` | Merge branch 'perf/o1-release-rate-grace' into perf/o1b-fast-coast-hold |
+| `6b61bed13` | `32484f3af` | perf(ios): hold fast coast display rate |
+| `81448562a` | `c8725dc0a` | docs(ios): record fast coast rate policy |
+| `9e051b6a1` | `6befde734` | Merge commit 'd90810fa3' into perf/o1b-fast-coast-hold |
+| `d1df26362` | `b29cceec0` | Merge commit 'b9b74eb8a' into perf/o1b-fast-coast-hold |
+| `ee7a79169` | `da61f54fe` | Fix O1b fast-coast release latch |
+| `f4b99b928` | `d1971a864` | Merge branch 'perf/o1b-fast-coast-hold' into users/stefen/ios-perf |
+| `c5e54bcdf` | `4f52b8a58` | Log O1b acceptance and merge |
+| `57c5f841b` | `7fa0558c6` | Log T12 dispatch |
+| `074778026` | `b241f4202` | Drop drag-rate holds that have no native coast |
+| `d8e4316d3` | `5b88adc49` | Log R6, hold-pairing fix, I22 |
+| `dc69b2813` | `6ee004f39` | Read xctrace's unsigned rendering of negative reset offsets |
+| `430fd557e` | `4cf3b7f40` | Log T12 interim, reset-offset fix |
+| `42238717c` | `2b5a503c7` | Log I22, T13 |
+| `f8397b23b` | `9f76ec0ae` | Log T12 final |
+| `52a4e58b1` | `4ec2e496b` | Log T13 interim, R7 |
+| `83bfe53df` | `76f99eab8` | Log T13 final |
+| `da538fbf8` | `a465dd99c` | perf log: R7 findings and decisions |
+| `ffcd91707` | `e610ea569` | perf log: T14 notifications pooled |
+| `93a63f756` | `624b2a43b` | Drop drag-rate holds that have no native coast |
+| `b9fcf69a9` | `73d983197` | Merge branch 'users/stefen/ios-perf' into perf/harness-boundary-driver |
+| `72c2e207a` | `0523aa7d3` | Fix perf touch driver update phase timing |
+| `5d569d7a1` | `ce65572ed` | Add report-only contact hitch classification |
+| `f016b5e77` | `a10a0c8c2` | Document phased perf touch scheduling |
+| `5b6d59720` | `ec660c889` | Accept trailing perf harness dry run flag |
+| `3727e0439` | `133fd505b` | Merge branch 'users/stefen/ios-perf' into perf/harness-boundary-driver |
+| `1481846a5` | `0c085b986` | Revert perf touch driver update phase timing |
+| `3a0e80340` | `88a68a011` | Exclude strict touch-down ramp intervals |
+| `607c0f53a` | `e72fd116b` | Keep finite deep flicks moving |
+| `7f692e067` | `0eaf6ed16` | Document strict contact ramp scoring |
+| `32baf36f3` | `be26f3bd4` | Merge harness: revert I22 driver, touch-down-ramp scorer, finite reset-and-flick, 18 deep flicks, dwell option |
+| `a32fb4afa` | `7f1675607` | perf log: I23, I24, R8 and decisions |
+| `a168ab118` | `0d28cd31b` | perf log: I26 |
+| `b55220d39` | `86ab6994e` | perf log: T15 h7-y baseline |
+| `dbfd145dc` | `4bd7f2e7d` | Mark perf touch movement start |
+| `4b95a89dd` | `be863b1be` | Score stationary perf press intervals |
+| `1ad6a1dd0` | `dd2835e9e` | Document static press scoring decision |
+| `62990a60b` | `f9f85e897` | Merge harness: static-press label and PerfTouchMoveStarted |
+| `107e779f6` | `1211b187b` | perf log: I25 |
+| `d936c4c24` | `dbed7042e` | perf log: T16, h7 rescore, I26 rejected |
+| `4082a984d` | `8f6c6e2c9` | Fix perf driver finite-page boundaries |
+| `c8fa8a3bc` | `0db5e4fde` | Merge harness: finite-page reset wait and reverse reset fixes |
+| `c78921c0c` | `13b3d273d` | Log I27 merge |
+| `0bd93dcdf` | `3f7b9a588` | Log T17 |
+| `d9ab6d362` | `2c33179e3` | Log R9/R10 and exclusion design decision |
+| `997a222d5` | `f7f750234` | Log I13b |
+| `103421cbb` | `90c6d24ca` | Log R11 and R12 adjudication dispatch |
+| `173790666` | `5160f4d4d` | Log R12 adjudication |
+| `58b840045` | `fc6c3edfa` | Log T18 and P1 rejection |
+| `bade9a505` | `a8246ea14` | Make UIKit perf pages gradeable |
+| `3d04ba07f` | `e720f18e8` | Bind perf scroll audit gaps |
+| `4d342ff26` | `756526db2` | Merge harness: make remaining UIKit perf pages gradeable (I13b) |
+| `97262d041` | `17cc586b6` | Log I13b merge, T19 dispatch |
+| `20feba763` | `433f3ddfa` | Log I29 |
+| `a12004bc0` | `62a47aa5f` | Fix iOS perf reset settle budget |
+| `a399c6cb3` | `3ba98a07f` | Merge harness: reset-wait coast timeout and Notifications sample size (I29) |
+| `89d4713ce` | `8dc1869d8` | Log T19 new-page captures and I29 merge |
+| `2358f8bec` | `2913a0130` | Log T20 and R13 |
+| `9bff4971a` | `ef643ec75` | Make live flick exclusions evidence-honest |
+| `a01d91f5b` | `85daaaaea` | Attribute live flick frames by lifetime start |
+| `8969177b9` | `2e46410cb` | Apply adjudicated live flick exclusion rules |
+| `e23e95503` | `81f68ec9b` | Merge harness: evidence-honest live flick exclusions and lifetime-start frame pairing (I28b) |
+| `a70154db4` | `edaa27c56` | Log T21 and I28b merge |
+| `ec67b51b7` | `5110b5d1a` | Log R14 |
+| `ffb5aa230` | `1fbc2fc6d` | Log T22 |
+| `0e8561a24` | `b18d87835` | Fix perf proof for chunked song rows |
+| `bb135ac33` | `cbfdda5b4` | Prime Search perf range and velocity |
+| `41f884944` | `8d48e7840` | Propagate flick capture exit status |
+| `80f8d55ad` | `74bce05d0` | Merge harness: Song Board row proof, Search range priming and velocity, A/B exit status (I30) |
+| `5a9616c8c` | `e68da0c1f` | Log I30 merge and R15 |
+| `fa9fcae7f` | `82aef024b` | Log T23 |
+| `ab838d768` | `fcee89f9f` | Fix live flick slow-interval labels |
+| `72ca033cd` | `056290a5a` | Merge branch 'perf/scorer-labels' into users/stefen/ios-perf |
+| `b434c0500` | `cd6d751a2` | Prime Song Board perf range and retain receipt diagnostics |
+| `479136653` | `a398ff620` | Merge branch 'perf/harness-songboard-priming' into users/stefen/ios-perf |
+| `9c366b49b` | `084f13565` | Log T24 P3 rejection, I31/I32 merge, R16 verdict |
+| `5132355dc` | `564cd2392` | Log T25 |
+| `15e61d88f` | `b4650a6c3` | Log R17/R18 and dispatch P4/I34 |
+| `99c873897` | `32612165d` | Add stationary-hold flick exclusion |
+| `a1575cd36` | `03f212b33` | Merge branch 'perf/scorer-stationary-hold' into users/stefen/ios-perf |
+| `726034929` | `9fce46d45` | Fix Song Leaderboard deep-flick runway |
+| `6c08205f6` | `acf3192e0` | Merge branch 'perf/harness-songboard-plan' into users/stefen/ios-perf |
+| `58ab910a5` | `f349c9437` | Log I33/I34 merge |
+| `5399d9646` | `14b105b3b` | Log T26 and P4 |
+| `3fac8804d` | `1c2f1b676` | Optimize notification cell identity reuse |
+| `9f0432623` | `c32c3cacb` | Merge branch 'perf/p4-notification-identity-reuse' into users/stefen/ios-perf |
+| `6ae3a2d23` | `a01d197d1` | Log T27: P4 accepted |
+| `a24a28647` | `3ec603d9e` | Map iOS 120 Hz perf code moves and current page status |
+| `8e7978140` | `d0b2314c4` | Record T28 final 12/12 sweep |
+
+</details>
