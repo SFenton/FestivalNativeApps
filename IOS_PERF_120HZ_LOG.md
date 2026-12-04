@@ -675,6 +675,36 @@ Design: `IOS_PERF_CELL_REUSE_DESIGN.md`. P4's "show the same identity without re
 All arms pass the gates. Neither challenger beats P4: C's cache misses bring the +125 ms app-late signature back, and B comes close but is slightly worse. **P4 is kept.** C and B are rejected and left unmerged. Memory differences are 6 MiB or less, within sampling noise.
 Next: I35 generalizes P4 as the shared `UKIdentityReuse` and applies it per the design's "where to apply".
 
+## I35 + R21 + I35b: P4 generalized as shared `UKIdentityReuse` (merged 52d627458)
+- **I35** (d78f37bbc, d959da0da) extracted P4 into `UIKit/Common/UKIdentityReuse.swift`:
+  - Notifications keeps 60 per-identity identifiers plus the binding-key early-out.
+  - Songs and Shop rows get a binding-key early-out on top of per-shape reuse.
+  - Suggestions' unbounded card cache becomes a 384-entry LRU that protects cards within ±10 of the visible range and purges on memory warning.
+  - Song Board heads get 12 identity-stable slots.
+  - New pattern record `.agents/patterns/list-cell-reuse.md` and an entry in `contracts/patterns.json`.
+- **R21** review (Opus) found no blockers. **I35b** (f707a444e) fixed what it did flag:
+  - Removed the untested fitted-height cache, so Notifications is identical to P4 again.
+  - Equal-key Songs rebinds retry failed artwork.
+  - Songs/Shop accessibility is rebuilt only when a value changes.
+  - Suggestions `protectedCardIDs` is clamped against stale indices.
+- The DEBUG `.songCellConfigure` probe now counts only real rebinds, so don't compare its counts with pre-I35 captures.
+- **T33** (simulator): `ios_sim.py` aliases point at deleted simulator UDIDs, which causes the bootstatus 148 failures. Using an existing FST-owned UDID worked; the aliases are still unfixed.
+  - UIKit tests: identity/layout reuse 60/60, Songs fade/jumps 8/8, Notifications and Song Board accessibility 5/5, Suggestions accessibility 1/1 (one artwork flake passed on retry).
+  - The Songs sort-label and Shop drawer accessibility failures also fail at c1bdf302b, so they predate this work.
+
+## T32: 12-page sweep on I35 d959da0da — 12/12 PASS
+Graded slow ≤ 2 on every page. Fast-coast bursts of "unknown" 12.5 ms intervals appeared on Notifications run 1 (19), Suggestions (18, 8) and Leaderboards (18, a page I35 didn't touch). That points to device-session drift, which T34's interleaved baseline confirms.
+
+## T34: I35b f707a444e A/B with interleaved baseline Suggestions — ACCEPTED
+| Page | I35b graded n/slow; fast-coast slow | Base c1bdf302b graded n/slow; fast-coast slow |
+|---|---|---|
+| Suggestions | 321/0, 320/0; 0, 1 | 323/1, 317/1; 1, 0 |
+| Notifications | 342/1, 340/2; 8, 0 | (T29: 351/1, 341/1; 0, 0) |
+| Songs | 343/1; 1 | (T28: 342/0; 0) |
+| Shop | 331/1; 0 | (T28: 333/0; 0) |
+
+All pass. The Songs screenshot shows populated rows with artwork and chips. **Final:** P4's per-identity reuse stays the canonical approach, now shared through `UKIdentityReuse` (pattern `list-cell-reuse`). The Apple-style B and identity-cache C remain rejected (unmerged branches `perf/p6-apple-row-model`, `perf/p5-identity-view-cache`).
+
 ## Commit ID map (email rewrite before push)
 
 Before the first push, the unpushed commits were rewritten to use the GitHub noreply author email. Their trees are unchanged. The commit IDs cited above are the pre-rewrite IDs; the published ID for each is listed below.
