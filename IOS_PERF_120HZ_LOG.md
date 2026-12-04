@@ -481,3 +481,14 @@ I30 (MAI) is implementing the first three fixes.
 ## I28b merged (e23e95503)
 
 R12 lifetime-start pairing, strict static-press/ramp rules, `ramp-motion-lost`, and live commit-signpost staging. The rescore of all h7/h8 captures changes no qualifying h7 verdict; h8-yd-suggestions-2 moves from miss to pass. Dwell Songs (32–39 slow) and dwell Suggestions (7–8 slow) remain misses under the strict rules. Tools tests (600) and guards OK. Conflicts resolved: uikit-perf.md keeps the 3 s reset paragraph plus the new grading paragraph; both test additions kept.
+
+## R14: Notifications contact misses are a real hitch
+
+At about +107 ms into each forward drag, a reused `UKNotificationCell` binding a different row costs 7.5–9.5 ms (`setRail` rebuild, `rebuildFlags` with per-chip `systemLayoutSizeFitting`). That pushes the UpdateSequence to 12.5–14.9 ms and drops one 120 Hz frame while content moves. At 4,500 pt/s the cost was hidden by idle-time prefetch. Both scorers give 13/335 and 12/341 MISS.
+
+R14 also found two scorer label bugs, which leave counts unchanged:
+
+- `*.Stalls` categories are dropped, so `app-late` can never fire.
+- `ramp-motion-lost` is unbounded in time.
+
+Dispatched P3 (MAI: in-place cell rebind) and I31 (MAI: scorer labels).
