@@ -18,7 +18,7 @@ from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # 
 
 
 FORMAT_VERSION = 2
-PAGE_MARKER_FORMAT_VERSION = 3
+PAGE_MARKER_FORMAT_VERSION = 4
 PRESENTATION_BUDGET_NS = 8_383_300
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
@@ -180,19 +180,19 @@ def _interval(document: dict, kind: str, index: int) -> dict:
 
 def _markers(
     directory: Path, gesture_count: int, page_code: int
-) -> tuple[list[dict], list[dict], dict[int, int], bool]:
-    """Validate N shared intervals and optional v3 coast-boundary events."""
+) -> tuple[list[dict], list[dict], dict[int, int], bool, list[dict], list[dict], bool]:
+    """Validate N shared intervals and optional boundary/reset evidence."""
     document = _read_json(directory, "page-markers.json")
     version = document.get("version") if isinstance(document, dict) else None
-    expected_fields = (
-        {"version", "contacts", "coasts", "boundaries"}
-        if version == PAGE_MARKER_FORMAT_VERSION
-        else {"version", "contacts", "coasts"}
-    )
+    expected_fields = {"version", "contacts", "coasts"}
+    if version in {3, PAGE_MARKER_FORMAT_VERSION}:
+        expected_fields.add("boundaries")
+    if version == PAGE_MARKER_FORMAT_VERSION:
+        expected_fields.update({"resets", "reset_wait_timeouts"})
     if (
         not isinstance(document, dict)
         or set(document) != expected_fields
-        or version not in {FORMAT_VERSION, PAGE_MARKER_FORMAT_VERSION}
+        or version not in {FORMAT_VERSION, 3, PAGE_MARKER_FORMAT_VERSION}
         or not isinstance(document.get("contacts"), list)
         or not isinstance(document.get("coasts"), list)
         or len(document["contacts"]) != gesture_count
@@ -204,7 +204,7 @@ def _markers(
     if any(item["route"] != page_code for item in [*contacts, *coasts]):
         raise EvidenceError("page-marker-route-mismatch")
     boundaries: dict[int, int] = {}
-    supports_boundaries = version == PAGE_MARKER_FORMAT_VERSION
+    supports_boundaries = version in {3, PAGE_MARKER_FORMAT_VERSION}
     if supports_boundaries:
         values = document.get("boundaries")
         if not isinstance(values, list):
@@ -223,7 +223,91 @@ def _markers(
             if not coast["start_ns"] <= value["time_ns"] <= coast["end_ns"]:
                 raise EvidenceError("boundary-marker-outside-coast")
             boundaries[value["coast_index"]] = value["time_ns"]
-    return contacts, coasts, boundaries, supports_boundaries
+    resets = []
+    if version == PAGE_MARKER_FORMAT_VERSION:
+        values = document.get("resets")
+        if not isinstance(values, list):
+            raise EvidenceError("invalid-reset-markers")
+        seen = set()
+        for value in values:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {
+                    "gesture_index",
+                    "time_ns",
+                    "from_offset_pt",
+                    "to_offset_pt",
+                    "waited_ms",
+                    "timed_out",
+                }
+                or not _integer(value.get("gesture_index"))
+                or not 1 <= value["gesture_index"] <= gesture_count
+                or value["gesture_index"] in seen
+                or not _integer(value.get("time_ns"))
+                or value["time_ns"] < 0
+                or not _integer(value.get("from_offset_pt"))
+                or abs(value["from_offset_pt"]) >= 1 << 31
+                or not _integer(value.get("to_offset_pt"))
+                or abs(value["to_offset_pt"]) >= 1 << 31
+                or not _integer(value.get("waited_ms"))
+                or not 0 <= value["waited_ms"] < 60_000
+                or not _integer(value.get("timed_out"))
+                or value["timed_out"] not in (0, 1)
+            ):
+                raise EvidenceError("invalid-reset-markers")
+            index = value["gesture_index"]
+            contact = contacts[index - 1]
+            if value["time_ns"] > contact["start_ns"]:
+                raise EvidenceError("reset-marker-outside-gesture")
+            if index > 1 and value["time_ns"] < contacts[index - 2]["end_ns"]:
+                raise EvidenceError("reset-marker-outside-gesture")
+            seen.add(index)
+            resets.append(value)
+        resets.sort(key=lambda value: value["time_ns"])
+    reset_wait_timeouts = []
+    if version == PAGE_MARKER_FORMAT_VERSION:
+        values = document.get("reset_wait_timeouts")
+        if not isinstance(values, list):
+            raise EvidenceError("invalid-reset-timeout-markers")
+        for value in values:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"gesture_index", "time_ns", "waited_ms"}
+                or not _integer(value.get("gesture_index"))
+                or not 1 <= value["gesture_index"] <= gesture_count
+                or not _integer(value.get("time_ns"))
+                or value["time_ns"] < 0
+                or not _integer(value.get("waited_ms"))
+                or not 0 <= value["waited_ms"] < 60_000
+            ):
+                raise EvidenceError("invalid-reset-timeout-markers")
+            index = value["gesture_index"]
+            if (
+                value["time_ns"] > contacts[index - 1]["start_ns"]
+                or (
+                    index > 1
+                    and value["time_ns"] < contacts[index - 2]["end_ns"]
+                )
+            ):
+                raise EvidenceError("reset-timeout-marker-outside-gesture")
+            reset_wait_timeouts.append(value)
+        reset_wait_timeouts.sort(key=lambda value: value["time_ns"])
+        for reset in resets:
+            if reset["timed_out"] and not any(
+                timeout["gesture_index"] == reset["gesture_index"]
+                and timeout["time_ns"] <= reset["time_ns"]
+                for timeout in reset_wait_timeouts
+            ):
+                raise EvidenceError("missing-reset-timeout-marker")
+    return (
+        contacts,
+        coasts,
+        boundaries,
+        supports_boundaries,
+        resets,
+        reset_wait_timeouts,
+        version == PAGE_MARKER_FORMAT_VERSION,
+    )
 
 
 def _events(directory: Path) -> list[dict]:
@@ -548,9 +632,15 @@ def _score(directory: Path) -> dict:
     page = receipt["page"]
     page_code = PAGES.index(page) + 1
     gestures = receipt["gestures"]
-    contacts, coasts, boundaries, supports_boundaries = _markers(
-        directory, len(gestures), page_code
-    )
+    (
+        contacts,
+        coasts,
+        boundaries,
+        supports_boundaries,
+        resets,
+        reset_wait_timeouts,
+        supports_driver_markers,
+    ) = _markers(directory, len(gestures), page_code)
     legacy_proxies: dict[int, int] = {}
     proxy_status = "not-needed"
     if not supports_boundaries:
@@ -693,18 +783,54 @@ def _score(directory: Path) -> dict:
                 window["issues"] = sorted(set(window["issues"] + gesture_issues))
                 if window["gated"]:
                     window["measurement_status"] = "inconclusive"
-        scored.append(
-            {
-                "index": gesture["index"],
-                "direction": gesture["direction"],
-                "windows": windows,
-                "boundary": {
-                    "time_ns": boundary_ns,
-                    "source": boundary_source,
-                },
-                "issues": gesture_issues,
-            }
-        )
+        gesture_report = {
+            "index": gesture["index"],
+            "direction": gesture["direction"],
+            "windows": windows,
+            "boundary": {
+                "time_ns": boundary_ns,
+                "source": boundary_source,
+            },
+            "issues": gesture_issues,
+        }
+        if supports_driver_markers:
+            attributed_resets = [
+                {
+                    **reset,
+                    "contact_offset_ms": round(
+                        (reset["time_ns"] - contact["start_ns"]) / 1_000_000,
+                        3,
+                    ),
+                }
+                for reset in resets
+                if reset["gesture_index"] == gesture["index"]
+            ]
+            attributed_timeouts = [
+                {
+                    **timeout,
+                    "contact_offset_ms": round(
+                        (timeout["time_ns"] - contact["start_ns"]) / 1_000_000,
+                        3,
+                    ),
+                }
+                for timeout in reset_wait_timeouts
+                if timeout["gesture_index"] == gesture["index"]
+            ]
+            gesture_report.update({
+                "driver_resets": attributed_resets,
+                "driver_reset_wait_timeouts": attributed_timeouts,
+                "driver_markers": sorted(
+                    [
+                        {"kind": "PerfDriverReset", **marker}
+                        for marker in attributed_resets
+                    ] + [
+                        {"kind": "PerfDriverResetWaitTimeout", **marker}
+                        for marker in attributed_timeouts
+                    ],
+                    key=lambda marker: marker["time_ns"],
+                ),
+            })
+        scored.append(gesture_report)
 
     for earlier, later in zip(scored, scored[1:]):
         earlier_index = earlier["index"] - 1
@@ -774,7 +900,18 @@ def _score(directory: Path) -> dict:
         event for event in events
         if contacts[0]["start_ns"] <= event["time_ns"] <= coasts[-1]["end_ns"]
     ]
-    return {
+    assumptions = [
+        "frame presentation time is Frame Lifetimes start plus duration",
+        "contact and coast endpoints come only from UUID-attributed shared signposts",
+        "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle and coast boundary",
+        "post-boundary is report-only and spans the boundary to the modeled fast-coast cutoff",
+        "v2 captures lack boundary signposts and may use the Scroll_Deceleration sy proxy",
+        "partial-coast travel is unknown because no intermediate offset marker is emitted",
+        "per-gesture contact and fast-coast rows are descriptive; pooled runs are gated",
+        "pooled contact qualifies at 300 intervals; pooled fast-coast gates any sample",
+        "tail, fixed-400ms and moving are report-only",
+    ]
+    result = {
         "status": status,
         "page": page,
         "page_code": page_code,
@@ -805,18 +942,17 @@ def _score(directory: Path) -> dict:
         "pooled": pooled,
         "gestures": scored,
         "issues": sorted(set(issues)),
-        "assumptions": [
-            "frame presentation time is Frame Lifetimes start plus duration",
-            "contact and coast endpoints come only from UUID-attributed shared signposts",
-            "fast-coast uses ln(300 / abs(v0)) / ln(rate_per_ms), clamped to native settle and coast boundary",
-            "post-boundary is report-only and spans the boundary to the modeled fast-coast cutoff",
-            "v2 captures lack boundary signposts and may use the Scroll_Deceleration sy proxy",
-            "partial-coast travel is unknown because no intermediate offset marker is emitted",
-            "per-gesture contact and fast-coast rows are descriptive; pooled runs are gated",
-            "pooled contact qualifies at 300 intervals; pooled fast-coast gates any sample",
-            "tail, fixed-400ms and moving are report-only",
-        ],
+        "assumptions": assumptions,
     }
+    if supports_driver_markers:
+        result.update({
+            "driver_reset_count": len(resets),
+            "driver_reset_wait_timeout_count": len(reset_wait_timeouts),
+        })
+        assumptions.append(
+            "driver scroll resets are report-only and retain numeric offsets plus wait time",
+        )
+    return result
 
 
 def score(directory: Path) -> dict:

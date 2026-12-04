@@ -265,6 +265,9 @@ class MarkerTests(unittest.TestCase):
         image="AABBCCDD-1122-3344-5566-001122334455",
         *,
         boundary=False,
+        reset=False,
+        reset_timed_out=False,
+        reset_timeout=False,
     ):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
@@ -289,6 +292,23 @@ class MarkerTests(unittest.TestCase):
                 "8",
                 "route=15",
             ))
+        if reset:
+            rows.append((
+                "9",
+                "Event",
+                "PerfDriverReset",
+                "",
+                "index=1 from_offset=-2,400 to_offset=1,200 "
+                f"waited_ms=1,302 timed_out={int(reset_timed_out)}",
+            ))
+        if reset_timeout:
+            rows.append((
+                "8",
+                "Event",
+                "PerfDriverResetWaitTimeout",
+                "",
+                "index=1 waited_ms=2,001",
+            ))
         for stamp, event_type, name, identifier, message in rows:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
                 <process><pid>12</pid></process><event-type>{event_type}</event-type>
@@ -309,8 +329,10 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(parsed["coasts"][0]["release_velocity_pt_s"], 1_250)
         self.assertEqual(parsed["coasts"][0]["deceleration_rate_ppm"], 998_000)
         self.assertEqual(parsed["coasts"][0]["travel"], 720)
-        self.assertEqual(parsed["version"], 3)
+        self.assertEqual(parsed["version"], 4)
         self.assertEqual(parsed["boundaries"], [])
+        self.assertEqual(parsed["resets"], [])
+        self.assertEqual(parsed["reset_wait_timeouts"], [])
         self.assertNotIn("identifier", json.dumps(parsed))
         with self.assertRaisesRegex(capture.CaptureError, "marker image"):
             capture.named_page_intervals(
@@ -329,6 +351,58 @@ class MarkerTests(unittest.TestCase):
             "coast_index": 1,
             "time_ns": 25,
         }])
+
+    def test_driver_reset_is_an_exact_target_authored_numeric_marker(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, reset=True), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["resets"], [{
+            "gesture_index": 1,
+            "time_ns": 9,
+            "from_offset_pt": -2_400,
+            "to_offset_pt": 1_200,
+            "waited_ms": 1_302,
+            "timed_out": 0,
+        }])
+
+    def test_driver_reset_timeout_is_an_exact_numeric_marker(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, reset_timeout=True), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["reset_wait_timeouts"], [{
+            "gesture_index": 1,
+            "time_ns": 8,
+            "waited_ms": 2_001,
+        }])
+
+    def test_timed_out_driver_reset_requires_its_timeout_marker(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        with self.assertRaisesRegex(capture.CaptureError, "no matching timeout"):
+            capture.named_page_intervals(
+                self.page_export(image, reset=True, reset_timed_out=True),
+                12,
+                image,
+                "suggestions",
+            )
+
+        parsed = capture.named_page_intervals(
+            self.page_export(
+                image,
+                reset=True,
+                reset_timed_out=True,
+                reset_timeout=True,
+            ),
+            12,
+            image,
+            "suggestions",
+        )
+        self.assertEqual(parsed["resets"][0]["timed_out"], 1)
 
     def test_scoped_marker_image_is_resolved_across_instruments_references(self):
         image = "aabbccdd-1122-3344-5566-001122334455"
