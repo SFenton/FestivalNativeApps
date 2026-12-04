@@ -36,6 +36,7 @@ MISSING_SLOT_OWNER_EARLY_NS = 27_500_000
 MISSING_SLOT_OWNER_LATE_NS = 23_500_000
 DISPATCH_FRAME_LATENCY_NS = 26_000_000
 DISPATCH_FRAME_LATENCY_TOLERANCE_NS = 600_000
+MOTION_UPDATE_GRID_TOLERANCE_NS = 1_000_000
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -56,6 +57,7 @@ SLOW_INTERVAL_CLASSIFICATIONS = (
     "hole",
     "rate-transition",
     "app-late",
+    "stationary-hold",
     "static-press",
     "ramp-motion-lost",
     "unknown",
@@ -544,14 +546,14 @@ def _decimal_ns(value: str | None) -> int | None:
 
 def _optional_signpost_evidence(
     directory: Path,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
-    """Pair UIKit/CA spans and retained Scroll_Dragging offset telemetry."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[int, int], str]:
+    """Pair UIKit/CA spans and retain exact touch and offset telemetry."""
     plain = directory / "os-signpost.xml"
     compressed = directory / "os-signpost.xml.gz"
     if plain.is_file() and compressed.is_file():
-        return [], [], "ambiguous-os-signpost.xml"
+        return [], [], {}, "ambiguous-os-signpost.xml"
     if not plain.is_file() and not compressed.is_file():
-        return [], [], "missing"
+        return [], [], {}, "missing"
     try:
         if compressed.is_file():
             with gzip.open(compressed, "rt", encoding="utf-8") as stream:
@@ -559,7 +561,7 @@ def _optional_signpost_evidence(
         else:
             root = ET.fromstring(plain.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ET.ParseError):
-        return [], [], "invalid-os-signpost.xml"
+        return [], [], {}, "invalid-os-signpost.xml"
     ids = {value.get("id"): value for value in root.iter() if value.get("id")}
 
     def resolved(element: ET.Element) -> ET.Element:
@@ -575,6 +577,7 @@ def _optional_signpost_evidence(
     seen_spans: dict[tuple[str, str, str, int, int, bool], int] = {}
     spans = []
     drag_offsets = []
+    touch_begans: dict[int, set[int]] = {}
     for row in root.iter("row"):
         values = list(row)
         if len(values) < 13:
@@ -591,8 +594,19 @@ def _optional_signpost_evidence(
             timestamp is None
             or not isinstance(thread, str)
             or not isinstance(identifier, str)
-            or name not in {"UpdateSequence", "Commit", "Scroll_Dragging"}
+            or name not in {
+                "UpdateSequence",
+                "Commit",
+                "Scroll_Dragging",
+                "PerfTouchGestureBegan",
+            }
         ):
+            continue
+        if name == "PerfTouchGestureBegan":
+            message = formatted(values[11]) or ""
+            match = re.search(r"\bindex=(\d+)", message)
+            if event_type == "Event" and match is not None:
+                touch_begans.setdefault(int(match.group(1)), set()).add(timestamp)
             continue
         key = (name, identifier, thread, category)
         if event_type == "Begin":
@@ -637,14 +651,19 @@ def _optional_signpost_evidence(
                             "main": on_main,
                             "stalled": stalled,
                         })
-    return spans, drag_offsets, "available"
+    resolved_touch_begans = {
+        index: next(iter(timestamps))
+        for index, timestamps in touch_begans.items()
+        if index > 0 and len(timestamps) == 1
+    }
+    return spans, drag_offsets, resolved_touch_begans, "available"
 
 
 def _optional_signpost_spans(
     directory: Path,
 ) -> tuple[list[dict[str, Any]], str]:
     """Load paired UpdateSequence and Commit signposts."""
-    spans, _, status = _optional_signpost_evidence(directory)
+    spans, _, _, status = _optional_signpost_evidence(directory)
     return spans, status
 
 
@@ -1059,6 +1078,186 @@ def _dispatch_update(
     )
 
 
+def _stationary_hold_motion(
+    contact: dict[str, Any],
+    touch_started_ns: int | None,
+    move_started_ns: int | None,
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+    drag_offsets: list[dict[str, Any]] | None,
+    *,
+    move_start_is_fallback: bool = False,
+) -> dict[str, Any] | None:
+    """Resolve R16's first moving UpdateSequence and its first app frame."""
+    if (
+        touch_started_ns is None
+        or move_started_ns is None
+        or move_start_is_fallback
+    ):
+        return None
+    updates = _main_updates(spans)
+    dispatch = next(
+        (
+            update for update in updates
+            if update["start_ns"] <= move_started_ns <= update["end_ns"]
+        ),
+        None,
+    )
+    if dispatch is None or dispatch["start_ns"] >= contact["end_ns"]:
+        return None
+    offset_count = _drag_offsets_for_contact(contact, drag_offsets)
+    if offset_count is None:
+        return None
+    dispatch_index = updates.index(dispatch)
+    counted_updates = [
+        update for update in updates
+        if (
+            dispatch["start_ns"]
+            <= update["start_ns"]
+            < contact["end_ns"]
+        )
+    ]
+    update_count = max(0, len(counted_updates) - 1)
+    app_frames = _app_frame_update_owners(frames, spans)
+    dispatch_frames = sorted(
+        app_frames.get(id(dispatch), []),
+        key=lambda frame: frame["presented_ns"],
+    )
+
+    def on_time(frame: dict[str, Any], update: dict[str, Any]) -> bool:
+        return (
+            abs(
+                frame["presented_ns"]
+                - update["start_ns"]
+                - DISPATCH_FRAME_LATENCY_NS
+            ) <= DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+            and frame.get("hitch_ms", 0) == 0
+        )
+
+    def not_late(frame: dict[str, Any], update: dict[str, Any]) -> bool:
+        return (
+            frame["presented_ns"]
+            - update["start_ns"]
+            <= DISPATCH_FRAME_LATENCY_NS
+            + DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+            and frame.get("hitch_ms", 0) == 0
+        )
+
+    if (
+        offset_count == update_count
+        and dispatch_frames
+        and on_time(dispatch_frames[0], dispatch)
+    ):
+        motion = dispatch
+        motion_frame = dispatch_frames[0]
+        delayed = False
+    elif (
+        offset_count == update_count - 1
+        and dispatch_index + 1 < len(updates)
+        and (
+            not dispatch_frames
+            or not_late(dispatch_frames[0], dispatch)
+        )
+    ):
+        motion = updates[dispatch_index + 1]
+        if (
+            abs(
+                motion["start_ns"]
+                - dispatch["start_ns"]
+                - VSYNC_120_NS
+            ) > MOTION_UPDATE_GRID_TOLERANCE_NS
+            or motion["start_ns"] >= contact["end_ns"]
+        ):
+            return None
+        motion_frames = sorted(
+            app_frames.get(id(motion), []),
+            key=lambda frame: frame["presented_ns"],
+        )
+        if not motion_frames or not on_time(motion_frames[0], motion):
+            return None
+        motion_frame = motion_frames[0]
+        delayed = True
+    else:
+        return None
+    return {
+        "dispatch": dispatch,
+        "motion": motion,
+        "first_frame": motion_frame,
+        "d_plus_one": delayed,
+    }
+
+
+def _stationary_hold_intervals(
+    contact: dict[str, Any],
+    touch_started_ns: int,
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+    slow_interval_classifications: dict[tuple[int, int], str],
+    motion: dict[str, Any] | None,
+) -> list[tuple[int, int]]:
+    """Return passing and slow contact intervals excluded by R16 stationary hold."""
+    if motion is None:
+        return []
+    updates = _main_updates(spans)
+    app_frame_updates = _app_frame_update_owners(frames, spans)
+    first_motion = motion["motion"]
+    first_frame = motion["first_frame"]
+    selected = [
+        frame for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    result = []
+    for earlier, later in zip(selected, selected[1:]):
+        interval = (earlier["presented_ns"], later["presented_ns"])
+        if (
+            later["presented_ns"] > first_frame["presented_ns"]
+            or slow_interval_classifications.get(interval) == "app-late"
+        ):
+            continue
+        if interval[1] - interval[0] > PRESENTATION_BUDGET_NS:
+            slot_owners = _missing_slot_owners(earlier, later, spans)
+            if slot_owners is None or any(
+                owner is None
+                or owner["start_ns"] < touch_started_ns
+                or owner["start_ns"] >= first_motion["start_ns"]
+                or id(owner) in app_frame_updates
+                for owner in slot_owners
+            ):
+                continue
+
+        if later is first_frame:
+            result.append(interval)
+            continue
+        lifetime_start = later.get("lifetime_start_ns")
+        render_start = later.get("render_start_ns")
+        server_only = (
+            isinstance(lifetime_start, int)
+            and isinstance(render_start, int)
+            and render_start - lifetime_start < APP_FRAME_RENDER_DELAY_NS
+        )
+        ending_update = _update_owning_frame(later, updates)
+        owned_frames = (
+            app_frame_updates.get(id(ending_update), [])
+            if ending_update is not None
+            else []
+        )
+        is_not_late_app_frame = (
+            ending_update is not None
+            and touch_started_ns
+            <= ending_update["start_ns"]
+            < first_motion["start_ns"]
+            and any(frame is later for frame in owned_frames)
+            and later["presented_ns"]
+            - ending_update["start_ns"]
+            <= DISPATCH_FRAME_LATENCY_NS
+            + DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+            and later.get("hitch_ms", 0) == 0
+        )
+        if server_only or is_not_late_app_frame:
+            result.append(interval)
+    return result
+
+
 def _touch_down_ramp_evidence(
     contact: dict[str, Any],
     swaps: list[dict[str, str | None]],
@@ -1287,6 +1486,155 @@ def _graded_static_press_intervals(
     ][:STATIC_PRESS_MAX_PER_CONTACT]
 
 
+def _contact_exclusion_evidence(
+    contact: dict[str, Any],
+    touch_started_ns: int | None,
+    move_started_ns: int | None,
+    swaps: list[dict[str, str | None]],
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+    slow_interval_classifications: dict[tuple[int, int], str],
+    drag_offsets: list[dict[str, Any]] | None,
+    *,
+    move_start_is_fallback: bool = False,
+) -> dict[str, Any]:
+    """Resolve stationary hold, static press and touch-down ramp as one union."""
+    motion = _stationary_hold_motion(
+        contact,
+        touch_started_ns,
+        move_started_ns,
+        frames,
+        spans,
+        drag_offsets,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    static_press_intervals = (
+        []
+        if motion is not None
+        else _graded_static_press_intervals(
+            contact,
+            move_started_ns,
+            swaps,
+            frames,
+            spans,
+            slow_interval_classifications,
+            move_start_is_fallback=move_start_is_fallback,
+            drag_offsets=drag_offsets,
+        )
+    )
+    stationary_hold_intervals = _stationary_hold_intervals(
+        contact,
+        touch_started_ns,
+        frames,
+        spans,
+        slow_interval_classifications,
+        motion,
+    )
+    ramp_motion_lost_candidates = (
+        []
+        if static_press_intervals
+        else _touch_down_ramp_motion_lost_intervals(
+            contact,
+            swaps,
+            frames,
+            move_started_ns,
+            spans,
+            move_start_is_fallback=move_start_is_fallback,
+        )
+    )
+    ramp_motion_lost_intervals = [
+        interval
+        for interval in ramp_motion_lost_candidates
+        if (
+            slow_interval_classifications.get(interval) != "app-late"
+            and (
+                motion is None
+                or not motion["d_plus_one"]
+                or interval[1] > motion["first_frame"]["presented_ns"]
+            )
+        )
+    ]
+    ramp_intervals = _graded_touch_down_ramp_intervals(
+        contact,
+        swaps,
+        frames,
+        slow_interval_classifications,
+        static_press_intervals=set(static_press_intervals),
+        move_started_ns=move_started_ns,
+        spans=spans,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    classifications = dict(slow_interval_classifications)
+    for interval in static_press_intervals:
+        classifications[interval] = "static-press"
+    for interval in ramp_motion_lost_intervals:
+        classifications[interval] = "ramp-motion-lost"
+    for interval in stationary_hold_intervals:
+        classifications[interval] = "stationary-hold"
+    return {
+        "motion": motion,
+        "static_press_intervals": static_press_intervals,
+        "stationary_hold_intervals": stationary_hold_intervals,
+        "ramp_intervals": ramp_intervals,
+        "ramp_motion_lost_intervals": ramp_motion_lost_intervals,
+        "classifications": classifications,
+        "excluded_intervals": (
+            set(static_press_intervals)
+            | set(stationary_hold_intervals)
+            | set(ramp_intervals)
+        ),
+    }
+
+
+def _masked_late_app_frame_offsets(
+    contact: dict[str, Any],
+    touch_started_ns: int,
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+    excluded_intervals: set[tuple[int, int]],
+) -> list[float]:
+    """Return late owned app frames masked by on-budget surrounding intervals."""
+    selected = [
+        frame for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    updates = _main_updates(spans)
+    app_frame_updates = _app_frame_update_owners(frames, spans)
+    offsets = []
+    for previous, frame, following in zip(
+        selected, selected[1:], selected[2:]
+    ):
+        left = (previous["presented_ns"], frame["presented_ns"])
+        right = (frame["presented_ns"], following["presented_ns"])
+        if (
+            left in excluded_intervals
+            or right in excluded_intervals
+            or left[1] - left[0] > PRESENTATION_BUDGET_NS
+            or right[1] - right[0] > PRESENTATION_BUDGET_NS
+        ):
+            continue
+        owner = _update_owning_frame(frame, updates)
+        owned_frames = (
+            app_frame_updates.get(id(owner), []) if owner is not None else []
+        )
+        if (
+            not any(candidate is frame for candidate in owned_frames)
+            or (
+                frame["presented_ns"]
+                - owner["start_ns"]
+                <= DISPATCH_FRAME_LATENCY_NS
+                + DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+                and frame.get("hitch_ms", 0) == 0
+            )
+        ):
+            continue
+        offsets.append(round(
+            (frame["presented_ns"] - touch_started_ns) / 1_000_000,
+            3,
+        ))
+    return offsets
+
+
 def _window(
     name: str,
     start_ns: int,
@@ -1464,7 +1812,7 @@ def _pooled_window(
     elif report_only:
         status = "report-only"
     elif len(values) < minimum_intervals:
-        status = "descriptive"
+        status = "inconclusive" if name == "contact" else "descriptive"
     else:
         status = "pass" if p99 <= PRESENTATION_BUDGET_NS else "miss"
     return {
@@ -1635,23 +1983,12 @@ def _score(directory: Path) -> dict:
     (
         signpost_spans,
         drag_offsets,
+        touch_begans,
         signpost_evidence_status,
     ) = _optional_signpost_evidence(directory)
-    exclusion_signpost_spans = [
-        span for span in signpost_spans if not span.get("stalled", False)
-    ]
-    exclusion_slow_interval_classifications = _slow_interval_classification_map(
-        frames,
-        swap_rows,
-        exclusion_signpost_spans,
+    slow_interval_classifications = _slow_interval_classification_map(
+        frames, swap_rows, signpost_spans
     )
-    slow_interval_classifications = dict(
-        exclusion_slow_interval_classifications
-    )
-    slow_interval_classifications.update({
-        interval: "app-late"
-        for interval in _app_late_intervals(frames, signpost_spans)
-    })
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
     move_starts, move_start_evidence = _move_start_evidence(
@@ -1659,6 +1996,8 @@ def _score(directory: Path) -> dict:
     )
     issues: list[str] = []
     scored = []
+    stationary_hold_rows = []
+    masked_late_app_rows = []
 
     for gesture, contact, coast in zip(gestures, contacts, paired_coasts):
         try:
@@ -1737,38 +2076,32 @@ def _score(directory: Path) -> dict:
             )
             coast_end = coast["end_ns"]
 
-        static_press_intervals = _graded_static_press_intervals(
+        exclusion_evidence = _contact_exclusion_evidence(
             contact,
+            touch_begans.get(gesture["index"]),
             move_starts.get(gesture["index"]),
             swap_rows,
             frames,
-            exclusion_signpost_spans,
+            signpost_spans,
             slow_interval_classifications,
+            drag_offsets,
             move_start_is_fallback=move_start_evidence == "fallback",
-            drag_offsets=drag_offsets,
         )
-        contact_classifications = dict(slow_interval_classifications)
-        for interval in static_press_intervals:
-            contact_classifications[interval] = "static-press"
-        ramp_motion_lost_candidates = (
-            []
-            if static_press_intervals
-            else _touch_down_ramp_motion_lost_intervals(
-                contact,
-                swap_rows,
-                frames,
-                move_starts.get(gesture["index"]),
-                exclusion_signpost_spans,
-                move_start_is_fallback=move_start_evidence == "fallback",
-            )
-        )
-        ramp_motion_lost_intervals = [
-            interval
-            for interval in ramp_motion_lost_candidates
-            if slow_interval_classifications.get(interval) != "app-late"
+        static_press_intervals = exclusion_evidence["static_press_intervals"]
+        stationary_hold_intervals = exclusion_evidence[
+            "stationary_hold_intervals"
         ]
-        for interval in ramp_motion_lost_intervals:
-            contact_classifications[interval] = "ramp-motion-lost"
+        ramp_motion_lost_intervals = exclusion_evidence[
+            "ramp_motion_lost_intervals"
+        ]
+        excluded_ramp_intervals = exclusion_evidence["ramp_intervals"]
+        contact_classifications = exclusion_evidence["classifications"]
+        excluded_contact_intervals = exclusion_evidence["excluded_intervals"]
+        stationary_hold_rows.extend({
+            "gesture": gesture["index"],
+            "interval": interval,
+            "slow": interval[1] - interval[0] > PRESENTATION_BUDGET_NS,
+        } for interval in stationary_hold_intervals)
         raw_contact = _window(
             "drag-begin-to-release",
             contact["start_ns"],
@@ -1781,18 +2114,18 @@ def _score(directory: Path) -> dict:
             gate_role="contact",
             slow_interval_classifications=contact_classifications,
         )
-        excluded_ramp_intervals = _graded_touch_down_ramp_intervals(
+        masked_late_app_offsets = _masked_late_app_frame_offsets(
             contact,
-            swap_rows,
+            touch_begans.get(gesture["index"], gesture_start),
             frames,
-            exclusion_slow_interval_classifications,
-            static_press_intervals=set(static_press_intervals),
-            move_started_ns=move_starts.get(gesture["index"]),
-            spans=exclusion_signpost_spans,
-            move_start_is_fallback=move_start_evidence == "fallback",
+            signpost_spans,
+            excluded_contact_intervals,
         )
-        excluded_contact_intervals = set(static_press_intervals)
-        excluded_contact_intervals.update(excluded_ramp_intervals)
+        if masked_late_app_offsets:
+            masked_late_app_rows.append({
+                "gesture": gesture["index"],
+                "offsets_ms": masked_late_app_offsets,
+            })
         windows = {
             "contact": _window(
                 "drag-begin-to-release",
@@ -1893,6 +2226,10 @@ def _score(directory: Path) -> dict:
             "issues": gesture_issues,
         }
         gesture_report["static_press_excluded"] = bool(static_press_intervals)
+        gesture_report["stationary_hold_excluded"] = bool(
+            stationary_hold_intervals
+        )
+        gesture_report["masked_late_app_frames"] = masked_late_app_offsets
         if swap_evidence_status == "available":
             gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
             gesture_report["ramp_motion_lost"] = bool(ramp_motion_lost_intervals)
@@ -2024,10 +2361,10 @@ def _score(directory: Path) -> dict:
                 swap_rows,
                 frames,
                 move_starts.get(gesture["index"]),
-                exclusion_signpost_spans,
+                signpost_spans,
                 move_start_is_fallback=move_start_evidence == "fallback",
             )
-            if exclusion_slow_interval_classifications.get((left, right))
+            if slow_interval_classifications.get((left, right))
             not in {"app-late", "hole"}
         ]
         pooled["touch_down_ramp"] = {
@@ -2054,7 +2391,7 @@ def _score(directory: Path) -> dict:
                 move_starts.get(gesture["index"]),
                 swap_rows,
                 frames,
-                exclusion_signpost_spans,
+                signpost_spans,
                 slow_interval_classifications,
                 move_start_is_fallback=move_start_evidence == "fallback",
                 drag_offsets=drag_offsets,
@@ -2082,6 +2419,19 @@ def _score(directory: Path) -> dict:
             "gestures": [],
             "availability": "unavailable",
         }
+    pooled["stationary_hold"] = {
+        "count": len(stationary_hold_rows),
+        "slow": sum(row["slow"] for row in stationary_hold_rows),
+        "gestures": sorted({
+            row["gesture"] for row in stationary_hold_rows
+        }),
+    }
+    pooled["masked_late_app_frames"] = {
+        "count": sum(
+            len(row["offsets_ms"]) for row in masked_late_app_rows
+        ),
+        "gestures": masked_late_app_rows,
+    }
     if (
         issues
         or any(gesture["issues"] for gesture in scored)
@@ -2195,6 +2545,15 @@ def _score(directory: Path) -> dict:
     result["slow_interval_evidence"]["static_press"] = (
         "available" if static_press_available else "unavailable"
     )
+    stationary_hold_available = (
+        signpost_evidence_status == "available"
+        and move_start_evidence == "signpost"
+        and bool(drag_offsets)
+        and all(gesture["index"] in touch_begans for gesture in gestures)
+    )
+    result["slow_interval_evidence"]["stationary_hold"] = (
+        "available" if stationary_hold_available else "unavailable"
+    )
     if move_start_evidence == "fallback":
         result["slow_interval_evidence"]["move_start_fallback_rule"] = (
             "PerfTouchGestureBegan + press_duration + dwell_duration"
@@ -2211,6 +2570,13 @@ def _score(directory: Path) -> dict:
         "Scroll_Dragging offsets are checked when target-attributed telemetry is available"
         if drag_offsets
         else "Scroll_Dragging offsets are unavailable; the optional content-count cross-check is skipped"
+    )
+    assumptions.append(
+        "stationary-hold uses Stalls-inclusive main UpdateSequence spans, "
+        "requires signpost move-start and offsets evidence, and is skipped when M cannot be resolved"
+    )
+    assumptions.append(
+        "masked_late_app_frames is a report-only diagnostic; it counts no scored presentation gap"
     )
     return result
 
