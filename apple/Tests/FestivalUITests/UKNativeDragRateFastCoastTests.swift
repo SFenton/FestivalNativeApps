@@ -25,7 +25,7 @@ struct UKNativeDragRateFastCoastTests {
         for elapsed in [0.0, 0.05] {
             let tracking = true
             let trackingReleasedSinceRelease = false
-            #expect(UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+            #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
                 .init(
                     speedPointsPerSecond: UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed,
                     atBoundary: false,
@@ -35,7 +35,7 @@ struct UKNativeDragRateFastCoastTests {
                         trackingReleasedSinceRelease: trackingReleasedSinceRelease
                     )
                 )
-            ))
+            ) == nil)
         }
     }
 
@@ -51,48 +51,48 @@ struct UKNativeDragRateFastCoastTests {
             )
         )
         #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(context) == .touchDown)
-        #expect(!UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(context))
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(context) != nil)
     }
 
     @Test("The 100 ms grace remains a minimum after release")
     func minimumGraceOutlivesSlowSpeed() {
         let slow = UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed - 1
-        #expect(UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
             .init(
                 speedPointsPerSecond: slow,
                 atBoundary: false,
                 elapsed: UKPassiveNativeDragRateFastCoastPolicy.minimumGrace - 0.001,
                 touching: false
             )
-        ))
-        #expect(!UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+        ) == nil)
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
             .init(
                 speedPointsPerSecond: slow,
                 atBoundary: false,
                 elapsed: UKPassiveNativeDragRateFastCoastPolicy.minimumGrace,
                 touching: false
             )
-        ))
+        ) != nil)
     }
 
     @Test("The coast stays armed at 300 points per second and disarms below it")
     func speedThreshold() {
-        #expect(UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
             .init(
                 speedPointsPerSecond: UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed,
                 atBoundary: false,
                 elapsed: 0.1,
                 touching: false
             )
-        ))
-        #expect(!UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(
+        ) == nil)
+        #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(
             .init(
                 speedPointsPerSecond: UKPassiveNativeDragRateFastCoastPolicy.minimumSpeed - 0.01,
                 atBoundary: false,
                 elapsed: 0.1,
                 touching: false
             )
-        ))
+        ) != nil)
     }
 
     @Test("Boundary, touch and hard-cap inputs immediately disarm")
@@ -123,7 +123,7 @@ struct UKNativeDragRateFastCoastTests {
                 touching: false
             ),
         ] {
-            #expect(!UKPassiveNativeDragRateFastCoastPolicy.shouldRemainArmed(context))
+            #expect(UKPassiveNativeDragRateFastCoastPolicy.disarmReason(context) != nil)
         }
     }
 

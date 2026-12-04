@@ -27,14 +27,6 @@ struct UKPassiveNativeDragRateFastCoastPolicy {
         let touching: Bool
     }
 
-    /// Returns whether a decelerating release should retain its passive rate preference.
-    ///
-    /// - Parameter context: Current scalar coast state.
-    /// - Returns: `true` only while the fast coast remains eligible.
-    static func shouldRemainArmed(_ context: Context) -> Bool {
-        disarmReason(context) == nil
-    }
-
     /// Resolves the first policy reason that should end an active fast coast.
     ///
     /// - Parameter context: Current scalar coast state.
