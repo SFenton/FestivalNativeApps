@@ -533,3 +533,28 @@ Of 102 slow intervals across three dwell Songs runs, 81 fall in the stationary p
 - **Exit propagation:** confirmed (exit 2).
 
 Dispatched I32 (MAI): range priming for song-leaderboard plus the missing-receipt investigation.
+
+## T24: P3 (Notifications cell in-place rebind) — REJECTED
+
+| Capture | Exit | Graded p99/n/slow | Fast-coast p99/n/slow |
+|---|---|---|---|
+| P3 1 (d46a1206a) | 1 miss | 16.6695/342/10 | 8.3418/2531/9 |
+| P3 2 (d46a1206a) | 1 miss | 16.6695/343/12 | 8.3420/2530/7 |
+| Base (ec67b51b7) | 1 miss | 16.6695/333/12 | 8.3420/2552/11 |
+
+There is no gain: the slow frame at about +125 ms into each drag persists. On the iOS simulator, 2 of P3's own reuse tests fail: the rail returns `[lead, lead]`, and reused flag layout ≠ fresh layout. The branch is not merged.
+
+## I31 + I32 merged
+
+- **I31:** `UpdateCycle.Stalls` spans now feed `app-late`, and `ramp-motion-lost` is bounded to the first dispatch gap. On a rescore, Notifications' h10 slow intervals move from 11 ramp-motion-lost + 2 unknown to 13 app-late. Verdicts are unchanged.
+- **I32:**
+  - Range priming is on for Song Leaderboard.
+  - The missing receipt came from Instruments duplicating `PerfPlanComplete`. Duplicate one-shot rows are now tolerated, and failures write `capture-diagnostics.json`.
+  - `PerfRangePrimed` is now reported.
+- **Validation:** tools 611 OK, Swift perf 23/23, release build OK, guards 0 errors.
+
+## R16: stationary-hold rule ACCEPTED with amendments
+
+The full rule is in `research/R16-stationary-hold-review.md`. It depends on I31 (Stalls), adds a D+1 grid guard, removes hold intervals from both n and slow, and keeps the touch-down ramp. Non-dwell verdicts are unchanged, and all 14 dwell runs pass.
+
+R16 also found a scorer gap: a render-server-only frame can mask a late app frame (latency 34 ms, hitch 8.34 ms, while every interval reads 8.33 ms). I33 adds this as a report-only metric first.
