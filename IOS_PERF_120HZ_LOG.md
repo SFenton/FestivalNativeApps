@@ -313,3 +313,14 @@ I26 (MAI, perf/p2-symbol-effect-reuse e7fbe342e, worktree t3-d1f26556-937d3fb8d1
 Suggestions, Compete and Leaderboards PASS both gates (graded contact 0 slow). Notifications pooled graded contact 589/2 (passes); inconclusive only because reverse g17 starts at ~666 pt after g16 and reaches the top within 736 pt (no fast-coast): harness bug, finite reverse gestures need a reset to the bottom when the remaining range is short. Also every forward finite-page reset waits the full 2 s timeout (settle wait does not see a boundary-ending coast): harness bug. Both queued as I27 after I25. T16 dispatched: Songs I26 A/B (3+3) plus Rivals and Shop baseline.
 
 I25 (MAI, harness dbfd145dc..1ad6a1dd0; merged into shared as 62990a60b): driver PerfTouchMoveStarted signpost; report-only static-press label (no-damage update during the press, next frame on time, at most one per contact, precedence over touch-down-ramp); raw contact still reported. Offline rescore raw -> graded slow/n: h6-y sugg 7/313->0/306, 5/307->0/302; h6-y songs 3/325->1/323, 5/326->2/323 (g15 stall stays graded); h6-y compete 7/303->4/300; h6-y LB 8/305->2/299; h5-x songs 7->0, 7->0; h6-f1 sugg 10->0, 9->0. 587 tool tests pass. I27 (MAI, harness) dispatched for the finite-page reset-wait timeout and the reverse-gesture reset.
+
+## T16 + h7 rescore with static-press (scorer 62990a60b, move-start fallback)
+
+T16 (Terra): Songs BASE 32baf36f3 x3 vs I26 FIX e7fbe342e x3, plus Rivals and Shop. Rescored all h7 dirs (report.rescore.*), raw -> graded contact slow/n:
+- Songs BASE: 2/372->0/370, 4/371->0/367, 5/372->0/367. FIX: 4/369->0/365, 2/371->0/369, 6/371->0/365. Fast-coast 0-1 slow of ~780 (pass).
+- Suggestions 9/349->1/341, 8/342->0/334; Compete 6/340->0/334; Leaderboards 6/357->0/351; Rivals 7/347->1/341; Shop 7/358->0/351. Fast-coast 0 slow on all.
+- Notifications 1-4: graded 1/266, 0/268, 1/294, 0/294 (pooled pass); inconclusive on fast-coast (harness bugs, I27).
+
+All gradeable pages now PASS both gates on graded contact. I26 symbol-effect reuse: no measurable gain (both arms 0 graded; raw 3.67 vs 4.00 mean) and the g15 stall did not reproduce on BASE -> REJECTED per the no-gain rule (branch kept).
+
+I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/harness-page-fixes-2). Dispatched R9 (Opus review: are the ramp/static-press exclusions principled or gaming; empirical per-interval audit). T17 (Terra): 62990a60b with real PerfTouchMoveStarted on Player Profile x2, Suggestions, Songs. P1 branch merged with shared (e2c7ce525), waiting on I27 for the dwell A/B.
