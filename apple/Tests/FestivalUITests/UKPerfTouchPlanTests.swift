@@ -298,6 +298,34 @@ struct UKPerfTouchPlanTests {
         #expect(coast + 900 > 2_997)
     }
 
+    @Test func deepForwardRangeWaitRequiresExtensibleContent() {
+        #expect(UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: .deepFlicks,
+            direction: .forward,
+            canExtendContent: true
+        ))
+        #expect(!UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: .deepFlicks,
+            direction: .forward,
+            canExtendContent: false
+        ))
+        #expect(!UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: .deepFlicks,
+            direction: .reverse,
+            canExtendContent: true
+        ))
+        #expect(!UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: .flicks,
+            direction: .forward,
+            canExtendContent: true
+        ))
+        #expect(UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: .deepDrags,
+            direction: .forward,
+            canExtendContent: true
+        ))
+    }
+
     @Test func deepFlicksPreserveSixteenChainedContacts() throws {
         let gestures = (0..<16).map { index in
             """

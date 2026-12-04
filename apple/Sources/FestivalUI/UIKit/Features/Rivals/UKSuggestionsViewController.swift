@@ -1247,4 +1247,15 @@ final class UKSuggestionsViewController:
         }
     }
 }
+
+#if FST_PERF_TOUCH_DRIVER
+extension UKSuggestionsViewController: UKPerfTouchContentExtending {
+    var ukPerfCanExtendContent: Bool {
+        mode == .list
+            && inner == nil
+            && !collection.isHidden
+            && (viewModel.hasMore || viewModel.isLoadingMore)
+    }
+}
+#endif
 #endif
