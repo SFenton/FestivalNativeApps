@@ -1217,7 +1217,7 @@ def inapp_record(
         "driver": "inapp",
         "driver_caveat": (
             "In-process touches bypass backboardd's HID touch-rate boost; the driver "
-            "pre-arms its 120 Hz forcing link one frame before touch-began; "
+            "pre-arms its 120 Hz UI update link for three updates before touch-began; "
             "compare only with in-app-driver captures, not XCTest numbers."
         ),
         "conditions_at_drag_start": conditions,
@@ -1292,13 +1292,16 @@ def save_flick_markdown(path, report, *, replace=False):
         f"- Release velocities: `{','.join(map(str, report.get('release_velocities_pt_s', [])))}` pt/s",
         f"- Maximum witnessed scroll depth: `{cadence.get('max_scroll_depth_pt', 0)}` pt",
         f"- Continuation batches loaded: `{cadence.get('continuation_batches_loaded', 0)}`",
+        "- Slow-interval evidence: "
+        f"`display-swap={cadence.get('slow_interval_evidence', {}).get('display_swap', 'missing')}` "
+        f"`commit-signposts={cadence.get('slow_interval_evidence', {}).get('commit_signposts', 'missing')}`",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
         "## Pooled",
         "",
-        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Batches | Artwork | Publication | Notice |",
-        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
@@ -1309,11 +1312,14 @@ def save_flick_markdown(path, report, *, replace=False):
         if window is None:
             continue
         markers = window["marker_counts"]
+        classifications = window["slow_interval_classification_counts"]
         lines.append(
             f"| {name} | {window['gate_role']} | {window['measurement_status']} | "
             f"{window['interval_count']} | {milliseconds(window['p95_ns'])} | "
             f"{milliseconds(window['p99_ns'])} | {milliseconds(window['max_ns'])} | "
-            f"{window['over_budget_count']} | {markers['batch-append']} | "
+            f"{window['over_budget_count']} | {classifications['hole']} | "
+            f"{classifications['rate-transition']} | {classifications['app-late']} | "
+            f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
 
@@ -1327,15 +1333,15 @@ def save_flick_markdown(path, report, *, replace=False):
             "",
             "## Hitch attribution",
             "",
-            "| Window | Gesture | Start from gesture (ms) | End from gesture (ms) | Interval |",
-            "|:---|---:|---:|---:|---:|",
+            "| Window | Gesture | Start from gesture (ms) | End from gesture (ms) | Interval | Classification |",
+            "|:---|---:|---:|---:|---:|:---|",
         ])
         for window_name, hitch in hitches:
             lines.append(
                 f"| {window_name} | {hitch['gesture']} | "
                 f"{hitch['gesture_offset_start_ms']:.3f} | "
                 f"{hitch['gesture_offset_end_ms']:.3f} | "
-                f"{hitch['interval_ms']:.3f} ms |"
+                f"{hitch['interval_ms']:.3f} ms | `{hitch['classification']}` |"
             )
 
     marker_events = [
@@ -1403,8 +1409,8 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Per-gesture detail (descriptive)",
         "",
-        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Batches | Artwork | Publication | Notice |",
-        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
@@ -1412,13 +1418,17 @@ def save_flick_markdown(path, report, *, replace=False):
         ):
             window = gesture["windows"][name]
             markers = window["marker_counts"]
+            classifications = window["slow_interval_classification_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
             lines.append(
                 f"| {gesture['index']} | {gesture.get('coast_status', 'observed')} | "
                 f"{name} | {window['measurement_status']} | "
                 f"{window['interval_count']} | "
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
-                f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "
+                f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | "
+                f"{classifications['hole']} | {classifications['rate-transition']} | "
+                f"{classifications['app-late']} | {classifications['unknown']} | "
+                f"{travel} | "
                 f"{markers['batch-append']} | {markers['artwork']} | "
                 f"{markers['publication']} | {markers['notice']} |"
             )
