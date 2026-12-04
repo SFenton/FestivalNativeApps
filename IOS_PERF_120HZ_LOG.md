@@ -282,3 +282,7 @@ Report: research/R7-contact-rate-transition.md. Of 75 slow contact intervals in 
 Decisions: (a) DESIGN DECISION (c-strict) - exclude from the contact gate only the single slow interval per contact that ends on the first-motion/stale frame when the display was below 120 Hz 45-100 ms before touch-down and not app-late/hole; report it as a separate touch-down-ramp metric with raw contact still reported. Rejected c-wide (hides visible 60 Hz motion = gaming) and a post-settle 120 Hz hold (power cost vs ProMotion guidance, fixes only a driver-gap artefact). (b) Product P1: touch-down 120 Hz vote with 300 ms timeout, measured with an 80 ms dwell driver arm. (d2) Songs catch commit fix researched separately (R8).
 
 Dispatched: I23 (MAI, harness worktree): revert I22 driver, H1 scorer exclusion, finite-page reset-and-flick, 18 gestures, dwell option. I24 (MAI, new worktree perf/p1-touchdown-vote): P1. R8 (Opus): Songs catch commit.
+
+## T14 (Y, Notifications x2 pooled): inconclusive
+
+h7-y-notifications-1/2: contact 270/5 and 270/2 (pooled 540/7, over the floor(n/100)=5 limit, descriptive only); fast-coast 76/0 and 77/0 (ineligible, too few intervals); 11 reset timeouts per run. Max depth 1418 pt: the list is short, so most forward flicks push against the end (no coast) and resets time out. Retest after I23 (finite-page reset-and-flick, 18 gestures, touch-down-ramp scorer).
