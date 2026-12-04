@@ -391,3 +391,34 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
   - Start a check only on a real gap between presented frames.
   - Static-press requires every update behind the gap to have ended before the dispatch update, the dispatch frame at 26.0 ± 0.6 ms with no flags, and a matching `offsets` count.
   - The ramp grades every gap at or after the dispatch frame.
+
+## T18: I27 reset check and P1 dwell A/B (GPT-6.1 Terra), BASE `c78921c0c` vs P1 `2ffdd3c0b`, old scorer
+
+**Part A** (no dwell; slow intervals out of n):
+
+| Capture | Raw slow/n | Graded slow/n | Reset timeouts |
+|---|---|---|---|
+| Notifications 1 | 13/304 | 0/291 | 0 |
+| Notifications 1 retry | 10/302 | 0/292 | 0 |
+| Notifications 2 | 10/302 | 1/293 | 0 |
+| Songs | 2/372 | 1/371 (PASS) | 1 |
+| Compete | 6/341 | 0/335 (PASS) | 17 |
+
+- **Notifications:** reset timeouts went from about 11 to 0, but graded n is about 292, still under 300, so it stays inconclusive. It needs more gestures.
+- **Songs:** the earlier app exit did not recur.
+- **Compete, Leaderboards and Rivals:** still 17 reset timeouts per run. That is a harness bug I27 did not cover.
+
+**Part B** (`--dwell-ms 80`, two runs per arm). Columns are raw / ramp-excluded / graded / fast-coast slow:
+
+| Page | BASE | P1 |
+|---|---|---|
+| Suggestions | 14/3/11/0 | 22/4/18/2 |
+| Compete | 10/1/9/0 | 8/3/5/2 |
+| Leaderboards | 7/3/4/0 | 9/3/6/0 |
+| Rivals | 7/4/3/0 | 7/0/7/0 |
+| Songs | 68/0/68/2 | 73/0/73/1 |
+| **Total** | **106/11/95/2** | **119/10/109/5** |
+
+- **P1 is REJECTED.** It gives no gain: graded slow is 109 against 95, and fast-coast slow is 5 against 2. Its vote stayed within the 300 ms limit, with a median of about 98 ms.
+- **Dwell exposes a new class.** Songs with an 80 ms dwell has 32–39 slow intervals at 25–33 ms p99, with n of about 470, against 1 slow without dwell. Suggestions and Compete also miss with dwell.
+- **Open question:** are these stationary-hold gaps (no content change, so invisible) or real first-motion hitches after the display drops its rate during the hold? Analysis is due once the I28b scorer is in. The old scorer marks static-press `unavailable` in every live report (the R10 bug).
