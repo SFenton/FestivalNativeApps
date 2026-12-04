@@ -9,7 +9,7 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
     case deepDrags = "deep-drags"
 
     var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
-    var reservesModeledForwardCoast: Bool { self == .deepFlicks }
+    var reservesModeledCoast: Bool { self == .deepFlicks }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -18,7 +18,74 @@ enum UKPerfTouchDirection: String, Codable, Sendable {
     case reverse
 }
 
-/// Pure policy for waiting on content extension before a deep forward gesture.
+/// Pure range planning for a deep synthetic scroll gesture.
+struct UKPerfTouchRangePolicy {
+    static let fallbackViewportAllowance = 1.0
+
+    /// Resolves the remaining range in the gesture's movement direction.
+    ///
+    /// - Parameters:
+    ///   - offset: Current vertical content offset.
+    ///   - minimumOffset: Lower adjusted-content bound.
+    ///   - maximumOffset: Upper adjusted-content bound.
+    ///   - direction: Gesture movement direction.
+    /// - Returns: The non-negative range available in that direction.
+    static func remaining(
+        offset: Double,
+        minimumOffset: Double,
+        maximumOffset: Double,
+        direction: UKPerfTouchDirection
+    ) -> Double {
+        guard offset.isFinite, minimumOffset.isFinite, maximumOffset.isFinite,
+              minimumOffset <= maximumOffset else { return 0 }
+        switch direction {
+        case .forward:
+            return max(0, maximumOffset - offset)
+        case .reverse:
+            return max(0, offset - minimumOffset)
+        }
+    }
+
+    /// Resolves the point range needed for contact plus the expected release travel.
+    ///
+    /// - Parameters:
+    ///   - contactTravel: Planned synthetic-contact distance.
+    ///   - viewportHeight: Height of the native scroll viewport.
+    ///   - modeledCoastDistance: Modeled fast-coast travel, when the workload has an estimate.
+    /// - Returns: The expected total travel, or one viewport plus contact when no coast estimate exists.
+    static func requiredTravel(
+        contactTravel: Double,
+        viewportHeight: Double,
+        modeledCoastDistance: Double?
+    ) -> Double {
+        precondition(
+            contactTravel.isFinite && contactTravel >= 0
+                && viewportHeight.isFinite && viewportHeight >= 0
+        )
+        if let modeledCoastDistance {
+            precondition(modeledCoastDistance.isFinite && modeledCoastDistance >= 0)
+            return contactTravel + modeledCoastDistance
+        }
+        return contactTravel + viewportHeight * fallbackViewportAllowance
+    }
+
+    /// Resolves the adjusted-content end used to maximize travel for a gesture.
+    ///
+    /// - Parameters:
+    ///   - minimumOffset: Lower adjusted-content bound.
+    ///   - maximumOffset: Upper adjusted-content bound.
+    ///   - direction: Gesture movement direction.
+    /// - Returns: The top for a forward gesture, or the bottom for a reverse gesture.
+    static func resetTarget(
+        minimumOffset: Double,
+        maximumOffset: Double,
+        direction: UKPerfTouchDirection
+    ) -> Double {
+        direction == .forward ? minimumOffset : maximumOffset
+    }
+}
+
+/// Pure policy for waiting on content extension before a deep gesture.
 struct UKPerfTouchRangeWaitPolicy {
     enum Decision: Equatable, Sendable {
         case none
@@ -26,7 +93,7 @@ struct UKPerfTouchRangeWaitPolicy {
         case resetFinitePage
     }
 
-    /// Resolves deep-forward work after the available scroll range is measured.
+    /// Resolves deep work after the available scroll range is measured.
     ///
     /// - Parameters:
     ///   - needsRange: Whether the next flick lacks its required remaining range.
@@ -40,8 +107,11 @@ struct UKPerfTouchRangeWaitPolicy {
         direction: UKPerfTouchDirection,
         canExtendContent: Bool
     ) -> Decision {
-        guard needsRange, workload.isDeep, direction == .forward else { return .none }
-        return canExtendContent ? .waitForContent : .resetFinitePage
+        guard needsRange, workload.isDeep else { return .none }
+        if direction == .forward, canExtendContent {
+            return .waitForContent
+        }
+        return .resetFinitePage
     }
 
     /// Resolves whether a forward gesture may gain more range while the owner loads content.
@@ -62,7 +132,8 @@ struct UKPerfTouchRangeWaitPolicy {
 
 /// Pure scroll-state policy used before the perf driver repositions a list.
 struct UKPerfTouchScrollRest {
-    private static let stabilityTolerance = 0.001
+    private static let stabilityTolerance = 0.5
+    private static let boundaryTolerance = 0.001
     private(set) var restingFrameCount = 0
     private var restingOffset: Double?
 
@@ -75,15 +146,22 @@ struct UKPerfTouchScrollRest {
     ///   - isTracking: Whether a touch is tracking.
     ///   - isDragging: Whether the user is dragging.
     ///   - isDecelerating: Whether UIKit is decelerating or bouncing.
-    /// - Returns: `true` after the in-range resting state survives one additional frame.
+    ///   - settledSignal: An authoritative settle signal from the page's drag observer.
+    /// - Returns: `true` after the resting state survives one additional frame.
     mutating func observe(
         offset: Double,
         minimumOffset: Double,
         maximumOffset: Double,
         isTracking: Bool,
         isDragging: Bool,
-        isDecelerating: Bool
+        isDecelerating: Bool,
+        settledSignal: Bool = false
     ) -> Bool {
+        if settledSignal, offset.isFinite {
+            restingFrameCount = 2
+            restingOffset = offset
+            return true
+        }
         if Self.isSatisfied(
             offset: offset,
             minimumOffset: minimumOffset,
@@ -106,7 +184,7 @@ struct UKPerfTouchScrollRest {
         return restingFrameCount >= 2
     }
 
-    /// Returns whether UIKit is no longer touching or moving a finite, in-range offset.
+    /// Returns whether UIKit is no longer touching or moving a finite scroll offset.
     ///
     /// - Parameters:
     ///   - offset: Current vertical content offset.
@@ -115,7 +193,7 @@ struct UKPerfTouchScrollRest {
     ///   - isTracking: Whether a touch is tracking.
     ///   - isDragging: Whether the user is dragging.
     ///   - isDecelerating: Whether UIKit is decelerating or bouncing.
-    /// - Returns: `true` only when all motion flags are clear and the offset is in bounds.
+    /// - Returns: `true` only when all motion flags are clear and the range is valid.
     static func isSatisfied(
         offset: Double,
         minimumOffset: Double,
@@ -131,7 +209,6 @@ struct UKPerfTouchScrollRest {
             && !isTracking
             && !isDragging
             && !isDecelerating
-            && (minimumOffset...maximumOffset).contains(offset)
     }
 
     /// Returns whether deceleration has reached the edge in the requested direction.
@@ -155,9 +232,9 @@ struct UKPerfTouchScrollRest {
         else { return false }
         switch direction {
         case .forward:
-            return offset >= maximumOffset - Self.stabilityTolerance
+            return offset >= maximumOffset - Self.boundaryTolerance
         case .reverse:
-            return offset <= minimumOffset + Self.stabilityTolerance
+            return offset <= minimumOffset + Self.boundaryTolerance
         }
     }
 }

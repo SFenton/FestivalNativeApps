@@ -5,7 +5,7 @@ import Testing
 
 /// Offline coverage for the perf-only plan parser and per-frame velocity interpolation.
 struct UKPerfTouchPlanTests {
-    @Test func resetWaitRequiresRestingInRangeWithoutActiveTouchMotion() {
+    @Test func resetWaitRequiresRestingWithoutActiveTouchMotion() {
         #expect(UKPerfTouchScrollRest.isSatisfied(
             offset: 100,
             minimumOffset: 0,
@@ -26,7 +26,7 @@ struct UKPerfTouchPlanTests {
         }
     }
 
-    @Test func resetWaitRejectsRubberBandAndInvalidBounds() {
+    @Test func resetWaitAcceptsStableFiniteBoundaryOffsetsAndRejectsInvalidBounds() {
         #expect(UKPerfTouchScrollRest.isSatisfied(
             offset: 0,
             minimumOffset: 0,
@@ -35,7 +35,7 @@ struct UKPerfTouchPlanTests {
             isDragging: false,
             isDecelerating: false
         ))
-        #expect(!UKPerfTouchScrollRest.isSatisfied(
+        #expect(UKPerfTouchScrollRest.isSatisfied(
             offset: -0.1,
             minimumOffset: 0,
             maximumOffset: 200,
@@ -43,7 +43,7 @@ struct UKPerfTouchPlanTests {
             isDragging: false,
             isDecelerating: false
         ))
-        #expect(!UKPerfTouchScrollRest.isSatisfied(
+        #expect(UKPerfTouchScrollRest.isSatisfied(
             offset: 200.1,
             minimumOffset: 0,
             maximumOffset: 200,
@@ -81,6 +81,18 @@ struct UKPerfTouchPlanTests {
         #expect(!observe(100, decelerating: false))
         #expect(observe(100, decelerating: false))
 
+        var signaled = UKPerfTouchScrollRest()
+        let signalCompleted = signaled.observe(
+            offset: 200.1,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: true,
+            settledSignal: true
+        )
+        #expect(signalCompleted)
+
         var moving = UKPerfTouchScrollRest()
         func observeMoving(_ offset: Double) -> Bool {
             moving.observe(
@@ -95,6 +107,37 @@ struct UKPerfTouchPlanTests {
         #expect(!observeMoving(100))
         #expect(!observeMoving(101))
         #expect(observeMoving(101))
+    }
+
+    @Test func resetWaitCompletesWhenBoundaryCoastBecomesStable() {
+        var rest = UKPerfTouchScrollRest()
+        let decelerating = rest.observe(
+            offset: 200.2,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: true
+        )
+        let firstStable = rest.observe(
+            offset: 200.2,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        )
+        let secondStable = rest.observe(
+            offset: 200.4,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        )
+        #expect(!decelerating)
+        #expect(!firstStable)
+        #expect(secondStable)
     }
 
     @Test func resetWaitRecognizesDirectionalBoundaryContact() {
@@ -134,10 +177,10 @@ struct UKPerfTouchPlanTests {
 
         let settled = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
-            settledAt: 11.8,
-            finishedAt: 11.8
+            settledAt: started,
+            finishedAt: started
         )
-        #expect(settled == .init(waitedMilliseconds: 1_800, timedOut: false))
+        #expect(settled == .init(waitedMilliseconds: 0, timedOut: false))
 
         let deadline = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,
@@ -283,7 +326,7 @@ struct UKPerfTouchPlanTests {
         #expect(profile.terminalVelocityMultiplier > 4)
     }
 
-    @Test func deepForwardRangeIncludesModeledCoastAndOneViewport() throws {
+    @Test func deepFlickRangeModelsFastCoast() throws {
         let plan = try UKPerfTouchPlan.decode(Data(
             """
             {
@@ -306,11 +349,27 @@ struct UKPerfTouchPlanTests {
         )
 
         #expect(abs(coast - 2_097.899_299) < 0.001)
-        #expect(plan.workload.reservesModeledForwardCoast)
-        #expect(coast + 900 > 2_997)
+        #expect(plan.workload.reservesModeledCoast)
     }
 
-    @Test func deepForwardRangeWaitRequiresExtensibleContent() {
+    @Test func deepRangeUsesExpectedTotalTravelAndAOneViewportFallback() {
+        let withEstimate = UKPerfTouchRangePolicy.requiredTravel(
+            contactTravel: 681,
+            viewportHeight: 783,
+            modeledCoastDistance: 2_098
+        )
+        let withoutEstimate = UKPerfTouchRangePolicy.requiredTravel(
+            contactTravel: 681,
+            viewportHeight: 783,
+            modeledCoastDistance: nil
+        )
+
+        #expect(withEstimate == 2_779)
+        #expect(withoutEstimate == 1_464)
+        #expect(UKPerfTouchRangePolicy.fallbackViewportAllowance == 1)
+    }
+
+    @Test func deepRangeWaitResetsFinitePagesInBothDirections() {
         #expect(UKPerfTouchRangeWaitPolicy.shouldWait(
             workload: .deepFlicks,
             direction: .forward,
@@ -351,9 +410,72 @@ struct UKPerfTouchPlanTests {
         #expect(UKPerfTouchRangeWaitPolicy.decision(
             needsRange: false,
             workload: .deepFlicks,
-            direction: .forward,
+            direction: .reverse,
             canExtendContent: false
         ) == .none)
+        #expect(UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: true,
+            workload: .deepFlicks,
+            direction: .reverse,
+            canExtendContent: true
+        ) == .resetFinitePage)
+        #expect(UKPerfTouchRangePolicy.resetTarget(
+            minimumOffset: -70,
+            maximumOffset: 2_420,
+            direction: .forward
+        ) == -70)
+        #expect(UKPerfTouchRangePolicy.resetTarget(
+            minimumOffset: -70,
+            maximumOffset: 2_420,
+            direction: .reverse
+        ) == 2_420)
+    }
+
+    @Test func reverseGestureSeventeenResetsFromSixHundredSixtySixPoints() {
+        let remaining = UKPerfTouchRangePolicy.remaining(
+            offset: 666,
+            minimumOffset: -70,
+            maximumOffset: 2_420,
+            direction: .reverse
+        )
+        let required = UKPerfTouchRangePolicy.requiredTravel(
+            contactTravel: 681,
+            viewportHeight: 783,
+            modeledCoastDistance: 2_098
+        )
+
+        #expect(remaining == 736)
+        #expect(remaining < required)
+        #expect(UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: remaining < required,
+            workload: .deepFlicks,
+            direction: .reverse,
+            canExtendContent: false
+        ) == .resetFinitePage)
+    }
+
+    @Test func longPageDoesNotResetInEitherDirection() {
+        let required = 2_779.0
+        #expect(UKPerfTouchRangePolicy.remaining(
+            offset: 4_000,
+            minimumOffset: 0,
+            maximumOffset: 10_000,
+            direction: .forward
+        ) > required)
+        #expect(UKPerfTouchRangePolicy.remaining(
+            offset: 4_000,
+            minimumOffset: 0,
+            maximumOffset: 10_000,
+            direction: .reverse
+        ) > required)
+        for direction in [UKPerfTouchDirection.forward, .reverse] {
+            #expect(UKPerfTouchRangeWaitPolicy.decision(
+                needsRange: false,
+                workload: .deepFlicks,
+                direction: direction,
+                canExtendContent: false
+            ) == .none)
+        }
     }
 
     @Test func deepFlicksPreserveEighteenChainedContacts() throws {

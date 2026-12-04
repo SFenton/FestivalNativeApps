@@ -322,21 +322,29 @@ private final class UKPerfTouchRun {
         on scroll: UIScrollView,
         allowBoundaryReset: Bool
     ) async throws {
-        let reservesModeledForwardCoast =
-            plan.workload.reservesModeledForwardCoast && gesture.direction == .forward
-        let deadline = CACurrentMediaTime() + (reservesModeledForwardCoast ? 8 : 5)
+        let deadline = CACurrentMediaTime() + (plan.workload.reservesModeledCoast ? 8 : 5)
         var range = scrollOffsetRange(scroll)
         let contactTravel = abs(gesture.endY - gesture.startY) * scroll.bounds.height
-        let required = reservesModeledForwardCoast
+        let modeledCoastDistance = plan.workload.reservesModeledCoast
             ? gesture.modeledFastCoastDistance(
                 distancePoints: contactTravel,
                 decelerationRatePerMillisecond: UIScrollView.DecelerationRate.normal.rawValue
-            ) + scroll.bounds.height
+            )
+            : nil
+        let required = plan.workload.isDeep
+            ? UKPerfTouchRangePolicy.requiredTravel(
+                contactTravel: contactTravel,
+                viewportHeight: scroll.bounds.height,
+                modeledCoastDistance: modeledCoastDistance
+            )
             : contactTravel
         var offset = scroll.contentOffset.y
-        var needsReset = gesture.direction == .forward
-            ? range.maximum - offset < required
-            : offset - range.minimum < required
+        var needsReset = UKPerfTouchRangePolicy.remaining(
+            offset: offset,
+            minimumOffset: range.minimum,
+            maximumOffset: range.maximum,
+            direction: gesture.direction
+        ) < required
         let decision = UKPerfTouchRangeWaitPolicy.decision(
             needsRange: needsReset,
             workload: plan.workload,
@@ -346,9 +354,12 @@ private final class UKPerfTouchRun {
         let shouldWait = decision == .waitForContent
         let resetFinitePage = decision == .resetFinitePage
         if resetFinitePage {
-            let available = gesture.direction == .forward
-                ? range.maximum - offset
-                : offset - range.minimum
+            let available = UKPerfTouchRangePolicy.remaining(
+                offset: offset,
+                minimumOffset: range.minimum,
+                maximumOffset: range.maximum,
+                direction: gesture.direction
+            )
             UKPerfTouchTrace.rangeWaitSkipped(
                 index: index,
                 requiredPoints: required,
@@ -360,14 +371,20 @@ private final class UKPerfTouchRun {
             try await Task.sleep(for: .milliseconds(50))
             range = scrollOffsetRange(scroll)
             offset = scroll.contentOffset.y
-            needsReset = gesture.direction == .forward
-                ? range.maximum - offset < required
-                : offset - range.minimum < required
+            needsReset = UKPerfTouchRangePolicy.remaining(
+                offset: offset,
+                minimumOffset: range.minimum,
+                maximumOffset: range.maximum,
+                direction: gesture.direction
+            ) < required
         }
         if needsReset, shouldWait {
-            let available = gesture.direction == .forward
-                ? range.maximum - offset
-                : offset - range.minimum
+            let available = UKPerfTouchRangePolicy.remaining(
+                offset: offset,
+                minimumOffset: range.minimum,
+                maximumOffset: range.maximum,
+                direction: gesture.direction
+            )
             UKPerfTouchTrace.rangeWaitTimedOut(
                 index: index,
                 requiredPoints: required,
@@ -377,9 +394,12 @@ private final class UKPerfTouchRun {
         }
         guard needsReset else { return }
         guard allowBoundaryReset || resetFinitePage else {
-            let available = gesture.direction == .forward
-                ? range.maximum - offset
-                : offset - range.minimum
+            let available = UKPerfTouchRangePolicy.remaining(
+                offset: offset,
+                minimumOffset: range.minimum,
+                maximumOffset: range.maximum,
+                direction: gesture.direction
+            )
             throw UKPerfTouchError(
                 "page \(page.name) exhausted deep \(gesture.direction.rawValue) range: "
                     + "\(Int(available.rounded())) of \(Int(required.rounded())) pt"
@@ -388,7 +408,11 @@ private final class UKPerfTouchRun {
         let settlement = await waitForScrollSettlement(index: index, on: scroll)
         let fromOffset = scroll.contentOffset.y
         let targetRange = scrollOffsetRange(scroll)
-        let target = gesture.direction == .forward ? targetRange.minimum : targetRange.maximum
+        let target = UKPerfTouchRangePolicy.resetTarget(
+            minimumOffset: targetRange.minimum,
+            maximumOffset: targetRange.maximum,
+            direction: gesture.direction
+        )
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: false)
         scroll.layoutIfNeeded()
         UKPerfTouchTrace.driverReset(
@@ -407,9 +431,7 @@ private final class UKPerfTouchRun {
     ) async -> UKPerfTouchScrollSettlePolicy.Outcome {
         let started = CACurrentMediaTime()
         var rest = UKPerfTouchScrollRest()
-        let settledAt = await FrameTicker.wait(
-            timeout: UKPerfTouchScrollSettlePolicy.timeout
-        ) {
+        func sample() -> Bool {
             let range = self.scrollOffsetRange(scroll)
             return rest.observe(
                 offset: scroll.contentOffset.y,
@@ -417,8 +439,30 @@ private final class UKPerfTouchRun {
                 maximumOffset: range.maximum,
                 isTracking: scroll.isTracking,
                 isDragging: scroll.isDragging,
-                isDecelerating: scroll.isDecelerating
+                isDecelerating: scroll.isDecelerating,
+                settledSignal: {
+                    if #available(iOS 26.0, *) {
+                        return UKNativeDragRate.hasPerfSettled(on: scroll)
+                    }
+                    return false
+                }()
             )
+        }
+        let alreadySettled: Bool
+        if #available(iOS 26.0, *) {
+            alreadySettled = UKNativeDragRate.hasPerfSettled(on: scroll)
+        } else {
+            alreadySettled = false
+        }
+        let settledAt: CFTimeInterval?
+        if alreadySettled {
+            settledAt = started
+        } else {
+            settledAt = await FrameTicker.wait(
+                timeout: UKPerfTouchScrollSettlePolicy.timeout
+            ) {
+                sample()
+            }
         }
         let outcome = UKPerfTouchScrollSettlePolicy.outcome(
             startedAt: started,

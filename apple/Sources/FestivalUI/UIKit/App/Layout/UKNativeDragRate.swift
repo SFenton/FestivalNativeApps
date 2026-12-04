@@ -106,6 +106,7 @@ private final class UKPassiveNativeDragRatePreference {
     )
     private var fastCoastHoldSignpostID: OSSignpostID?
     private var fastCoastHoldStartedAt: TimeInterval?
+    private var perfHasSettled = true
     #endif
     private var armed = false
     private var observedDrag: UKObservedPageDrag?
@@ -129,6 +130,10 @@ private final class UKPassiveNativeDragRatePreference {
     fileprivate static func finishPerfCoast(on scrollView: UIScrollView) {
         owners.object(forKey: scrollView)?.finishPerfCoast(on: scrollView)
     }
+
+    fileprivate static func hasPerfSettled(on scrollView: UIScrollView) -> Bool {
+        owners.object(forKey: scrollView)?.perfHasSettled ?? false
+    }
     #endif
 
     private init(scrollView: UIScrollView) {
@@ -148,6 +153,9 @@ private final class UKPassiveNativeDragRatePreference {
                 if let list = self.scrollView {
                     switch pan.state {
                     case .began:
+                        #if FST_PERF_TOUCH_DRIVER
+                        self.perfHasSettled = false
+                        #endif
                         self.endFastCoast(reason: .touchDown)
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
@@ -173,6 +181,9 @@ private final class UKPassiveNativeDragRatePreference {
                         }
                         return
                     case .cancelled, .failed:
+                        #if FST_PERF_TOUCH_DRIVER
+                        self.perfHasSettled = true
+                        #endif
                         self.endFastCoast(reason: .decelerationEnd)
                         self.awaitingReleaseDecision = false
                         self.releaseWillDecelerate = nil
@@ -192,11 +203,17 @@ private final class UKPassiveNativeDragRatePreference {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if change.newValue == true, change.oldValue != true {
+                    #if FST_PERF_TOUCH_DRIVER
+                    self.perfHasSettled = false
+                    #endif
                     if scroll.panGestureRecognizer.state == .ended {
                         self.beginFastCoast(willDecelerate: true, in: scroll)
                     }
                     self.beginObservedCoastIfEligible(on: scroll)
                 } else if change.newValue == false, change.oldValue != false {
+                    #if FST_PERF_TOUCH_DRIVER
+                    self.perfHasSettled = true
+                    #endif
                     self.endFastCoast(reason: .decelerationEnd)
                     self.finishObservedCoast(on: scroll, completed: true)
                     self.awaitingNativeCoast = false
@@ -268,12 +285,18 @@ private final class UKPassiveNativeDragRatePreference {
 
     /// Starts or rejects the fast coast from UIKit's deceleration decision.
     func didEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        #if FST_PERF_TOUCH_DRIVER
+        perfHasSettled = !willDecelerate
+        #endif
         releaseWillDecelerate = willDecelerate
         beginFastCoast(willDecelerate: willDecelerate, in: scrollView)
     }
 
     /// Ends the fast coast as soon as UIKit completes native deceleration.
     func didEndDecelerating(_ scrollView: UIScrollView) {
+        #if FST_PERF_TOUCH_DRIVER
+        perfHasSettled = true
+        #endif
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
         awaitingReleaseDecision = false
@@ -286,6 +309,9 @@ private final class UKPassiveNativeDragRatePreference {
     }
 
     fileprivate func finishPerfCoast(on scrollView: UIScrollView) {
+        #if FST_PERF_TOUCH_DRIVER
+        perfHasSettled = true
+        #endif
         finishObservedCoast(on: scrollView, completed: true)
         awaitingNativeCoast = false
         endFastCoast(reason: .decelerationEnd)
@@ -686,6 +712,11 @@ enum UKNativeDragRate {
     @available(iOS 26.0, *)
     static func finishPerfCoast(on scrollView: UIScrollView) {
         UKPassiveNativeDragRatePreference.finishPerfCoast(on: scrollView)
+    }
+
+    @available(iOS 26.0, *)
+    static func hasPerfSettled(on scrollView: UIScrollView) -> Bool {
+        UKPassiveNativeDragRatePreference.hasPerfSettled(on: scrollView)
     }
     #endif
 
