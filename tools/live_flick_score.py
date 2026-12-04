@@ -19,6 +19,7 @@ from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # 
 
 
 FORMAT_VERSION = 2
+GESTURE_FORMAT_VERSION = 3
 PAGE_MARKER_FORMAT_VERSION = 4
 PRESENTATION_BUDGET_NS = 8_383_300
 RATE_TRANSITION_REQUEST_NS = 8_400_000
@@ -27,6 +28,8 @@ HOLE_INTERVAL_TOLERANCE_NS = 500_000
 HOLE_COMMIT_TOLERANCE_NS = 2_500_000
 TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
 TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
+STATIC_PRESS_MAX_PER_CONTACT = 1
+STATIC_PRESS_LATENCY_TOLERANCE_NS = 500_000
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -43,7 +46,9 @@ DRAG_RATE_HOLD_REASONS = {
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 LEGACY_BOUNDARY_OVERSHOOT_PT = 20
-SLOW_INTERVAL_CLASSIFICATIONS = ("hole", "rate-transition", "app-late", "unknown")
+SLOW_INTERVAL_CLASSIFICATIONS = (
+    "hole", "rate-transition", "app-late", "static-press", "unknown"
+)
 PAGES = (
     "songs",
     "full-rankings",
@@ -134,19 +139,23 @@ def _integer(value: Any) -> bool:
 def _gestures(directory: Path) -> dict[str, Any]:
     """Validate the variable-length XCTest receipt."""
     document = _read_json(directory, "gestures.json")
+    version = document.get("version") if isinstance(document, dict) else None
     if (
         not isinstance(document, dict)
         or set(document) != {"version", "page", "gestures"}
-        or document.get("version") != FORMAT_VERSION
+        or version not in {FORMAT_VERSION, GESTURE_FORMAT_VERSION}
         or document.get("page") not in PAGES
         or not isinstance(document.get("gestures"), list)
         or not document["gestures"]
     ):
         raise EvidenceError("invalid-gestures")
     for index, gesture in enumerate(document["gestures"], 1):
+        expected = {"index", "direction", "start_mach", "end_mach", "moved"}
+        if version == GESTURE_FORMAT_VERSION:
+            expected.update({"move_started_ns", "move_start_source"})
         if (
             not isinstance(gesture, dict)
-            or set(gesture) != {"index", "direction", "start_mach", "end_mach", "moved"}
+            or set(gesture) != expected
             or gesture.get("index") != index
             or gesture.get("direction") not in ("forward", "reverse")
             or not _integer(gesture.get("start_mach"))
@@ -154,6 +163,14 @@ def _gestures(directory: Path) -> dict[str, Any]:
             or gesture["start_mach"] < 0
             or gesture["start_mach"] >= gesture["end_mach"]
             or gesture.get("moved") is not True
+            or (
+                version == GESTURE_FORMAT_VERSION
+                and (
+                    not _integer(gesture.get("move_started_ns"))
+                    or gesture["move_started_ns"] < 0
+                    or gesture.get("move_start_source") not in {"signpost", "fallback"}
+                )
+            )
         ):
             raise EvidenceError("invalid-gestures")
     return document
@@ -587,6 +604,64 @@ def _swap_evidence(
     return resolved, sorted(set(generations))
 
 
+def _move_start_evidence(
+    directory: Path,
+    receipt: dict[str, Any],
+    clock: list[dict[str, str | None]],
+) -> tuple[dict[int, int], str]:
+    """Resolve exact move markers or derive legacy in-app starts from the retained plan."""
+    gestures = receipt["gestures"]
+    if receipt["version"] == GESTURE_FORMAT_VERSION:
+        sources = {gesture["move_start_source"] for gesture in gestures}
+        if len(sources) != 1:
+            raise EvidenceError("mixed-move-start-sources")
+        return (
+            {gesture["index"]: gesture["move_started_ns"] for gesture in gestures},
+            sources.pop(),
+        )
+
+    try:
+        metadata = _read_json(directory, "capture-metadata.json")
+    except EvidenceError as error:
+        if error.code == "missing-capture-metadata.json":
+            return {}, "unavailable"
+        raise
+    if metadata.get("driver") != "inapp":
+        return {}, "unavailable"
+    plan = metadata.get("gesture_plan")
+    dwell_duration = plan.get("dwell_duration", 0) if isinstance(plan, dict) else None
+    planned = plan.get("gestures") if isinstance(plan, dict) else None
+    if (
+        not isinstance(planned, list)
+        or len(planned) != len(gestures)
+        or not isinstance(dwell_duration, (int, float))
+        or isinstance(dwell_duration, bool)
+        or not math.isfinite(dwell_duration)
+        or not 0 <= dwell_duration <= 0.3
+    ):
+        return {}, "unavailable"
+    move_starts = {}
+    for gesture, step in zip(gestures, planned):
+        press_duration = step.get("press_duration") if isinstance(step, dict) else None
+        if (
+            not isinstance(press_duration, (int, float))
+            or isinstance(press_duration, bool)
+            or not math.isfinite(press_duration)
+            or not 0 <= press_duration <= 1
+        ):
+            return {}, "unavailable"
+        try:
+            started_ns, _ = mach_window_ns(
+                clock, gesture["start_mach"], gesture["start_mach"] + 1
+            )
+        except ValueError as error:
+            raise EvidenceError("invalid-time-calibration") from error
+        move_starts[gesture["index"]] = started_ns + round(
+            (press_duration + dwell_duration) * 1_000_000_000
+        )
+    return move_starts, "fallback"
+
+
 def _slow_interval_classification_map(
     frames: list[dict],
     swap_rows: list[dict[str, str | None]],
@@ -746,13 +821,164 @@ def _graded_touch_down_ramp_intervals(
     swaps: list[dict[str, str | None]],
     frames: list[dict],
     slow_interval_classifications: dict[tuple[int, int], str],
+    *,
+    static_press_intervals: set[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
-    """Return eligible ramp intervals after excluding real missed-deadline classes."""
+    """Return eligible ramp intervals after applying static-press precedence."""
+    if static_press_intervals:
+        return []
     return [
         interval
         for interval in _touch_down_ramp_intervals(contact, swaps, frames)
         if slow_interval_classifications.get(interval) not in {"app-late", "hole"}
     ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+
+
+def _static_press_intervals(
+    contact: dict[str, Any],
+    move_started_ns: int | None,
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    spans: list[dict[str, Any]],
+    slow_interval_classifications: dict[tuple[int, int], str],
+    *,
+    move_start_is_fallback: bool = False,
+) -> list[tuple[int, int]]:
+    """Return at most one no-damage press interval proven before the first motion update."""
+    if move_started_ns is None or not swaps or not spans:
+        return []
+    swap_by_frame, _ = _swap_evidence(frames, swaps)
+    updates = [
+        span
+        for span in spans
+        if span["name"] == "UpdateSequence" and span["main"]
+    ]
+    if not updates:
+        return []
+
+    def evidence(frame: dict[str, Any]) -> dict[str, int] | None:
+        return swap_by_frame.get((str(frame["swap_id"]), frame["presented_ns"]))
+
+    frame_positions = {
+        frame["presented_ns"]: position
+        for position, frame in enumerate(frames)
+    }
+    evidence_frames = [
+        (frame, evidence(frame))
+        for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    candidates = []
+    for earlier, later in zip(evidence_frames, evidence_frames[1:]):
+        earlier_frame, left = earlier
+        later_frame, right = later
+        interval = (earlier_frame["presented_ns"], later_frame["presented_ns"])
+        interval_ns = interval[1] - interval[0]
+        if (
+            interval_ns <= PRESENTATION_BUDGET_NS
+            or left is None
+            or right is None
+            or not (
+                left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
+                <= move_started_ns
+                <= right["generation_ns"] + HOLE_COMMIT_TOLERANCE_NS
+            )
+            or slow_interval_classifications.get(interval) == "app-late"
+            or later_frame.get("hitch_ms", 0) != 0
+        ):
+            continue
+
+        ending_generation = right["generation_ns"]
+        ending_updates = [
+            update
+            for update in updates
+            if update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
+            <= ending_generation
+            <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
+        ]
+        if not ending_updates or min(
+            update["start_ns"] for update in ending_updates
+        ) < move_started_ns:
+            continue
+
+        slot_updates = [
+            update
+            for update in updates
+            if left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
+            <= update["start_ns"]
+            <= ending_generation + HOLE_COMMIT_TOLERANCE_NS
+        ]
+        missing_updates = []
+        for update in slot_updates:
+            has_lifetime = any(
+                update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
+                <= frame_evidence["generation_ns"]
+                <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
+                for frame, frame_evidence in evidence_frames
+                if frame_evidence is not None
+            )
+            if not has_lifetime:
+                missing_updates.append(update)
+        if (
+            not missing_updates
+            or any(
+                update["start_ns"]
+                >= move_started_ns
+                + (
+                    VSYNC_120_NS
+                    if move_start_is_fallback
+                    else 0
+                )
+                for update in missing_updates
+            )
+        ):
+            continue
+
+        position = frame_positions[later_frame["presented_ns"]]
+        nearby_latencies = []
+        for frame in frames[max(0, position - 8):position + 9]:
+            if frame["swap_id"] == later_frame["swap_id"]:
+                continue
+            value = evidence(frame)
+            if value is None or frame.get("hitch_ms", 0) != 0:
+                continue
+            latency = value["timestamp_ns"] - value["generation_ns"]
+            if 0 < latency < 4 * VSYNC_120_NS:
+                nearby_latencies.append(latency)
+        if len(nearby_latencies) < 3:
+            continue
+        nearby_latencies.sort()
+        steady_latency = nearby_latencies[len(nearby_latencies) // 2]
+        ending_latency = right["timestamp_ns"] - right["generation_ns"]
+        if abs(ending_latency - steady_latency) <= STATIC_PRESS_LATENCY_TOLERANCE_NS:
+            candidates.append(interval)
+    return candidates[:STATIC_PRESS_MAX_PER_CONTACT]
+
+
+def _graded_static_press_intervals(
+    contact: dict[str, Any],
+    move_started_ns: int | None,
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    spans: list[dict[str, Any]],
+    slow_interval_classifications: dict[tuple[int, int], str],
+    *,
+    move_start_is_fallback: bool = False,
+) -> list[tuple[int, int]]:
+    """Return static-press exclusions from complete, on-time no-damage evidence."""
+    return [
+        interval
+        for interval in _static_press_intervals(
+            contact,
+            move_started_ns,
+            swaps,
+            frames,
+            spans,
+            slow_interval_classifications,
+            move_start_is_fallback=move_start_is_fallback,
+        )
+        if slow_interval_classifications.get(interval) != "app-late"
+    ][:STATIC_PRESS_MAX_PER_CONTACT]
 
 
 def _window(
@@ -1105,6 +1331,9 @@ def _score(directory: Path) -> dict:
     )
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
+    move_starts, move_start_evidence = _move_start_evidence(
+        directory, receipt, clock
+    )
     issues: list[str] = []
     scored = []
 
@@ -1185,6 +1414,18 @@ def _score(directory: Path) -> dict:
             )
             coast_end = coast["end_ns"]
 
+        static_press_intervals = _graded_static_press_intervals(
+            contact,
+            move_starts.get(gesture["index"]),
+            swap_rows,
+            frames,
+            signpost_spans,
+            slow_interval_classifications,
+            move_start_is_fallback=move_start_evidence == "fallback",
+        )
+        contact_classifications = dict(slow_interval_classifications)
+        for interval in static_press_intervals:
+            contact_classifications[interval] = "static-press"
         raw_contact = _window(
             "drag-begin-to-release",
             contact["start_ns"],
@@ -1195,11 +1436,17 @@ def _score(directory: Path) -> dict:
             "contact",
             contact["start_ns"],
             gate_role="contact",
-            slow_interval_classifications=slow_interval_classifications,
+            slow_interval_classifications=contact_classifications,
         )
         excluded_ramp_intervals = _graded_touch_down_ramp_intervals(
-            contact, swap_rows, frames, slow_interval_classifications
+            contact,
+            swap_rows,
+            frames,
+            slow_interval_classifications,
+            static_press_intervals=set(static_press_intervals),
         )
+        excluded_contact_intervals = set(static_press_intervals)
+        excluded_contact_intervals.update(excluded_ramp_intervals)
         windows = {
             "contact": _window(
                 "drag-begin-to-release",
@@ -1211,8 +1458,8 @@ def _score(directory: Path) -> dict:
                 "contact",
                 contact["start_ns"],
                 gate_role="contact",
-                slow_interval_classifications=slow_interval_classifications,
-                excluded_intervals=set(excluded_ramp_intervals),
+                slow_interval_classifications=contact_classifications,
+                excluded_intervals=excluded_contact_intervals,
             ),
             "fast-coast": _window(
                 "release-to-below-300-pt-per-second",
@@ -1299,8 +1546,14 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        gesture_report["static_press_excluded"] = bool(static_press_intervals)
         if swap_evidence_status == "available":
             gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
+        if gesture["index"] in move_starts:
+            gesture_report["move_start"] = {
+                "time_ns": move_starts[gesture["index"]],
+                "source": move_start_evidence,
+            }
         if coast is None:
             gesture_report["coast_status"] = "no-coast"
         if coast is not None and (hold := holds.get(coast["index"])):
@@ -1418,6 +1671,48 @@ def _score(directory: Path) -> dict:
             "gestures": [row["gesture"] for row in ramp_rows],
             "availability": "available",
         }
+        static_press_rows = [
+            {
+                "gesture": gesture["index"],
+                "interval_ms": round(
+                    (right - left) / 1_000_000,
+                    3,
+                ),
+            }
+            for gesture in scored
+            if gesture.get("static_press_excluded")
+            for left, right in _static_press_intervals(
+                contacts[gesture["index"] - 1],
+                move_starts.get(gesture["index"]),
+                swap_rows,
+                frames,
+                signpost_spans,
+                slow_interval_classifications,
+                move_start_is_fallback=move_start_evidence == "fallback",
+            )
+        ]
+        pooled["static_press"] = {
+            "count": len(static_press_rows),
+            "interval_ms": [
+                row["interval_ms"] for row in static_press_rows
+            ],
+            "gestures": [
+                row["gesture"] for row in static_press_rows
+            ],
+            "availability": (
+                "available"
+                if move_start_evidence != "unavailable"
+                and signpost_evidence_status == "available"
+                else "unavailable"
+            ),
+        }
+    else:
+        pooled["static_press"] = {
+            "count": 0,
+            "interval_ms": [],
+            "gestures": [],
+            "availability": "unavailable",
+        }
     if (
         issues
         or any(gesture["issues"] for gesture in scored)
@@ -1497,6 +1792,7 @@ def _score(directory: Path) -> dict:
         "slow_interval_evidence": {
             "display_swap": swap_evidence_status,
             "commit_signposts": signpost_evidence_status,
+            "move_start": move_start_evidence,
         },
         "assumptions": assumptions,
     }
@@ -1518,6 +1814,26 @@ def _score(directory: Path) -> dict:
         )
     if swap_evidence_status == "available":
         result["slow_interval_evidence"]["touch_down_ramp"] = "available"
+    static_press_available = (
+        swap_evidence_status == "available"
+        and signpost_evidence_status == "available"
+        and move_start_evidence != "unavailable"
+    )
+    result["slow_interval_evidence"]["static_press"] = (
+        "available" if static_press_available else "unavailable"
+    )
+    if move_start_evidence == "fallback":
+        result["slow_interval_evidence"]["move_start_fallback_rule"] = (
+            "PerfTouchGestureBegan + press_duration + dwell_duration"
+        )
+        assumptions.append(
+            "legacy move-start evidence uses gesture-began plus press_duration plus dwell_duration "
+            "with one 120 Hz slot of callback uncertainty",
+        )
+    if move_start_evidence == "signpost":
+        assumptions.append(
+            "move-start evidence comes from the first PerfTouchMoveStarted event per gesture",
+        )
     return result
 
 

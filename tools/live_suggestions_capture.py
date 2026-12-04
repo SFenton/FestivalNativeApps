@@ -46,6 +46,7 @@ MAX_HOLD_RELEASE_MATCH_NS = 100_000_000
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
 PERF_RECEIPT_MARKERS = {
     "PerfTouchGestureBegan": "gesture-began",
+    "PerfTouchMoveStarted": "move-started",
     "PerfTouchGestureEnded": "gesture-ended",
 }
 PAGE_CODES = {
@@ -290,17 +291,19 @@ def named_perf_reset_wait_timeouts(raw, pid, expected_image):
     return sorted(values, key=lambda value: value["time_ns"])
 
 
-def named_perf_receipt(raw, pid, expected_image, page):
-    """Reconstruct the unchanged XCTest receipt from target-authored perf signposts."""
+def named_perf_receipt(raw, pid, expected_image, page, plan=None):
+    """Reconstruct a perf receipt, preferring exact motion start or a bounded plan fallback."""
     beginnings = {}
     endings = {}
-    for _, fields, image in scoped_signposts(
+    move_starts = {}
+    for stamp, fields, image in scoped_signposts(
         raw, pid, PERF_RECEIPT_MARKERS, subsystem=PAGE_SUBSYSTEM
     ):
         require(fields["event-type"].text == "Event", "Invalid in-app gesture receipt marker.")
         require(image == expected_image.upper(), "In-app gesture receipt marker image mismatch.")
         message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
-        if fields["name"].text == "PerfTouchGestureBegan":
+        name = fields["name"].text
+        if name == "PerfTouchGestureBegan":
             match = re.fullmatch(
                 r"index=(\d+) direction=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
                 r"start_mach=(\d{1,3}(?:,\d{3})+|\d+) thermal=(\d) low_power=([01])",
@@ -308,9 +311,7 @@ def named_perf_receipt(raw, pid, expected_image, page):
             )
             require(match, "Invalid in-app gesture begin marker.")
             index = int(match[1])
-            direction_value = int(match[2].replace(",", ""))
-            if (1 << 64) - (1 << 31) <= direction_value < 1 << 64:
-                direction_value -= 1 << 64
+            direction_value = _signed_signpost_integer(match[2])
             require(direction_value in {-1, 1}, "Invalid in-app gesture direction marker.")
             require(index > 0 and index not in beginnings, "Duplicate in-app gesture begin marker.")
             beginnings[index] = {
@@ -319,7 +320,15 @@ def named_perf_receipt(raw, pid, expected_image, page):
                 "start_mach": int(match[3].replace(",", "")),
                 "moved": True,
                 "condition": {"thermal": int(match[4]), "low_power": match[5] == "1"},
+                "began_ns": stamp,
             }
+        elif name == "PerfTouchMoveStarted":
+            match = re.fullmatch(r"index=(\d+)", message)
+            require(match, "Invalid in-app gesture move-start marker.")
+            index = int(match[1])
+            require(index > 0 and index not in move_starts,
+                    "Duplicate in-app gesture move-start marker.")
+            move_starts[index] = stamp
         else:
             match = re.fullmatch(
                 r"index=(\d+) end_mach=(\d{1,3}(?:,\d{3})+|\d+)", message
@@ -329,18 +338,62 @@ def named_perf_receipt(raw, pid, expected_image, page):
             require(index > 0 and index not in endings, "Duplicate in-app gesture end marker.")
             endings[index] = int(match[2].replace(",", ""))
     require(beginnings and set(beginnings) == set(endings), "Unpaired in-app gesture markers.")
+    require(
+        not move_starts or set(move_starts) == set(beginnings),
+        "Partial in-app gesture move-start markers.",
+    )
     indices = sorted(beginnings)
     require(indices == list(range(1, len(indices) + 1)), "In-app gesture indices are not ordered.")
+    if plan is not None:
+        require(
+            isinstance(plan, dict)
+            and isinstance(plan.get("gestures"), list)
+            and len(plan["gestures"]) == len(indices)
+            and isinstance(plan.get("dwell_duration", 0), (int, float))
+            and not isinstance(plan.get("dwell_duration", 0), bool)
+            and 0 <= plan.get("dwell_duration", 0) <= 0.3,
+            "In-app move-start fallback plan mismatch.",
+        )
     gestures = []
     conditions = []
     for index in indices:
         value = beginnings[index]
-        conditions.append(value.pop("condition"))
+        conditions.append(value["condition"])
         value["end_mach"] = endings[index]
         require(value["start_mach"] < value["end_mach"], "Invalid in-app gesture marker times.")
-        gestures.append(value)
+        began_ns = value["began_ns"]
+        if move_starts:
+            move_started_ns = move_starts[index]
+            move_start_source = "signpost"
+        elif plan is not None:
+            expected = plan["gestures"][index - 1]
+            press_duration = expected.get("press_duration")
+            require(
+                isinstance(press_duration, (int, float))
+                and not isinstance(press_duration, bool)
+                and 0 <= press_duration <= 1,
+                "Invalid in-app move-start press duration.",
+            )
+            move_started_ns = began_ns + round(
+                (press_duration + plan.get("dwell_duration", 0)) * 1_000_000_000
+            )
+            move_start_source = "fallback"
+        else:
+            move_started_ns = None
+            move_start_source = None
+        gesture = {
+            key: value[key]
+            for key in ("index", "direction", "start_mach", "end_mach", "moved")
+        }
+        if move_started_ns is not None:
+            require(began_ns <= move_started_ns, "Move-start marker precedes gesture begin.")
+            gesture.update({
+                "move_started_ns": move_started_ns,
+                "move_start_source": move_start_source,
+            })
+        gestures.append(gesture)
     return {
-        "version": 2,
+        "version": 3 if gestures and "move_started_ns" in gestures[0] else 2,
         "page": page,
         "gestures": gestures,
         "conditions": conditions,
@@ -886,7 +939,7 @@ def write_inapp_receipt(data, directory, *, page, plan):
     require(isinstance(data, dict)
             and set(data) == {"version", "page", "gestures", "conditions"},
             "Unexpected in-app perf receipt fields.")
-    require(data["version"] == 2 and data["page"] == page,
+    require(data["version"] in {2, 3} and data["page"] == page,
             "In-app perf receipt page/version mismatch.")
     gestures = data["gestures"]
     conditions = data["conditions"]
@@ -894,8 +947,13 @@ def write_inapp_receipt(data, directory, *, page, plan):
             "In-app perf receipt gesture count mismatch.")
     clean = []
     for index, (gesture, expected) in enumerate(zip(gestures, plan["gestures"]), 1):
+        expected_keys = {
+            "index", "direction", "start_mach", "end_mach", "moved",
+        }
+        if data["version"] == 3:
+            expected_keys.update({"move_started_ns", "move_start_source"})
         require(isinstance(gesture, dict)
-                and set(gesture) == {"index", "direction", "start_mach", "end_mach", "moved"}
+                and set(gesture) == expected_keys
                 and gesture["index"] == index
                 and gesture["direction"] == expected["direction"]
                 and gesture["moved"] is True
@@ -903,9 +961,14 @@ def write_inapp_receipt(data, directory, *, page, plan):
                 and type(gesture["end_mach"]) is int
                 and 0 <= gesture["start_mach"] < gesture["end_mach"],
                 "Invalid in-app perf gesture receipt.")
-        clean.append({key: gesture[key] for key in (
-            "index", "direction", "start_mach", "end_mach", "moved"
-        )})
+        if data["version"] == 3:
+            require(
+                type(gesture["move_started_ns"]) is int
+                and gesture["move_started_ns"] >= 0
+                and gesture["move_start_source"] in {"signpost", "fallback"},
+                "Invalid in-app perf move-start evidence.",
+            )
+        clean.append({key: gesture[key] for key in expected_keys})
         require(not clean[:-1] or clean[-2]["end_mach"] < clean[-1]["start_mach"],
                 "In-app perf gestures are not ordered.")
     require(
@@ -922,7 +985,7 @@ def write_inapp_receipt(data, directory, *, page, plan):
         "Missing in-app perf device conditions.",
     )
     (directory / "gestures.json").write_text(json.dumps({
-        "version": 2,
+        "version": data["version"],
         "page": page,
         "gestures": clean,
     }), encoding="utf-8")
@@ -1215,7 +1278,7 @@ def inapp_record(
     events = named_events(raw, pid, image_uuids)
     page_markers = named_page_intervals(raw, pid, expected_marker_uuid, page)
     perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
-    receipt = named_perf_receipt(raw, pid, expected_marker_uuid, page)
+    receipt = named_perf_receipt(raw, pid, expected_marker_uuid, page, plan)
     conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
     (tmp / "live-markers.json").write_text(json.dumps(events))
     (tmp / "page-markers.json").write_text(json.dumps(page_markers))
@@ -1335,13 +1398,17 @@ def save_flick_markdown(path, report, *, replace=False):
         "- Touch-down-ramp: "
         f"`{cadence.get('slow_interval_evidence', {}).get('touch_down_ramp', 'unavailable')}` "
         f"({cadence.get('pooled', {}).get('touch_down_ramp', {}).get('count', 0)} excluded)",
+        "- Static-press: "
+        f"`{cadence.get('slow_interval_evidence', {}).get('static_press', 'unavailable')}` "
+        f"(move-start={cadence.get('slow_interval_evidence', {}).get('move_start', 'unavailable')}, "
+        f"{cadence.get('pooled', {}).get('static_press', {}).get('count', 0)} excluded)",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
         "## Pooled",
         "",
-        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Batches | Artwork | Publication | Notice |",
-        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Static press | Unknown | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
@@ -1359,6 +1426,7 @@ def save_flick_markdown(path, report, *, replace=False):
             f"{milliseconds(window['p99_ns'])} | {milliseconds(window['max_ns'])} | "
             f"{window['over_budget_count']} | {classifications['hole']} | "
             f"{classifications['rate-transition']} | {classifications['app-late']} | "
+            f"{classifications['static-press']} | "
             f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
@@ -1373,6 +1441,25 @@ def save_flick_markdown(path, report, *, replace=False):
             f"- Count: `{ramp.get('count', 0)}`",
             f"- Interval ms: `{ramp.get('interval_ms', [])}`",
             f"- Gestures: `{ramp.get('gestures', [])}`",
+        ])
+
+    static_press = cadence.get("pooled", {}).get("static_press", {})
+    if static_press:
+        lines.extend([
+            "",
+            "## Static-press (strict exclusion)",
+            "",
+            f"- Availability: `{static_press.get('availability', 'unavailable')}`",
+            f"- Move-start evidence: `{cadence.get('slow_interval_evidence', {}).get('move_start', 'unavailable')}`",
+            (
+                "- Fallback rule: "
+                f"`{cadence.get('slow_interval_evidence', {}).get('move_start_fallback_rule')}`"
+                if cadence.get("slow_interval_evidence", {}).get("move_start_fallback_rule")
+                else "- Fallback rule: `not used`"
+            ),
+            f"- Count: `{static_press.get('count', 0)}`",
+            f"- Interval ms: `{static_press.get('interval_ms', [])}`",
+            f"- Gestures: `{static_press.get('gestures', [])}`",
         ])
 
     hitches = [

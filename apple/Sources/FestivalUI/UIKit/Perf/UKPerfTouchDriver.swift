@@ -550,6 +550,7 @@ private final class UKPerfTouchGestureRunner {
     private var endPoint: CGPoint = .zero
     private var step: UKPerfTouchGesture?
     private var moveStarted: CFTimeInterval = 0
+    private var moveStartPolicy = UKPerfTouchMoveStartPolicy()
     private var moveDuration: TimeInterval = 0
     private var finalMoveSent = false
     private var finalMoveAt: CFTimeInterval = 0
@@ -644,6 +645,9 @@ private final class UKPerfTouchGestureRunner {
             if now < moveStarted {
                 try injector.send(.moved, touch: touch, point: startPoint, in: window, timestamp: now)
                 return
+            }
+            if moveStartPolicy.shouldEmit(now: now, moveStarted: moveStarted) {
+                UKPerfTouchTrace.moveStarted(index: gestureIndex)
             }
             let elapsed = now - moveStarted
             let progress = min(1, elapsed / moveDuration)
@@ -1117,6 +1121,14 @@ enum UKPerfTouchTrace {
         os_signpost(
             .event, log: log, name: "PerfTouchGestureEnded",
             "index=%{public}d end_mach=%{public}llu", Int32(index), endMach
+        )
+    }
+
+    @MainActor
+    static func moveStarted(index: Int) {
+        os_signpost(
+            .event, log: log, name: "PerfTouchMoveStarted",
+            "index=%{public}d", Int32(index)
         )
     }
 

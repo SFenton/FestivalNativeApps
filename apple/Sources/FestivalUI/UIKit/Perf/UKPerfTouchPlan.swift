@@ -221,6 +221,23 @@ enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
     }
 }
 
+/// One-shot emission policy for the first moving frame in a synthetic contact.
+struct UKPerfTouchMoveStartPolicy {
+    private(set) var emitted = false
+
+    /// Returns whether the driver should emit the gesture's move-start marker.
+    ///
+    /// - Parameters:
+    ///   - now: Current monotonic display-link time.
+    ///   - moveStarted: Earliest allowed moving-contact time.
+    /// - Returns: `true` only for the first frame at or after movement begins.
+    mutating func shouldEmit(now: TimeInterval, moveStarted: TimeInterval) -> Bool {
+        guard !emitted, now >= moveStarted else { return false }
+        emitted = true
+        return true
+    }
+}
+
 /// One deterministic touch contact from a harness plan.
 struct UKPerfTouchGesture: Sendable {
     let direction: UKPerfTouchDirection
