@@ -492,3 +492,10 @@ R14 also found two scorer label bugs, which leave counts unchanged:
 - `ramp-motion-lost` is unbounded in time.
 
 Dispatched P3 (MAI: in-place cell rebind) and I31 (MAI: scorer labels).
+
+## T22: Shop and Player Profile on a70154db4 (live R12 scorer)
+
+- Shop PASS: graded 1/356, fast-coast 0/963. Commit signposts **available** (R10 fix confirmed live).
+- Player Profile PASS: graded 1/367, fast-coast 0/1079. Signposts available.
+
+Status: 9 of 12 pages pass on the current shared build. Notifications needs P3. Search and Song Leaderboard need I30.
