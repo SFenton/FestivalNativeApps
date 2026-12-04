@@ -539,7 +539,8 @@ def _optional_signpost_evidence(
             return None
         return element.get("fmt") or element.text
 
-    open_spans: dict[tuple[str, str, str], tuple[int, bool]] = {}
+    open_spans: dict[tuple[str, str, str, str], tuple[int, bool]] = {}
+    seen_spans: dict[tuple[str, str, str, int, int, bool], int] = {}
     spans = []
     drag_offsets = []
     for row in root.iter("row"):
@@ -559,10 +560,9 @@ def _optional_signpost_evidence(
             or not isinstance(thread, str)
             or not isinstance(identifier, str)
             or name not in {"UpdateSequence", "Commit", "Scroll_Dragging"}
-            or "Stalls" in category
         ):
             continue
-        key = (name, identifier, thread)
+        key = (name, identifier, thread, category)
         if event_type == "Begin":
             open_spans[key] = (timestamp, "main" in thread.lower())
         elif event_type == "End" and key in open_spans:
@@ -582,13 +582,29 @@ def _optional_signpost_evidence(
                             "offset_count": int(match.group(1)),
                         })
                 else:
-                    spans.append({
-                        "name": name,
-                        "start_ns": started,
-                        "end_ns": timestamp,
-                        "duration_ns": timestamp - started,
-                        "main": on_main,
-                    })
+                    span_key = (
+                        name,
+                        identifier,
+                        thread,
+                        started,
+                        timestamp,
+                        on_main,
+                    )
+                    stalled = "Stalls" in category
+                    existing = seen_spans.get(span_key)
+                    if existing is not None:
+                        if not stalled:
+                            spans[existing]["stalled"] = False
+                    else:
+                        seen_spans[span_key] = len(spans)
+                        spans.append({
+                            "name": name,
+                            "start_ns": started,
+                            "end_ns": timestamp,
+                            "duration_ns": timestamp - started,
+                            "main": on_main,
+                            "stalled": stalled,
+                        })
     return spans, drag_offsets, "available"
 
 
@@ -846,19 +862,17 @@ def _drag_offsets_for_contact(
     return matches[0] if len(matches) == 1 else None
 
 
-def _slow_interval_classification_map(
+def _app_late_intervals(
     frames: list[dict],
-    swap_rows: list[dict[str, str | None]],
     spans: list[dict[str, Any]],
-) -> dict[tuple[int, int], str]:
-    """Classify over-budget presentation pairs without changing the cadence gate."""
-    swap_by_frame, _ = _swap_evidence(frames, swap_rows)
+) -> set[tuple[int, int]]:
+    """Return slow presentation pairs overlapping over-budget main work."""
     main_work = [
         span for span in spans
         if span["main"] and span["duration_ns"] > PRESENTATION_BUDGET_NS
     ]
-    result = {}
-    for index, (earlier, later) in enumerate(zip(frames, frames[1:])):
+    result = set()
+    for earlier, later in zip(frames, frames[1:]):
         interval_ns = later["presented_ns"] - earlier["presented_ns"]
         if interval_ns <= PRESENTATION_BUDGET_NS:
             continue
@@ -871,6 +885,27 @@ def _slow_interval_classification_map(
             for span in main_work
         )
         if app_late:
+            result.add(key)
+    return result
+
+
+def _slow_interval_classification_map(
+    frames: list[dict],
+    swap_rows: list[dict[str, str | None]],
+    spans: list[dict[str, Any]],
+) -> dict[tuple[int, int], str]:
+    """Classify over-budget presentation pairs without changing the cadence gate."""
+    swap_by_frame, _ = _swap_evidence(frames, swap_rows)
+    app_late_intervals = _app_late_intervals(frames, spans)
+    result = {}
+    for index, (earlier, later) in enumerate(zip(frames, frames[1:])):
+        interval_ns = later["presented_ns"] - earlier["presented_ns"]
+        if interval_ns <= PRESENTATION_BUDGET_NS:
+            continue
+        key = (earlier["presented_ns"], later["presented_ns"])
+        interval_start = earlier["presented_ns"]
+        interval_end = later["presented_ns"]
+        if key in app_late_intervals:
             result[key] = "app-late"
             continue
 
@@ -1054,19 +1089,28 @@ def _touch_down_ramp_evidence(
     interval = (earlier["presented_ns"], later["presented_ns"])
     ramp_owners = _ramp_frame_update_owners(frames, spans)
     dispatch_frames = ramp_owners.get(id(dispatch), [])
+    if later["presented_ns"] <= dispatch["start_ns"]:
+        return [], []
+    expected_dispatch_frame_deadline_ns = (
+        dispatch["start_ns"]
+        + DISPATCH_FRAME_LATENCY_NS
+        + DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+    )
+    dispatch_frame_deadline_ns = expected_dispatch_frame_deadline_ns
+    if dispatch_frames:
+        dispatch_frame_deadline_ns = min(
+            dispatch_frame_deadline_ns,
+            min(frame["presented_ns"] for frame in dispatch_frames),
+        )
+    if later["presented_ns"] > dispatch_frame_deadline_ns:
+        return [], []
     if not dispatch_frames:
         return [], [interval]
-    dispatch_frame = min(
-        dispatch_frames,
-        key=lambda frame: frame["presented_ns"],
-    )
     motion_not_pre_dispatch = any(
         owner is not None and owner["end_ns"] > dispatch["start_ns"]
         for owner in slot_owners
     )
     if motion_not_pre_dispatch:
-        return [], [interval]
-    if later["presented_ns"] > dispatch_frame["presented_ns"]:
         return [], [interval]
     return [interval][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT], []
 
@@ -1560,9 +1604,21 @@ def _score(directory: Path) -> dict:
         drag_offsets,
         signpost_evidence_status,
     ) = _optional_signpost_evidence(directory)
-    slow_interval_classifications = _slow_interval_classification_map(
-        frames, swap_rows, signpost_spans
+    exclusion_signpost_spans = [
+        span for span in signpost_spans if not span.get("stalled", False)
+    ]
+    exclusion_slow_interval_classifications = _slow_interval_classification_map(
+        frames,
+        swap_rows,
+        exclusion_signpost_spans,
     )
+    slow_interval_classifications = dict(
+        exclusion_slow_interval_classifications
+    )
+    slow_interval_classifications.update({
+        interval: "app-late"
+        for interval in _app_late_intervals(frames, signpost_spans)
+    })
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
     move_starts, move_start_evidence = _move_start_evidence(
@@ -1653,7 +1709,7 @@ def _score(directory: Path) -> dict:
             move_starts.get(gesture["index"]),
             swap_rows,
             frames,
-            signpost_spans,
+            exclusion_signpost_spans,
             slow_interval_classifications,
             move_start_is_fallback=move_start_evidence == "fallback",
             drag_offsets=drag_offsets,
@@ -1661,7 +1717,7 @@ def _score(directory: Path) -> dict:
         contact_classifications = dict(slow_interval_classifications)
         for interval in static_press_intervals:
             contact_classifications[interval] = "static-press"
-        ramp_motion_lost_intervals = (
+        ramp_motion_lost_candidates = (
             []
             if static_press_intervals
             else _touch_down_ramp_motion_lost_intervals(
@@ -1669,10 +1725,15 @@ def _score(directory: Path) -> dict:
                 swap_rows,
                 frames,
                 move_starts.get(gesture["index"]),
-                signpost_spans,
+                exclusion_signpost_spans,
                 move_start_is_fallback=move_start_evidence == "fallback",
             )
         )
+        ramp_motion_lost_intervals = [
+            interval
+            for interval in ramp_motion_lost_candidates
+            if slow_interval_classifications.get(interval) != "app-late"
+        ]
         for interval in ramp_motion_lost_intervals:
             contact_classifications[interval] = "ramp-motion-lost"
         raw_contact = _window(
@@ -1691,10 +1752,10 @@ def _score(directory: Path) -> dict:
             contact,
             swap_rows,
             frames,
-            slow_interval_classifications,
+            exclusion_slow_interval_classifications,
             static_press_intervals=set(static_press_intervals),
             move_started_ns=move_starts.get(gesture["index"]),
-            spans=signpost_spans,
+            spans=exclusion_signpost_spans,
             move_start_is_fallback=move_start_evidence == "fallback",
         )
         excluded_contact_intervals = set(static_press_intervals)
@@ -1915,10 +1976,10 @@ def _score(directory: Path) -> dict:
                 swap_rows,
                 frames,
                 move_starts.get(gesture["index"]),
-                signpost_spans,
+                exclusion_signpost_spans,
                 move_start_is_fallback=move_start_evidence == "fallback",
             )
-            if slow_interval_classifications.get((left, right))
+            if exclusion_slow_interval_classifications.get((left, right))
             not in {"app-late", "hole"}
         ]
         pooled["touch_down_ramp"] = {
@@ -1945,7 +2006,7 @@ def _score(directory: Path) -> dict:
                 move_starts.get(gesture["index"]),
                 swap_rows,
                 frames,
-                signpost_spans,
+                exclusion_signpost_spans,
                 slow_interval_classifications,
                 move_start_is_fallback=move_start_evidence == "fallback",
                 drag_offsets=drag_offsets,
