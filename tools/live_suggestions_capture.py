@@ -61,10 +61,25 @@ PAGE_CODES = {
 }
 PAGE_ALIASES = {"search": "global-search"}
 PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
-DEEP_FLICK_PAGE_VELOCITIES = {
-    "notifications": 3_800.0,
-    "global-search": 3_000.0,
-    "search": 3_000.0,
+DEFAULT_DEEP_FLICK_PAGE_PROFILE = {
+    "velocity": 4_500.0,
+    "start_y": 0.94,
+    "end_y": 0.07,
+}
+DEEP_FLICK_PAGE_PROFILES = {
+    "notifications": {
+        **DEFAULT_DEEP_FLICK_PAGE_PROFILE,
+        "velocity": 3_800.0,
+    },
+    "global-search": {
+        **DEFAULT_DEEP_FLICK_PAGE_PROFILE,
+        "velocity": 3_000.0,
+    },
+    "song-leaderboard": {
+        "velocity": 3_000.0,
+        "start_y": 0.74,
+        "end_y": 0.10,
+    },
 }
 
 
@@ -843,6 +858,9 @@ def validated_gesture_plan(
         )
     if value is None:
         deep = workload in {"deep-flicks", "deep-drags"}
+        deep_flick_profile = DEEP_FLICK_PAGE_PROFILES.get(
+            canonical_page(page), DEFAULT_DEEP_FLICK_PAGE_PROFILE
+        )
         directions = (
             ["forward"] * (14 if workload == "deep-flicks" else 12) + ["reverse"] * 4
             if deep and pattern is None
@@ -852,23 +870,36 @@ def validated_gesture_plan(
             speed = {
                 "flicks": 700.0,
                 "sustained-drags": 400.0,
-                "deep-flicks": DEEP_FLICK_PAGE_VELOCITIES.get(page, 4_500.0),
+                "deep-flicks": deep_flick_profile["velocity"],
                 "deep-drags": 2_000.0,
             }[workload]
         else:
             speed = velocity
         require(math.isfinite(speed) and 250 <= speed <= 10_000,
                 "Native gesture velocity must be 250-10000 points/second.")
+        if workload == "deep-flicks":
+            forward_start_y = deep_flick_profile["start_y"]
+            forward_end_y = deep_flick_profile["end_y"]
+        elif deep:
+            forward_start_y, forward_end_y = 0.94, 0.07
+        else:
+            forward_start_y, forward_end_y = 0.92, 0.12
         value = {
             "workload": workload,
             "dwell_duration": (dwell_ms or 0) / 1_000,
             "gestures": [
                 {
                     "direction": direction,
-                    "start_y": (0.94 if direction == "forward" else 0.07)
-                    if deep else (0.92 if direction == "forward" else 0.12),
-                    "end_y": (0.07 if direction == "forward" else 0.94)
-                    if deep else (0.12 if direction == "forward" else 0.92),
+                    "start_y": (
+                        forward_start_y
+                        if direction == "forward"
+                        else forward_end_y
+                    ),
+                    "end_y": (
+                        forward_end_y
+                        if direction == "forward"
+                        else forward_start_y
+                    ),
                     "velocity": speed,
                     "press_duration": 0.01 if deep else 0.05,
                     "hold_duration": 0,
@@ -1215,6 +1246,7 @@ def record(
         pattern=flick_pattern,
         velocity=flick_velocity,
         workload=gesture_workload,
+        page=flick_page,
     ) if flicks else None
     return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
             "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
@@ -1903,6 +1935,7 @@ def main(argv=None):
                 pattern=args.flick_pattern,
                 velocity=args.flick_velocity,
                 workload=args.workload,
+                page=args.page.lower(),
             )
             require(args.gesture_plan is None or (
                 args.flick_pattern is None and args.flick_velocity is None

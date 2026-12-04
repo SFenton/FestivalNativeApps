@@ -1,6 +1,7 @@
 """Verify retail identity and the privacy boundary of the live Suggestions host."""
 
 import io
+import math
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
@@ -90,6 +91,75 @@ class ReportTests(unittest.TestCase):
                     for gesture in plan["gestures"]
                 )
                 self.assertGreaterEqual(modeled_intervals, 330)
+
+    def test_song_leaderboard_deep_flicks_leave_fast_coast_runway(self):
+        plan = capture.validated_gesture_plan(
+            None, workload="deep-flicks", page="song-leaderboard"
+        )
+
+        self.assertEqual(
+            [gesture["direction"] for gesture in plan["gestures"]],
+            ["forward"] * 14 + ["reverse"] * 4,
+        )
+        self.assertTrue(
+            all(gesture["velocity"] == 3_000 for gesture in plan["gestures"])
+        )
+        for gesture in plan["gestures"][:14]:
+            self.assertEqual((gesture["start_y"], gesture["end_y"]), (0.74, 0.10))
+        for gesture in plan["gestures"][14:]:
+            self.assertEqual((gesture["start_y"], gesture["end_y"]), (0.10, 0.74))
+
+        viewport = 862
+        scroll_range = 789
+        travel = 0.64 * viewport
+        runway = scroll_range - travel
+        release_velocity = 3_000 * 0.973
+        boundary_ms = (
+            math.log(1 - runway / (0.4995 * release_velocity))
+            / math.log(0.998)
+        )
+        graded_contact_intervals = 18 * (travel / 3_000 * 120 - 2.5)
+        fast_coast_intervals = 18 * (math.floor(boundary_ms / (1_000 / 120)) - 1)
+
+        self.assertGreaterEqual(graded_contact_intervals, 350)
+        self.assertGreaterEqual(runway, 200)
+        self.assertGreaterEqual(boundary_ms, 60)
+        self.assertGreaterEqual(fast_coast_intervals, 160)
+
+    def test_other_deep_flick_plans_keep_the_existing_generated_bytes(self):
+        directions = ["forward"] * 14 + ["reverse"] * 4
+        for page in capture.PAGE_NAMES:
+            if page == "song-leaderboard":
+                continue
+            with self.subTest(page=page):
+                canonical = capture.canonical_page(page)
+                velocity = {
+                    "notifications": 3_800.0,
+                    "global-search": 3_000.0,
+                }.get(canonical, 4_500.0)
+                expected = {
+                    "workload": "deep-flicks",
+                    "dwell_duration": 0.0,
+                    "gestures": [
+                        {
+                            "direction": direction,
+                            "start_y": 0.94 if direction == "forward" else 0.07,
+                            "end_y": 0.07 if direction == "forward" else 0.94,
+                            "velocity": velocity,
+                            "press_duration": 0.01,
+                            "hold_duration": 0,
+                            "gap_after": 0.3,
+                        }
+                        for direction in directions
+                    ],
+                }
+                actual = capture.validated_gesture_plan(
+                    None, workload="deep-flicks", page=page
+                )
+                self.assertEqual(
+                    json.dumps(actual, sort_keys=True, separators=(",", ":")),
+                    json.dumps(expected, sort_keys=True, separators=(",", ":")),
+                )
 
     def test_gesture_plan_encodes_and_bounds_dwell_duration(self):
         plan = capture.validated_gesture_plan(
@@ -402,6 +472,11 @@ class ReportTests(unittest.TestCase):
             cwd=root, check=True, text=True, capture_output=True,
         ).stdout
         self.assertIn("flick_velocity=3000", search)
+        song_leaderboard = subprocess.run(
+            common + ["--page", "song-leaderboard", "--workload", "deep-flicks"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("flick_velocity=3000", song_leaderboard)
         dwell = subprocess.run(
             common + ["--workload", "deep-flicks", "--dwell-ms", "80"],
             cwd=root, check=True, text=True, capture_output=True,
