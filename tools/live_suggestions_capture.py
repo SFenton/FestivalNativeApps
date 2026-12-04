@@ -36,7 +36,9 @@ PAGE_SUBSYSTEM = "com.sfenton.fst.page-scroll"
 PAGE_BATCH_MARKERS = {"PerfSuggestionsBatchAppend": "batch-append"}
 PAGE_MARKERS = {"NativePageDrag": "contact", "NativePageCoast": "coast"}
 PAGE_BOUNDARY_MARKERS = {"NativePageCoastBoundary": "boundary"}
-PAGE_MARKER_FORMAT_VERSION = 3
+PERF_RESET_MARKERS = {"PerfDriverReset": "reset"}
+PERF_RESET_TIMEOUT_MARKERS = {"PerfDriverResetWaitTimeout": "reset-wait-timeout"}
+PAGE_MARKER_FORMAT_VERSION = 4
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
 PERF_RECEIPT_MARKERS = {
     "PerfTouchGestureBegan": "gesture-began",
@@ -172,6 +174,64 @@ def named_perf_events(raw, pid, expected_image):
     require(values and [item["kind"] for item in values] == ["ready", "complete"],
             "In-app perf driver did not emit one ordered ready/complete pair.")
     return values
+
+
+def named_perf_resets(raw, pid, expected_image):
+    """Reduce target-authored scroll resets to anonymous numeric geometry and timing."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_RESET_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event", "Invalid in-app perf reset marker.")
+        require(image == expected_image.upper(), "In-app perf reset image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        match = re.fullmatch(
+            r"index=(\d+) "
+            r"from_offset=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
+            r"to_offset=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
+            r"waited_ms=(\d{1,3}(?:,\d{3})+|\d+) "
+            r"timed_out=([01])",
+            message,
+        )
+        require(match, "Invalid in-app perf reset format.")
+        index = int(match[1])
+        require(index > 0, "Invalid in-app perf reset gesture index.")
+        values.append({
+            "gesture_index": index,
+            "time_ns": stamp,
+            "from_offset_pt": int(match[2].replace(",", "")),
+            "to_offset_pt": int(match[3].replace(",", "")),
+            "waited_ms": int(match[4].replace(",", "")),
+            "timed_out": int(match[5]),
+        })
+    values.sort(key=lambda value: value["time_ns"])
+    indices = [value["gesture_index"] for value in values]
+    require(len(indices) == len(set(indices)), "Duplicate in-app perf reset gesture index.")
+    return values
+
+
+def named_perf_reset_wait_timeouts(raw, pid, expected_image):
+    """Reduce driver settle timeouts to gesture identity and numeric wait duration."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_RESET_TIMEOUT_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event", "Invalid in-app perf reset timeout marker.")
+        require(image == expected_image.upper(), "In-app perf reset timeout image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        match = re.fullmatch(
+            r"index=(\d+) waited_ms=(\d{1,3}(?:,\d{3})+|\d+)",
+            message,
+        )
+        require(match, "Invalid in-app perf reset timeout format.")
+        index = int(match[1])
+        require(index > 0, "Invalid in-app perf reset timeout gesture index.")
+        values.append({
+            "gesture_index": index,
+            "time_ns": stamp,
+            "waited_ms": int(match[2].replace(",", "")),
+        })
+    return sorted(values, key=lambda value: value["time_ns"])
 
 
 def named_perf_receipt(raw, pid, expected_image, page):
@@ -347,10 +407,36 @@ def named_page_intervals(raw, pid, expected_image, page):
         }
     for coast in finished["coast"]:
         coast.pop("_identifier")
+    resets = named_perf_resets(raw, pid, expected_image)
+    reset_wait_timeouts = named_perf_reset_wait_timeouts(raw, pid, expected_image)
+    for marker in [*resets, *reset_wait_timeouts]:
+        index = marker["gesture_index"]
+        require(index <= len(finished["contact"]), "Perf driver marker has no matching gesture.")
+        require(
+            marker["time_ns"] <= finished["contact"][index - 1]["start_ns"],
+            "Perf driver marker follows its gesture contact.",
+        )
+        if index > 1:
+            require(
+                marker["time_ns"] >= finished["contact"][index - 2]["end_ns"],
+                "Perf driver marker overlaps an earlier gesture contact.",
+            )
+    for reset in resets:
+        if reset["timed_out"]:
+            require(
+                any(
+                    timeout["gesture_index"] == reset["gesture_index"]
+                    and timeout["time_ns"] <= reset["time_ns"]
+                    for timeout in reset_wait_timeouts
+                ),
+                "Timed-out perf reset has no matching timeout marker.",
+            )
     return {
         "version": PAGE_MARKER_FORMAT_VERSION,
         **{kind + "s": values for kind, values in finished.items()},
         "boundaries": sorted(boundaries.values(), key=lambda value: value["coast_index"]),
+        "resets": resets,
+        "reset_wait_timeouts": reset_wait_timeouts,
     }
 
 
@@ -1144,6 +1230,30 @@ def save_flick_markdown(path, report):
                 f"| {window_name} | {event['gesture']} | {event['kind']} | "
                 f"{event['gesture_offset_ms']:.3f} |"
             )
+
+    gestures = cadence.get("gestures", [])
+    if any("driver_markers" in gesture for gesture in gestures):
+        lines.extend([
+            "",
+            "## Driver marker attribution",
+            "",
+            "| Gesture | Marker | From contact (ms) | Waited (ms) | "
+            "From offset (pt) | To offset (pt) | Timed out |",
+            "|---:|:---|---:|---:|---:|---:|:---:|",
+        ])
+        for gesture in gestures:
+            markers = gesture.get("driver_markers", [])
+            if not markers:
+                lines.append(f"| {gesture['index']} | - | - | - | - | - | - |")
+                continue
+            for marker in markers:
+                lines.append(
+                    f"| {gesture['index']} | `{marker['kind']}` | "
+                    f"{marker['contact_offset_ms']:.3f} | {marker['waited_ms']} | "
+                    f"{marker.get('from_offset_pt', '-')} | "
+                    f"{marker.get('to_offset_pt', '-')} | "
+                    f"{marker.get('timed_out', 1)} |"
+                )
 
     lines.extend([
         "",
