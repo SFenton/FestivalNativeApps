@@ -239,9 +239,9 @@ struct UKPerfTouchScrollRest {
     }
 }
 
-/// Pure two-second timeout policy for settling the scroll view before driver work.
+/// Pure bounded timeout policy for settling the scroll view before driver work.
 struct UKPerfTouchScrollSettlePolicy {
-    static let timeout: TimeInterval = 2
+    static let timeout: TimeInterval = 3
 
     struct Outcome: Equatable {
         let waitedMilliseconds: Int
@@ -254,7 +254,7 @@ struct UKPerfTouchScrollSettlePolicy {
     ///   - startedAt: Monotonic time when the wait began.
     ///   - settledAt: Monotonic time of the satisfying display frame, if any.
     ///   - finishedAt: Monotonic time after the frame wait returned.
-    /// - Returns: Rounded wait duration and whether the two-second deadline was exceeded.
+    /// - Returns: Rounded wait duration and whether the settle deadline was exceeded.
     static func outcome(
         startedAt: TimeInterval,
         settledAt: TimeInterval?,
