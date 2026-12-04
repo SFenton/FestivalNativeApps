@@ -145,8 +145,6 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
         ])
     }
 
-    private var laidOutWidth: CGFloat = 0
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // Wrapped text measures at the width the column settled on: lay out again when it moves.

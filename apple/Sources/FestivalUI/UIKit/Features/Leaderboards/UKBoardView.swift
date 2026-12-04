@@ -199,8 +199,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         let isRow: Bool
         var isBlock = false
     }
-    private static let tailPrefix = "tail:"
-
 
     /// The reload gate around the list.
     let gate: UKReloadGate
@@ -222,7 +220,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var rowIndex: [String: Int] = [:]
     private var blockSize = 1
     private var pendingBlockLanding: (id: String, position: UICollectionView.ScrollPosition)?
-    private var chromeHeightConstraint: NSLayoutConstraint?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone

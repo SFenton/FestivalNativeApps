@@ -81,7 +81,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var disclosures: [SongsDisclosure] = []
     var songsById: [String: Song] = [:]
     var songsByIdPayload: Int?
-    var observedCatalogue = 0
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
