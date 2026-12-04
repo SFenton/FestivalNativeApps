@@ -422,3 +422,9 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - **P1 is REJECTED.** It gives no gain: graded slow is 109 against 95, and fast-coast slow is 5 against 2. Its vote stayed within the 300 ms limit, with a median of about 98 ms.
 - **Dwell exposes a new class.** Songs with an 80 ms dwell has 32–39 slow intervals at 25–33 ms p99, with n of about 470, against 1 slow without dwell. Suggestions and Compete also miss with dwell.
 - **Open question:** are these stationary-hold gaps (no content change, so invisible) or real first-motion hitches after the display drops its rate during the hold? Analysis is due once the I28b scorer is in. The old scorer marks static-press `unavailable` in every live report (the R10 bug).
+
+## I13b merged into shared (`4d342ff26`); T19 dispatched
+
+- The one test conflict was resolved by keeping I27's reset-wait test along with I13b's new tests.
+- **Checks:** 22 perf-plan Swift tests pass (`-DFST_PERF_TOUCH_DRIVER`), tool tests OK, docs and pattern guards 0 errors.
+- **T19** (Terra): Song Leaderboard, Search, Settings and Song Detail, 2 captures each, no dwell.
