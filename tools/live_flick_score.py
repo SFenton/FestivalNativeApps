@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import re
@@ -88,7 +89,14 @@ def _read_json(directory: Path, name: str) -> Any:
 def _read_trace(directory: Path, name: str) -> list[dict[str, str | None]]:
     """Read one Instruments export with a sanitized failure."""
     try:
-        return read_trace_table((directory / name).read_text(encoding="utf-8"))
+        plain = directory / name
+        compressed = directory / (name + ".gz")
+        if plain.is_file() and compressed.is_file():
+            raise EvidenceError(f"ambiguous-{name}")
+        if compressed.is_file():
+            with gzip.open(compressed, "rt", encoding="utf-8") as stream:
+                return read_trace_table(stream.read())
+        return read_trace_table(plain.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise EvidenceError(f"missing-{name}") from error
     except (ET.ParseError, ValueError) as error:
@@ -652,9 +660,16 @@ def _resolved(element: ET.Element | None, ids: dict[str, ET.Element]) -> ET.Elem
 
 def _legacy_scroll_decelerations(directory: Path) -> list[tuple[int, float]] | None:
     """Read old UIKit `sy` end metadata for the optional pre-boundary proxy."""
-    path = directory / "os-signpost.xml"
     try:
-        root = ET.fromstring(path.read_text(encoding="utf-8"))
+        plain = directory / "os-signpost.xml"
+        compressed = directory / "os-signpost.xml.gz"
+        if plain.is_file() and compressed.is_file():
+            return None
+        if compressed.is_file():
+            with gzip.open(compressed, "rt", encoding="utf-8") as stream:
+                root = ET.fromstring(stream.read())
+        else:
+            root = ET.fromstring(plain.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError, ET.ParseError):

@@ -1,6 +1,8 @@
 """Verify retail identity and the privacy boundary of the live Suggestions host."""
 
+import io
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import json
@@ -14,6 +16,7 @@ import tempfile
 from tools import live_suggestions_capture as capture
 from tools import live_scroll_observation
 from tools.live_flick_score import PAGES
+from tools.tests.test_live_flick_score import write_capture
 
 
 class ReportTests(unittest.TestCase):
@@ -91,6 +94,70 @@ class ReportTests(unittest.TestCase):
                 "page": "songs",
                 "gestures": receipt["gestures"],
             })
+
+    def test_exported_xml_and_rescore_support_gzip_artifacts(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "capture-metadata.json").write_text(json.dumps({
+                "surface": "suggestions",
+                "driver": "inapp",
+                "gesture_pattern": "forward,forward",
+                "marker_image_uuids": ["AABBCCDD"],
+            }))
+            compressed_source = directory / "coreanimation-lifetime-interval.xml"
+            exports = directory / "exports"
+            exports.mkdir()
+            saved = exports / compressed_source.name
+            compressed_source.rename(saved)
+            capture.persist_exported_xml(
+                saved, directory, threshold=saved.stat().st_size - 1
+            )
+
+            report = capture.rescore_capture(directory)
+
+            self.assertEqual(report["cadence"]["status"], "pass")
+            self.assertTrue(
+                (directory / "coreanimation-lifetime-interval.xml.gz").is_file()
+            )
+            output = directory / "report.rescore.json"
+            capture.save_report(output, report)
+            self.assertEqual(json.loads(output.read_text()), report)
+
+    def test_rescore_reports_missing_frame_export_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "coreanimation-lifetime-interval.xml").unlink()
+            stderr = io.StringIO()
+
+            with redirect_stderr(stderr):
+                status = capture.main(["rescore", str(directory)])
+
+            self.assertEqual(status, 2)
+            self.assertIn(
+                "Unscored: Cannot rescore: missing "
+                "coreanimation-lifetime-interval.xml (or .gz).",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_rescore_in_place_replaces_both_report_forms(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "capture-metadata.json").write_text(json.dumps({
+                "surface": "suggestions",
+                "driver": "inapp",
+            }))
+            (directory / "report.json").write_text(json.dumps({"cadence": {"status": "miss"}}))
+            (directory / "report.md").write_text("old")
+
+            status = capture.main(["rescore", str(directory), "--in-place"])
+
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads((directory / "report.json").read_text())["cadence"]["status"], "pass")
+            self.assertIn("Status: `pass`", (directory / "report.md").read_text())
 
     def test_harness_defaults_to_inapp_and_preserves_xctest_override(self):
         root = Path(__file__).resolve().parents[2]

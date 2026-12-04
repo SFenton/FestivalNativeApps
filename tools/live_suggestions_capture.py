@@ -4,6 +4,7 @@
 import argparse
 import base64
 from datetime import datetime, timezone
+import gzip
 import json
 import math
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 import plistlib
 import re
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -65,12 +67,50 @@ class CaptureError(ValueError):
 # recording must outlast the slowest plan; xctrace also needs time to save a large trace.
 INAPP_RECORD_SECONDS = 150
 INAPP_SAVE_GRACE_SECONDS = 180
+ARTIFACT_XML_GZIP_THRESHOLD = 5 * 1024 * 1024
+CAPTURE_METADATA = "capture-metadata.json"
+INAPP_TRACE_SCHEMAS = (
+    "coreanimation-lifetime-interval",
+    "time-info",
+    "display-surface-swap",
+)
+RESCORE_ARTIFACTS = (
+    "coreanimation-lifetime-interval.xml",
+    "time-info.xml",
+    "gestures.json",
+    "page-markers.json",
+    "live-markers.json",
+)
 
 
 def require(condition, reason):
     """Stop before continuing with unverified state, including in optimized Python."""
     if not condition:
         raise CaptureError(reason)
+
+
+def _write_new_bytes(path, data):
+    """Write one private artifact without replacing prior capture evidence."""
+    require(not path.exists(), f"Artifact already exists: {path.name}.")
+    with path.open("xb") as stream:
+        stream.write(data)
+
+
+def persist_exported_xml(source, artifact_directory, *, threshold=ARTIFACT_XML_GZIP_THRESHOLD):
+    """Copy one Instruments XML export, gzip-compressing only exports over the limit."""
+    require(source.is_file(), f"Missing exported trace table: {source.name}.")
+    require(artifact_directory.is_dir(), "Artifact directory does not exist.")
+    compressed = source.stat().st_size > threshold
+    destination = artifact_directory / (source.name + ".gz" if compressed else source.name)
+    require(not destination.exists(), f"Artifact already exists: {destination.name}.")
+    with source.open("rb") as input_stream:
+        if compressed:
+            with gzip.open(destination, "xb") as output_stream:
+                shutil.copyfileobj(input_stream, output_stream)
+        else:
+            with destination.open("xb") as output_stream:
+                shutil.copyfileobj(input_stream, output_stream)
+    return destination
 
 
 def checked(args, label, timeout=60, env=None):
@@ -1110,10 +1150,12 @@ def inapp_record(
             "Missing recorder-launched target.")
     pid = int(process.get("pid"))
     run = check_target(toc, udid, pid, app["url"])
-    for schema in ("coreanimation-lifetime-interval", "time-info", "display-surface-swap"):
+    for schema in INAPP_TRACE_SCHEMAS:
         checked(export + ["--xpath", job_table(run, schema, pid),
                           "--output", tmp / (schema + ".xml")],
                 f"Export {schema}", 120)
+        if artifact_directory is not None:
+            persist_exported_xml(tmp / (schema + ".xml"), artifact_directory)
     instrumented = [
         table for table in run.findall("data/table")
         if table.get("schema") == "os-signpost"
@@ -1127,7 +1169,7 @@ def inapp_record(
     )
     raw = checked(export + ["--xpath", selector], "Export in-app markers", 150)
     if artifact_directory is not None:
-        (artifact_directory / "os-signpost.xml").write_bytes(raw)
+        _write_new_bytes(artifact_directory / "os-signpost.xml", raw)
     image_uuids = set()
     events = named_events(raw, pid, image_uuids)
     page_markers = named_page_intervals(raw, pid, expected_marker_uuid, page)
@@ -1138,9 +1180,10 @@ def inapp_record(
     (tmp / "page-markers.json").write_text(json.dumps(page_markers))
     (tmp / "perf-markers.json").write_text(json.dumps(perf_markers))
     if artifact_directory is not None:
-        (artifact_directory / "page-markers.json").write_text(
-            json.dumps(page_markers, indent=2)
-        )
+        for name in ("gestures.json", "live-markers.json",
+                     "page-markers.json", "perf-markers.json"):
+            contents = (tmp / name).read_bytes()
+            _write_new_bytes(artifact_directory / name, contents)
     image_uuids.add(expected_marker_uuid.upper())
     require(image_uuids == {expected_marker_uuid.upper()},
             "In-app marker image does not match the signed executable.")
@@ -1151,7 +1194,7 @@ def inapp_record(
             "FST installation changed during the in-app capture.")
     from live_flick_score import score
     scored = score(tmp)
-    return {
+    report = {
         "device": MODEL,
         "os": run.find("info/target/device").get("os-version"),
         "bundle": RETAIL,
@@ -1177,6 +1220,16 @@ def inapp_record(
         "utc": datetime.now(timezone.utc).isoformat(),
         "cadence": scored,
     }
+    if artifact_directory is not None:
+        _write_new_bytes(
+            artifact_directory / CAPTURE_METADATA,
+            (json.dumps(
+                {key: value for key, value in report.items() if key != "cadence"},
+                indent=2,
+                allow_nan=False,
+            ) + "\n").encode(),
+        )
+    return report
 
 
 def preflight(manifest, udid):
@@ -1203,20 +1256,24 @@ def preflight(manifest, udid):
                 "The installed local runner profile does not cover this iPhone.")
 
 
-def save_report(path, report):
-    """Write only a complete aggregate, privately and without replacing existing evidence."""
+def save_report(path, report, *, replace=False):
+    """Write one complete aggregate, replacing only when an explicit in-place option requests it."""
     data = json.dumps(report, indent=2, allow_nan=False) + "\n"
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as staged:
         try:
             staged.write(data)
             staged.flush()
             os.fsync(staged.fileno())
-            os.link(staged.name, path)
+            if replace:
+                os.replace(staged.name, path)
+            else:
+                os.link(staged.name, path)
         finally:
-            os.unlink(staged.name)
+            if os.path.exists(staged.name):
+                os.unlink(staged.name)
 
 
-def save_flick_markdown(path, report):
+def save_flick_markdown(path, report, *, replace=False):
     """Render one row per gesture/window without retaining labels, profiles or routes."""
     cadence = report.get("cadence", {})
     lines = [
@@ -1361,16 +1418,91 @@ def save_flick_markdown(path, report):
                 f"{markers['publication']} | {markers['notice']} |"
             )
     data = "\n".join(lines) + "\n"
-    with path.open("x", encoding="utf-8") as stream:
-        stream.write(data)
+    if replace:
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as staged:
+            try:
+                staged.write(data)
+                staged.flush()
+                os.fsync(staged.fileno())
+                os.replace(staged.name, path)
+            finally:
+                if os.path.exists(staged.name):
+                    os.unlink(staged.name)
+    else:
+        with path.open("x", encoding="utf-8") as stream:
+            stream.write(data)
+
+
+def _read_capture_json(path):
+    """Read one capture JSON object with a sanitized error."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise CaptureError(f"Missing capture metadata: {path.name}.") from error
+    except json.JSONDecodeError as error:
+        raise CaptureError(f"Invalid capture metadata: {path.name}.") from error
+    require(isinstance(value, dict), f"Invalid capture metadata: {path.name}.")
+    return value
+
+
+def _rescore_metadata(directory):
+    """Prefer self-contained capture metadata while retaining compatibility with older artifacts."""
+    metadata_path = directory / CAPTURE_METADATA
+    if metadata_path.is_file():
+        return _read_capture_json(metadata_path)
+    report_path = directory / "report.json"
+    if report_path.is_file():
+        metadata = _read_capture_json(report_path)
+        metadata.pop("cadence", None)
+        return metadata
+    identity = _read_capture_json(directory / "identity.json")
+    return {
+        "marker_image_uuids": [identity.get("macho_uuid")],
+        "gesture_workload": identity.get("workload"),
+        "gesture_pattern": identity.get("flick_pattern"),
+        "gesture_plan": identity.get("gesture_plan"),
+        "surface": identity.get("page"),
+        "mode": "rescored capture",
+        "driver": identity.get("driver"),
+        "driver_caveat": identity.get("driver_caveat"),
+    }
+
+
+def rescore_capture(directory):
+    """Rebuild one aggregate report from the scoring artifacts in a capture directory."""
+    directory = Path(directory)
+    require(directory.is_dir(), "Capture directory does not exist.")
+    for name in RESCORE_ARTIFACTS:
+        plain = directory / name
+        compressed = directory / (name + ".gz")
+        require(
+            plain.is_file() or compressed.is_file(),
+            f"Cannot rescore: missing {name}"
+            + (" (or .gz)." if name.endswith(".xml") else "."),
+        )
+        require(not (plain.is_file() and compressed.is_file()),
+                f"Cannot rescore: ambiguous {name}.")
+    from live_flick_score import score
+    cadence = score(directory)
+    report = _rescore_metadata(directory)
+    report["cadence"] = cadence
+    return report
 
 
 def main(argv=None):
     """Offline preflight by default; recording requires a held phone and explicit opt-in."""
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "open-tab", "open-page", "record", "inapp-record"):
+    for name in ("preflight", "open-tab", "open-page", "record", "inapp-record", "rescore"):
         cmd = subs.add_parser(name)
+        if name == "rescore":
+            cmd.add_argument("capture_dir", type=Path)
+            cmd.add_argument(
+                "--in-place",
+                action="store_true",
+                help="Replace report.json and report.md instead of writing report.rescore files",
+            )
+            continue
         if name != "inapp-record":
             cmd.add_argument("--manifest", type=Path, required=True)
         cmd.add_argument("--device", required=name != "preflight")
@@ -1422,6 +1554,23 @@ def main(argv=None):
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
     try:
+        if args.command == "rescore":
+            directory = args.capture_dir.resolve()
+            report_path = directory / (
+                "report.json" if args.in_place else "report.rescore.json"
+            )
+            markdown_path = directory / (
+                "report.md" if args.in_place else "report.rescore.md"
+            )
+            if not args.in_place:
+                require(not report_path.exists() and not markdown_path.exists(),
+                        "Rescore output already exists.")
+            report = rescore_capture(directory)
+            save_report(report_path, report, replace=args.in_place)
+            save_flick_markdown(markdown_path, report, replace=args.in_place)
+            status = report["cadence"]["status"]
+            print(f"Rescored capture: {status}. Aggregate report: {report_path}")
+            return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
         if args.command == "inapp-record":
             require(not args.output.exists() and args.output.parent.is_dir(),
                     "Output must be a new file.")
