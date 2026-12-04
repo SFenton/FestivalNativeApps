@@ -224,6 +224,14 @@ def named_perf_events(raw, pid, expected_image):
     return values
 
 
+def _signed_signpost_integer(text):
+    """Return a signpost `%d` value, undoing xctrace's unsigned 64-bit rendering of negatives."""
+    value = int(text.replace(",", ""))
+    if value >= 1 << 63:
+        value -= 1 << 64
+    return value
+
+
 def named_perf_resets(raw, pid, expected_image):
     """Reduce target-authored scroll resets to anonymous numeric geometry and timing."""
     values = []
@@ -247,8 +255,8 @@ def named_perf_resets(raw, pid, expected_image):
         values.append({
             "gesture_index": index,
             "time_ns": stamp,
-            "from_offset_pt": int(match[2].replace(",", "")),
-            "to_offset_pt": int(match[3].replace(",", "")),
+            "from_offset_pt": _signed_signpost_integer(match[2]),
+            "to_offset_pt": _signed_signpost_integer(match[3]),
             "waited_ms": int(match[4].replace(",", "")),
             "timed_out": int(match[5]),
         })
