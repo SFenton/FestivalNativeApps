@@ -57,6 +57,12 @@ class CaptureError(ValueError):
     """A prerequisite or attribution check failed; there is no grade."""
 
 
+# In-app deep plans can wait up to 8 s per forward flick for loaded range, so the
+# recording must outlast the slowest plan; xctrace also needs time to save a large trace.
+INAPP_RECORD_SECONDS = 150
+INAPP_SAVE_GRACE_SECONDS = 180
+
+
 def require(condition, reason):
     """Stop before continuing with unverified state, including in optimized Python."""
     if not condition:
@@ -913,7 +919,7 @@ def inapp_record(
     attach_log = log_root / "inapp-launch.log"
     launch_command = [
         "xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
-        "--time-limit", "60s", "--output", trace,
+        "--time-limit", f"{INAPP_RECORD_SECONDS}s", "--output", trace,
         "--instrument", "Frame Lifetimes",
         "--instrument", "os_signpost",
         "--recording-options", options,
@@ -938,10 +944,11 @@ def inapp_record(
                 "--device", udid, "--destination", screenshot_before,
             ], "Launch screenshot", 45)
         capture_started = time.monotonic()
-        while recorder.poll() is None and time.monotonic() - capture_started < 75:
+        while (recorder.poll() is None
+               and time.monotonic() - capture_started < INAPP_RECORD_SECONDS + INAPP_SAVE_GRACE_SECONDS):
             if (screenshot_after is not None
                     and not screenshot_after.exists()
-                    and time.monotonic() - capture_started >= 25):
+                    and time.monotonic() - capture_started >= INAPP_RECORD_SECONDS - 15):
                 checked([
                     "xcrun", "devicectl", "device", "capture", "screenshot",
                     "--device", udid, "--destination", screenshot_after,
