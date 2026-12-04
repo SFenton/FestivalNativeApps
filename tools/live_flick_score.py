@@ -29,7 +29,13 @@ HOLE_COMMIT_TOLERANCE_NS = 2_500_000
 TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
 TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
 STATIC_PRESS_MAX_PER_CONTACT = 1
-STATIC_PRESS_LATENCY_TOLERANCE_NS = 500_000
+UPDATE_LIFETIME_START_BEFORE_NS = 1_500_000
+UPDATE_LIFETIME_START_AFTER_NS = 2_500_000
+APP_FRAME_RENDER_DELAY_NS = 4_000_000
+MISSING_SLOT_OWNER_EARLY_NS = 27_500_000
+MISSING_SLOT_OWNER_LATE_NS = 23_500_000
+DISPATCH_FRAME_LATENCY_NS = 26_000_000
+DISPATCH_FRAME_LATENCY_TOLERANCE_NS = 600_000
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -47,7 +53,12 @@ MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 LEGACY_BOUNDARY_OVERSHOOT_PT = 20
 SLOW_INTERVAL_CLASSIFICATIONS = (
-    "hole", "rate-transition", "app-late", "static-press", "unknown"
+    "hole",
+    "rate-transition",
+    "app-late",
+    "static-press",
+    "ramp-motion-lost",
+    "unknown",
 )
 PAGES = (
     "songs",
@@ -499,16 +510,16 @@ def _decimal_ns(value: str | None) -> int | None:
     return int(value)
 
 
-def _optional_signpost_spans(
+def _optional_signpost_evidence(
     directory: Path,
-) -> tuple[list[dict[str, Any]], str]:
-    """Load formatted thread identities while pairing update and commit signposts."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str]:
+    """Pair UIKit/CA spans and retained Scroll_Dragging offset telemetry."""
     plain = directory / "os-signpost.xml"
     compressed = directory / "os-signpost.xml.gz"
     if plain.is_file() and compressed.is_file():
-        return [], "ambiguous-os-signpost.xml"
+        return [], [], "ambiguous-os-signpost.xml"
     if not plain.is_file() and not compressed.is_file():
-        return [], "missing"
+        return [], [], "missing"
     try:
         if compressed.is_file():
             with gzip.open(compressed, "rt", encoding="utf-8") as stream:
@@ -516,7 +527,7 @@ def _optional_signpost_spans(
         else:
             root = ET.fromstring(plain.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ET.ParseError):
-        return [], "invalid-os-signpost.xml"
+        return [], [], "invalid-os-signpost.xml"
     ids = {value.get("id"): value for value in root.iter() if value.get("id")}
 
     def resolved(element: ET.Element) -> ET.Element:
@@ -530,6 +541,7 @@ def _optional_signpost_spans(
 
     open_spans: dict[tuple[str, str, str], tuple[int, bool]] = {}
     spans = []
+    drag_offsets = []
     for row in root.iter("row"):
         values = list(row)
         if len(values) < 13:
@@ -541,11 +553,12 @@ def _optional_signpost_spans(
         identifier = values[5].text
         name = formatted(values[6])
         category = formatted(values[10]) or ""
+        subsystem = formatted(values[9]) or ""
         if (
             timestamp is None
             or not isinstance(thread, str)
             or not isinstance(identifier, str)
-            or name not in {"UpdateSequence", "Commit"}
+            or name not in {"UpdateSequence", "Commit", "Scroll_Dragging"}
             or "Stalls" in category
         ):
             continue
@@ -555,14 +568,36 @@ def _optional_signpost_spans(
         elif event_type == "End" and key in open_spans:
             started, on_main = open_spans.pop(key)
             if timestamp >= started:
-                spans.append({
-                    "name": name,
-                    "start_ns": started,
-                    "end_ns": timestamp,
-                    "duration_ns": timestamp - started,
-                    "main": on_main,
-                })
-    return spans, "available"
+                if name == "Scroll_Dragging":
+                    message = formatted(values[11]) or ""
+                    match = re.search(r"\boffsets[=:]\s*(\d+)", message)
+                    if (
+                        subsystem == "com.apple.UIKit"
+                        and on_main
+                        and match is not None
+                    ):
+                        drag_offsets.append({
+                            "start_ns": started,
+                            "end_ns": timestamp,
+                            "offset_count": int(match.group(1)),
+                        })
+                else:
+                    spans.append({
+                        "name": name,
+                        "start_ns": started,
+                        "end_ns": timestamp,
+                        "duration_ns": timestamp - started,
+                        "main": on_main,
+                    })
+    return spans, drag_offsets, "available"
+
+
+def _optional_signpost_spans(
+    directory: Path,
+) -> tuple[list[dict[str, Any]], str]:
+    """Load paired UpdateSequence and Commit signposts."""
+    spans, _, status = _optional_signpost_evidence(directory)
+    return spans, status
 
 
 def _swap_evidence(
@@ -662,14 +697,162 @@ def _move_start_evidence(
     return move_starts, "fallback"
 
 
+def _main_updates(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return main-thread UpdateSequence spans in start order."""
+    return sorted(
+        (
+            span for span in spans
+            if span["name"] == "UpdateSequence" and span["main"]
+        ),
+        key=lambda span: span["start_ns"],
+    )
+
+
+def _update_owning_frame(
+    frame: dict[str, Any],
+    updates: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Match a lifetime start to its producing main UpdateSequence."""
+    lifetime_start = frame.get("lifetime_start_ns")
+    if not isinstance(lifetime_start, int):
+        return None
+    matches = [
+        update for update in updates
+        if update["start_ns"] - UPDATE_LIFETIME_START_BEFORE_NS
+        <= lifetime_start
+        <= update["start_ns"] + UPDATE_LIFETIME_START_AFTER_NS
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def _app_frame_update_owners(
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
+    """Map main UpdateSequence identities to app-drawn lifetime frames."""
+    updates = _main_updates(spans)
+    owners: dict[int, list[dict[str, Any]]] = {}
+    for frame in frames:
+        lifetime_start = frame.get("lifetime_start_ns")
+        render_start = frame.get("render_start_ns")
+        if (
+            not isinstance(lifetime_start, int)
+            or not isinstance(render_start, int)
+            or render_start - lifetime_start < APP_FRAME_RENDER_DELAY_NS
+        ):
+            continue
+        update = _update_owning_frame(frame, updates)
+        if update is not None:
+            owners.setdefault(id(update), []).append(frame)
+    return owners
+
+
+def _ramp_frame_update_owners(
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
+    """Use lifetime ownership plus render causality for post-idle app frames."""
+    owners = _app_frame_update_owners(frames, spans)
+    updates = _main_updates(spans)
+    commits = [
+        span for span in spans
+        if span["name"] == "Commit" and span["main"]
+    ]
+    rendered = sorted(
+        (
+            frame for frame in frames
+            if isinstance(frame.get("render_start_ns"), int)
+        ),
+        key=lambda frame: frame["render_start_ns"],
+    )
+    previous_render_ns = None
+    for frame in rendered:
+        render_start_ns = frame["render_start_ns"]
+        has_lifetime_owner = any(
+            frame in owned_frames for owned_frames in owners.values()
+        )
+        if not has_lifetime_owner:
+            commit_updates = {
+                id(update)
+                for commit in commits
+                if (
+                    previous_render_ns is None
+                    or commit["end_ns"] > previous_render_ns
+                )
+                and commit["end_ns"] <= render_start_ns
+                for update in updates
+                if (
+                    update["start_ns"]
+                    <= commit["end_ns"]
+                    <= update["end_ns"] + 50_000
+                )
+            }
+            for update in updates:
+                if id(update) in commit_updates:
+                    owners.setdefault(id(update), []).append(frame)
+        previous_render_ns = render_start_ns
+    return owners
+
+
+def _missing_slot_owners(
+    earlier: dict[str, Any],
+    later: dict[str, Any],
+    spans: list[dict[str, Any]],
+) -> list[dict[str, Any] | None] | None:
+    """Resolve the update behind each missing 120 Hz presentation slot."""
+    interval_ns = later["presented_ns"] - earlier["presented_ns"]
+    if interval_ns <= PRESENTATION_BUDGET_NS:
+        return []
+    expected_slots = max(1, round(interval_ns / VSYNC_120_NS))
+    updates = _main_updates(spans)
+    owners: list[dict[str, Any] | None] = []
+    for slot in range(1, expected_slots):
+        expected_presentation_ns = (
+            earlier["presented_ns"] + slot * VSYNC_120_NS
+        )
+        matches = [
+            update for update in updates
+            if (
+                expected_presentation_ns - MISSING_SLOT_OWNER_EARLY_NS
+                <= update["start_ns"]
+                <= expected_presentation_ns - MISSING_SLOT_OWNER_LATE_NS
+            )
+        ]
+        if len(matches) > 1:
+            return None
+        owners.append(matches[0] if matches else None)
+    return owners
+
+
+def _drag_offsets_for_contact(
+    contact: dict[str, Any],
+    drag_offsets: list[dict[str, Any]] | None,
+) -> int | None:
+    """Return unambiguous Scroll_Dragging offsets for one contact."""
+    matches = [
+        item["offset_count"]
+        for item in drag_offsets or []
+        if (
+            contact["start_ns"] - 10_000_000
+            <= item["start_ns"]
+            < contact["end_ns"] + 10_000_000
+            and contact["start_ns"]
+            <= item["end_ns"]
+            <= contact["end_ns"] + 100_000_000
+        )
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _slow_interval_classification_map(
     frames: list[dict],
     swap_rows: list[dict[str, str | None]],
     spans: list[dict[str, Any]],
 ) -> dict[tuple[int, int], str]:
     """Classify over-budget presentation pairs without changing the cadence gate."""
-    swap_by_frame, generations = _swap_evidence(frames, swap_rows)
-    commits = [span for span in spans if span["name"] == "Commit"]
+    swap_by_frame, _ = _swap_evidence(frames, swap_rows)
     main_work = [
         span for span in spans
         if span["main"] and span["duration_ns"] > PRESENTATION_BUDGET_NS
@@ -710,17 +893,15 @@ def _slow_interval_classification_map(
             result[key] = "rate-transition"
             continue
 
-        expected_generation_ns = left["generation_ns"] + VSYNC_120_NS
         generation_delta_ns = right["generation_ns"] - left["generation_ns"]
-        has_expected_generation = any(
-            abs(generation - expected_generation_ns) <= HOLE_COMMIT_TOLERANCE_NS
-            for generation in generations
-            if left["generation_ns"] < generation < right["generation_ns"]
-        )
-        commit_before_next_generation = any(
-            commit["end_ns"] >= expected_generation_ns - HOLE_COMMIT_TOLERANCE_NS
-            and commit["end_ns"] <= right["generation_ns"]
-            for commit in commits
+        slot_owners = _missing_slot_owners(earlier, later, spans)
+        owned_updates = _app_frame_update_owners(frames, spans)
+        frameless_slots = (
+            slot_owners is not None
+            and any(
+                owner is not None and id(owner) not in owned_updates
+                for owner in slot_owners
+            )
         )
         is_hole = (
             abs(interval_ns - 2 * VSYNC_120_NS) <= HOLE_INTERVAL_TOLERANCE_NS
@@ -730,8 +911,7 @@ def _slow_interval_classification_map(
             and previous_requested_ns <= RATE_TRANSITION_REQUEST_NS
             and left["min_quanta"] == 2
             and right["min_quanta"] == 2
-            and not has_expected_generation
-            and commit_before_next_generation
+            and frameless_slots
         )
         result[key] = "hole" if is_hole else "unknown"
     return result
@@ -741,38 +921,115 @@ def _touch_down_ramp_intervals(
     contact: dict[str, Any],
     swaps: list[dict[str, str | None]],
     frames: list[dict],
+    move_started_ns: int | None = None,
+    spans: list[dict[str, Any]] | None = None,
+    *,
+    move_start_is_fallback: bool = False,
 ) -> list[tuple[int, int]]:
-    """Return at most one strict touch-down-ramp interval for one contact."""
-    swap_by_frame, _ = _swap_evidence(frames, swaps)
-    evidence = []
-    for frame in frames:
-        value = swap_by_frame.get((str(frame["swap_id"]), frame["presented_ns"]))
-        if value is not None:
-            evidence.append({
-                "presented_ns": frame["presented_ns"],
-                **value,
-            })
-    evidence.sort(key=lambda value: value["timestamp_ns"])
-    if len(evidence) < 3:
-        return []
+    """Return the strict touch-down-ramp interval after the dispatch update."""
+    excluded, _ = _touch_down_ramp_evidence(
+        contact,
+        swaps,
+        frames,
+        move_started_ns,
+        spans or [],
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    return excluded
 
+
+def _touch_down_ramp_motion_lost_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    move_started_ns: int | None,
+    spans: list[dict[str, Any]],
+    *,
+    move_start_is_fallback: bool = False,
+) -> list[tuple[int, int]]:
+    """Return ramp candidates whose dispatch update did not produce a frame."""
+    _, motion_lost = _touch_down_ramp_evidence(
+        contact,
+        swaps,
+        frames,
+        move_started_ns,
+        spans,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    return motion_lost
+
+
+def _dispatch_update(
+    spans: list[dict[str, Any]],
+    move_started_ns: int | None,
+    *,
+    move_start_is_fallback: bool = False,
+) -> dict[str, Any] | None:
+    """Resolve the main UpdateSequence that dispatched the first displaced move."""
+    if move_started_ns is None:
+        return None
+    updates = _main_updates(spans)
+    if move_start_is_fallback:
+        return next(
+            (
+                update for update in updates
+                if update["start_ns"] >= move_started_ns - 1_000_000
+            ),
+            None,
+        )
+    return next(
+        (
+            update for update in updates
+            if update["start_ns"] <= move_started_ns <= update["end_ns"]
+        ),
+        None,
+    ) or next(
+        (
+            update for update in updates
+            if update["start_ns"] > move_started_ns
+        ),
+        None,
+    )
+
+
+def _touch_down_ramp_evidence(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    move_started_ns: int | None,
+    spans: list[dict[str, Any]],
+    *,
+    move_start_is_fallback: bool = False,
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Resolve one ramp exclusion and any candidate with lost motion."""
+    dispatch = _dispatch_update(
+        spans,
+        move_started_ns,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    if dispatch is None or not swaps:
+        return [], []
     contact_start = contact["start_ns"]
-    pre_start = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[0]
-    pre_end = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[1]
-    pre_intervals = [
-        (earlier, later)
-        for earlier, later in zip(evidence, evidence[1:])
-        if earlier["timestamp_ns"] < pre_end
-        and later["timestamp_ns"] >= pre_start
+    pre_frames = [
+        frame for frame in frames
+        if frame["presented_ns"] < contact_start
     ]
-    if len(pre_intervals) < 2:
-        return []
-    pre_intervals = pre_intervals[-2:]
-    if any(
-        later["desired_ns"] - earlier["desired_ns"] <= RATE_TRANSITION_REQUEST_NS
-        for earlier, later in pre_intervals
-    ):
-        return []
+    pre_below_120 = (
+        len(pre_frames) >= 2
+        and (
+            pre_frames[-1]["presented_ns"]
+            - pre_frames[-2]["presented_ns"]
+            > PRESENTATION_BUDGET_NS
+        )
+    )
+    no_recent_updates = not any(
+        contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[0]
+        <= update["start_ns"]
+        < contact_start
+        for update in _main_updates(spans)
+    )
+    if not pre_below_120 and not no_recent_updates:
+        return [], []
 
     selected = [
         frame
@@ -789,31 +1046,29 @@ def _touch_down_ramp_intervals(
         None,
     )
     if first_slow is None:
-        return []
-    later = first_slow[1]
-    ending_evidence = swap_by_frame.get(
-        (str(later["swap_id"]), later["presented_ns"])
+        return [], []
+    earlier, later = first_slow
+    slot_owners = _missing_slot_owners(earlier, later, spans)
+    if not slot_owners:
+        return [], []
+    interval = (earlier["presented_ns"], later["presented_ns"])
+    ramp_owners = _ramp_frame_update_owners(frames, spans)
+    dispatch_frames = ramp_owners.get(id(dispatch), [])
+    if not dispatch_frames:
+        return [], [interval]
+    dispatch_frame = min(
+        dispatch_frames,
+        key=lambda frame: frame["presented_ns"],
     )
-    if ending_evidence is None:
-        return []
-    generations_after_touch = [
-        value["generation_ns"]
-        for value in evidence
-        if value["generation_ns"] > contact_start
-    ]
-    if not generations_after_touch and ending_evidence["generation_ns"] >= contact_start:
-        return []
-    first_motion = min(generations_after_touch, default=None)
-    ends_on_first_motion = (
-        first_motion is not None
-        and ending_evidence["generation_ns"] == first_motion
+    motion_not_pre_dispatch = any(
+        owner is not None and owner["end_ns"] > dispatch["start_ns"]
+        for owner in slot_owners
     )
-    ends_on_stale = ending_evidence["generation_ns"] < contact_start
-    if not ends_on_first_motion and not ends_on_stale:
-        return []
-    return [
-        (first_slow[0]["presented_ns"], later["presented_ns"])
-    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+    if motion_not_pre_dispatch:
+        return [], [interval]
+    if later["presented_ns"] > dispatch_frame["presented_ns"]:
+        return [], [interval]
+    return [interval][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT], []
 
 
 def _graded_touch_down_ramp_intervals(
@@ -823,14 +1078,25 @@ def _graded_touch_down_ramp_intervals(
     slow_interval_classifications: dict[tuple[int, int], str],
     *,
     static_press_intervals: set[tuple[int, int]] | None = None,
+    move_started_ns: int | None = None,
+    spans: list[dict[str, Any]] | None = None,
+    move_start_is_fallback: bool = False,
 ) -> list[tuple[int, int]]:
     """Return eligible ramp intervals after applying static-press precedence."""
     if static_press_intervals:
         return []
     return [
         interval
-        for interval in _touch_down_ramp_intervals(contact, swaps, frames)
-        if slow_interval_classifications.get(interval) not in {"app-late", "hole"}
+        for interval in _touch_down_ramp_intervals(
+            contact,
+            swaps,
+            frames,
+            move_started_ns,
+            spans or [],
+            move_start_is_fallback=move_start_is_fallback,
+        )
+        if slow_interval_classifications.get(interval)
+        not in {"app-late", "ramp-motion-lost"}
     ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
 
 
@@ -843,115 +1109,77 @@ def _static_press_intervals(
     slow_interval_classifications: dict[tuple[int, int], str],
     *,
     move_start_is_fallback: bool = False,
+    drag_offsets: list[dict[str, Any]] | None = None,
 ) -> list[tuple[int, int]]:
-    """Return at most one no-damage press interval proven before the first motion update."""
-    if move_started_ns is None or not swaps or not spans:
+    """Return one gap whose missing slots all finished before the move dispatch."""
+    if move_started_ns is None or not spans:
         return []
-    swap_by_frame, _ = _swap_evidence(frames, swaps)
-    updates = [
-        span
-        for span in spans
-        if span["name"] == "UpdateSequence" and span["main"]
-    ]
-    if not updates:
+    updates = _main_updates(spans)
+    dispatch = _dispatch_update(
+        updates,
+        move_started_ns,
+        move_start_is_fallback=move_start_is_fallback,
+    )
+    if dispatch is None or not updates:
         return []
 
-    def evidence(frame: dict[str, Any]) -> dict[str, int] | None:
-        return swap_by_frame.get((str(frame["swap_id"]), frame["presented_ns"]))
-
-    frame_positions = {
-        frame["presented_ns"]: position
-        for position, frame in enumerate(frames)
-    }
     evidence_frames = [
-        (frame, evidence(frame))
+        frame
         for frame in frames
         if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
     ]
+    app_frame_updates = _app_frame_update_owners(frames, spans)
     candidates = []
-    for earlier, later in zip(evidence_frames, evidence_frames[1:]):
-        earlier_frame, left = earlier
-        later_frame, right = later
+    for earlier_frame, later_frame in zip(
+        evidence_frames, evidence_frames[1:]
+    ):
         interval = (earlier_frame["presented_ns"], later_frame["presented_ns"])
         interval_ns = interval[1] - interval[0]
         if (
             interval_ns <= PRESENTATION_BUDGET_NS
-            or left is None
-            or right is None
-            or not (
-                left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
-                <= move_started_ns
-                <= right["generation_ns"] + HOLE_COMMIT_TOLERANCE_NS
-            )
+            or not isinstance(earlier_frame.get("lifetime_start_ns"), int)
+            or not isinstance(later_frame.get("lifetime_start_ns"), int)
             or slow_interval_classifications.get(interval) == "app-late"
             or later_frame.get("hitch_ms", 0) != 0
         ):
             continue
 
-        ending_generation = right["generation_ns"]
-        ending_updates = [
-            update
-            for update in updates
-            if update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-            <= ending_generation
-            <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
-        ]
-        if not ending_updates or min(
-            update["start_ns"] for update in ending_updates
-        ) < move_started_ns:
-            continue
-
-        slot_updates = [
-            update
-            for update in updates
-            if left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
-            <= update["start_ns"]
-            <= ending_generation + HOLE_COMMIT_TOLERANCE_NS
-        ]
-        missing_updates = []
-        for update in slot_updates:
-            has_lifetime = any(
-                update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-                <= frame_evidence["generation_ns"]
-                <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
-                for frame, frame_evidence in evidence_frames
-                if frame_evidence is not None
-            )
-            if not has_lifetime:
-                missing_updates.append(update)
-        if (
-            not missing_updates
-            or any(
-                update["start_ns"]
-                >= move_started_ns
-                + (
-                    VSYNC_120_NS
-                    if move_start_is_fallback
-                    else 0
-                )
-                for update in missing_updates
-            )
+        slot_owners = _missing_slot_owners(
+            earlier_frame, later_frame, spans
+        )
+        if not slot_owners or any(
+            owner is None
+            or owner["end_ns"] > dispatch["start_ns"]
+            or id(owner) in app_frame_updates
+            for owner in slot_owners
         ):
             continue
 
-        position = frame_positions[later_frame["presented_ns"]]
-        nearby_latencies = []
-        for frame in frames[max(0, position - 8):position + 9]:
-            if frame["swap_id"] == later_frame["swap_id"]:
-                continue
-            value = evidence(frame)
-            if value is None or frame.get("hitch_ms", 0) != 0:
-                continue
-            latency = value["timestamp_ns"] - value["generation_ns"]
-            if 0 < latency < 4 * VSYNC_120_NS:
-                nearby_latencies.append(latency)
-        if len(nearby_latencies) < 3:
+        ending_update = _update_owning_frame(later_frame, updates)
+        if (
+            ending_update is not dispatch
+            or id(ending_update) not in app_frame_updates
+            or abs(
+                later_frame["presented_ns"]
+                - dispatch["start_ns"]
+                - DISPATCH_FRAME_LATENCY_NS
+            ) > DISPATCH_FRAME_LATENCY_TOLERANCE_NS
+        ):
             continue
-        nearby_latencies.sort()
-        steady_latency = nearby_latencies[len(nearby_latencies) // 2]
-        ending_latency = right["timestamp_ns"] - right["generation_ns"]
-        if abs(ending_latency - steady_latency) <= STATIC_PRESS_LATENCY_TOLERANCE_NS:
-            candidates.append(interval)
+
+        offset_count = _drag_offsets_for_contact(contact, drag_offsets)
+        if offset_count is not None:
+            moved_updates = [
+                update for update in updates
+                if (
+                    dispatch["start_ns"]
+                    <= update["start_ns"]
+                    < contact["end_ns"]
+                )
+            ]
+            if offset_count != max(0, len(moved_updates) - 1):
+                continue
+        candidates.append(interval)
     return candidates[:STATIC_PRESS_MAX_PER_CONTACT]
 
 
@@ -964,6 +1192,7 @@ def _graded_static_press_intervals(
     slow_interval_classifications: dict[tuple[int, int], str],
     *,
     move_start_is_fallback: bool = False,
+    drag_offsets: list[dict[str, Any]] | None = None,
 ) -> list[tuple[int, int]]:
     """Return static-press exclusions from complete, on-time no-damage evidence."""
     return [
@@ -976,6 +1205,7 @@ def _graded_static_press_intervals(
             spans,
             slow_interval_classifications,
             move_start_is_fallback=move_start_is_fallback,
+            drag_offsets=drag_offsets,
         )
         if slow_interval_classifications.get(interval) != "app-late"
     ][:STATIC_PRESS_MAX_PER_CONTACT]
@@ -1325,7 +1555,11 @@ def _score(directory: Path) -> dict:
     swap_rows, swap_evidence_status = _optional_diagnostic_trace(
         directory, "display-surface-swap.xml"
     )
-    signpost_spans, signpost_evidence_status = _optional_signpost_spans(directory)
+    (
+        signpost_spans,
+        drag_offsets,
+        signpost_evidence_status,
+    ) = _optional_signpost_evidence(directory)
     slow_interval_classifications = _slow_interval_classification_map(
         frames, swap_rows, signpost_spans
     )
@@ -1422,10 +1656,25 @@ def _score(directory: Path) -> dict:
             signpost_spans,
             slow_interval_classifications,
             move_start_is_fallback=move_start_evidence == "fallback",
+            drag_offsets=drag_offsets,
         )
         contact_classifications = dict(slow_interval_classifications)
         for interval in static_press_intervals:
             contact_classifications[interval] = "static-press"
+        ramp_motion_lost_intervals = (
+            []
+            if static_press_intervals
+            else _touch_down_ramp_motion_lost_intervals(
+                contact,
+                swap_rows,
+                frames,
+                move_starts.get(gesture["index"]),
+                signpost_spans,
+                move_start_is_fallback=move_start_evidence == "fallback",
+            )
+        )
+        for interval in ramp_motion_lost_intervals:
+            contact_classifications[interval] = "ramp-motion-lost"
         raw_contact = _window(
             "drag-begin-to-release",
             contact["start_ns"],
@@ -1444,6 +1693,9 @@ def _score(directory: Path) -> dict:
             frames,
             slow_interval_classifications,
             static_press_intervals=set(static_press_intervals),
+            move_started_ns=move_starts.get(gesture["index"]),
+            spans=signpost_spans,
+            move_start_is_fallback=move_start_evidence == "fallback",
         )
         excluded_contact_intervals = set(static_press_intervals)
         excluded_contact_intervals.update(excluded_ramp_intervals)
@@ -1549,6 +1801,7 @@ def _score(directory: Path) -> dict:
         gesture_report["static_press_excluded"] = bool(static_press_intervals)
         if swap_evidence_status == "available":
             gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
+            gesture_report["ramp_motion_lost"] = bool(ramp_motion_lost_intervals)
         if gesture["index"] in move_starts:
             gesture_report["move_start"] = {
                 "time_ns": move_starts[gesture["index"]],
@@ -1661,6 +1914,9 @@ def _score(directory: Path) -> dict:
                 contacts[gesture["index"] - 1],
                 swap_rows,
                 frames,
+                move_starts.get(gesture["index"]),
+                signpost_spans,
+                move_start_is_fallback=move_start_evidence == "fallback",
             )
             if slow_interval_classifications.get((left, right))
             not in {"app-late", "hole"}
@@ -1670,6 +1926,9 @@ def _score(directory: Path) -> dict:
             "interval_ms": [row["interval_ms"] for row in ramp_rows],
             "gestures": [row["gesture"] for row in ramp_rows],
             "availability": "available",
+            "motion_lost_count": sum(
+                gesture.get("ramp_motion_lost", False) for gesture in scored
+            ),
         }
         static_press_rows = [
             {
@@ -1689,6 +1948,7 @@ def _score(directory: Path) -> dict:
                 signpost_spans,
                 slow_interval_classifications,
                 move_start_is_fallback=move_start_evidence == "fallback",
+                drag_offsets=drag_offsets,
             )
         ]
         pooled["static_press"] = {
@@ -1793,6 +2053,9 @@ def _score(directory: Path) -> dict:
             "display_swap": swap_evidence_status,
             "commit_signposts": signpost_evidence_status,
             "move_start": move_start_evidence,
+            "scroll_dragging_offsets": (
+                "available" if drag_offsets else "unavailable"
+            ),
         },
         "assumptions": assumptions,
     }
@@ -1828,12 +2091,17 @@ def _score(directory: Path) -> dict:
         )
         assumptions.append(
             "legacy move-start evidence uses gesture-began plus press_duration plus dwell_duration "
-            "with one 120 Hz slot of callback uncertainty",
+            "resolved to the first main update at or after the inferred time minus 1 ms",
         )
     if move_start_evidence == "signpost":
         assumptions.append(
             "move-start evidence comes from the first PerfTouchMoveStarted event per gesture",
         )
+    assumptions.append(
+        "Scroll_Dragging offsets are checked when target-attributed telemetry is available"
+        if drag_offsets
+        else "Scroll_Dragging offsets are unavailable; the optional content-count cross-check is skipped"
+    )
     return result
 
 
