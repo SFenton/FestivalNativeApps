@@ -335,8 +335,11 @@ if name == "python3":
     if not Path(os.environ["FST_FLICK_APP"]).is_dir():
         sys.exit(20)
     for artifact in ("report.json", "report.md", "os-signpost.xml", "page-markers.json",
-                     "frames.trace", "screenshot-before.png", "capture.exit"):
+                     "frames.trace", "screenshot-before.png"):
         (run / artifact).write_text("0")
+    (run / "capture.exit").write_text(
+        os.environ.get("FST_TEST_CAPTURE_STATUS", "0")
+    )
     sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "capture" else 0)
 elif name == "xcodegen":
     (run / "xcodegen-cache").mkdir()
@@ -356,6 +359,7 @@ elif name == "xcrun":
                     env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", FST_TEST_RUN=str(run))
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
+                    env.pop("FST_TEST_CAPTURE_STATUS", None)
                     if keep:
                         env["FST_PERF_KEEP_DERIVED_DATA"] = "1"
                     if failure:
@@ -373,6 +377,30 @@ elif name == "xcrun":
                         for artifact in ("identity.json", "report.json", "report.md", "os-signpost.xml",
                                          "page-markers.json", "frames.trace", "screenshot-before.png"):
                             self.assertTrue((run / artifact).exists(), artifact)
+            for capture_status, expected in (("1", 1), ("2", 2), ("invalid", 2)):
+                with self.subTest(capture_status=capture_status):
+                    label = f"capture-status-{capture_status}"
+                    run = output / label
+                    env = os.environ.copy()
+                    env.update(
+                        PATH=f"{bin_dir}{os.pathsep}{env['PATH']}",
+                        FST_TEST_RUN=str(run),
+                        FST_TEST_CAPTURE_STATUS=capture_status,
+                    )
+                    env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
+                    env.pop("FST_TEST_FAIL", None)
+                    result = subprocess.run(
+                        ["bash", str(harness), str(root), label],
+                        cwd=root, env=env, text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertFalse((run / "derived-data").exists())
+                    self.assertFalse((run / "xcodegen-cache").exists())
+                    for artifact in (
+                        "report.json", "report.md", "os-signpost.xml",
+                        "page-markers.json", "frames.trace", "screenshot-before.png",
+                    ):
+                        self.assertTrue((run / artifact).exists(), artifact)
 
 
 class TargetTests(unittest.TestCase):

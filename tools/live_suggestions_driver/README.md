@@ -147,6 +147,10 @@ It requires `FST_PERF_DEVICE_UDID`, preserves the app container and writes
 directory. Use `--workload sustained-drags` or `--gesture-plan plan.json` for the
 alternate workload. `--dry-run` prints the resolved source, label and workload
 without building or using a device.
+The script preserves the capture artifacts and exits with the recorded capture
+status: `1` for a measured miss and `2` for inconclusive or unscored evidence.
+Code `2` is also used for usage errors, so `capture.exit` disambiguates the
+failure after a capture started.
 
 For the developer-signed Release with dynamic event markers, use
 `--launch-marked-suggestions "$MACH_O_UUID"` **instead of** `--observe-loaded-suggestions`.

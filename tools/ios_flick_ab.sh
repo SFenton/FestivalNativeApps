@@ -461,4 +461,11 @@ if [[ "$DRIVER" == "inapp" ]]; then
   echo "  screenshots=$RUN/screenshot-before.png$(if [[ -f "$RUN/screenshot-after.png" ]]; then printf ",%s" "$RUN/screenshot-after.png"; fi)"
   echo "  caveat=in-process touches; compare only with in-app-driver captures"
 fi
-echo "  capture_status=$(cat "$CAPTURE_STATUS")"
+capture_status="$(cat "$CAPTURE_STATUS" 2>/dev/null || true)"
+echo "  capture_status=$capture_status"
+if [[ ! "$capture_status" =~ ^[0-9]+$ ]]; then
+  exit 2
+fi
+if (( capture_status != 0 )); then
+  exit "$capture_status"
+fi
