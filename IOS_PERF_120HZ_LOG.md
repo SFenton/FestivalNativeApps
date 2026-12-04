@@ -648,6 +648,21 @@ There were no retries, 0 reset timeouts and no ineligible gestures. Every fast-c
 
 R19's code map (IOS_PERF_CODE_MAP.md) and P99_PROGRESS.md's current-state section are merged.
 
+## R20: cell reuse — P4 vs Apple guidance vs OSS (design c1bdf302b)
+Design: `IOS_PERF_CELL_REUSE_DESIGN.md`. P4's "show the same identity without rebinding" goal matches RecyclerView's view cache, Texture, and Signal. Using item identity as the UIKit reuse identifier is unusual. Two challengers were built:
+- **P5 = C** (bounded identity content-view cache in one host cell; `perf/p5-identity-view-cache` b314b1236)
+- **P6 = B** (Apple/Signal/Epoxy: per-shape reuse, precomputed row models, manual layout, prefetch; `perf/p6-apple-row-model` 97a3e8acc)
+
+## T29–T31: Notifications A/B (in-app driver, 3,800 pt/s, 2 runs per arm)
+| Arm | Graded p99 / n / slow | Fast-coast slow | Masked late | Memory peak / final MiB |
+|---|---|---|---|---|
+| P4 control (c1bdf302b) | 8.3419/351/1, 8.3421/341/1 | 0, 0 | 0, 0 | 130.94 / 66.50 |
+| P5 = C | 8.3421/332/2, 8.3422/325/2 | 19, 17 | 7, 8 | 125.83 / 64.27 |
+| P6 = B | 8.3421/336/2, 8.3420/347/1 | 2, 0 | 3, 2 | 124.69 / 64.97 |
+
+All arms pass the gates. Neither challenger beats P4: C's cache misses bring the +125 ms app-late signature back, and B comes close but is slightly worse. **P4 is kept.** C and B are rejected and left unmerged. Memory differences are 6 MiB or less, within sampling noise.
+Next: I35 generalizes P4 as the shared `UKIdentityReuse` and applies it per the design's "where to apply".
+
 ## Commit ID map (email rewrite before push)
 
 Before the first push, the unpushed commits were rewritten to use the GitHub noreply author email. Their trees are unchanged. The commit IDs cited above are the pre-rewrite IDs; the published ID for each is listed below.
