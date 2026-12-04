@@ -1303,6 +1303,9 @@ def save_flick_markdown(path, report, *, replace=False):
         "- Slow-interval evidence: "
         f"`display-swap={cadence.get('slow_interval_evidence', {}).get('display_swap', 'missing')}` "
         f"`commit-signposts={cadence.get('slow_interval_evidence', {}).get('commit_signposts', 'missing')}`",
+        "- Touch-down-ramp: "
+        f"`{cadence.get('slow_interval_evidence', {}).get('touch_down_ramp', 'unavailable')}` "
+        f"({cadence.get('pooled', {}).get('touch_down_ramp', {}).get('count', 0)} excluded)",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
@@ -1315,7 +1318,7 @@ def save_flick_markdown(path, report, *, replace=False):
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
-    for name in ("contact", "fast-coast", "post-boundary", "tail"):
+    for name in ("contact_raw", "contact", "fast-coast", "post-boundary", "tail"):
         window = cadence.get("pooled", {}).get(name)
         if window is None:
             continue
@@ -1330,6 +1333,18 @@ def save_flick_markdown(path, report, *, replace=False):
             f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
+
+    ramp = cadence.get("pooled", {}).get("touch_down_ramp", {})
+    if ramp:
+        lines.extend([
+            "",
+            "## Touch-down-ramp (strict exclusion)",
+            "",
+            f"- Availability: `{ramp.get('availability', 'unavailable')}`",
+            f"- Count: `{ramp.get('count', 0)}`",
+            f"- Interval ms: `{ramp.get('interval_ms', [])}`",
+            f"- Gestures: `{ramp.get('gestures', [])}`",
+        ])
 
     hitches = [
         (window_name, hitch)
@@ -1422,8 +1437,11 @@ def save_flick_markdown(path, report, *, replace=False):
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
-            "contact", "fast-coast", "post-boundary", "tail", "fixed-400ms", "moving"
+            "contact_raw", "contact", "fast-coast", "post-boundary", "tail",
+            "fixed-400ms", "moving"
         ):
+            if name not in gesture["windows"]:
+                continue
             window = gesture["windows"][name]
             markers = window["marker_counts"]
             classifications = window["slow_interval_classification_counts"]

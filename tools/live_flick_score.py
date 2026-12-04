@@ -25,6 +25,8 @@ RATE_TRANSITION_REQUEST_NS = 8_400_000
 VSYNC_120_NS = 8_333_333
 HOLE_INTERVAL_TOLERANCE_NS = 500_000
 HOLE_COMMIT_TOLERANCE_NS = 2_500_000
+TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
+TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -660,6 +662,99 @@ def _slow_interval_classification_map(
     return result
 
 
+def _touch_down_ramp_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+) -> list[tuple[int, int]]:
+    """Return at most one strict touch-down-ramp interval for one contact."""
+    swap_by_frame, _ = _swap_evidence(frames, swaps)
+    evidence = []
+    for frame in frames:
+        value = swap_by_frame.get((str(frame["swap_id"]), frame["presented_ns"]))
+        if value is not None:
+            evidence.append({
+                "presented_ns": frame["presented_ns"],
+                **value,
+            })
+    evidence.sort(key=lambda value: value["timestamp_ns"])
+    if len(evidence) < 3:
+        return []
+
+    contact_start = contact["start_ns"]
+    pre_start = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[0]
+    pre_end = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[1]
+    pre_intervals = [
+        (earlier, later)
+        for earlier, later in zip(evidence, evidence[1:])
+        if earlier["timestamp_ns"] < pre_end
+        and later["timestamp_ns"] >= pre_start
+    ]
+    if len(pre_intervals) < 2:
+        return []
+    pre_intervals = pre_intervals[-2:]
+    if any(
+        later["desired_ns"] - earlier["desired_ns"] <= RATE_TRANSITION_REQUEST_NS
+        for earlier, later in pre_intervals
+    ):
+        return []
+
+    selected = [
+        frame
+        for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    first_slow = next(
+        (
+            (earlier, later)
+            for earlier, later in zip(selected, selected[1:])
+            if later["presented_ns"] - earlier["presented_ns"]
+            > PRESENTATION_BUDGET_NS
+        ),
+        None,
+    )
+    if first_slow is None:
+        return []
+    later = first_slow[1]
+    ending_evidence = swap_by_frame.get(
+        (str(later["swap_id"]), later["presented_ns"])
+    )
+    if ending_evidence is None:
+        return []
+    generations_after_touch = [
+        value["generation_ns"]
+        for value in evidence
+        if value["generation_ns"] > contact_start
+    ]
+    if not generations_after_touch and ending_evidence["generation_ns"] >= contact_start:
+        return []
+    first_motion = min(generations_after_touch, default=None)
+    ends_on_first_motion = (
+        first_motion is not None
+        and ending_evidence["generation_ns"] == first_motion
+    )
+    ends_on_stale = ending_evidence["generation_ns"] < contact_start
+    if not ends_on_first_motion and not ends_on_stale:
+        return []
+    return [
+        (first_slow[0]["presented_ns"], later["presented_ns"])
+    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+
+
+def _graded_touch_down_ramp_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    slow_interval_classifications: dict[tuple[int, int], str],
+) -> list[tuple[int, int]]:
+    """Return eligible ramp intervals after excluding real missed-deadline classes."""
+    return [
+        interval
+        for interval in _touch_down_ramp_intervals(contact, swaps, frames)
+        if slow_interval_classifications.get(interval) not in {"app-late", "hole"}
+    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+
+
 def _window(
     name: str,
     start_ns: int,
@@ -673,6 +768,7 @@ def _window(
     gate_role: str,
     allow_empty: bool = False,
     slow_interval_classifications: dict[tuple[int, int], str] | None = None,
+    excluded_intervals: set[tuple[int, int]] | None = None,
 ) -> dict:
     """Score one marker-bounded interval against consecutive presented frames."""
     if start_ns >= end_ns:
@@ -702,9 +798,17 @@ def _window(
     selected = [
         frame for frame in frames if start_ns <= frame["presented_ns"] < end_ns
     ]
+    presentation_pairs = [
+        (earlier, later)
+        for earlier, later in zip(selected, selected[1:])
+        if (
+            earlier["presented_ns"],
+            later["presented_ns"],
+        ) not in (excluded_intervals or set())
+    ]
     gaps = [
         later["presented_ns"] - earlier["presented_ns"]
-        for earlier, later in zip(selected, selected[1:])
+        for earlier, later in presentation_pairs
     ]
     sorted_gaps = sorted(gaps)
     issues = []
@@ -764,7 +868,7 @@ def _window(
                 "unknown",
             ),
         }
-        for earlier, later in zip(selected, selected[1:])
+        for earlier, later in presentation_pairs
         if later["presented_ns"] - earlier["presented_ns"] > PRESENTATION_BUDGET_NS
     ]
     classification_counts = _slow_counts()
@@ -1081,6 +1185,21 @@ def _score(directory: Path) -> dict:
             )
             coast_end = coast["end_ns"]
 
+        raw_contact = _window(
+            "drag-begin-to-release",
+            contact["start_ns"],
+            contact["end_ns"],
+            frames,
+            events,
+            contact["travel"],
+            "contact",
+            contact["start_ns"],
+            gate_role="contact",
+            slow_interval_classifications=slow_interval_classifications,
+        )
+        excluded_ramp_intervals = _graded_touch_down_ramp_intervals(
+            contact, swap_rows, frames, slow_interval_classifications
+        )
         windows = {
             "contact": _window(
                 "drag-begin-to-release",
@@ -1093,6 +1212,7 @@ def _score(directory: Path) -> dict:
                 contact["start_ns"],
                 gate_role="contact",
                 slow_interval_classifications=slow_interval_classifications,
+                excluded_intervals=set(excluded_ramp_intervals),
             ),
             "fast-coast": _window(
                 "release-to-below-300-pt-per-second",
@@ -1161,6 +1281,8 @@ def _score(directory: Path) -> dict:
                 gate_role="report-only",
             ),
         }
+        if swap_evidence_status == "available":
+            windows["contact_raw"] = raw_contact
         if gesture_issues:
             for window in windows.values():
                 window["eligible"] = False
@@ -1177,6 +1299,8 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        if swap_evidence_status == "available":
+            gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
         if coast is None:
             gesture_report["coast_status"] = "no-coast"
         if coast is not None and (hold := holds.get(coast["index"])):
@@ -1264,6 +1388,36 @@ def _score(directory: Path) -> dict:
             report_only=True,
         ),
     }
+    if swap_evidence_status == "available":
+        pooled["contact_raw"] = _pooled_window(
+            "contact-raw",
+            [(gesture["index"], gesture["windows"]["contact_raw"]) for gesture in scored],
+            report_only=True,
+        )
+        ramp_rows = [
+            {
+                "gesture": gesture["index"],
+                "interval_ms": round(
+                    (right - left) / 1_000_000,
+                    3,
+                ),
+            }
+            for gesture in scored
+            if gesture["ramp_excluded"]
+            for left, right in _touch_down_ramp_intervals(
+                contacts[gesture["index"] - 1],
+                swap_rows,
+                frames,
+            )
+            if slow_interval_classifications.get((left, right))
+            not in {"app-late", "hole"}
+        ]
+        pooled["touch_down_ramp"] = {
+            "count": len(ramp_rows),
+            "interval_ms": [row["interval_ms"] for row in ramp_rows],
+            "gestures": [row["gesture"] for row in ramp_rows],
+            "availability": "available",
+        }
     if (
         issues
         or any(gesture["issues"] for gesture in scored)
@@ -1362,6 +1516,8 @@ def _score(directory: Path) -> dict:
         assumptions.append(
             "contacts without a native coast are valid no-coast samples; contact is graded and fast-coast is empty",
         )
+    if swap_evidence_status == "available":
+        result["slow_interval_evidence"]["touch_down_ramp"] = "available"
     return result
 
 

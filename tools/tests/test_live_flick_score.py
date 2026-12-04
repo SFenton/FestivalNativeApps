@@ -11,7 +11,13 @@ from pathlib import Path
 
 from tools.apple_perf import frame_presentations, read_trace_table
 from tools.live_suggestions_capture import save_flick_markdown
-from tools.live_flick_score import PRESENTATION_BUDGET_NS, VSYNC_120_NS, score
+from tools.live_flick_score import (
+    PRESENTATION_BUDGET_NS,
+    VSYNC_120_NS,
+    _graded_touch_down_ramp_intervals,
+    _touch_down_ramp_intervals,
+    score,
+)
 
 
 def table(columns, rows):
@@ -35,6 +41,46 @@ def add_presentations(rows, swap_id, start, intervals):
         if interval is not None:
             presented += interval
     return swap_id
+
+
+def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
+                           with_pre_arm=False):
+    """Build direct frame/swap evidence for the strict contact-ramp policy."""
+    start = 1_000_000_000
+    contact = {"start_ns": start, "end_ns": start + 100_000_000}
+    offsets = [-90_000_000, -70_000_000, -50_000_000]
+    if with_pre_arm:
+        offsets.append(-20_000_000)
+    if second_slow:
+        offsets.extend([1_000_000, 9_333_333, 26_000_000])
+    else:
+        offsets.extend([1_000_000, 17_667_667, 26_001_000])
+    frames = [
+        {"swap_id": index, "presented_ns": start + offset}
+        for index, offset in enumerate(offsets, 1)
+    ]
+    swaps = []
+    for index, frame in enumerate(frames, 1):
+        desired = frame["presented_ns"]
+        if index <= 3 and pre_touch_at_120:
+            desired = start - 90_000_000 + (index - 1) * VSYNC_120_NS
+        if frame["presented_ns"] > start:
+            generation = (
+                start - 10_000_000
+                if frame is frames[-3]
+                else start + 2_000_000 + (index - 5) * VSYNC_120_NS
+            )
+        else:
+            generation = frame["presented_ns"] - 16_000_000
+        swaps.append({
+            "swap-id": str(frame["swap_id"]),
+            "timestamp": str(frame["presented_ns"]),
+            "generation-time": str(generation),
+            "display-name": "Built-In Display",
+            "desired-presentation-time": str(desired),
+            "min-quanta": "2",
+        })
+    return contact, swaps, frames
 
 
 def write_capture(
@@ -322,6 +368,50 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_touch_down_ramp_excludes_first_motion_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+
+        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+
+        self.assertEqual(len(ramp), 1)
+        self.assertEqual(ramp[0][1], contact["start_ns"] + 17_667_667)
+
+    def test_touch_down_ramp_does_not_exclude_120_hz_touch_down(self):
+        contact, swaps, frames = touch_down_ramp_fixture(pre_touch_at_120=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(contact, swaps, frames),
+            [],
+        )
+
+    def test_touch_down_ramp_does_not_exclude_second_mid_motion_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture(second_slow=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(contact, swaps, frames),
+            [],
+        )
+
+    def test_touch_down_ramp_does_not_exclude_app_late_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+
+        self.assertEqual(
+            _graded_touch_down_ramp_intervals(
+                contact, swaps, frames, {ramp[0]: "app-late"}
+            ),
+            [],
+        )
+
+    def test_touch_down_ramp_ignores_driver_pre_arm_inside_45_ms(self):
+        baseline = touch_down_ramp_fixture()
+        pre_armed = touch_down_ramp_fixture(with_pre_arm=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(*pre_armed),
+            _touch_down_ramp_intervals(*baseline),
+        )
 
     def test_two_complete_gestures_score_all_four_windows(self):
         write_capture(self.directory)
