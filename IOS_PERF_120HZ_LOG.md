@@ -472,3 +472,12 @@ I29 confirmed: 0 reset timeouts, and Notifications n ≥ 300. At 3,800 pt/s Noti
 - Song Detail timeouts: the h9 build predates the 3 s wait. Coast is about 3.04 s, settling about 2.75 s after the wait starts. No change needed.
 
 I30 (MAI) is implementing the first three fixes.
+
+## T21: Song Detail and Suggestions (89d4713ce)
+
+- Song Detail PASS: graded 1/365, fast-coast 0/1418, **0 reset timeouts**. This confirms R13 Q4.
+- Suggestions PASS: graded 0/348, fast-coast 0/2066.
+
+## I28b merged (e23e95503)
+
+R12 lifetime-start pairing, strict static-press/ramp rules, `ramp-motion-lost`, and live commit-signpost staging. The rescore of all h7/h8 captures changes no qualifying h7 verdict; h8-yd-suggestions-2 moves from miss to pass. Dwell Songs (32–39 slow) and dwell Suggestions (7–8 slow) remain misses under the strict rules. Tools tests (600) and guards OK. Conflicts resolved: uikit-perf.md keeps the 3 s reset paragraph plus the new grading paragraph; both test additions kept.
