@@ -4,7 +4,7 @@ set -euo pipefail
 export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"
+OUTPUT_ROOT="${FST_PERF_OUTPUT_ROOT:-$ROOT/apple/build/perf/flick-ab}"
 DEFAULT_PATTERN="forward,forward,forward,reverse"
 DEFAULT_DEVICE_UDID="00008160-00022D8230914036"
 

@@ -506,16 +506,16 @@ class ReportTests(unittest.TestCase):
             output.mkdir()
             self.assertIn('ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"', script)
             self.assertIn(
-                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
-                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                'OUTPUT_ROOT="${FST_PERF_OUTPUT_ROOT:-'
+                '$ROOT/apple/build/perf/flick-ab}"',
                 script,
             )
             script = script.replace(
                 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
                 f"ROOT={shlex.quote(str(root))}",
             ).replace(
-                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
-                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                'OUTPUT_ROOT="${FST_PERF_OUTPUT_ROOT:-'
+                '$ROOT/apple/build/perf/flick-ab}"',
                 f"OUTPUT_ROOT={shlex.quote(str(output))}",
             )
             harness = temp / "harness.sh"
