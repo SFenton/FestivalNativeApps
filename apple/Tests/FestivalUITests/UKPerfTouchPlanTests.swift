@@ -5,6 +5,162 @@ import Testing
 
 /// Offline coverage for the perf-only plan parser and per-frame velocity interpolation.
 struct UKPerfTouchPlanTests {
+    @Test func resetWaitRequiresRestingInRangeWithoutActiveTouchMotion() {
+        #expect(UKPerfTouchScrollRest.isSatisfied(
+            offset: 100,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        ))
+        for blocked in [(true, false, false), (false, true, false), (false, false, true)] {
+            #expect(!UKPerfTouchScrollRest.isSatisfied(
+                offset: 100,
+                minimumOffset: 0,
+                maximumOffset: 200,
+                isTracking: blocked.0,
+                isDragging: blocked.1,
+                isDecelerating: blocked.2
+            ))
+        }
+    }
+
+    @Test func resetWaitRejectsRubberBandAndInvalidBounds() {
+        #expect(UKPerfTouchScrollRest.isSatisfied(
+            offset: 0,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        ))
+        #expect(!UKPerfTouchScrollRest.isSatisfied(
+            offset: -0.1,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        ))
+        #expect(!UKPerfTouchScrollRest.isSatisfied(
+            offset: 200.1,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        ))
+        #expect(!UKPerfTouchScrollRest.isSatisfied(
+            offset: 100,
+            minimumOffset: 200,
+            maximumOffset: 0,
+            isTracking: false,
+            isDragging: false,
+            isDecelerating: false
+        ))
+    }
+
+    @Test func resetWaitRequiresOneAdditionalRestingDisplayFrame() {
+        var rest = UKPerfTouchScrollRest()
+        func observe(_ offset: Double, decelerating: Bool) -> Bool {
+            rest.observe(
+                offset: offset,
+                minimumOffset: 0,
+                maximumOffset: 200,
+                isTracking: false,
+                isDragging: false,
+                isDecelerating: decelerating
+            )
+        }
+
+        #expect(!observe(100, decelerating: true))
+        #expect(!observe(100, decelerating: false))
+        #expect(observe(100, decelerating: false))
+        #expect(!observe(-1, decelerating: false))
+        #expect(!observe(100, decelerating: false))
+        #expect(observe(100, decelerating: false))
+
+        var moving = UKPerfTouchScrollRest()
+        func observeMoving(_ offset: Double) -> Bool {
+            moving.observe(
+                offset: offset,
+                minimumOffset: 0,
+                maximumOffset: 200,
+                isTracking: false,
+                isDragging: false,
+                isDecelerating: false
+            )
+        }
+        #expect(!observeMoving(100))
+        #expect(!observeMoving(101))
+        #expect(observeMoving(101))
+    }
+
+    @Test func resetWaitRecognizesDirectionalBoundaryContact() {
+        #expect(UKPerfTouchScrollRest.reachedBoundary(
+            offset: 200.1,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            direction: .forward,
+            isMoving: true
+        ))
+        #expect(UKPerfTouchScrollRest.reachedBoundary(
+            offset: -0.1,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            direction: .reverse,
+            isMoving: true
+        ))
+        #expect(!UKPerfTouchScrollRest.reachedBoundary(
+            offset: 199,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            direction: .forward,
+            isMoving: true
+        ))
+        #expect(!UKPerfTouchScrollRest.reachedBoundary(
+            offset: 200,
+            minimumOffset: 0,
+            maximumOffset: 200,
+            direction: .forward,
+            isMoving: false
+        ))
+    }
+
+    @Test func resetWaitUsesABoundedTwoSecondTimeoutPolicy() {
+        let started = 10.0
+        #expect(UKPerfTouchScrollSettlePolicy.timeout == 2)
+
+        let settled = UKPerfTouchScrollSettlePolicy.outcome(
+            startedAt: started,
+            settledAt: 11.8,
+            finishedAt: 11.8
+        )
+        #expect(settled == .init(waitedMilliseconds: 1_800, timedOut: false))
+
+        let deadline = UKPerfTouchScrollSettlePolicy.outcome(
+            startedAt: started,
+            settledAt: 12,
+            finishedAt: 12
+        )
+        #expect(!deadline.timedOut)
+
+        let timedOut = UKPerfTouchScrollSettlePolicy.outcome(
+            startedAt: started,
+            settledAt: nil,
+            finishedAt: 12.01
+        )
+        #expect(timedOut == .init(waitedMilliseconds: 2_010, timedOut: true))
+
+        let lateFrame = UKPerfTouchScrollSettlePolicy.outcome(
+            startedAt: started,
+            settledAt: 12.01,
+            finishedAt: 12.01
+        )
+        #expect(lateFrame.timedOut)
+    }
+
     @Test func flickPlanDefaultsToConstantReleaseAndInterpolatesEveryFrame() throws {
         let plan = try UKPerfTouchPlan.decode(Data(
             """

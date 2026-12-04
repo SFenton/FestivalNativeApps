@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.live_suggestions_capture import save_flick_markdown
 from tools.live_flick_score import PRESENTATION_BUDGET_NS, score
 
 
@@ -45,6 +46,8 @@ def write_capture(
     contact_hitch_count=None,
     boundary_at=None,
     boundary_signposts=False,
+    resets=None,
+    reset_wait_timeouts=None,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -148,6 +151,28 @@ def write_capture(
                 ),
             }]
         )
+    if resets or reset_wait_timeouts:
+        page_markers["version"] = 4
+        page_markers["boundaries"] = page_markers.get("boundaries", [])
+        page_markers["resets"] = [
+            {
+                "gesture_index": gesture_index,
+                "time_ns": contacts[gesture_index - 1]["start_ns"] - 5_000_000,
+                "from_offset_pt": -24,
+                "to_offset_pt": 0,
+                "waited_ms": 302,
+                "timed_out": 0,
+            }
+            for gesture_index in resets or ()
+        ]
+        page_markers["reset_wait_timeouts"] = [
+            {
+                "gesture_index": gesture_index,
+                "time_ns": contacts[gesture_index - 1]["start_ns"] - 6_000_000,
+                "waited_ms": 2_001,
+            }
+            for gesture_index in reset_wait_timeouts or ()
+        ]
     directory.joinpath("page-markers.json").write_text(json.dumps(page_markers))
     directory.joinpath("live-markers.json").write_text(json.dumps(
         sorted(events, key=lambda event: event["time_ns"])
@@ -353,6 +378,70 @@ class LiveFlickScoreTests(unittest.TestCase):
         )
         self.assertFalse(report["pooled"]["post-boundary"]["gated"])
         self.assertEqual(report["boundary_evidence"]["signpost_count"], 1)
+
+    def test_driver_reset_is_report_only_and_attributed_per_gesture(self):
+        write_capture(self.directory, resets=(2,))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["driver_reset_count"], 1)
+        self.assertEqual(report["driver_reset_wait_timeout_count"], 0)
+        self.assertEqual(report["gestures"][0]["driver_resets"], [])
+        self.assertEqual(report["gestures"][1]["driver_resets"], [{
+            "gesture_index": 2,
+            "time_ns": 20_005_000_000,
+            "from_offset_pt": -24,
+            "to_offset_pt": 0,
+            "waited_ms": 302,
+            "timed_out": 0,
+            "contact_offset_ms": -5.0,
+        }])
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        rendered = markdown.read_text()
+        self.assertIn(
+            "| 2 | `PerfDriverReset` | -5.000 | 302 | -24 | 0 | 0 |",
+            rendered,
+        )
+        self.assertIn(
+            "| 1 | - | - | - | - | - | - |",
+            rendered,
+        )
+
+    def test_driver_reset_timeout_is_report_only_and_attributed_per_gesture(self):
+        write_capture(self.directory, reset_wait_timeouts=(2,))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["driver_reset_count"], 0)
+        self.assertEqual(report["driver_reset_wait_timeout_count"], 1)
+        self.assertEqual(report["gestures"][1]["driver_reset_wait_timeouts"], [{
+            "gesture_index": 2,
+            "time_ns": 20_004_000_000,
+            "waited_ms": 2_001,
+            "contact_offset_ms": -6.0,
+        }])
+        self.assertEqual(
+            report["gestures"][1]["driver_markers"][0]["kind"],
+            "PerfDriverResetWaitTimeout",
+        )
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn(
+            "| 2 | `PerfDriverResetWaitTimeout` | -6.000 | 2001 | - | - | 1 |",
+            markdown.read_text(),
+        )
+
+    def test_legacy_marker_capture_keeps_legacy_report_shape(self):
+        write_capture(self.directory)
+
+        report = score(self.directory)
+
+        self.assertNotIn("driver_reset_count", report)
+        self.assertNotIn("driver_reset_wait_timeout_count", report)
+        self.assertTrue(all("driver_markers" not in gesture for gesture in report["gestures"]))
 
     def test_missing_boundary_signposts_are_marked_without_recutting(self):
         write_capture(self.directory)

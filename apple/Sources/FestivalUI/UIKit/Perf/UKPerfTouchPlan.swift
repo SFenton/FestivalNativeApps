@@ -18,6 +18,138 @@ enum UKPerfTouchDirection: String, Codable, Sendable {
     case reverse
 }
 
+/// Pure scroll-state policy used before the perf driver repositions a list.
+struct UKPerfTouchScrollRest {
+    private static let stabilityTolerance = 0.001
+    private(set) var restingFrameCount = 0
+    private var restingOffset: Double?
+
+    /// Observes one display frame and returns only after two consecutive resting frames.
+    ///
+    /// - Parameters:
+    ///   - offset: Current vertical content offset.
+    ///   - minimumOffset: The lower adjusted-content bound.
+    ///   - maximumOffset: The upper adjusted-content bound.
+    ///   - isTracking: Whether a touch is tracking.
+    ///   - isDragging: Whether the user is dragging.
+    ///   - isDecelerating: Whether UIKit is decelerating or bouncing.
+    /// - Returns: `true` after the in-range resting state survives one additional frame.
+    mutating func observe(
+        offset: Double,
+        minimumOffset: Double,
+        maximumOffset: Double,
+        isTracking: Bool,
+        isDragging: Bool,
+        isDecelerating: Bool
+    ) -> Bool {
+        if Self.isSatisfied(
+            offset: offset,
+            minimumOffset: minimumOffset,
+            maximumOffset: maximumOffset,
+            isTracking: isTracking,
+            isDragging: isDragging,
+            isDecelerating: isDecelerating
+        ) {
+            if let restingOffset,
+               abs(offset - restingOffset) <= Self.stabilityTolerance {
+                restingFrameCount += 1
+            } else {
+                restingOffset = offset
+                restingFrameCount = 1
+            }
+        } else {
+            restingFrameCount = 0
+            restingOffset = nil
+        }
+        return restingFrameCount >= 2
+    }
+
+    /// Returns whether UIKit is no longer touching or moving a finite, in-range offset.
+    ///
+    /// - Parameters:
+    ///   - offset: Current vertical content offset.
+    ///   - minimumOffset: The lower adjusted-content bound.
+    ///   - maximumOffset: The upper adjusted-content bound.
+    ///   - isTracking: Whether a touch is tracking.
+    ///   - isDragging: Whether the user is dragging.
+    ///   - isDecelerating: Whether UIKit is decelerating or bouncing.
+    /// - Returns: `true` only when all motion flags are clear and the offset is in bounds.
+    static func isSatisfied(
+        offset: Double,
+        minimumOffset: Double,
+        maximumOffset: Double,
+        isTracking: Bool,
+        isDragging: Bool,
+        isDecelerating: Bool
+    ) -> Bool {
+        offset.isFinite
+            && minimumOffset.isFinite
+            && maximumOffset.isFinite
+            && minimumOffset <= maximumOffset
+            && !isTracking
+            && !isDragging
+            && !isDecelerating
+            && (minimumOffset...maximumOffset).contains(offset)
+    }
+
+    /// Returns whether deceleration has reached the edge in the requested direction.
+    ///
+    /// - Parameters:
+    ///   - offset: Current vertical content offset.
+    ///   - minimumOffset: The lower adjusted-content bound.
+    ///   - maximumOffset: The upper adjusted-content bound.
+    ///   - direction: Direction of the gesture's content movement.
+    ///   - isMoving: Whether UIKit is dragging, decelerating or bouncing.
+    /// - Returns: `true` only at the corresponding finite adjusted-content edge.
+    static func reachedBoundary(
+        offset: Double,
+        minimumOffset: Double,
+        maximumOffset: Double,
+        direction: UKPerfTouchDirection,
+        isMoving: Bool
+    ) -> Bool {
+        guard offset.isFinite, minimumOffset.isFinite, maximumOffset.isFinite,
+              minimumOffset <= maximumOffset, isMoving
+        else { return false }
+        switch direction {
+        case .forward:
+            return offset >= maximumOffset - Self.stabilityTolerance
+        case .reverse:
+            return offset <= minimumOffset + Self.stabilityTolerance
+        }
+    }
+}
+
+/// Pure two-second timeout policy for settling the scroll view before driver work.
+struct UKPerfTouchScrollSettlePolicy {
+    static let timeout: TimeInterval = 2
+
+    struct Outcome: Equatable {
+        let waitedMilliseconds: Int
+        let timedOut: Bool
+    }
+
+    /// Resolves one frame-ticker wait into stable report metadata.
+    ///
+    /// - Parameters:
+    ///   - startedAt: Monotonic time when the wait began.
+    ///   - settledAt: Monotonic time of the satisfying display frame, if any.
+    ///   - finishedAt: Monotonic time after the frame wait returned.
+    /// - Returns: Rounded wait duration and whether the two-second deadline was exceeded.
+    static func outcome(
+        startedAt: TimeInterval,
+        settledAt: TimeInterval?,
+        finishedAt: TimeInterval
+    ) -> Outcome {
+        let elapsed = max(0, finishedAt - startedAt)
+        let timedOut = settledAt.map { $0 > startedAt + timeout } ?? true
+        return Outcome(
+            waitedMilliseconds: Int((elapsed * 1_000).rounded()),
+            timedOut: timedOut
+        )
+    }
+}
+
 /// Velocity progression over the moving portion of a synthetic touch.
 enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
     case constant
