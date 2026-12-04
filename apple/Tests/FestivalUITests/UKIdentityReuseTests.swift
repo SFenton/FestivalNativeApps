@@ -60,18 +60,4 @@ struct UKIdentityReuseTests {
         cache.removeAll()
         #expect(cache.count == 0)
     }
-
-    @Test("Fitted-height cache refreshes LRU order and invalidates completely")
-    func fittedHeightCacheIsBounded() {
-        var cache = UKFittedHeightCache<String>(capacity: 2)
-        cache.set(72, for: "first")
-        cache.set(88, for: "second")
-        #expect(cache.value(for: "first") == 72)
-        cache.set(104, for: "third")
-        #expect(cache.value(for: "second") == nil)
-        #expect(cache.value(for: "third") == 104)
-        cache.removeAll()
-        #expect(cache.value(for: "first") == nil)
-        #expect(cache.value(for: "third") == nil)
-    }
 }

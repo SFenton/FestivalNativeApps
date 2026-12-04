@@ -14,9 +14,9 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 - **R2. Small finite lists with expensive heterogeneous rows use identity-stable reuse identifiers.** Obtain them only from `UKIdentityReusePool`. Register every slot before the data source can dequeue, keep the mapping stable for the controller lifetime and choose a cap above the real list's normal working set.
 - **R3. P4 overflow is deterministic.** The first `capacity - 1` identities keep dedicated slots. Every later identity shares the final registered slot. Overflow is a structural-rebind fallback, never an unbounded identity map or identifier set.
 - **R4. Large lists use one identifier per shape plus `UKBindingKeyed`.** Songs, Shop, Search and board rows do not receive per-item identifiers. A binding key contains every rendered input, not merely the item ID.
-- **R5. Equal bindings skip only expensive content work.** The action, accessibility proxy, loading state and reusable transient state must still point at the current invocation. A same-key early-out must not leave an old action, an accessibility label or a canceled artwork load.
-- **R6. Self-sized heights come through the same complete key.** A `UKFittedHeightCache` key contains the binding plus every width, safe-area and trait input used by fitting. Clear or naturally expire it when those inputs change.
-- **R7. Identity-owned native view caches are bounded LRUs.** Suggestions uses `UKIdentityLRU`; a new card cannot evict a visible or near-visible identity. The configured cap must be comfortably above the normal generated working set.
+- **R5. Equal bindings skip only expensive content work.** The action, accessibility proxy, loading state and reusable transient state must still point at the current invocation. A same-key early-out must not leave an old action, an accessibility label or a failed artwork load that is never retried. Songs calls the tile's retry-safe artwork entry point even on an equal binding; Shop grid's `loadImage` remains outside its early-out.
+- **R6. Keep measured self-sizing paths on their accepted implementation.** Notifications retains P4's direct `availableWidth` update followed by `super.preferredLayoutAttributesFitting`; do not add a parallel height cache to that row. Other row measurers must still include every width, safe-area and trait input that can change their answer.
+- **R7. Identity-owned native view caches are bounded LRUs.** Suggestions uses `UKIdentityLRU`; a new card cannot evict a visible or near-visible identity. The configured cap must be comfortably above the normal generated working set. Clamp stale visible logical indices to the current list before slicing the protection window.
 - **R8. Purge identity caches on known invalidation and memory pressure.** Publication, account, mix and filter-input changes release stale cards. A memory warning retains only visible and near-visible identities and cancels pending warm-up work.
 - **R9. Keep Search's deliberate structural rebinding.** Its slot-compatible rows intentionally cross identities; do not add identity IDs or an identity view cache without a new measured decision.
 - **R10. Board rows remain structural.** `UKBoardView` gives only externally owned head/tail views identity-stable host cells. Leaderboard score-row rebinds remain on their cheap shape/kind paths unless a new device measurement identifies row binding as the cause.
@@ -25,7 +25,7 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 
 | Platform | Canonical owner | Consumers |
 |---|---|---|
-| iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`, `UKFittedHeightCache` | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts |
+| iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU` | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts |
 | Android | Native RecyclerView stable-item and `itemViewType` policy, not the UIKit identity-identifier mechanism | No UIKit rule is copied into Compose or RecyclerView |
 | Windows | Native `ItemsRepeater` / list virtualization and structural data-template policy | No UIKit rule is copied into WinUI |
 
@@ -57,5 +57,6 @@ Apple's HIG Collections guidance says to "Use the standard row or grid layout wh
 
 ## Tests and evidence
 
-- `UIKitLayoutReuseTests`: exact P4 60-slot identifiers, cap, overflow slot, identity stability, reset, collection reuse, Notifications equal-binding and collision behavior, height-cache policy, Suggestions identity-LRU policy, Songs/Shop equal-binding accessibility actions.
+- `UIKitLayoutReuseTests`: exact P4 60-slot identifiers, cap, overflow slot, identity stability, reset, collection reuse, direct Notifications fitting, equal-binding and collision behavior, Suggestions identity-LRU protection, and Songs/Shop accessibility actions.
+- `UKCardViewTests`: equal-key Songs rebind retries a failed artwork load without rebuilding the row hierarchy.
 - Keep collection reuse, Dynamic Type and accessibility coverage on the native iOS simulator. The pattern is performance-only: it must not change labels, order, targets or routes.

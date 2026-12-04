@@ -5949,14 +5949,13 @@
       "title": "UIKit list-cell reuse",
       "status": "current",
       "doc": ".agents/patterns/list-cell-reuse.md",
-      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed, exact fitted heights are keyed by the full binding, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries.",
+      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed with retryable transient work, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries.",
       "keywords": [
         "cell reuse",
         "reuse identifier",
         "binding key",
         "early out",
         "identity cache",
-        "fitted height",
         "collection view",
         "Notifications",
         "Suggestions"
@@ -5975,10 +5974,6 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift",
             "symbol": "UKIdentityLRU"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift",
-            "symbol": "UKFittedHeightCache"
           }
         ],
         "android": [],

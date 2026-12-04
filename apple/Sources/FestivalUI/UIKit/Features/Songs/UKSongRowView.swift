@@ -251,7 +251,7 @@ final class UKSongRowView: UIView {
         pieces = Pieces()
         isAX = layoutTraits.preferredContentSizeCategory.isAccessibilityCategory
         let song = input.song
-        art.configure(raw: input.allowsArtwork ? song.albumArt : nil, session: input.session)
+        refreshArtwork(input: input)
         chartLabel.isHidden = true
         statusLabel.isHidden = true
         statusSymbol.isHidden = true
@@ -328,6 +328,13 @@ final class UKSongRowView: UIView {
         }
         pieces.parts = parts
         setNeedsLayout()
+    }
+
+    /// Retries the row's artwork without rebuilding its rendered hierarchy.
+    ///
+    /// - Parameter input: The row's current artwork and session inputs.
+    func refreshArtwork(input: UKSongRowInput) {
+        art.configure(raw: input.allowsArtwork ? input.song.albumArt : nil, session: input.session)
     }
 
     private func configureGuide(_ example: GuideExample, song: Song) {

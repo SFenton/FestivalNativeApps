@@ -33,6 +33,21 @@ private actor UKArtworkFailingFixtureTransport: HTTPTransport {
     }
 }
 
+private actor UKArtworkRetryFixtureTransport: HTTPTransport {
+    private let data: Data
+    private(set) var requestCount = 0
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        requestCount += 1
+        if requestCount == 1 { throw URLError(.badServerResponse) }
+        return HTTPResult(status: 200, data: data, headers: ["Content-Type": "image/png"])
+    }
+}
+
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
@@ -577,6 +592,72 @@ struct UKCardViewTests {
         #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=0"))
         #endif
         expectDecorative(tile)
+    }
+
+    @Test("An equal Songs binding retries artwork after its first load fails")
+    func equalSongsBindingRetriesFailedArtwork() async throws {
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData {
+            _ in UIColor.systemBlue.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let transport = UKArtworkRetryFixtureTransport(data: data)
+        let session = try fixtureSession(artwork: transport)
+        let song = try JSONDecoder().decode(Song.self, from: Data("""
+            {
+              "songId": "fixture-artwork-retry",
+              "title": "Artwork Retry",
+              "artist": "Fixture Artist",
+              "year": 2026,
+              "durationSeconds": 180,
+              "albumArt": "/__fixture__/art/retry-row.png"
+            }
+            """.utf8))
+        var input = UKSongRowInput(song: song, session: session)
+        input.allowsArtwork = true
+        let cell = UKSongRowCell()
+        #if DEBUG
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        #endif
+
+        cell.configure(input, width: 360)
+        let tile = try #require(descendants(of: cell.row).compactMap {
+            $0 as? UKArtworkTileView
+        }.first)
+        let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
+        var failed = false
+        for _ in 0..<100 {
+            let failureVisible = descendants(of: tile).compactMap { $0 as? UIImageView }
+                .contains { !$0.isHidden && $0.image != nil }
+            if await transport.requestCount == 1, arc.isHidden, failureVisible {
+                failed = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(failed)
+        #if DEBUG
+        #expect(UIKitLayoutCostProbe.snapshot.songRowConfigures == 1)
+        #endif
+
+        cell.prepareForReuse()
+        cell.configure(input, width: 360)
+        var retried = false
+        for _ in 0..<100 {
+            if await transport.requestCount == 2,
+               session.cachedArtwork(raw: "/__fixture__/art/retry-row.png", maxPixels: 132) != nil,
+               descendants(of: tile).compactMap({ $0 as? UIImageView }).contains(where: {
+                   !$0.isHidden && $0.image != nil
+               }) {
+                retried = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(retried)
+        #if DEBUG
+        #expect(UIKitLayoutCostProbe.snapshot.songRowConfigures == 1)
+        #endif
     }
 
     @Test("A loading tile builds one small shared arc and no system activity indicator")

@@ -1306,6 +1306,26 @@ struct UIKitLayoutReuseTests {
         #expect(cell.debugFullConfigureCount == 3)
     }
 
+    @Test("Notification fitting always follows P4's direct super measurement")
+    func notificationFittingDoesNotCacheHeight() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationReuseFixture(
+                id: "fitting-p4", title: "P4 Fitting", kind: .grid, previous: false
+            ),
+            isUnread: true,
+            session: session
+        ) {}
+        let before = cell.debugSelfSizingFitCount
+
+        let first = fitNotificationCell(cell, width: 402)
+        let second = fitNotificationCell(cell, width: 402)
+
+        #expect(first == second)
+        #expect(cell.debugSelfSizingFitCount - before == 2)
+    }
+
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
     func notificationReuseCollisionsMatchFreshCells() throws {
         var pool = UKIdentityReusePool<String>(identifierPrefix: "UKNotificationCell", capacity: 60)
@@ -2199,6 +2219,66 @@ struct UIKitLayoutReuseTests {
         #expect(proxy.accessibilityTraits.contains(.button))
         #expect(proxy.accessibilityActivate())
         #expect(!firstAction && secondAction)
+    }
+
+    @Test("Unchanged Songs Shop accessibility setters do not rebuild the tree")
+    func songsAccessibilitySettersAvoidUnchangedRebuilds() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let song = try songsReuseFixture(id: "fixture-a11y-noop", title: "Accessibility No-op")
+        var input = UKSongRowInput(song: song, session: session)
+        input.allowsArtwork = false
+        let cell = UKSongRowCell()
+        cell.configure(input, width: 360)
+        cell.shopLink = UKSongRowCell.ShopLink(
+            label: "Fixture Offer, Open Official Item Shop",
+            identifier: "fst.shop.external.fixture-a11y-noop", action: {}, below: true
+        )
+        cell.rowIdentifierOverride = "fst.shop.song.fixture-a11y-noop"
+        cell.rowOpens = false
+        let proxy = try #require(descendants(of: UKRowAccessibilityView.self, in: cell).first {
+            $0.accessibilityIdentifier == "fst.shop.song.fixture-a11y-noop"
+        })
+        let link = try #require(descendants(of: UIButton.self, in: cell).first {
+            $0.accessibilityIdentifier == "fst.shop.external.fixture-a11y-noop"
+        })
+        let before = (
+            cell.debugAccessibilityRebuildCount,
+            proxy.accessibilityLabel,
+            proxy.accessibilityIdentifier,
+            proxy.accessibilityTraits,
+            link.accessibilityLabel,
+            link.accessibilityIdentifier,
+            link.accessibilityTraits
+        )
+
+        cell.shopLink = UKSongRowCell.ShopLink(
+            label: "Fixture Offer, Open Official Item Shop",
+            identifier: "fst.shop.external.fixture-a11y-noop", action: {}, below: true
+        )
+        cell.rowIdentifierOverride = "fst.shop.song.fixture-a11y-noop"
+        cell.rowOpens = false
+
+        #expect(cell.debugAccessibilityRebuildCount == before.0)
+        #expect(proxy.accessibilityLabel == before.1)
+        #expect(proxy.accessibilityIdentifier == before.2)
+        #expect(proxy.accessibilityTraits == before.3)
+        #expect(link.accessibilityLabel == before.4)
+        #expect(link.accessibilityIdentifier == before.5)
+        #expect(link.accessibilityTraits == before.6)
+    }
+
+    @Test("Suggestions clamps stale logical indices before protecting cards")
+    func suggestionsProtectedCardIDsClampStaleIndices() {
+        #expect(UKSuggestionsViewController.protectedCardIDs(
+            visibleIDs: ["first", "second", "third"],
+            visibleIndices: [12, 15],
+            radius: 1
+        ) == Set(["third"]))
+        #expect(UKSuggestionsViewController.protectedCardIDs(
+            visibleIDs: [],
+            visibleIndices: [12, 15],
+            radius: 1
+        ).isEmpty)
     }
 
     @Test("An equal Shop grid binding skips content work and refreshes activation")

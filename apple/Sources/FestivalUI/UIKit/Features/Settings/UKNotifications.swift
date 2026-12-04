@@ -417,13 +417,6 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
         let traits: UKRenderedTraitInputs
     }
 
-    private struct FittedHeightKey: Equatable {
-        let binding: BindingKey
-        let width: CGFloat
-        let availableWidth: CGFloat
-        let traits: UKRenderedTraitInputs
-    }
-
     /// Web `UNREAD_DOT_COLOR` (#FACC15).
     static let unreadDot = UIColor(red: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1)
     private let rail = UIView()
@@ -441,7 +434,6 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private var proxyID = ""
     private var railMedia: NotificationMedia?
     private var railSession: ObjectIdentifier?
-    private var fittedHeights = UKFittedHeightCache<FittedHeightKey>()
     var ukLastBindingKey: BindingKey?
     private var boundSession: FestivalSession?
 
@@ -686,24 +678,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
         let safe = contentView.safeAreaInsets
         let padding = max(Layout.horizontalInset, safe.left) + max(Layout.horizontalInset, safe.right)
         let inset = padding + Layout.railWidth + Layout.spacing * 2 + action
-        let availableWidth = max(0, layoutAttributes.size.width - inset)
-        flags.availableWidth = availableWidth
-        let result = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        if let binding = ukLastBindingKey {
-            let key = FittedHeightKey(
-                binding: binding,
-                width: layoutAttributes.size.width,
-                availableWidth: availableWidth,
-                traits: UKRenderedTraitInputs(traitCollection)
-            )
-            if let height = fittedHeights.value(for: key) {
-                result.size.height = height
-                return result
-            }
-            let fitted = super.preferredLayoutAttributesFitting(layoutAttributes)
-            fittedHeights.set(fitted.size.height, for: key)
-            return fitted
-        }
+        flags.availableWidth = max(0, layoutAttributes.size.width - inset)
         return super.preferredLayoutAttributesFitting(layoutAttributes)
     }
 }

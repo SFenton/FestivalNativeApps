@@ -795,11 +795,8 @@ final class UKSuggestionsViewController:
         let card = UKSuggestionCardView(
             category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
         )
-        let evicted = cards.set(
-            CachedCard(category: category, view: card),
-            for: category.id,
-            protected: protectedCardIDs()
-        )
+        let protected = cards.count >= cards.capacity ? protectedCardIDs() : []
+        let evicted = cards.set(CachedCard(category: category, view: card), for: category.id, protected: protected)
         evicted.forEach { $0.view.removeFromSuperview() }
         return card
     }
@@ -817,10 +814,29 @@ final class UKSuggestionsViewController:
             }
         }
         guard let first = visibleIndices.min(), let last = visibleIndices.max() else { return [] }
-        let radius = SuggestionsViewModel.pageSize
-        let lower = max(0, first - radius)
-        let upper = min(visibleList.count - 1, last + radius)
-        return Set(visibleList[lower...upper].map(\.id))
+        return Self.protectedCardIDs(
+            visibleIDs: visibleList.map(\.id), visibleIndices: [first, last],
+            radius: SuggestionsViewModel.pageSize
+        )
+    }
+
+    /// Clamps a visible-card window to the IDs that still exist.
+    ///
+    /// - Parameters:
+    ///   - visibleIDs: Current logical card order.
+    ///   - visibleIndices: Logical indices collected before the latest list assignment.
+    ///   - radius: Number of adjacent cards to protect on either side.
+    /// - Returns: IDs inside the bounded protection window.
+    static func protectedCardIDs(
+        visibleIDs: [String], visibleIndices: [Int], radius: Int
+    ) -> Set<String> {
+        guard !visibleIDs.isEmpty, radius >= 0,
+              let first = visibleIndices.min(), let last = visibleIndices.max() else { return [] }
+        let maximum = visibleIDs.count - 1
+        let lower = min(max(0, first - radius), maximum)
+        let upper = min(max(0, last + radius), maximum)
+        guard lower <= upper else { return [] }
+        return Set(visibleIDs[lower...upper])
     }
 
     /// Releases cached cards outside the visible and prefetch window under memory pressure.

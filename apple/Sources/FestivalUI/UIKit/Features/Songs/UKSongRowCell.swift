@@ -216,14 +216,24 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
 
     var shopLink: ShopLink? {
         didSet {
-            configureShopLink()
-            rebuildAccessibility()
+            let placementChanged = oldValue?.identifier != shopLink?.identifier
+                || oldValue?.below != shopLink?.below
+            if placementChanged { configureShopLink() }
+            refreshShopLinkAccessibility()
         }
     }
     /// Overrides the row element's identifier (`fst.shop.song.<id>` for a navigable Shop row).
-    var rowIdentifierOverride: String? { didSet { rebuildAccessibility() } }
+    var rowIdentifierOverride: String? {
+        didSet {
+            if rowIdentifierOverride != oldValue { refreshRowAccessibility() }
+        }
+    }
     /// Whether the row opens something (a Shop offer without a catalogue match does not).
-    var rowOpens = true { didSet { rebuildAccessibility() } }
+    var rowOpens = true {
+        didSet {
+            if rowOpens != oldValue { refreshRowAccessibility() }
+        }
+    }
     private var bagButton: UIButton?
     private var linkButton: UIButton?
     private static let linkHeight: CGFloat = 44
@@ -281,6 +291,8 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             defer { UIKitLayoutCostProbe.end(measurement) }
             #endif
             row.configure(input, width: width, traits: traits)
+        } else {
+            row.refreshArtwork(input: input)
         }
         if input.shopOffer?.reservesBag == true, let bagButton {
             bagButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal)
@@ -408,6 +420,8 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     #if DEBUG
     /// Number of Core Animation writes issued by the row fade.
     var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    /// Number of complete accessibility-tree rebuilds.
+    private(set) var debugAccessibilityRebuildCount = 0
     #endif
 
     // MARK: Accessibility
@@ -417,12 +431,11 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     /// button and the profile cards.
     private func rebuildAccessibility() {
         guard row.input != nil else { return }
+        #if DEBUG
+        debugAccessibilityRebuildCount += 1
+        #endif
         let voiceOver = UIAccessibility.isVoiceOverRunning
-        rowProxy.set(
-            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
-            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
-        )
-        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+        refreshRowAccessibility()
         var specs: [(String, String, CGRect, UIAccessibilityTraits)] = []
         if !voiceOver {
             for child in row.childElements(songId: songId) {
@@ -460,6 +473,20 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             invalidButton.isHidden = true
             invalidButton.isAccessibilityElement = false
         }
+        refreshShopLinkAccessibility()
+    }
+
+    private func refreshRowAccessibility() {
+        guard row.input != nil else { return }
+        rowProxy.set(
+            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
+            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
+        )
+        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+    }
+
+    private func refreshShopLinkAccessibility() {
+        guard row.input != nil else { return }
         if let link = shopLink, let button = link.below ? linkButton : bagButton {
             button.isAccessibilityElement = true
             button.accessibilityIdentifier = link.identifier
