@@ -558,3 +558,16 @@ There is no gain: the slow frame at about +125 ms into each drag persists. On th
 The full rule is in `research/R16-stationary-hold-review.md`. It depends on I31 (Stalls), adds a D+1 grid guard, removes hold intervals from both n and slow, and keeps the touch-down ramp. Non-dwell verdicts are unchanged, and all 14 dwell runs pass.
 
 R16 also found a scorer gap: a render-server-only frame can mask a late app frame (latency 34 ms, hitch 8.34 ms, while every interval reads 8.33 ms). I33 adds this as a report-only metric first.
+
+## T25: Song Leaderboard ×2 and Search on 9c366b49b
+
+| Capture | Exit | Status | Graded p99/n/slow | Fast-coast p99/n/slow |
+|---|---|---|---|---|
+| Song Leaderboard 1 | 2 | INCONCLUSIVE | 8.3420/308/2 | 8.3411/12/0 |
+| Song Leaderboard 2 | 2 | INCONCLUSIVE | 8.3421/306/1 | 8.3385/12/0 |
+| Search 1 | 0 | PASS | 8.3420/371/0 | 8.3409/97/0 |
+
+- I32 fixed gesture 1, so Song Leaderboard's contact window now passes and `PerfRangePrimed` is reported.
+- Fast-coast is inconclusive: gestures 2–15 have no fast-coast frames. Each coast goes straight to post-boundary (66 intervals, about 31 at 16.67 ms).
+  - Maximum depth is 11,046 pt, with no continuation batches.
+- R18 (Opus) is diagnosing whether this is a finite page, the pattern, or a real 60 Hz bounce.
