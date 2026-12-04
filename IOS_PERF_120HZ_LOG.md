@@ -598,3 +598,16 @@ Fix #1 (P4, MAI) gives each notification a stable reuse identifier (bounded pool
 - **Validation:** tools OK, guards 0 errors.
 
 T26 captures Song Leaderboard ×2 on 6c08205f6.
+
+## T26: Song Leaderboard on 6c08205f6 — PASS ×2
+
+| Capture | Graded p99/n/slow | Exclusions (static/ramp/hold) | Fast-coast p99/n/slow | Fast-coast n per gesture |
+|---|---|---|---|---|
+| 1 | 8.3419/326/1 | 0/6/22 | 8.3416/127/0 | 7–8 per gesture |
+| 2 | 8.3420/324/1 | 0/7/21 | 8.3420/180/0 | 10 per gesture |
+
+There were no ineligible gestures and 0 reset timeouts. The report-only masked late app frames were 12 and 10.
+
+## P4 (Notifications per-identity reuse) done
+
+Commit 3fac8804d: 60 bounded reuse identifiers, full binding equality, rebind on Dynamic Type change, and a retained rail. Tests: 49/49 on the iOS simulator and 863 on the host; release and unsigned iOS builds OK. T27 is running the A/B: candidate ba33b711f (shared + P4) against base 58ab910a5.
