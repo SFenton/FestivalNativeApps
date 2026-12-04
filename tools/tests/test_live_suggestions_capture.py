@@ -268,6 +268,8 @@ class MarkerTests(unittest.TestCase):
         reset=False,
         reset_timed_out=False,
         reset_timeout=False,
+        hold=False,
+        hold_reason=3,
     ):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
@@ -309,6 +311,17 @@ class MarkerTests(unittest.TestCase):
                 "",
                 "index=1 waited_ms=2,001",
             ))
+        if hold:
+            rows.extend([
+                ("20", "Begin", "NativeDragRateHold", "9", ""),
+                (
+                    "145",
+                    "End",
+                    "NativeDragRateHold",
+                    "9",
+                    f"reason={hold_reason} heldMs=125",
+                ),
+            ])
         for stamp, event_type, name, identifier, message in rows:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
                 <process><pid>12</pid></process><event-type>{event_type}</event-type>
@@ -380,6 +393,35 @@ class MarkerTests(unittest.TestCase):
             "time_ns": 8,
             "waited_ms": 2_001,
         }])
+
+    def test_native_drag_rate_hold_parses_numeric_release_diagnostic(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, hold=True, hold_reason=3),
+            12,
+            image,
+            "suggestions",
+        )
+
+        self.assertEqual(parsed["holds"], [{
+            "coast_index": 1,
+            "start_ns": 20,
+            "end_ns": 145,
+            "reason": 3,
+            "held_ms": 125,
+        }])
+
+    def test_native_drag_rate_hold_rejects_unknown_reasons(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        with self.assertRaisesRegex(capture.CaptureError, "hold end metadata"):
+            capture.named_page_intervals(
+                self.page_export(image, hold=True, hold_reason=8),
+                12,
+                image,
+                "suggestions",
+            )
 
     def test_timed_out_driver_reset_requires_its_timeout_marker(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"

@@ -24,6 +24,15 @@ PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
 MARKER_KINDS = ("batch-append", "artwork", "publication", "notice")
+DRAG_RATE_HOLD_REASONS = {
+    1: "speed<300",
+    2: "boundary",
+    3: "touch-down",
+    4: "decel-end",
+    5: "visibility/lifecycle",
+    6: "power/thermal/reduce-motion",
+    7: "cap-3s",
+}
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 LEGACY_BOUNDARY_OVERSHOOT_PT = 20
@@ -180,7 +189,16 @@ def _interval(document: dict, kind: str, index: int) -> dict:
 
 def _markers(
     directory: Path, gesture_count: int, page_code: int
-) -> tuple[list[dict], list[dict], dict[int, int], bool, list[dict], list[dict], bool]:
+) -> tuple[
+    list[dict],
+    list[dict],
+    dict[int, int],
+    bool,
+    list[dict],
+    list[dict],
+    bool,
+    dict[int, dict],
+]:
     """Validate N shared intervals and optional boundary/reset evidence."""
     document = _read_json(directory, "page-markers.json")
     version = document.get("version") if isinstance(document, dict) else None
@@ -189,6 +207,8 @@ def _markers(
         expected_fields.add("boundaries")
     if version == PAGE_MARKER_FORMAT_VERSION:
         expected_fields.update({"resets", "reset_wait_timeouts"})
+    if isinstance(document, dict) and "holds" in document:
+        expected_fields.add("holds")
     if (
         not isinstance(document, dict)
         or set(document) != expected_fields
@@ -299,6 +319,41 @@ def _markers(
                 for timeout in reset_wait_timeouts
             ):
                 raise EvidenceError("missing-reset-timeout-marker")
+    holds = {}
+    if "holds" in document:
+        values = document["holds"]
+        if version != PAGE_MARKER_FORMAT_VERSION or not isinstance(values, list):
+            raise EvidenceError("invalid-hold-markers")
+        for value in values:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {
+                    "coast_index",
+                    "start_ns",
+                    "end_ns",
+                    "reason",
+                    "held_ms",
+                }
+                or not _integer(value.get("coast_index"))
+                or not 1 <= value["coast_index"] <= len(coasts)
+                or value["coast_index"] in holds
+                or not _integer(value.get("start_ns"))
+                or not _integer(value.get("end_ns"))
+                or value["start_ns"] < 0
+                or value["end_ns"] < value["start_ns"]
+                or not _integer(value.get("reason"))
+                or value["reason"] not in DRAG_RATE_HOLD_REASONS
+                or not _integer(value.get("held_ms"))
+                or value["held_ms"] < 0
+            ):
+                raise EvidenceError("invalid-hold-markers")
+            coast = coasts[value["coast_index"] - 1]
+            if abs(value["start_ns"] - coast["start_ns"]) > MAX_BOUNDARY_MATCH_NS:
+                raise EvidenceError("hold-marker-outside-release")
+            holds[value["coast_index"]] = {
+                "held_ms": value["held_ms"],
+                "reason": value["reason"],
+            }
     return (
         contacts,
         coasts,
@@ -307,6 +362,7 @@ def _markers(
         resets,
         reset_wait_timeouts,
         version == PAGE_MARKER_FORMAT_VERSION,
+        holds,
     )
 
 
@@ -640,6 +696,7 @@ def _score(directory: Path) -> dict:
         resets,
         reset_wait_timeouts,
         supports_driver_markers,
+        holds,
     ) = _markers(directory, len(gestures), page_code)
     legacy_proxies: dict[int, int] = {}
     proxy_status = "not-needed"
@@ -793,6 +850,11 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        if hold := holds.get(coast["index"]):
+            gesture_report["drag_rate_hold"] = {
+                **hold,
+                "reason_label": DRAG_RATE_HOLD_REASONS[hold["reason"]],
+            }
         if supports_driver_markers:
             attributed_resets = [
                 {
@@ -951,6 +1013,10 @@ def _score(directory: Path) -> dict:
         })
         assumptions.append(
             "driver scroll resets are report-only and retain numeric offsets plus wait time",
+        )
+    if holds:
+        assumptions.append(
+            "native drag-rate hold duration and reason are report-only diagnostics",
         )
     return result
 

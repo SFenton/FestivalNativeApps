@@ -48,6 +48,7 @@ def write_capture(
     boundary_signposts=False,
     resets=None,
     reset_wait_timeouts=None,
+    native_hold=False,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -151,7 +152,7 @@ def write_capture(
                 ),
             }]
         )
-    if resets or reset_wait_timeouts:
+    if resets or reset_wait_timeouts or native_hold:
         page_markers["version"] = 4
         page_markers["boundaries"] = page_markers.get("boundaries", [])
         page_markers["resets"] = [
@@ -173,6 +174,15 @@ def write_capture(
             }
             for gesture_index in reset_wait_timeouts or ()
         ]
+    if native_hold:
+        coast = coasts[0]
+        page_markers["holds"] = [{
+            "coast_index": 1,
+            "start_ns": coast["start_ns"],
+            "end_ns": coast["start_ns"] + 125_000_000,
+            "reason": 3,
+            "held_ms": 125,
+        }]
     directory.joinpath("page-markers.json").write_text(json.dumps(page_markers))
     directory.joinpath("live-markers.json").write_text(json.dumps(
         sorted(events, key=lambda event: event["time_ns"])
@@ -433,6 +443,33 @@ class LiveFlickScoreTests(unittest.TestCase):
             "| 2 | `PerfDriverResetWaitTimeout` | -6.000 | 2001 | - | - | 1 |",
             markdown.read_text(),
         )
+
+    def test_native_drag_rate_hold_is_report_only_and_renders_per_gesture(self):
+        write_capture(self.directory, native_hold=True)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["gestures"][0]["drag_rate_hold"], {
+            "held_ms": 125,
+            "reason": 3,
+            "reason_label": "touch-down",
+        })
+        self.assertNotIn("drag_rate_hold", report["gestures"][1])
+        markers = json.loads(self.directory.joinpath("page-markers.json").read_text())
+        del markers["holds"]
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(markers))
+        without_diagnostic = score(self.directory)
+        self.assertEqual(without_diagnostic["status"], report["status"])
+        self.assertEqual(without_diagnostic["pooled"], report["pooled"])
+        self.assertNotIn("drag_rate_hold", without_diagnostic["gestures"][0])
+
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        rendered = markdown.read_text()
+        self.assertIn("## Native drag-rate hold (report-only)", rendered)
+        self.assertIn("| 1 | 125 | `3` touch-down |", rendered)
+        self.assertIn("| 2 | - | not recorded |", rendered)
 
     def test_legacy_marker_capture_keeps_legacy_report_shape(self):
         write_capture(self.directory)
