@@ -277,7 +277,11 @@ private final class UKPerfTouchRun {
             let condition = UKPerfTouchCondition.current
             conditions.append(condition)
             let evidence = try await runner.run(
-                step, index: index, condition: condition, in: activeScroll
+                step,
+                dwellDuration: plan.dwellDuration,
+                index: index,
+                condition: condition,
+                in: activeScroll
             )
             gestures.append(evidence)
             gestureRunner = nil
@@ -333,13 +337,15 @@ private final class UKPerfTouchRun {
         var needsReset = gesture.direction == .forward
             ? range.maximum - offset < required
             : offset - range.minimum < required
-        let waitsForForwardExtension = plan.workload.isDeep && gesture.direction == .forward
-        let shouldWait = UKPerfTouchRangeWaitPolicy.shouldWait(
+        let decision = UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: needsReset,
             workload: plan.workload,
             direction: gesture.direction,
             canExtendContent: page.canExtendContent(for: scroll)
         )
-        if needsReset, waitsForForwardExtension, !shouldWait {
+        let shouldWait = decision == .waitForContent
+        let resetFinitePage = decision == .resetFinitePage
+        if resetFinitePage {
             let available = gesture.direction == .forward
                 ? range.maximum - offset
                 : offset - range.minimum
@@ -348,9 +354,8 @@ private final class UKPerfTouchRun {
                 requiredPoints: required,
                 availablePoints: max(0, available)
             )
-            return
         }
-        while needsReset, (shouldWait || !allowBoundaryReset),
+        while needsReset, (shouldWait || (!allowBoundaryReset && !resetFinitePage)),
               CACurrentMediaTime() < deadline {
             try await Task.sleep(for: .milliseconds(50))
             range = scrollOffsetRange(scroll)
@@ -371,7 +376,7 @@ private final class UKPerfTouchRun {
             return
         }
         guard needsReset else { return }
-        guard allowBoundaryReset else {
+        guard allowBoundaryReset || resetFinitePage else {
             let available = gesture.direction == .forward
                 ? range.maximum - offset
                 : offset - range.minimum
@@ -562,6 +567,7 @@ private final class UKPerfTouchGestureRunner {
 
     func run(
         _ step: UKPerfTouchGesture,
+        dwellDuration: TimeInterval,
         index: Int,
         condition: UKPerfTouchCondition,
         in scroll: UIScrollView
@@ -603,7 +609,7 @@ private final class UKPerfTouchGestureRunner {
         }
         let now = CACurrentMediaTime()
         lastTimestamp = now
-        moveStarted = now + step.pressDuration
+        moveStarted = now + step.pressDuration + dwellDuration
         startMach = mach_absolute_time()
         UKPerfTouchTrace.gestureBegan(
             index: index, direction: step.direction, startMach: startMach, condition: condition

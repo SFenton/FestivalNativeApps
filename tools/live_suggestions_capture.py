@@ -707,12 +707,22 @@ def validate_flick_pattern(value):
     return ",".join(tokens)
 
 
-def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flicks"):
+def validated_gesture_plan(
+    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None
+):
     """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
+    if dwell_ms is not None:
+        require(
+            isinstance(dwell_ms, (int, float))
+            and not isinstance(dwell_ms, bool)
+            and math.isfinite(dwell_ms)
+            and 0 <= dwell_ms <= 300,
+            "Dwell must be 0-300 milliseconds.",
+        )
     if value is None:
         deep = workload in {"deep-flicks", "deep-drags"}
         directions = (
-            ["forward"] * 12 + ["reverse"] * 4
+            ["forward"] * (14 if workload == "deep-flicks" else 12) + ["reverse"] * 4
             if deep and pattern is None
             else validate_flick_pattern(pattern).split(",")
         )
@@ -729,6 +739,7 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
                 "Native gesture velocity must be 250-10000 points/second.")
         value = {
             "workload": workload,
+            "dwell_duration": (dwell_ms or 0) / 1_000,
             "gestures": [
                 {
                     "direction": direction,
@@ -750,10 +761,24 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             value = json.loads(path.read_text(encoding="utf-8"))
         else:
             value = json.loads(value)
-    require(isinstance(value, dict) and set(value) == {"workload", "gestures"},
-            "Gesture plan must contain workload and gestures only.")
+    require(
+        isinstance(value, dict)
+        and set(value) >= {"workload", "gestures"}
+        and set(value) <= {"workload", "dwell_duration", "gestures"},
+        "Gesture plan must contain workload and gestures, with optional dwell_duration.",
+    )
+    if dwell_ms is not None:
+        value = {**value, "dwell_duration": dwell_ms / 1_000}
     require(value["workload"] in {"flicks", "sustained-drags", "deep-flicks", "deep-drags"},
             "Gesture plan workload must be flicks, sustained-drags, deep-flicks or deep-drags.")
+    dwell_duration = value.get("dwell_duration", 0)
+    require(
+        isinstance(dwell_duration, (int, float))
+        and not isinstance(dwell_duration, bool)
+        and math.isfinite(dwell_duration)
+        and 0 <= dwell_duration <= 0.3,
+        "Dwell duration must be 0-300 milliseconds.",
+    )
     gestures = value["gestures"]
     require(isinstance(gestures, list) and 1 <= len(gestures) <= 20,
             "Gesture plan must contain 1-20 gestures.")
@@ -791,7 +816,11 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             "Gesture plan values are out of bounds.",
         )
         clean.append({key: gesture[key] for key in (*required, *optional) if key in gesture})
-    return {"workload": value["workload"], "gestures": clean}
+    return {
+        "workload": value["workload"],
+        "dwell_duration": dwell_duration,
+        "gestures": clean,
+    }
 
 
 def export_receipt(result, directory, *, flick_page=None):
@@ -1583,6 +1612,11 @@ def main(argv=None):
             cmd.add_argument("--flick-pattern")
             cmd.add_argument("--flick-velocity", type=float)
             cmd.add_argument(
+                "--dwell-ms",
+                type=float,
+                help="Stationary synthetic-touch dwell after began (0-300 ms)",
+            )
+            cmd.add_argument(
                 "--workload",
                 choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
                 default="flicks",
@@ -1625,6 +1659,7 @@ def main(argv=None):
                 pattern=args.flick_pattern,
                 velocity=args.flick_velocity,
                 workload=args.workload,
+                dwell_ms=args.dwell_ms,
             )
             with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
                 report = inapp_record(
