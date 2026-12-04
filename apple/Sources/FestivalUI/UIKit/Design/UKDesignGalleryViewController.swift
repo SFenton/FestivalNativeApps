@@ -42,18 +42,6 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
         stack.axis = .vertical
         stack.spacing = 24
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let usesSyntheticBackdrop = ProcessInfo.processInfo.environment["FST_DEBUG_SYNTHETIC_CARD_BACKDROP"] == "1"
-        if usesSyntheticBackdrop {
-            let backdrop = UKSyntheticCardBackdropView()
-            backdrop.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(backdrop)
-            NSLayoutConstraint.activate([
-                backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                backdrop.topAnchor.constraint(equalTo: view.topAnchor),
-                backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            ])
-        }
         view.addSubview(scroll)
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -61,9 +49,7 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
             scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(
-                equalTo: scroll.contentLayoutGuide.topAnchor, constant: usesSyntheticBackdrop ? 132 : 12
-            ),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
         ])
@@ -405,58 +391,4 @@ private final class UKGallerySheetContent: UIViewController, UKModalScrollProvid
     }
 }
 
-// MARK: - Synthetic backdrop
-
-/// A generated, high-detail contrast image used only by Debug evidence captures.
-private final class UKSyntheticCardBackdropView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .black
-        contentMode = .redraw
-        registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSyntheticCardBackdropView, _) in
-            self.setNeedsDisplay()
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        setNeedsDisplay()
-    }
-
-    override func draw(_ rect: CGRect) {
-        let renderer = UIGraphicsImageRenderer(size: bounds.size)
-        let dimming = BackdropPresentation.dimming(
-            appMoreContrast: false,
-            systemIncreased: UKAccessibility.systemIncreasedContrast(traitCollection)
-        )
-        let image = renderer.image { context in
-            let colors = [UIColor.white, .systemCyan, .systemPink, .systemYellow,
-                          .systemGreen, .black]
-            let cell: CGFloat = 16
-            for row in 0..<Int(ceil(bounds.height / cell)) {
-                for column in 0..<Int(ceil(bounds.width / cell)) {
-                    colors[(row * 3 + column) % colors.count].setFill()
-                    context.fill(CGRect(
-                        x: CGFloat(column) * cell, y: CGFloat(row) * cell,
-                        width: cell, height: cell
-                    ))
-                }
-            }
-            context.cgContext.setStrokeColor(UIColor.black.cgColor)
-            context.cgContext.setLineWidth(2)
-            for offset in stride(from: -bounds.height, through: bounds.width, by: 24) {
-                context.cgContext.move(to: CGPoint(x: offset, y: 0))
-                context.cgContext.addLine(to: CGPoint(x: offset + bounds.height, y: bounds.height))
-            }
-            context.cgContext.strokePath()
-            UIColor.black.withAlphaComponent(dimming).setFill()
-            context.fill(bounds)
-        }
-        image.draw(in: rect)
-    }
-}
 #endif
