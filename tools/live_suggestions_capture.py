@@ -1400,7 +1400,8 @@ def save_flick_markdown(path, report, *, replace=False):
         f"- Continuation batches loaded: `{cadence.get('continuation_batches_loaded', 0)}`",
         "- Slow-interval evidence: "
         f"`display-swap={cadence.get('slow_interval_evidence', {}).get('display_swap', 'missing')}` "
-        f"`commit-signposts={cadence.get('slow_interval_evidence', {}).get('commit_signposts', 'missing')}`",
+        f"`commit-signposts={cadence.get('slow_interval_evidence', {}).get('commit_signposts', 'missing')}` "
+        f"`scroll-offsets={cadence.get('slow_interval_evidence', {}).get('scroll_dragging_offsets', 'unavailable')}`",
         "- Touch-down-ramp: "
         f"`{cadence.get('slow_interval_evidence', {}).get('touch_down_ramp', 'unavailable')}` "
         f"({cadence.get('pooled', {}).get('touch_down_ramp', {}).get('count', 0)} excluded)",

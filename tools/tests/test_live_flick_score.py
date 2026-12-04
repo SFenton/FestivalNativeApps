@@ -19,6 +19,7 @@ from tools.live_flick_score import (
     _static_press_intervals,
     _touch_down_ramp_intervals,
     _touch_down_ramp_motion_lost_intervals,
+    _update_owning_frame,
     score,
 )
 
@@ -51,7 +52,11 @@ def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
     """Build direct frame/swap evidence for the strict contact-ramp policy."""
     start = 1_000_000_000
     contact = {"start_ns": start, "end_ns": start + 100_000_000}
-    offsets = [-90_000_000, -70_000_000, -50_000_000]
+    offsets = (
+        [-106_666_666, -98_333_333, -90_000_000]
+        if pre_touch_at_120
+        else [-90_000_000, -70_000_000, -50_000_000]
+    )
     if with_pre_arm:
         offsets.append(-20_000_000)
     if second_slow:
@@ -112,11 +117,12 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         for index, presented in enumerate(presentations, 1)
     ]
     right_generation = right_presented - ending_latency_ns
-    right_lifetime_start = right_generation - 9_000_000
+    dispatch_start = right_presented - 26_000_000
+    right_lifetime_start = dispatch_start + 1_000_000
     swaps = []
     for frame in frames:
         generation = (
-            right_generation
+            dispatch_start + 9_000_000
             if frame["swap_id"] == 4
             else frame["presented_ns"] - 25_000_000
         )
@@ -131,29 +137,17 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         lifetime_start = (
             right_lifetime_start
             if frame["swap_id"] == 4
-            else int(generation)
+            else frame["presented_ns"] - 25_000_000
         )
         frame["lifetime_start_ns"] = lifetime_start
         frame["render_start_ns"] = lifetime_start + 8_000_000
 
-    motion_start = right_lifetime_start - 1_000_000
-    dispatch_start = motion_start
-    if empty_update_after_move:
-        dispatch_start -= 3_000_000
-        ending_start = motion_start
-    else:
-        ending_start = dispatch_start
-    move_started = dispatch_start + 300_000 if (
-        empty_update_after_move or move_inside_dispatch
-    ) else dispatch_start - 1_000_000
-
     empty_updates = []
-    left_generation = left_presented - 25_000_000
     for slot in range(missing_slots):
         update_start = (
-            dispatch_start
-            if empty_update_after_move
-            else left_generation + 3_000_000 + slot * VSYNC_120_NS
+            left_presented
+            + (slot + 1) * VSYNC_120_NS
+            - 25_500_000
         )
         empty_updates.append({
             "name": "UpdateSequence",
@@ -162,12 +156,17 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
             "duration_ns": 2_000_000,
             "main": True,
         })
+    move_started = dispatch_start + 300_000
+    if empty_update_after_move:
+        move_started = empty_updates[0]["start_ns"] + 300_000
+    elif not move_inside_dispatch:
+        move_started = dispatch_start + 300_000
     spans = [
         *empty_updates,
         {
             "name": "UpdateSequence",
-            "start_ns": ending_start,
-            "end_ns": ending_start + 2_000_000,
+            "start_ns": dispatch_start,
+            "end_ns": dispatch_start + 2_000_000,
             "duration_ns": (
                 2_000_000
             ),
@@ -175,8 +174,8 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         },
         {
             "name": "UpdateSequence",
-            "start_ns": right_generation - 300_000,
-            "end_ns": right_generation + 1_700_000,
+            "start_ns": dispatch_start + 8_000_000,
+            "end_ns": dispatch_start + 10_000_000,
             "duration_ns": 2_000_000,
             "main": True,
         },
@@ -214,7 +213,6 @@ def touch_down_ramp_dispatch_evidence(
     earlier_frame["render_start_ns"] = earlier_lifetime_start + 8_000_000
     if motion_lost:
         right["generation-time"] = str(start + 10_000_000)
-        lifetime_start = start + 10_000_000
         dispatch_start = start + 1_000_000
         dispatch_end = start + 3_000_000
         spans = [
@@ -249,7 +247,6 @@ def touch_down_ramp_dispatch_evidence(
         )
         dispatch_start = first_motion_generation - 1_000_000
         dispatch_end = first_motion_generation + 1_000_000
-        lifetime_start = first_motion_generation
         spans = [{
             "name": "UpdateSequence",
             "start_ns": dispatch_start,
@@ -257,9 +254,22 @@ def touch_down_ramp_dispatch_evidence(
             "duration_ns": dispatch_end - dispatch_start,
             "main": True,
         }]
-    lifetime_frame = right_frame if motion_lost else dispatch_frame
-    lifetime_frame["lifetime_start_ns"] = lifetime_start
-    lifetime_frame["render_start_ns"] = lifetime_start + 8_000_000
+    spans.insert(0, {
+        "name": "UpdateSequence",
+        "start_ns": start - 50_000_000,
+        "end_ns": start - 48_000_000,
+        "duration_ns": 2_000_000,
+        "main": True,
+    })
+    lifetime_frame = dispatch_frame if not motion_lost else None
+    if lifetime_frame is not None:
+        lifetime_frame["lifetime_start_ns"] = dispatch_start + 1_000_000
+        lifetime_frame["render_start_ns"] = (
+            lifetime_frame["lifetime_start_ns"] + 8_000_000
+        )
+    else:
+        right_frame["lifetime_start_ns"] = start + 10_000_000
+        right_frame["render_start_ns"] = start + 18_000_000
     return dispatch_start + 300_000, spans
 
 
@@ -511,7 +521,7 @@ def write_contact_attribution(directory: Path, classification: str) -> None:
         ]
 
     if classification == "hole":
-        started = earlier["presented_ns"] + 5_000_000
+        started = earlier["presented_ns"] - 17_000_000
         ended = started + 1_000_000
         signposts = [
             *signpost_span(started, ended, "UpdateSequence", "diagnostic-update"),
@@ -654,6 +664,39 @@ class LiveFlickScoreTests(unittest.TestCase):
             [],
         )
 
+    def test_touch_down_ramp_uses_render_causality_for_post_idle_dispatch(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+        move_started, spans = touch_down_ramp_dispatch_evidence(
+            contact, swaps, frames
+        )
+        dispatch = spans[1]
+        dispatch_frame = next(
+            frame for frame in frames
+            if frame.get("lifetime_start_ns") == (
+                dispatch["start_ns"] + 1_000_000
+            )
+        )
+        dispatch_frame["lifetime_start_ns"] = (
+            dispatch["start_ns"] - 3_000_000
+        )
+        dispatch_frame["render_start_ns"] = (
+            dispatch["start_ns"] + 5_000_000
+        )
+        spans.append({
+            "name": "Commit",
+            "start_ns": dispatch["start_ns"],
+            "end_ns": dispatch["start_ns"] + 1_000_000,
+            "duration_ns": 1_000_000,
+            "main": True,
+        })
+
+        self.assertEqual(
+            len(_touch_down_ramp_intervals(
+                contact, swaps, frames, move_started, spans
+            )),
+            1,
+        )
+
     def test_static_press_excludes_no_damage_interval_before_motion(self):
         contact, move_started, swaps, frames, spans, classifications = (
             static_press_fixture()
@@ -705,11 +748,131 @@ class LiveFlickScoreTests(unittest.TestCase):
             1,
         )
 
+    def test_frame_owner_window_edges_are_inclusive_and_lower_bound_is_wider(self):
+        update = {
+            "start_ns": 100_000_000,
+            "end_ns": 102_000_000,
+            "duration_ns": 2_000_000,
+            "main": True,
+            "name": "UpdateSequence",
+        }
+
+        self.assertIs(
+            _update_owning_frame(
+                {"lifetime_start_ns": 98_500_000}, [update]
+            ),
+            update,
+        )
+        self.assertIs(
+            _update_owning_frame(
+                {"lifetime_start_ns": 102_500_000}, [update]
+            ),
+            update,
+        )
+        self.assertIsNone(_update_owning_frame(
+            {"lifetime_start_ns": 98_499_999}, [update]
+        ))
+        self.assertIsNone(_update_owning_frame(
+            {"lifetime_start_ns": 102_500_001}, [update]
+        ))
+
+    def test_static_press_honors_scroll_dragging_offset_count(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+        offsets = [{
+            "start_ns": contact["start_ns"],
+            "end_ns": contact["end_ns"],
+            "offset_count": 1,
+        }]
+
+        self.assertEqual(
+            len(_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+                drag_offsets=offsets,
+            )),
+            1,
+        )
+        offsets[0]["offset_count"] = 2
+        self.assertEqual(
+            _static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+                drag_offsets=offsets,
+            ),
+            [],
+        )
+
     def test_static_press_does_not_treat_server_only_fill_as_app_damage(self):
         contact, move_started, swaps, frames, spans, classifications = (
             static_press_fixture()
         )
         frames[3]["render_start_ns"] = frames[3]["lifetime_start_ns"]
+
+        self.assertEqual(
+            _static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            ),
+            [],
+        )
+
+    def test_static_press_dispatch_latency_uses_inclusive_600_microsecond_window(self):
+        for latency_ns, excluded in (
+            (25_400_000, True),
+            (26_600_000, True),
+            (25_399_999, False),
+            (26_600_001, False),
+        ):
+            with self.subTest(latency_ns=latency_ns):
+                contact, move_started, swaps, frames, spans, classifications = (
+                    static_press_fixture()
+                )
+                dispatch = spans[-2]
+                ending = frames[3]
+                old_interval = next(iter(classifications))
+                ending["presented_ns"] = (
+                    dispatch["start_ns"] + latency_ns
+                )
+                new_interval = (
+                    old_interval[0],
+                    ending["presented_ns"],
+                )
+                classifications.clear()
+                classifications[new_interval] = "unknown"
+
+                self.assertEqual(
+                    bool(_static_press_intervals(
+                        contact,
+                        move_started,
+                        swaps,
+                        frames,
+                        spans,
+                        classifications,
+                    )),
+                    excluded,
+                )
+
+    def test_static_press_requires_a_real_presentation_gap(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+        frames[3]["presented_ns"] = (
+            frames[2]["presented_ns"] + VSYNC_120_NS
+        )
 
         self.assertEqual(
             _static_press_intervals(
@@ -760,8 +923,9 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def test_static_press_keeps_app_late_next_frame_graded(self):
         contact, move_started, swaps, frames, spans, classifications = (
-            static_press_fixture(ending_latency_ns=33_300_000)
+            static_press_fixture()
         )
+        classifications[next(iter(classifications))] = "app-late"
 
         self.assertEqual(
             _graded_static_press_intervals(
@@ -904,7 +1068,7 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
-            "652c859b8fae801f2df63169fa4c6772c8f1b43f2bfd9f84561cac4a2495f0de",
+            "8f7af25f19e538a2ee76c0d62b5bab80462e18b2b399090e6b66bbc7b9b754f1",
         )
 
     def test_slow_contact_intervals_have_report_only_classifications(self):
