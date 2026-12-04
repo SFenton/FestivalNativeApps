@@ -161,38 +161,6 @@ struct UKPerfTouchPlanTests {
         #expect(lateFrame.timedOut)
     }
 
-    @Test func touchScheduleBeginsOnTheFirstTickAfterThreePreArmUpdates() {
-        var schedule = UKPerfTouchFrameSchedule(
-            pressDuration: 0.05,
-            movingDuration: 1,
-            holdDuration: 0
-        )
-
-        #expect(schedule.action(at: 10.000) == .preArm(updateIndex: 1))
-        #expect(schedule.action(at: 10.008) == .preArm(updateIndex: 2))
-        #expect(schedule.action(at: 10.016) == .preArm(updateIndex: 3))
-        #expect(schedule.action(at: 10.024) == .began)
-    }
-
-    @Test func touchScheduleSamplesMovesEveryTickAndEndsAfterTheFinalHold() {
-        var schedule = UKPerfTouchFrameSchedule(
-            pressDuration: 0.5,
-            movingDuration: 1,
-            holdDuration: 0.25
-        )
-        _ = schedule.action(at: 0)
-        _ = schedule.action(at: 0.25)
-        _ = schedule.action(at: 0.5)
-        #expect(schedule.action(at: 1) == .began)
-
-        #expect(schedule.action(at: 1.25) == .moved(elapsed: 0))
-        #expect(schedule.action(at: 1.5) == .moved(elapsed: 0))
-        #expect(schedule.action(at: 1.75) == .moved(elapsed: 0.25))
-        #expect(schedule.action(at: 2.5) == .moved(elapsed: 1))
-        #expect(schedule.action(at: 2.7) == .moved(elapsed: 1))
-        #expect(schedule.action(at: 2.75) == .ended)
-    }
-
     @Test func flickPlanDefaultsToConstantReleaseAndInterpolatesEveryFrame() throws {
         let plan = try UKPerfTouchPlan.decode(Data(
             """

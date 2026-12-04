@@ -13,7 +13,6 @@ import UIKit
 /// Perf-build-only activation seam for an in-process UIKit gesture plan.
 @MainActor
 enum UKPerfTouchDriver {
-    @available(iOS 18.0, *)
     private static var active: UKPerfTouchRun?
 
     /// Starts the explicitly requested driver once the UIKit root has been created.
@@ -26,12 +25,7 @@ enum UKPerfTouchDriver {
             || arguments.contains("-FSTPerfTouchPage")
             || environment["FST_PERF_TOUCH_PLAN"] != nil
             || environment["FST_PERF_PAGE"] != nil
-        guard activated else { return }
-        guard #available(iOS 18.0, *) else {
-            UKPerfTouchTrace.fail("activation requires iOS 18 or newer for UIUpdateLink timing")
-            exit(EX_USAGE)
-        }
-        guard active == nil else { return }
+        guard activated, active == nil else { return }
         do {
             let pageValue = Self.argument("-FSTPerfTouchPage", in: arguments)
                 ?? environment["FST_PERF_PAGE"]
@@ -222,7 +216,6 @@ private struct UKPerfTouchPage {
 // MARK: - Plan execution
 
 @MainActor
-@available(iOS 18.0, *)
 private final class UKPerfTouchRun {
     private weak var root: UKRootViewController?
     private let page: UKPerfTouchPage
@@ -543,21 +536,22 @@ private final class UKPerfTouchRun {
 // MARK: - Frame-driven touch stream
 
 @MainActor
-@available(iOS 18.0, *)
 private final class UKPerfTouchGestureRunner {
     private let injector: UKPerfTouchInjector
-    private var updateLink: UIUpdateLink?
+    private var displayLink: CADisplayLink?
     private var touch: UITouch?
     private var window: UIWindow?
     private var startPoint: CGPoint = .zero
     private var endPoint: CGPoint = .zero
     private var step: UKPerfTouchGesture?
-    private var schedule: UKPerfTouchFrameSchedule?
+    private var moveStarted: CFTimeInterval = 0
     private var moveDuration: TimeInterval = 0
-    private var condition: UKPerfTouchCondition?
+    private var finalMoveSent = false
+    private var finalMoveAt: CFTimeInterval = 0
     private var lastTimestamp = CACurrentMediaTime()
     private var startMach: UInt64 = 0
     private var completion: CheckedContinuation<UKPerfTouchGestureEvidence, Error>?
+    private var firstFrame: CheckedContinuation<Void, Never>?
     private var gestureIndex = 0
     private weak var scroll: UIScrollView?
     private(set) var hitContentBoundary = false
@@ -572,8 +566,7 @@ private final class UKPerfTouchGestureRunner {
         condition: UKPerfTouchCondition,
         in scroll: UIScrollView
     ) async throws -> UKPerfTouchGestureEvidence {
-        guard let window = scroll.window, window.isKeyWindow,
-              let windowScene = window.windowScene else {
+        guard let window = scroll.window, window.isKeyWindow else {
             throw UKPerfTouchError("scroll view is not in the key window")
         }
         let frame = scroll.convert(scroll.bounds, to: window)
@@ -594,99 +587,98 @@ private final class UKPerfTouchGestureRunner {
         startPoint = start
         endPoint = end
         self.step = step
-        let moveDuration = step.movingDuration(
-            distancePoints: hypot(end.x - start.x, end.y - start.y)
-        )
+        moveDuration = step.movingDuration(distancePoints: hypot(end.x - start.x, end.y - start.y))
         guard moveDuration.isFinite, moveDuration > 0 else {
             throw UKPerfTouchError("gesture duration is invalid")
         }
-        self.moveDuration = moveDuration
         let touch = UITouch()
         self.touch = touch
         gestureIndex = index
-        self.condition = condition
-        schedule = UKPerfTouchFrameSchedule(
-            pressDuration: step.pressDuration,
-            movingDuration: moveDuration,
-            holdDuration: step.holdDuration
-        )
-        lastTimestamp = CACurrentMediaTime()
-        let link = UIUpdateLink(windowScene: windowScene)
-        link.addAction(to: .beforeEventDispatch) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.updateFrame() }
-        }
+        let link = CADisplayLink(target: self, selector: #selector(displayFrame(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
-        link.requiresContinuousUpdates = true
-        updateLink = link
+        displayLink = link
+        await withCheckedContinuation { continuation in
+            firstFrame = continuation
+            link.add(to: .main, forMode: .common)
+        }
+        let now = CACurrentMediaTime()
+        lastTimestamp = now
+        moveStarted = now + step.pressDuration
+        startMach = mach_absolute_time()
+        UKPerfTouchTrace.gestureBegan(
+            index: index, direction: step.direction, startMach: startMach, condition: condition
+        )
+        do {
+            try injector.send(.began, touch: touch, point: start, in: window, timestamp: now)
+        } catch {
+            link.invalidate()
+            displayLink = nil
+            throw error
+        }
         return try await withCheckedThrowingContinuation { continuation in
             completion = continuation
-            link.isEnabled = true
         }
     }
 
-    /// Dispatches one touch phase synchronously in UIKit's event phase.
-    private func updateFrame() {
+    @objc private func displayFrame(_ link: CADisplayLink) {
+        if let firstFrame {
+            self.firstFrame = nil
+            firstFrame.resume()
+            return
+        }
         do {
-            guard let touch, let window, let step, var schedule, completion != nil else {
+            guard let touch, let window, let step else {
                 throw UKPerfTouchError("gesture state was released during display callbacks")
+            }
+            if let scroll {
+                observeContentBoundary(on: scroll, direction: step.direction)
             }
             let now = max(CACurrentMediaTime(), lastTimestamp + .ulpOfOne)
             lastTimestamp = now
-            let action = schedule.action(at: now)
-            self.schedule = schedule
-            switch action {
-            case .preArm:
+            if now < moveStarted {
+                try injector.send(.moved, touch: touch, point: startPoint, in: window, timestamp: now)
                 return
-            case .began:
-                guard let condition else {
-                    throw UKPerfTouchError("gesture condition was released before touch-began")
-                }
-                startMach = mach_absolute_time()
-                UKPerfTouchTrace.gestureBegan(
-                    index: gestureIndex,
-                    direction: step.direction,
-                    startMach: startMach,
-                    condition: condition
-                )
-                try injector.send(
-                    .began, touch: touch, point: startPoint, in: window, timestamp: now
-                )
-            case let .moved(elapsed):
-                if let scroll {
-                    observeContentBoundary(on: scroll, direction: step.direction)
-                }
-                let sample = step.point(
-                    from: (Double(startPoint.x), Double(startPoint.y)),
-                    to: (Double(endPoint.x), Double(endPoint.y)),
-                    elapsed: elapsed,
-                    duration: moveDuration
-                )
-                let point = CGPoint(x: sample.x, y: sample.y)
-                try injector.send(.moved, touch: touch, point: point, in: window, timestamp: now)
-            case .ended:
-                if let scroll {
-                    observeContentBoundary(on: scroll, direction: step.direction)
-                }
-                try injector.send(
-                    .ended, touch: touch, point: endPoint, in: window, timestamp: now
-                )
-                let endMach = mach_absolute_time()
-                UKPerfTouchTrace.gestureEnded(index: gestureIndex, endMach: endMach)
-                let result = UKPerfTouchGestureEvidence(
-                    index: gestureIndex,
-                    direction: step.direction.rawValue,
-                    startMach: startMach,
-                    endMach: endMach,
-                    moved: true
-                )
-                updateLink?.isEnabled = false
-                updateLink = nil
-                completion?.resume(returning: result)
-                completion = nil
             }
+            let elapsed = now - moveStarted
+            let progress = min(1, elapsed / moveDuration)
+            let sample = step.point(
+                from: (Double(startPoint.x), Double(startPoint.y)),
+                to: (Double(endPoint.x), Double(endPoint.y)),
+                elapsed: elapsed, duration: moveDuration
+            )
+            let point = CGPoint(x: sample.x, y: sample.y)
+            guard progress >= 1 else {
+                try injector.send(.moved, touch: touch, point: point, in: window, timestamp: now)
+                return
+            }
+            if !finalMoveSent {
+                try injector.send(.moved, touch: touch, point: endPoint, in: window, timestamp: now)
+                finalMoveSent = true
+                finalMoveAt = now
+                return
+            }
+            if now - finalMoveAt < step.holdDuration {
+                try injector.send(.moved, touch: touch, point: endPoint, in: window, timestamp: now)
+                return
+            }
+            try injector.send(.ended, touch: touch, point: endPoint, in: window, timestamp: max(now, lastTimestamp))
+            let endMach = mach_absolute_time()
+            UKPerfTouchTrace.gestureEnded(index: gestureIndex, endMach: endMach)
+            displayLink?.invalidate()
+            displayLink = nil
+            let direction = step.direction
+            let result = UKPerfTouchGestureEvidence(
+                index: gestureIndex,
+                direction: direction.rawValue,
+                startMach: startMach,
+                endMach: endMach,
+                moved: true
+            )
+            completion?.resume(returning: result)
+            completion = nil
         } catch {
-            updateLink?.isEnabled = false
-            updateLink = nil
+            displayLink?.invalidate()
+            displayLink = nil
             completion?.resume(throwing: error)
             completion = nil
         }
