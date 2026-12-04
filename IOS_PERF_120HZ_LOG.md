@@ -509,3 +509,11 @@ Status: 9 of 12 pages pass on the current shared build. Notifications needs P3. 
   remains at least 330 even with one lost gesture.
 - **Exit propagation:** `ios_flick_ab.sh` now returns the capture status after
   preserving its artifacts. Validation is in the implementation branch.
+
+## I30 merged (80f8d55ad)
+
+Swift perf tests 23/23, tool tests OK, release build OK, guards 0 errors. T23 (Search and Song Leaderboard ×2) is dispatched.
+
+## R15: dwell Songs misses are a stationary-hold artefact
+
+Of 102 slow intervals across three dwell Songs runs, 81 fall in the stationary press/dwell, 21 end on the first moving frame, and 0 are mid-drag. Songs catches a coasting list, so dragging starts at touch-down and the whole hold enters the graded window. Hold frames are render-server only (no app damage); the first moving frame is on time (25.85–26.0 ms latency). R15 proposes a `stationary-hold` exclusion, under which all 14 dwell runs would pass. Before any implementation, R16 (Opus) is reviewing the rule adversarially, given the R9→R11 precedent.
