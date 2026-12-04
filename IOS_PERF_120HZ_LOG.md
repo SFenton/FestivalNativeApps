@@ -435,3 +435,18 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - **Root cause of the 17 reset timeouts** on Compete, Leaderboards and Rivals: their native coasts last 2.312–2.325 s, so the 2 s reset wait expired 8–20 ms early. No product animation or settle bug was found. The perf-only wait is now 3 s.
 - **Notifications:** the deep-flick velocity is 3800 pt/s for this page only, still 18 gestures. The model predicts 346 contact intervals, above the 300 gate with margin. An explicit `--velocity` still overrides it.
 - **Validation:** 22 Swift tests, 589 tool tests, release build and unsigned iOS perf build pass; docs 0 errors.
+
+## T19: four new pages ×2 (shared 97262d041, old scorer)
+
+| Page | Result | Graded slow/n | Fast-coast | Reset timeouts |
+|---|---|---|---|---|
+| Settings | PASS ×2 | 1/334, 1/326 | n/a | 0 |
+| Song Detail | PASS ×2 | 1/368, 3/363 | 0/1414, 1/1411 | 5 each |
+| Search | INCONCLUSIVE ×4 | 0–1 of 222–225 (n<300) | 0 of ~37 | 0 |
+| Song Leaderboard | INCONCLUSIVE ×4 | no report: "shared page contact intervals missing" | — | — |
+
+Search p99 is within budget but the sample is too small. Song Leaderboard has a binding or signpost failure. `ios_flick_ab.sh` exits 0 on `capture_status=2` (bug). Artifacts: `apple/build/perf/pro18-120hz-20261203/h9-*`.
+
+## I29 merged (a399c6cb3)
+
+`perf/harness-reset-fixes-3` a12004bc0. Swift perf tests 22/22, tool tests OK, release build OK, guards 0 errors.
