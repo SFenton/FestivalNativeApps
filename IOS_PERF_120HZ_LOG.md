@@ -372,3 +372,11 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - `hasProof` (Instruments-only) now rejects scroll views without a real range.
 - **Validation:** 588 tool tests, Swift tests, release build, unsigned perf build and 4 dry-runs pass. Not yet captured on the device.
 - **R9 completion:** see the R9/R10 entry above. I28b and R11 are in flight.
+
+## R11: catch first-move "lost frame" (Opus 5.5) contradicts R9
+
+- R11 finds that the scorer and R9 pair frames with updates one vsync late: a frame's swap lands about 9 ms after its update, inside the next update's window. Pairing by CA lifetime start instead, all 28 dispatch updates are on time. The frameless slot is the press update before motion, so nothing visible is lost and R8's reading stands.
+- **Second small commit:** UIKit idle-time collection-view prefetch, not the cause.
+- **Display rate:** never drops at a catch (`arm()` is already armed), so neither a longer 120 Hz hold nor P1 helps these 28 cases.
+- **Remaining pan-began cases:** 8 drags that start from rest (mostly Suggestions). P1 is the candidate fix there.
+- **Decision:** I28b was steered to implement the corrected pairing (by lifetime start) under R9's dispatch-anchored rules, reporting both pairings. **R12** (Opus review) independently adjudicates R9 against R11 before anything is accepted.
