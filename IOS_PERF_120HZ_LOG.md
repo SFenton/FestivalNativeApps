@@ -332,3 +332,17 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - **Bug 2:** the deep range now requires contact plus modeled coast (fallback: contact plus one viewport), and a shortage resets to the top or bottom by direction. The old reverse g17 started at about 666 pt and had no fast coast.
 - **Validation:** 587 tool tests, 20 Swift perf-plan tests, release build and unsigned perf-driver build passed. Not yet verified on the device; T18 covers that.
 - `perf/p1-touchdown-vote` now includes shared as `2ffdd3c0b`. The one conflict, in the `UKNativeDragRate` pan-began branch, was resolved by keeping both the touch-down vote end and the `perfHasSettled` reset. Release build passes.
+
+## T17: real move-start signpost check and Player Profile (GPT-6.1 Terra), at `62990a60b`
+
+| Capture | Raw n/slow | Graded p99/n/slow | Ramp | Fast coast p99/n/slow | Reset timeouts |
+|---|---|---|---|---|---|
+| h7-m-player-profile-1 | 365/2 | 8.3420/363/0 | 2 | 8.3420/954/0 | 0 |
+| h7-m-suggestions-1 | 346/5 | 8.3420/341/0 | 5 | 8.3420/2061/0 | 0 |
+| h7-m-songs-1 | inconclusive: the app exited with no ready/complete pair, so there is no report | | | | |
+| h7-m-player-profile-2 | 364/0 | 8.3418/364/0 | 0 | 8.3418/954/0 | 0 |
+
+- **Player Profile:** PASS on both gates, twice. **Suggestions:** PASS.
+- `PerfTouchMoveStarted` arrives (move-start=`signpost`).
+- **Evidence gap:** static-press is `unavailable` because the in-app captures have no commit or UpdateSequence signposts (`signpost_evidence_status`). For the same reason, the app-late counts cannot prove absence (also seen in T16). No graded pass above relies on static-press; every excluded interval is touch-down-ramp. Waiting on R9 before deciding whether to fix signpost recording.
+- Songs is rerun in T18.
