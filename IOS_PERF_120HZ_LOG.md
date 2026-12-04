@@ -270,3 +270,4 @@ Song Detail, Band Detail, Player Profile/Bands, Rivals, Compete, Shop, Search, N
   | Compete | 16.67/307/13 | 12.50/200/118 | 16.67/303/8 | **8.34/262/0** |
   | Notifications | 16.67/271/5 (n<300) | 12.50/56/45 | 16.67/270/3 (n<300, inconclusive) | **8.34/77/0** |
   O1b removes every slow fast-coast interval on every page; Songs X also shows the 80 Hz coast (139 slow). Remaining gate = contact holes (R6 → I22).
+- 18:25 — **I22 done** (harness 72c2e207a, 5d569d7a1, f016b5e77, 5b6d59720): all synthetic touch phases via UIUpdateLink .beforeEventDispatch, 3 pre-arm updates then synchronous .began; pure UKPerfTouchFrameSchedule (16 tests); report-only hole/rate-transition/app-late/unknown labels. Harness synced with shared fixes → 3727e0439 (575 tools tests OK). Dispatched **T13** (Terra, run from harness worktree so both arms get labels): Y f4b99b928 vs F1 3727e0439 on Suggestions x2, Songs x2, Compete, Leaderboards; labels h6-*.
