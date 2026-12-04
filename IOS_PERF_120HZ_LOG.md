@@ -571,3 +571,18 @@ R16 also found a scorer gap: a render-server-only frame can mask a late app fram
 - Fast-coast is inconclusive: gestures 2–15 have no fast-coast frames. Each coast goes straight to post-boundary (66 intervals, about 31 at 16.67 ms).
   - Maximum depth is 11,046 pt, with no continuation batches.
 - R18 (Opus) is diagnosing whether this is a finite page, the pattern, or a real 60 Hz bounce.
+
+## R17: the residual Notifications hitch is real
+
+- Rescoring all 58 slow intervals across 5 captures gives 58 app-late, each exactly 16.67 ms.
+- Each follows one `CellForItem` on a reused cell that last showed a different notification, costing 6.4–9.5 ms (the same row on a fresh cell costs 1.4–2.9 ms). Binds of 5.3 ms or less never stalled.
+- P3 cut 25M instructions but only about 0.6 ms, because the time goes on re-solving the layout and redrawing text.
+- At 4,500 pt/s the same prefetch fell into the excluded touch-down window.
+
+Fix #1 (P4, MAI) gives each notification a stable reuse identifier (bounded pool) and makes `configure` skip unchanged content.
+
+## R18: Song Leaderboard fast-coast is a harness geometry problem
+
+- The board is one 25-row page with only 789 pt of scroll range. The 87% stroke leaves 39 pt of runway, so every coast hits the end about 7 ms after release.
+- The ~60 Hz cadence after the content edge is normal iOS bounce (R11 gives up the 120 Hz request at the edge), the same on Search, Songs and Suggestions.
+- Fix (I34, MAI): a Song Leaderboard plan at 3,000 pt/s with a 0.74→0.10 stroke, giving about 9 fast-coast intervals per gesture.
