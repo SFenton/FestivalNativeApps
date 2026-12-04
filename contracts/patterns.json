@@ -48,7 +48,7 @@
       "title": "Scroll edge: content under pinned chrome",
       "status": "current",
       "doc": ".agents/patterns/scroll-edge.md",
-      "summary": "Content is clear at any pinned edge (page/sheet header, pinned section title, bottom chrome) and ramps opaque over 40 units linear (top edges and every board footer with or without a player row, web Page useScrollMask; Apple and Android boards 40 since #329); accessibility settings give a hard cut, never content behind chrome; pinned titles are never dimmed; one mechanism per edge kind per platform.",
+      "summary": "Content is clear at any pinned edge (page/sheet header, pinned section title, bottom chrome) and ramps opaque over 40 units linear (top edges and every board footer with or without a player row, web Page useScrollMask; Apple and Android boards 40 since #329); accessibility settings give a hard cut, never content behind chrome; pinned titles are never dimmed; one mechanism per edge kind per platform; UIKit has one passive drag-rate owner for contact and the speed-bounded fast coast.",
       "keywords": [
         "fade",
         "mask",
@@ -111,6 +111,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
             "symbol": "UKScrollEdge"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKNativeDragRate.swift",
+            "symbol": "UKNativeDragRate"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",

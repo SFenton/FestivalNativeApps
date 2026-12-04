@@ -52,6 +52,60 @@ struct UIKitNativeScrollEdgeTests {
         #expect(range.maximum == 120)
     }
 
+    @Test("A decelerating release keeps the same preferred range while active")
+    func passivePreferenceReleaseGrace() throws {
+        let contactRange = try #require(
+            UKPassiveNativeDragRatePolicy.preferredRange(passiveContext())
+        )
+        let releaseRange = try #require(
+            UKPassiveNativeDragRatePolicy.preferredReleaseRange(
+                passiveContext(gestureState: .ended, tracking: false),
+                active: true
+            )
+        )
+
+        #expect(releaseRange.minimum == contactRange.minimum)
+        #expect(releaseRange.preferred == contactRange.preferred)
+        #expect(releaseRange.maximum == contactRange.maximum)
+        #expect(UKPassiveNativeDragRatePolicy.preferredReleaseRange(
+            passiveContext(gestureState: .ended, tracking: false),
+            active: false
+        ) == nil)
+    }
+
+    @Test("Lifecycle and power policy changes block the release preference")
+    func passivePreferenceReleaseGuards() {
+        for context in [
+            passiveContext(
+                physicalDevice: false,
+                gestureState: .ended,
+                tracking: false
+            ),
+            passiveContext(
+                maximumFramesPerSecond: 60,
+                gestureState: .ended,
+                tracking: false
+            ),
+            passiveContext(gestureState: .ended, tracking: false, attached: false),
+            passiveContext(gestureState: .ended, tracking: false, visible: false),
+            passiveContext(gestureState: .ended, tracking: false, sceneActive: false),
+            passiveContext(gestureState: .ended, tracking: false, lowPower: true),
+            passiveContext(
+                gestureState: .ended,
+                tracking: false,
+                thermalState: .serious
+            ),
+            passiveContext(gestureState: .ended, tracking: false, reduceMotion: true),
+        ] {
+            let eligible = UKPassiveNativeDragRatePolicy.releaseEligible(context)
+            #expect(!eligible)
+            #expect(UKPassiveNativeDragRatePolicy.preferredReleaseRange(
+                context,
+                active: eligible
+            ) == nil)
+        }
+    }
+
     @Test("Power, thermal, motion and lifecycle constraints block the passive preference")
     func passivePreferenceGuards() {
         #expect(passivePreferenceBlocked {
