@@ -346,3 +346,15 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - `PerfTouchMoveStarted` arrives (move-start=`signpost`).
 - **Evidence gap:** static-press is `unavailable` because the in-app captures have no commit or UpdateSequence signposts (`signpost_evidence_status`). For the same reason, the app-late counts cannot prove absence (also seen in T16). No graded pass above relies on static-press; every excluded interval is touch-down-ramp. Waiting on R9 before deciding whether to fix signpost recording.
 - Songs is rerun in T18.
+
+## R9 exclusion review and R10 commit-signpost gap (Opus 5.5): design decision
+
+- **R9 verdict: partly gaming.** Of 65 static-press exclusions, 28 (43%) hide real lost motion frames. In each, a catch's first displaced-move update changed the offset and was never presented (Songs 17, Shop 6, Notifications 5). R8's premise of "no damage" was false for these. The ramp also absorbs 4 Suggestions motion-lost cases.
+- With honest rules, Songs fails 2 of 6 h7 runs (16.67 ms p99) and Shop fails 1 of 1. **Every page does not yet pass.**
+- **R10:** live reports always said commit-signposts=missing because live scoring reads the temp dir, which never gets `os-signpost.xml`. Rescores were always `available`. The gap has existed since the in-app driver was added; it is not a regression.
+- **Decision:** adopt R9's fixes so the contact gate is honest:
+  - Static-press counts only when the slot holds updates that finished before the move dispatch.
+  - The ramp is not excluded when a motion update lost its frame.
+  - Live scoring gets the signposts.
+  - Rejected: keeping the looser rules, which would claim a pass while the user sees a 16.7 ms hold and then a jump.
+- Cancelled I28 (wrong premise). Dispatched **I28b** (MAI, harness) for R10 and R9 fixes plus a full rescore, and **R11** (Opus) on the root cause of the catch first-move lost frame and product fixes.
