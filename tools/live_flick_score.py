@@ -30,6 +30,9 @@ TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
 TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
 STATIC_PRESS_MAX_PER_CONTACT = 1
 STATIC_PRESS_LATENCY_TOLERANCE_NS = 500_000
+UPDATE_LIFETIME_START_BEFORE_NS = 500_000
+UPDATE_LIFETIME_START_AFTER_NS = 2_500_000
+APP_FRAME_RENDER_DELAY_NS = 4_000_000
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -667,13 +670,85 @@ def _move_start_evidence(
     return move_starts, "fallback"
 
 
+def _main_updates(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return main-thread UpdateSequence spans in start order."""
+    return sorted(
+        (
+            span for span in spans
+            if span["name"] == "UpdateSequence" and span["main"]
+        ),
+        key=lambda span: span["start_ns"],
+    )
+
+
+def _update_owning_frame(
+    frame: dict[str, Any],
+    updates: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Match a lifetime start to its producing main UpdateSequence."""
+    lifetime_start = frame.get("lifetime_start_ns")
+    if not isinstance(lifetime_start, int):
+        return None
+    matches = [
+        update for update in updates
+        if update["start_ns"] - UPDATE_LIFETIME_START_BEFORE_NS
+        <= lifetime_start
+        <= update["start_ns"] + UPDATE_LIFETIME_START_AFTER_NS
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def _app_frame_update_owners(
+    frames: list[dict[str, Any]],
+    spans: list[dict[str, Any]],
+) -> dict[int, list[dict[str, Any]]]:
+    """Map main UpdateSequence identities to app-drawn lifetime frames."""
+    updates = _main_updates(spans)
+    owners: dict[int, list[dict[str, Any]]] = {}
+    for frame in frames:
+        lifetime_start = frame.get("lifetime_start_ns")
+        render_start = frame.get("render_start_ns")
+        if (
+            not isinstance(lifetime_start, int)
+            or not isinstance(render_start, int)
+            or render_start - lifetime_start < APP_FRAME_RENDER_DELAY_NS
+        ):
+            continue
+        update = _update_owning_frame(frame, updates)
+        if update is not None:
+            owners.setdefault(id(update), []).append(frame)
+    return owners
+
+
+def _updates_in_frame_slot(
+    earlier: dict[str, Any],
+    later: dict[str, Any],
+    spans: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return updates whose expected lifetime starts fall inside a frame gap."""
+    earlier_start = earlier.get("lifetime_start_ns")
+    later_start = later.get("lifetime_start_ns")
+    if not isinstance(earlier_start, int) or not isinstance(later_start, int):
+        return []
+    return [
+        update for update in _main_updates(spans)
+        if (
+            earlier_start + UPDATE_LIFETIME_START_AFTER_NS
+            < update["start_ns"] + 1_000_000
+            < later_start - UPDATE_LIFETIME_START_BEFORE_NS
+        )
+    ]
+
+
 def _slow_interval_classification_map(
     frames: list[dict],
     swap_rows: list[dict[str, str | None]],
     spans: list[dict[str, Any]],
 ) -> dict[tuple[int, int], str]:
     """Classify over-budget presentation pairs without changing the cadence gate."""
-    swap_by_frame, generations = _swap_evidence(frames, swap_rows)
+    swap_by_frame, _ = _swap_evidence(frames, swap_rows)
     commits = [span for span in spans if span["name"] == "Commit"]
     main_work = [
         span for span in spans
@@ -715,16 +790,18 @@ def _slow_interval_classification_map(
             result[key] = "rate-transition"
             continue
 
-        expected_generation_ns = left["generation_ns"] + VSYNC_120_NS
         generation_delta_ns = right["generation_ns"] - left["generation_ns"]
-        has_expected_generation = any(
-            abs(generation - expected_generation_ns) <= HOLE_COMMIT_TOLERANCE_NS
-            for generation in generations
-            if left["generation_ns"] < generation < right["generation_ns"]
-        )
-        commit_before_next_generation = any(
-            commit["end_ns"] >= expected_generation_ns - HOLE_COMMIT_TOLERANCE_NS
-            and commit["end_ns"] <= right["generation_ns"]
+        slot_updates = _updates_in_frame_slot(earlier, later, spans)
+        owned_updates = _app_frame_update_owners(frames, spans)
+        missing_updates = [
+            update
+            for update in slot_updates
+            if id(update) not in owned_updates
+        ]
+        commit_before_next_lifetime = any(
+            commit["end_ns"] >= update["start_ns"]
+            and commit["end_ns"] <= later["lifetime_start_ns"]
+            for update in missing_updates
             for commit in commits
         )
         is_hole = (
@@ -735,8 +812,8 @@ def _slow_interval_classification_map(
             and previous_requested_ns <= RATE_TRANSITION_REQUEST_NS
             and left["min_quanta"] == 2
             and right["min_quanta"] == 2
-            and not has_expected_generation
-            and commit_before_next_generation
+            and bool(missing_updates)
+            and commit_before_next_lifetime
         )
         result[key] = "hole" if is_hole else "unknown"
     return result
@@ -793,13 +870,7 @@ def _dispatch_update(
     """Resolve the main UpdateSequence that dispatched the first displaced move."""
     if move_started_ns is None:
         return None
-    updates = sorted(
-        (
-            span for span in spans
-            if span["name"] == "UpdateSequence" and span["main"]
-        ),
-        key=lambda span: span["start_ns"],
-    )
+    updates = _main_updates(spans)
     if move_start_is_fallback:
         return next(
             (
@@ -896,36 +967,24 @@ def _touch_down_ramp_evidence(
     )
     if left is None or right is None:
         return [], []
-    updates = [
-        span
-        for span in spans
-        if span["name"] == "UpdateSequence" and span["main"]
-    ]
-    slot_updates = [
-        update
-        for update in updates
-        if left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
-        <= update["start_ns"]
-        <= right["generation_ns"] + HOLE_COMMIT_TOLERANCE_NS
-    ]
-    generations = [value["generation_ns"] for value in evidence]
+    slot_updates = _updates_in_frame_slot(earlier, later, spans)
+    owned_updates = _app_frame_update_owners(frames, spans)
     lost_motion = any(
         update["start_ns"] >= dispatch["start_ns"]
-        and not any(
-            update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-            <= generation
-            <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
-            for generation in generations
-        )
+        and id(update) not in owned_updates
         for update in slot_updates
     )
     interval = (earlier["presented_ns"], later["presented_ns"])
+    ending_update = _update_owning_frame(later, _main_updates(spans))
     ends_on_first_motion = (
-        dispatch["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-        <= right["generation_ns"]
-        <= dispatch["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
+        ending_update is dispatch
+        and id(dispatch) in owned_updates
     )
-    ends_on_stale = right["generation_ns"] < contact_start
+    lifetime_start = later.get("lifetime_start_ns")
+    ends_on_stale = (
+        isinstance(lifetime_start, int)
+        and lifetime_start < dispatch["start_ns"]
+    )
     if lost_motion:
         return [], [interval]
     if not ends_on_first_motion and not ends_on_stale:
@@ -976,11 +1035,7 @@ def _static_press_intervals(
     if move_started_ns is None or not swaps or not spans:
         return []
     swap_by_frame, _ = _swap_evidence(frames, swaps)
-    updates = [
-        span
-        for span in spans
-        if span["name"] == "UpdateSequence" and span["main"]
-    ]
+    updates = _main_updates(spans)
     dispatch = _dispatch_update(
         updates,
         move_started_ns,
@@ -1001,6 +1056,7 @@ def _static_press_intervals(
         for frame in frames
         if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
     ]
+    app_frame_updates = _app_frame_update_owners(frames, spans)
     candidates = []
     for earlier, later in zip(evidence_frames, evidence_frames[1:]):
         earlier_frame, left = earlier
@@ -1011,47 +1067,35 @@ def _static_press_intervals(
             interval_ns <= PRESENTATION_BUDGET_NS
             or left is None
             or right is None
+            or not isinstance(earlier_frame.get("lifetime_start_ns"), int)
+            or not isinstance(later_frame.get("lifetime_start_ns"), int)
             or not (
-                left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
+                earlier_frame["lifetime_start_ns"]
+                - UPDATE_LIFETIME_START_BEFORE_NS
                 <= move_started_ns
-                <= right["generation_ns"] + HOLE_COMMIT_TOLERANCE_NS
+                <= later_frame["lifetime_start_ns"]
+                + UPDATE_LIFETIME_START_AFTER_NS
             )
             or slow_interval_classifications.get(interval) == "app-late"
             or later_frame.get("hitch_ms", 0) != 0
         ):
             continue
 
-        ending_generation = right["generation_ns"]
-        ending_updates = [
-            update
-            for update in updates
-            if update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-            <= ending_generation
-            <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
-        ]
-        if not ending_updates or min(
-            update["start_ns"] for update in ending_updates
-        ) < dispatch["start_ns"]:
+        ending_update = _update_owning_frame(later_frame, updates)
+        if (
+            ending_update is None
+            or ending_update["start_ns"] < dispatch["start_ns"]
+            or id(ending_update) not in app_frame_updates
+        ):
             continue
 
-        slot_updates = [
-            update
-            for update in updates
-            if left["generation_ns"] - HOLE_COMMIT_TOLERANCE_NS
-            <= update["start_ns"]
-            <= ending_generation + HOLE_COMMIT_TOLERANCE_NS
+        slot_updates = _updates_in_frame_slot(
+            earlier_frame, later_frame, spans
+        )
+        missing_updates = [
+            update for update in slot_updates
+            if id(update) not in app_frame_updates
         ]
-        missing_updates = []
-        for update in slot_updates:
-            has_lifetime = any(
-                update["start_ns"] - HOLE_COMMIT_TOLERANCE_NS
-                <= frame_evidence["generation_ns"]
-                <= update["end_ns"] + HOLE_COMMIT_TOLERANCE_NS
-                for frame, frame_evidence in evidence_frames
-                if frame_evidence is not None
-            )
-            if not has_lifetime:
-                missing_updates.append(update)
         if (
             not missing_updates
             or any(

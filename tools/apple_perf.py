@@ -414,17 +414,21 @@ def frame_presentations(lifetimes: list[dict[str, str | None]]) -> list[dict]:
         lifetimes: ``read_trace_table`` rows of the lifetime table.
 
     Returns:
-        ``{"presented_ns", "swap_id", "render_ms", "hitch_ms", "hitch_type", "note"}`` per frame that has a
-        swap ID, one per distinct presentation time, sorted by it. ``render_ms`` is None where the render
-        server reported none.
+        ``{"presented_ns", "lifetime_start_ns", "render_start_ns", "swap_id", "render_ms", "hitch_ms",
+        "hitch_type", "note"}`` per frame that has a swap ID, one per distinct presentation time, sorted by it.
+        ``render_start_ns`` and ``render_ms`` are None where the render server reported none.
     """
     frames = {}
     for row in lifetimes:
         if not row.get("swap-id") or row.get("start") is None or row.get("duration") is None:
             continue
-        presented = int(row["start"]) + int(row["duration"])
+        lifetime_start = int(row["start"])
+        presented = lifetime_start + int(row["duration"])
         frames[presented] = {
-            "presented_ns": presented, "swap_id": row["swap-id"],
+            "presented_ns": presented,
+            "lifetime_start_ns": lifetime_start,
+            "render_start_ns": int(row["render-start"]) if row.get("render-start") else None,
+            "swap_id": row["swap-id"],
             "render_ms": int(row["render-duration"]) / 1e6 if row.get("render-duration") else None,
             "hitch_ms": int(row["hitch-duration"]) / 1e6 if row.get("hitch-duration") else 0.0,
             "hitch_type": row.get("type-label"), "note": row.get("narrative"),

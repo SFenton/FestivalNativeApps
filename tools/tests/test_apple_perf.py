@@ -215,6 +215,23 @@ class FrameLifetimeTests(unittest.TestCase):
         frames = frame_presentations(read_trace_table(lifetime_table(rows)))
         self.assertEqual([f["presented_ns"] for f in frames], [100 * self.MS, 108_333_000])
         self.assertEqual((frames[0]["swap_id"], frames[0]["render_ms"], frames[0]["hitch_ms"]), ("100", 3.0, 0.0))
+        self.assertEqual(frames[0]["lifetime_start_ns"], 75 * self.MS)
+        self.assertIsNone(frames[0]["render_start_ns"])
+
+    def test_presentation_retains_lifetime_and_render_starts(self):
+        frame = frame_presentations([{
+            "start": "101000000",
+            "duration": "25000000",
+            "render-start": "109000000",
+            "render-duration": "8000000",
+            "swap-id": "9",
+            "hitch-duration": None,
+            "type-label": None,
+            "narrative": None,
+        }])[0]
+
+        self.assertEqual(frame["lifetime_start_ns"], 101_000_000)
+        self.assertEqual(frame["render_start_ns"], 109_000_000)
 
     def test_a_dropped_swap_export_row_does_not_become_a_gap(self):
         # Twelve frames 8.333 ms apart; the swap export lost four in a row (what the physical Duo captures show).

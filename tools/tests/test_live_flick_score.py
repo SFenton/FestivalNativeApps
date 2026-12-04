@@ -95,9 +95,6 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
     interval_ns = (missing_slots + 1) * VSYNC_120_NS
     left_presented = start + 30_000_000
     right_presented = left_presented + interval_ns
-    move_started = (
-        start + (10_000_001 if missing_slots == 1 else 30_000_000)
-    )
     presentations = [
         left_presented - 2 * VSYNC_120_NS,
         left_presented - VSYNC_120_NS,
@@ -115,6 +112,7 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
         for index, presented in enumerate(presentations, 1)
     ]
     right_generation = right_presented - ending_latency_ns
+    right_lifetime_start = right_generation - 9_000_000
     swaps = []
     for frame in frames:
         generation = (
@@ -130,12 +128,33 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
             "desired-presentation-time": str(frame["presented_ns"]),
             "min-quanta": "2",
         })
+        lifetime_start = (
+            right_lifetime_start
+            if frame["swap_id"] == 4
+            else int(generation)
+        )
+        frame["lifetime_start_ns"] = lifetime_start
+        frame["render_start_ns"] = lifetime_start + 8_000_000
+
+    motion_start = right_lifetime_start - 1_000_000
+    dispatch_start = motion_start
+    if empty_update_after_move:
+        dispatch_start -= 3_000_000
+        ending_start = motion_start
+    else:
+        ending_start = dispatch_start
+    move_started = dispatch_start + 300_000 if (
+        empty_update_after_move or move_inside_dispatch
+    ) else dispatch_start - 1_000_000
+
     empty_updates = []
     left_generation = left_presented - 25_000_000
     for slot in range(missing_slots):
-        update_start = left_generation + 3_000_000 + slot * VSYNC_120_NS
-        if empty_update_after_move:
-            update_start = move_started + 1_000_000
+        update_start = (
+            dispatch_start
+            if empty_update_after_move
+            else left_generation + 3_000_000 + slot * VSYNC_120_NS
+        )
         empty_updates.append({
             "name": "UpdateSequence",
             "start_ns": update_start,
@@ -143,18 +162,22 @@ def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
             "duration_ns": 2_000_000,
             "main": True,
         })
-    motion_start = max(move_started, right_generation - 1_000_000)
-    if move_inside_dispatch:
-        move_started = motion_start + 300_000
     spans = [
         *empty_updates,
         {
             "name": "UpdateSequence",
-            "start_ns": motion_start,
-            "end_ns": right_generation + 1_000_000,
+            "start_ns": ending_start,
+            "end_ns": ending_start + 2_000_000,
             "duration_ns": (
-                right_generation + 1_000_000 - motion_start
+                2_000_000
             ),
+            "main": True,
+        },
+        {
+            "name": "UpdateSequence",
+            "start_ns": right_generation - 300_000,
+            "end_ns": right_generation + 1_700_000,
+            "duration_ns": 2_000_000,
             "main": True,
         },
     ]
@@ -173,7 +196,7 @@ def touch_down_ramp_dispatch_evidence(
 ):
     """Build UpdateSequence evidence for the first contact interval."""
     start = contact["start_ns"]
-    _, right_frame = next(
+    earlier_frame, right_frame = next(
         (earlier, later)
         for earlier, later in zip(frames, frames[1:])
         if start <= earlier["presented_ns"]
@@ -183,8 +206,15 @@ def touch_down_ramp_dispatch_evidence(
     right = next(
         row for row in swaps if row["swap-id"] == str(right_frame["swap_id"])
     )
+    left = next(
+        row for row in swaps if row["swap-id"] == str(earlier_frame["swap_id"])
+    )
+    earlier_lifetime_start = int(left["generation-time"])
+    earlier_frame["lifetime_start_ns"] = earlier_lifetime_start
+    earlier_frame["render_start_ns"] = earlier_lifetime_start + 8_000_000
     if motion_lost:
         right["generation-time"] = str(start + 10_000_000)
+        lifetime_start = start + 10_000_000
         dispatch_start = start + 1_000_000
         dispatch_end = start + 3_000_000
         spans = [
@@ -209,8 +239,17 @@ def touch_down_ramp_dispatch_evidence(
             for row in swaps
             if int(row["generation-time"]) >= start
         )
+        dispatch_frame = next(
+            frame for frame in frames
+            if any(
+                row["swap-id"] == str(frame["swap_id"])
+                and int(row["generation-time"]) == first_motion_generation
+                for row in swaps
+            )
+        )
         dispatch_start = first_motion_generation - 1_000_000
         dispatch_end = first_motion_generation + 1_000_000
+        lifetime_start = first_motion_generation
         spans = [{
             "name": "UpdateSequence",
             "start_ns": dispatch_start,
@@ -218,6 +257,9 @@ def touch_down_ramp_dispatch_evidence(
             "duration_ns": dispatch_end - dispatch_start,
             "main": True,
         }]
+    lifetime_frame = right_frame if motion_lost else dispatch_frame
+    lifetime_frame["lifetime_start_ns"] = lifetime_start
+    lifetime_frame["render_start_ns"] = lifetime_start + 8_000_000
     return dispatch_start + 300_000, spans
 
 
@@ -434,49 +476,53 @@ def write_contact_attribution(directory: Path, classification: str) -> None:
 
     if classification not in {"hole", "app-late"}:
         return
+    def signpost_span(started, ended, name, identifier):
+        return [
+            (
+                started,
+                "Main Thread 0x1",
+                "FestivalMobile",
+                "Begin",
+                "Interval",
+                identifier,
+                name,
+                None,
+                None,
+                "com.apple.quartzcore",
+                "Display",
+                None,
+                None,
+            ),
+            (
+                ended,
+                "Main Thread 0x1",
+                "FestivalMobile",
+                "End",
+                "Interval",
+                identifier,
+                name,
+                None,
+                None,
+                "com.apple.quartzcore",
+                "Display",
+                None,
+                None,
+            ),
+        ]
+
     if classification == "hole":
-        started = (
-            earlier["presented_ns"] - 16_000_000
-            + VSYNC_120_NS
-        )
+        started = earlier["presented_ns"] + 5_000_000
         ended = started + 1_000_000
-        name = "Commit"
+        signposts = [
+            *signpost_span(started, ended, "UpdateSequence", "diagnostic-update"),
+            *signpost_span(started, ended, "Commit", "diagnostic-commit"),
+        ]
     else:
         started = earlier["presented_ns"] - 1_000_000
         ended = started + PRESENTATION_BUDGET_NS + 1
-        name = "UpdateSequence"
-    signposts = [
-        (
-            started,
-            "Main Thread 0x1",
-            "FestivalMobile",
-            "Begin",
-            "Interval",
-            "diagnostic-1",
-            name,
-            None,
-            None,
-            "com.apple.quartzcore",
-            "Display",
-            None,
-            None,
-        ),
-        (
-            ended,
-            "Main Thread 0x1",
-            "FestivalMobile",
-            "End",
-            "Interval",
-            "diagnostic-1",
-            name,
-            None,
-            None,
-            "com.apple.quartzcore",
-            "Display",
-            None,
-            None,
-        ),
-    ]
+        signposts = signpost_span(
+            started, ended, "UpdateSequence", "diagnostic-1"
+        )
     directory.joinpath("os-signpost.xml").write_text(table(
         (
             "event-time",
@@ -624,6 +670,58 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(len(static_press), 1)
         self.assertEqual(static_press[0][1] - static_press[0][0], 2 * VSYNC_120_NS)
+
+    def test_static_press_matches_lifetime_start_not_swap_generation(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+        dispatch = spans[-2]
+        following = spans[-1]
+        ending_frame = frames[3]
+
+        self.assertTrue(
+            dispatch["start_ns"]
+            <= ending_frame["lifetime_start_ns"]
+            <= dispatch["end_ns"]
+        )
+        ending_swap = next(
+            row for row in swaps
+            if row["swap-id"] == str(ending_frame["swap_id"])
+        )
+        self.assertTrue(
+            following["start_ns"]
+            <= int(ending_swap["generation-time"])
+            <= following["end_ns"]
+        )
+        self.assertEqual(
+            len(_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            )),
+            1,
+        )
+
+    def test_static_press_does_not_treat_server_only_fill_as_app_damage(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+        frames[3]["render_start_ns"] = frames[3]["lifetime_start_ns"]
+
+        self.assertEqual(
+            _static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            ),
+            [],
+        )
 
     def test_static_press_signpost_inside_dispatch_stays_excluded(self):
         contact, move_started, swaps, frames, spans, classifications = (
