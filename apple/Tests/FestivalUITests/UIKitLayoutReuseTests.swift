@@ -9,6 +9,10 @@ import UIKit
 @MainActor
 @Suite("UIKit layout reuse", .serialized)
 struct UIKitLayoutReuseTests {
+    private enum NotificationRailReuseFixture: CaseIterable {
+        case solo, song, grid
+    }
+
     @MainActor
     private final class RailActions: UKChromeActions {
         let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
@@ -1183,6 +1187,224 @@ struct UIKitLayoutReuseTests {
         #expect(view.isHidden && view.arrangedSubviews.isEmpty)
     }
 
+    @Test("Notification identity reuse keeps stable mappings inside its bounded pool")
+    func notificationReusePoolIsStableAndBounded() {
+        var pool = UKNotificationReuseIdentifierPool()
+        let ids = (0..<(UKNotificationReuseIdentifierPool.capacity + 4)).map { "notification-\($0)" }
+        let identifiers = ids.map { pool.reuseIdentifier(for: $0) }
+        #expect(Set(identifiers).count == UKNotificationReuseIdentifierPool.capacity)
+        #expect(Set(UKNotificationReuseIdentifierPool.registeredIdentifiers).count == UKNotificationReuseIdentifierPool.capacity)
+        #expect(identifiers[UKNotificationReuseIdentifierPool.capacity - 1]
+            == identifiers[UKNotificationReuseIdentifierPool.capacity])
+        #expect(pool.reuseIdentifier(for: ids[0]) == identifiers[0])
+        #expect(pool.reuseIdentifier(for: ids[UKNotificationReuseIdentifierPool.capacity])
+            == identifiers[UKNotificationReuseIdentifierPool.capacity])
+    }
+
+    @Test("Notification identity dequeue returns a row to the same prepared cell")
+    func notificationIdentityReuseReturnsTheSameCell() throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let layout = UICollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 402, height: 72)
+        layout.minimumLineSpacing = 0
+        let collection = UICollectionView(frame: host.view.bounds, collectionViewLayout: layout)
+        host.view.addSubview(collection)
+        UKNotificationReuseIdentifierPool.registeredIdentifiers.forEach {
+            collection.register(UKNotificationCell.self, forCellWithReuseIdentifier: $0)
+        }
+        var pool = UKNotificationReuseIdentifierPool()
+        let ids = (0..<UKNotificationReuseIdentifierPool.capacity).map { "row-\($0)" }
+        ids.forEach { _ = pool.reuseIdentifier(for: $0) }
+        let dataSource = UICollectionViewDiffableDataSource<Int, String>(
+            collectionView: collection
+        ) { collection, indexPath, id in
+            collection.dequeueReusableCell(
+                withReuseIdentifier: pool.reuseIdentifier(for: id),
+                for: indexPath
+            )
+        }
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(ids)
+        dataSource.apply(snapshot, animatingDifferences: false)
+        collection.layoutIfNeeded()
+        let initial = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)))
+
+        collection.setContentOffset(
+            CGPoint(x: 0, y: collection.contentSize.height - collection.bounds.height),
+            animated: false
+        )
+        collection.layoutIfNeeded()
+        #expect(collection.cellForItem(at: IndexPath(item: 0, section: 0)) == nil)
+        collection.setContentOffset(.zero, animated: false)
+        collection.layoutIfNeeded()
+        let returned = try #require(collection.cellForItem(at: IndexPath(item: 0, section: 0)))
+        #expect(returned === initial)
+        #expect(dataSource.indexPath(for: ids[0]) == IndexPath(item: 0, section: 0))
+    }
+
+    @Test("Notification row no-op rebinding preserves layout and refreshes unread state and Dynamic Type")
+    func notificationRowRebindsOnlyForRenderedChanges() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        host.view.addSubview(cell)
+        let notification = notificationReuseFixture(
+            id: "same-row",
+            title: "A notification with enough title text to truncate at standard size",
+            kind: .grid,
+            previous: false
+        )
+        var oldAction = false
+        var newAction = false
+        var unreadAction = false
+        var traitAction = false
+        cell.configure(notification: notification, isUnread: true, session: session) { oldAction = true }
+        let standardHeight = fitNotificationCell(cell, width: 402)
+        let proxy = try #require(descendants(of: UKRowAccessibilityView.self, in: cell).first)
+        let rail = try #require(cell.debugRailContent)
+        let standardLabel = proxy.accessibilityLabel
+        let standardFrame = proxy.frame
+
+        cell.prepareForReuse()
+        cell.configure(notification: notification, isUnread: true, session: session) { newAction = true }
+        #expect(cell.debugFullConfigureCount == 1)
+        #expect(cell.debugRailReplacementCount == 1)
+        #expect(cell.debugRailContent === rail)
+        #expect(fitNotificationCell(cell, width: 402) == standardHeight)
+        #expect(proxy.accessibilityLabel == standardLabel)
+        #expect(proxy.frame == standardFrame)
+        #expect(proxy.accessibilityIdentifier == "fst.notifications.row.same-row")
+        #expect(proxy.accessibilityTraits.contains(.button) && proxy.isAccessibilityElement)
+        #expect(cell.accessibilityElements?.count == 1)
+        #expect(proxy.accessibilityActivate())
+        #expect(!oldAction && newAction)
+
+        cell.configure(notification: notification, isUnread: false, session: session) { unreadAction = true }
+        #expect(cell.debugFullConfigureCount == 2)
+        #expect(cell.debugRailReplacementCount == 1)
+        #expect(cell.debugUnreadDotIsHidden)
+        #expect(cell.debugRailContent === rail)
+        newAction = false
+        #expect(proxy.accessibilityActivate())
+        #expect(unreadAction && !newAction)
+
+        unreadAction = false
+        cell.configure(notification: notification, isUnread: false, session: session) { traitAction = true }
+        #expect(cell.debugFullConfigureCount == 2)
+        #expect(cell.debugRailReplacementCount == 1)
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        host.updateTraitsIfNeeded()
+        cell.updateTraitsIfNeeded()
+        #expect(cell.debugFullConfigureCount == 3)
+        let accessibilityHeight = fitNotificationCell(cell, width: 402)
+        #expect(cell.debugRailReplacementCount == 1)
+        #expect(accessibilityHeight > standardHeight)
+        #expect(cell.traitCollection.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge)
+        #expect(cell.debugUnreadDotIsHidden)
+        #expect(proxy.accessibilityActivate())
+        #expect(traitAction && !unreadAction)
+
+        cell.configure(notification: notification, isUnread: false, session: session) { traitAction = true }
+        #expect(cell.debugFullConfigureCount == 3)
+    }
+
+    @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
+    func notificationReuseCollisionsMatchFreshCells() throws {
+        var pool = UKNotificationReuseIdentifierPool()
+        let ids = (0...(UKNotificationReuseIdentifierPool.capacity)).map { "collision-\($0)" }
+        let identifiers = ids.map { pool.reuseIdentifier(for: $0) }
+        let previousID = ids[UKNotificationReuseIdentifierPool.capacity - 1]
+        let nextID = ids[UKNotificationReuseIdentifierPool.capacity]
+        #expect(identifiers[UKNotificationReuseIdentifierPool.capacity - 1]
+            == identifiers[UKNotificationReuseIdentifierPool.capacity])
+
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+            host.traitOverrides.preferredContentSizeCategory = category
+            for direction in [UITraitEnvironmentLayoutDirection.leftToRight, .rightToLeft] {
+                host.traitOverrides.layoutDirection = direction
+                host.updateTraitsIfNeeded()
+                for previousKind in NotificationRailReuseFixture.allCases {
+                    for nextKind in NotificationRailReuseFixture.allCases {
+                        let previous = notificationReuseFixture(
+                            id: previousID, title: "Previous \(previousKind)", kind: previousKind, previous: true
+                        )
+                        let next = notificationReuseFixture(
+                            id: nextID, title: "Next \(nextKind)", kind: nextKind, previous: false
+                        )
+                        let reused = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+                        let fresh = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+                        host.view.addSubview(reused)
+                        host.view.addSubview(fresh)
+                        reused.configure(notification: previous, isUnread: true, session: session) {}
+                        reused.prepareForReuse()
+                        reused.configure(notification: next, isUnread: false, session: session) {}
+                        fresh.configure(notification: next, isUnread: false, session: session) {}
+                        #expect(reused.debugFullConfigureCount == 2)
+                        #expect(reused.debugRailReplacementCount == 2)
+                        #expect(fitNotificationCell(reused, width: 402)
+                            == fitNotificationCell(fresh, width: 402))
+
+                        let reusedProxy = try #require(
+                            descendants(of: UKRowAccessibilityView.self, in: reused).first
+                        )
+                        let freshProxy = try #require(
+                            descendants(of: UKRowAccessibilityView.self, in: fresh).first
+                        )
+                        #expect(reusedProxy.accessibilityIdentifier == freshProxy.accessibilityIdentifier)
+                        #expect(reusedProxy.accessibilityIdentifier == "fst.notifications.row.\(nextID)")
+                        #expect(reusedProxy.accessibilityLabel == freshProxy.accessibilityLabel)
+                        #expect(reusedProxy.accessibilityLabel == NotificationRow.accessibilityLabel(next))
+                        #expect(reusedProxy.accessibilityTraits == freshProxy.accessibilityTraits)
+                        #expect(reusedProxy.frame == freshProxy.frame)
+                        #expect(reusedProxy.isAccessibilityElement && freshProxy.isAccessibilityElement)
+
+                        let reusedRail = try #require(reused.debugRailContent)
+                        let freshRail = try #require(fresh.debugRailContent)
+                        let reusedIcons = notificationRailInstruments(reusedRail, in: reused)
+                        let freshIcons = notificationRailInstruments(freshRail, in: fresh)
+                        #expect(reusedIcons == freshIcons)
+                        let expectedIcons: [Instrument] = {
+                            switch nextKind {
+                            case .solo: [.drums]
+                            case .song: []
+                            case .grid: [.lead, .bass]
+                            }
+                        }()
+                        #expect(Set(reusedIcons) == Set(expectedIcons) && reusedIcons.count == expectedIcons.count)
+                        #expect(descendants(of: UKArtworkTileView.self, in: reusedRail).count
+                            == descendants(of: UKArtworkTileView.self, in: freshRail).count)
+
+                        let reusedChips = notificationChipLayout(in: reused, relativeTo: reused)
+                        let freshChips = notificationChipLayout(in: fresh, relativeTo: fresh)
+                        #expect(reusedChips.map(\.text) == freshChips.map(\.text))
+                        #expect(reusedChips.map(\.frame) == freshChips.map(\.frame))
+                        #expect(Set(reusedChips.map(\.text)).count == reusedChips.count)
+                        #expect(!reusedChips.isEmpty)
+                        #expect(reused.debugUnreadDotIsHidden && fresh.debugUnreadDotIsHidden)
+                        reused.removeFromSuperview()
+                        fresh.removeFromSuperview()
+                    }
+                }
+            }
+        }
+    }
+
     @Test("Songs overflow uses a static truncating row label and wraps at AX5")
     func songsOverflowUsesStaticRowLabels() throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
@@ -2221,6 +2443,92 @@ struct UIKitLayoutReuseTests {
             pending.append(contentsOf: view.subviews)
         }
         return found
+    }
+
+    private func notificationReuseFixture(
+        id: String, title: String, kind: NotificationRailReuseFixture, previous: Bool
+    ) -> AppNotification {
+        let rail: NotificationMedia
+        let flags: [NotificationFlagKind]
+        let groups: [NotificationFlagGroup]
+        switch kind {
+        case .solo:
+            rail = .soloInstrument(previous ? .lead : .drums)
+            flags = [.improvement]
+            groups = []
+        case .song:
+            rail = .song(albumArt: previous ? "previous-cover" : "next-cover")
+            flags = [.newHighScore, .goldStars]
+            groups = []
+        case .grid:
+            rail = .songInstrumentGrid(
+                albumArt: previous ? "previous-grid" : "next-grid",
+                instruments: previous ? [.lead, .lead] : [.lead, .bass]
+            )
+            flags = [.fullCombo]
+            groups = previous
+                ? [NotificationFlagGroup(instrument: .lead, label: "Lead", flags: [.improvement])]
+                : [
+                    NotificationFlagGroup(instrument: .lead, label: "Lead", flags: [.fullCombo]),
+                    NotificationFlagGroup(instrument: .bass, label: "Bass", flags: [.rankUp]),
+                ]
+        }
+        return AppNotification(
+            id: id,
+            eventId: 1,
+            eventKind: "fixture",
+            detectedAt: nil,
+            title: title,
+            message: "A complete \(title.lowercased()) message.",
+            messageParts: [NotificationMessagePart("A complete ", emphasis: false),
+                           NotificationMessagePart(title.lowercased(), emphasis: true)],
+            flags: flags,
+            flagGroups: groups,
+            accessibilityLabel: "\(title). A complete \(title.lowercased()) message.",
+            media: rail,
+            songId: kind == .grid ? id : nil,
+            instrument: kind == .solo ? .drums : nil,
+            destination: nil
+        )
+    }
+
+    @discardableResult
+    private func fitNotificationCell(_ cell: UKNotificationCell, width: CGFloat) -> CGFloat {
+        let attributes = UICollectionViewLayoutAttributes(
+            forCellWith: IndexPath(item: 0, section: 0)
+        )
+        attributes.size = CGSize(width: width, height: 1)
+        let fitted = cell.preferredLayoutAttributesFitting(attributes).size
+        cell.bounds.size = fitted
+        cell.frame.size = fitted
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+        return fitted.height
+    }
+
+    private func notificationRailInstruments(_ rail: UIView, in cell: UKNotificationCell) -> [Instrument] {
+        descendants(of: UKInstrumentIconView.self, in: rail)
+            .sorted {
+                let lhs = $0.convert($0.bounds, to: cell)
+                let rhs = $1.convert($1.bounds, to: cell)
+                if abs(lhs.minY - rhs.minY) > 0.5 { return lhs.minY < rhs.minY }
+                return lhs.minX < rhs.minX
+            }
+            .map(\.instrument)
+    }
+
+    private func notificationChipLayout(
+        in root: UIView, relativeTo reference: UIView
+    ) -> [(text: String, frame: CGRect)] {
+        descendants(of: UKNotificationFlagsView.self, in: root).flatMap {
+            descendants(of: UKLabel.self, in: $0).compactMap { label in
+                label.text.map { ($0, label.convert(label.bounds, to: reference)) }
+            }
+        }.sorted {
+            if abs($0.frame.minY - $1.frame.minY) > 0.5 { return $0.frame.minY < $1.frame.minY }
+            if abs($0.frame.minX - $1.frame.minX) > 0.5 { return $0.frame.minX < $1.frame.minX }
+            return $0.text < $1.text
+        }
     }
 
     private func hasRunningAnimation(in root: UIView) -> Bool {

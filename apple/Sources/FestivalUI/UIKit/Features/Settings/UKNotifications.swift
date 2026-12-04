@@ -4,6 +4,33 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+/// A bounded set of stable reuse identifiers for a small Notifications feed.
+struct UKNotificationReuseIdentifierPool {
+    static let capacity = 60
+    private static let dedicatedCapacity = capacity - 1
+    private static let overflowIdentifier = reuseIdentifier(at: capacity - 1)
+
+    /// All identifiers UIKit must know before the diffable data source dequeues cells.
+    static let registeredIdentifiers = (0..<capacity).map(reuseIdentifier(at:))
+
+    private var identifiersByNotification: [String: String] = [:]
+
+    /// Returns one stable identifier for a notification, sharing the final slot beyond the cap.
+    mutating func reuseIdentifier(for notificationID: String) -> String {
+        if let identifier = identifiersByNotification[notificationID] { return identifier }
+        guard identifiersByNotification.count < Self.dedicatedCapacity else {
+            return Self.overflowIdentifier
+        }
+        let identifier = Self.registeredIdentifiers[identifiersByNotification.count]
+        identifiersByNotification[notificationID] = identifier
+        return identifier
+    }
+
+    private static func reuseIdentifier(at index: Int) -> String {
+        "UKNotificationCell.\(index)"
+    }
+}
+
 // MARK: - Sheet page
 
 /// The Notifications sheet (``NotificationsSheet``), the native port of the web's
@@ -29,6 +56,7 @@ final class UKNotificationsViewController:
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
+    private var reuseIdentifiers = UKNotificationReuseIdentifierPool()
     private var startsAtCoverPinLine = false
     private var needsVisibleEntrance = false
 
@@ -99,14 +127,19 @@ final class UKNotificationsViewController:
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor), collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collection.topAnchor.constraint(equalTo: view.topAnchor), collection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        let cell = UICollectionView.CellRegistration<UKNotificationCell, String> { [unowned self] cell, _, id in
-            guard let notification = notificationsByID[id] else { return }
+        UKNotificationReuseIdentifierPool.registeredIdentifiers.forEach {
+            collection.register(UKNotificationCell.self, forCellWithReuseIdentifier: $0)
+        }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [unowned self] collection, indexPath, id in
+            let identifier = reuseIdentifiers.reuseIdentifier(for: id)
+            let cell = collection.dequeueReusableCell(
+                withReuseIdentifier: identifier, for: indexPath
+            ) as! UKNotificationCell
+            guard let notification = notificationsByID[id] else { return cell }
             cell.configure(notification: notification, isUnread: unread.contains(id), session: session) { [weak self] in
                 Task { await self?.open(notification) }
             }
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { collection, indexPath, id in
-            collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
+            return cell
         }
         let header = UICollectionView.SupplementaryRegistration<UKNotificationHeader>(elementKind: UICollectionView.elementKindSectionHeader) {
             [unowned self] view, _, indexPath in
@@ -264,6 +297,7 @@ final class UKNotificationsViewController:
             snapshot.appendSections([section])
             snapshot.appendItems(older, toSection: section)
         }
+        snapshot.itemIdentifiers.forEach { _ = reuseIdentifiers.reuseIdentifier(for: $0) }
         let existing = Set(dataSource.snapshot().itemIdentifiers)
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false)
@@ -401,6 +435,35 @@ final class UKNotificationCell: UKSelfSizingCell {
         static let unreadDiameter: CGFloat = 9 + 2 // Include the outward half of the 2 pt stroke.
     }
 
+    private struct TraitInputs: Equatable {
+        let preferredContentSizeCategory: UIContentSizeCategory
+        let legibilityWeight: UILegibilityWeight
+        let accessibilityContrast: UIAccessibilityContrast
+        let userInterfaceStyle: UIUserInterfaceStyle
+        let userInterfaceLayoutDirection: UITraitEnvironmentLayoutDirection
+        let horizontalSizeClass: UIUserInterfaceSizeClass
+        let verticalSizeClass: UIUserInterfaceSizeClass
+        let displayScale: CGFloat
+
+        init(_ traits: UITraitCollection) {
+            preferredContentSizeCategory = traits.preferredContentSizeCategory
+            legibilityWeight = traits.legibilityWeight
+            accessibilityContrast = traits.accessibilityContrast
+            userInterfaceStyle = traits.userInterfaceStyle
+            userInterfaceLayoutDirection = traits.layoutDirection
+            horizontalSizeClass = traits.horizontalSizeClass
+            verticalSizeClass = traits.verticalSizeClass
+            displayScale = traits.displayScale
+        }
+    }
+
+    private struct BindingKey: Equatable {
+        let notification: AppNotification
+        let isUnread: Bool
+        let session: ObjectIdentifier
+        let traits: TraitInputs
+    }
+
     /// Web `UNREAD_DOT_COLOR` (#FACC15).
     static let unreadDot = UIColor(red: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1)
     private let rail = UIView()
@@ -416,6 +479,17 @@ final class UKNotificationCell: UKSelfSizingCell {
     private let proxy = UKRowAccessibilityView()
     private var proxyLabel = ""
     private var proxyID = ""
+    private var railMedia: NotificationMedia?
+    private var railSession: ObjectIdentifier?
+    private var bindingKey: BindingKey?
+    private var boundSession: FestivalSession?
+
+    #if DEBUG
+    private(set) var debugFullConfigureCount = 0
+    private(set) var debugRailReplacementCount = 0
+    var debugRailContent: UIView? { railContent }
+    var debugUnreadDotIsHidden: Bool { dot.isHidden }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -463,6 +537,10 @@ final class UKNotificationCell: UKSelfSizingCell {
         contentView.addSubview(proxy)
         // The row reads as the one proxy button; its title, message and chips are not separate stops.
         accessibilityElements = [proxy]
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (cell: UKNotificationCell, _) in
+            cell.rebindForTraitChange()
+        }
     }
 
     override func layoutSubviews() {
@@ -496,15 +574,27 @@ final class UKNotificationCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        railContent?.removeFromSuperview()
-        railContent = nil
         edgeFade.updateRow(top: 0, edge: nil, depth: 0)
         hiddenInCut = false
         proxy.onActivate = nil
+        layoutProxy()
     }
 
     /// Binds a notification.
     func configure(notification: AppNotification, isUnread: Bool, session: FestivalSession, open: @escaping () -> Void) {
+        let key = BindingKey(
+            notification: notification,
+            isUnread: isUnread,
+            session: ObjectIdentifier(session),
+            traits: TraitInputs(traitCollection)
+        )
+        proxy.onActivate = open
+        boundSession = session
+        guard key != bindingKey else { return }
+        bindingKey = key
+        #if DEBUG
+        debugFullConfigureCount += 1
+        #endif
         title.text = notification.title
         message.attributedText = Self.message(notification.messageParts, traits: message.traitCollection)
         flags.configure(notification: notification)
@@ -514,8 +604,17 @@ final class UKNotificationCell: UKSelfSizingCell {
         setRail(notification.media, session: session)
         proxyLabel = NotificationRow.accessibilityLabel(notification)
         proxyID = "fst.notifications.row.\(notification.id)"
-        proxy.onActivate = open
         setNeedsLayout()
+    }
+
+    private func rebindForTraitChange() {
+        guard let bindingKey, let boundSession, let open = proxy.onActivate else { return }
+        configure(
+            notification: bindingKey.notification,
+            isUnread: bindingKey.isUnread,
+            session: boundSession,
+            open: open
+        )
     }
 
     /// Fades the row beneath the heading and skips wholly covered stops.
@@ -541,6 +640,8 @@ final class UKNotificationCell: UKSelfSizingCell {
     }
 
     private func setRail(_ media: NotificationMedia, session: FestivalSession) {
+        let sessionID = ObjectIdentifier(session)
+        guard railMedia != media || railSession != sessionID else { return }
         railContent?.removeFromSuperview()
         let content: UIView
         switch media {
@@ -568,6 +669,11 @@ final class UKNotificationCell: UKSelfSizingCell {
             rail.heightAnchor.constraint(greaterThanOrEqualTo: content.heightAnchor),
         ])
         railContent = content
+        railMedia = media
+        railSession = sessionID
+        #if DEBUG
+        debugRailReplacementCount += 1
+        #endif
     }
 
     private static func iconGrid(_ instruments: [Instrument]) -> UIView {
