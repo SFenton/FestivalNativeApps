@@ -626,3 +626,24 @@ P4's worst contact interval is 8.342 ms, and R17's app-late frames are gone. Rel
 ## Code map
 
 Where the campaign's code moved, what each harness file owns, and the accepted and rejected candidates: [IOS_PERF_CODE_MAP.md](IOS_PERF_CODE_MAP.md). Per-page current state: [P99_PROGRESS.md](P99_PROGRESS.md#current-state-120-hz-deep-flick-campaign).
+
+## T28: final sweep on 6ae3a2d23 — 12/12 PASS
+
+| Page | Graded p99/n/slow | Fast-coast n/slow |
+|---|---|---|
+| Songs | 8.3419/342/0 | 905/0 |
+| Suggestions ×2 | 8.3415/321/1; 8.3419/322/1 | 2166/0; 1912/0 |
+| Leaderboards | 8.3420/323/1 | 2863/0 |
+| Rivals | 8.3419/318/1 | 2869/0 |
+| Compete | 8.3420/319/0 | 2864/0 |
+| Shop | 8.3418/333/0 | 966/0 |
+| Settings | 8.3421/305/2 | n/a |
+| Song Detail | 8.3419/330/1 | 1415/0 |
+| Player Profile | 8.3420/341/1 | 1073/0 |
+| Search | 8.3418/362/2 | 90/0 |
+| Notifications ×2 | 8.3420/341/0; 8.3420/343/1 | 2518/0; 2519/0 |
+| Song Leaderboard ×2 | 8.3422/328/3; 8.3419/335/1 | 126/0; 180/0 |
+
+There were no retries, 0 reset timeouts and no ineligible gestures. Every fast-coast p99 is ≤ 8.3420 ms. The report-only masked late app frames are 0–4 per page, but 10 on Song Leaderboard; that is a candidate for a follow-up and is not gated.
+
+R19's code map (IOS_PERF_CODE_MAP.md) and P99_PROGRESS.md's current-state section are merged.

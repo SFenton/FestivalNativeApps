@@ -38,20 +38,20 @@ changed a non-dwell verdict.
 
 | Page (`--page`) | Release pt/s | Evidence | Contact | Fast coast | T28 final sweep |
 |---|---:|---|---|---|---|
-| `songs` | 4,500 | T20 `89d4713ce` | — / 373 / 1 | — / 906 / 1 | pending |
-| `suggestions` | 4,500 | T21 `89d4713ce` | — / 348 / 0 | — / 2066 / 0 | pending |
-| `leaderboards` | 4,500 | T20 `89d4713ce` | — / 345 / 0 | — / 2870 / 0 | pending |
-| `rivals` | 4,500 | T20 `89d4713ce` | — / 334 / 0 | — / 2863 / 0 | pending |
-| `compete` | 4,500 | T20 `89d4713ce` | — / 343 / 0 | — / 2863 / 0 | pending |
-| `shop` | 4,500 | T22 `a70154db4` | — / 356 / 1 | — / 963 / 0 | pending |
-| `settings` | 4,500 | T27 `ba33b711f` (P4 regression check) | 8.3417 / 306 / 0 | n/a (no fast-coast window) | pending |
-| `song-detail` | 4,500 | T21 `89d4713ce` | — / 365 / 1 | — / 1418 / 0 | pending |
-| `player-profile` | 4,500 | T22 `a70154db4` | — / 367 / 1 | — / 1079 / 0 | pending |
-| `search` | 3,000 | T25 `9c366b49b` | 8.3420 / 371 / 0 | 8.3409 / 97 / 0 | pending |
-| `notifications` | 3,800 | T27 `ba33b711f` (P4), ×2 | 8.3417 / 340 / 0; 8.3420 / 337 / 0 | 8.3419 / 2520 / 0; 8.3419 / 2518 / 0 | pending |
-| `song-leaderboard` | 3,000 | T26 `6c08205f6`, ×2 | 8.3419 / 326 / 1; 8.3420 / 324 / 1 | 8.3416 / 127 / 0; 8.3420 / 180 / 0 | pending |
+| `songs` | 4,500 | T20 `89d4713ce` | — / 373 / 1 | — / 906 / 1 | PASS 8.3419/342/0; FC 8.3417/905/0 |
+| `suggestions` | 4,500 | T21 `89d4713ce` | — / 348 / 0 | — / 2066 / 0 | PASS 8.3415/321/1, 8.3419/322/1; FC 2166/0, 1912/0 |
+| `leaderboards` | 4,500 | T20 `89d4713ce` | — / 345 / 0 | — / 2870 / 0 | PASS 8.3420/323/1; FC 2863/0 |
+| `rivals` | 4,500 | T20 `89d4713ce` | — / 334 / 0 | — / 2863 / 0 | PASS 8.3419/318/1; FC 2869/0 |
+| `compete` | 4,500 | T20 `89d4713ce` | — / 343 / 0 | — / 2863 / 0 | PASS 8.3420/319/0; FC 2864/0 |
+| `shop` | 4,500 | T22 `a70154db4` | — / 356 / 1 | — / 963 / 0 | PASS 8.3418/333/0; FC 966/0 |
+| `settings` | 4,500 | T27 `ba33b711f` (P4 regression check) | 8.3417 / 306 / 0 | n/a (no fast-coast window) | PASS 8.3421/305/2; FC n/a |
+| `song-detail` | 4,500 | T21 `89d4713ce` | — / 365 / 1 | — / 1418 / 0 | PASS 8.3419/330/1; FC 1415/0 |
+| `player-profile` | 4,500 | T22 `a70154db4` | — / 367 / 1 | — / 1079 / 0 | PASS 8.3420/341/1; FC 1073/0 |
+| `search` | 3,000 | T25 `9c366b49b` | 8.3420 / 371 / 0 | 8.3409 / 97 / 0 | PASS 8.3418/362/2; FC 90/0 |
+| `notifications` | 3,800 | T27 `ba33b711f` (P4), ×2 | 8.3417 / 340 / 0; 8.3420 / 337 / 0 | 8.3419 / 2520 / 0; 8.3419 / 2518 / 0 | PASS 8.3420/341/0, 8.3420/343/1; FC 2518/0, 2519/0 |
+| `song-leaderboard` | 3,000 | T26 `6c08205f6`, ×2 | 8.3419 / 326 / 1; 8.3420 / 324 / 1 | 8.3416 / 127 / 0; 8.3420 / 180 / 0 | PASS 8.3422/328/3, 8.3419/335/1; FC 126/0, 180/0 |
 
-TODO(orchestrator): fill in the T28 final sweep column (every page on the merged head).
+T28 ran every page on one revision, `6ae3a2d23` (shared + P4 + I33/I34 scorer and plan). **12/12 pages pass both gates, with 0 reset timeouts and no ineligible gestures.** Suggestions, Notifications and Song Leaderboard pass twice. Each T28 cell is graded p99/n/slow, then fast-coast (FC) n/slow; every FC p99 is ≤ 8.3420 ms.
 
 **What moved the gates:** O1b's shared fast-coast hold took fast-coast slow intervals
 to 0 on every page. On Suggestions they had been 570 of about 1,500 at 80 Hz. P4's
