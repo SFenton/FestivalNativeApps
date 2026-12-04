@@ -1,0 +1,61 @@
+# UIKit list-cell reuse
+
+> **What:** how recycled list cells preserve identity without allowing rebinding cost to become scroll-time work. **Read when:** adding a UICollectionView, changing a cell's reuse identifier, cache, binding, self-sizing height or `reconfigureItems` behavior.
+
+Status: **current**, 2026-12-04. Provenance: I35; P4 Notifications device comparison; Apple WWDC 18 session 225 and WWDC 21 session 10252.
+
+## Intent
+
+Keep native collection-view recycling, but avoid rebuilding an expensive heterogeneous hierarchy for a different identity. Small finite lists can give each identity a bounded structural slot. Large lists keep structural reuse and skip only an unchanged binding.
+
+## Rules
+
+- **R1. Use `UICollectionViewDiffableDataSource` reconfiguration in place.** In-place rendered-input changes use `reconfigureItems`; replacing the cell class or structural kind is the only reason to reload that item.
+- **R2. Small finite lists with expensive heterogeneous rows use identity-stable reuse identifiers.** Obtain them only from `UKIdentityReusePool`. Register every slot before the data source can dequeue, keep the mapping stable for the controller lifetime and choose a cap above the real list's normal working set.
+- **R3. P4 overflow is deterministic.** The first `capacity - 1` identities keep dedicated slots. Every later identity shares the final registered slot. Overflow is a structural-rebind fallback, never an unbounded identity map or identifier set.
+- **R4. Large lists use one identifier per shape plus `UKBindingKeyed`.** Songs, Shop, Search and board rows do not receive per-item identifiers. A binding key contains every rendered input, not merely the item ID.
+- **R5. Equal bindings skip only expensive content work.** The action, accessibility proxy, loading state and reusable transient state must still point at the current invocation. A same-key early-out must not leave an old action, an accessibility label or a canceled artwork load.
+- **R6. Self-sized heights come through the same complete key.** A `UKFittedHeightCache` key contains the binding plus every width, safe-area and trait input used by fitting. Clear or naturally expire it when those inputs change.
+- **R7. Identity-owned native view caches are bounded LRUs.** Suggestions uses `UKIdentityLRU`; a new card cannot evict a visible or near-visible identity. The configured cap must be comfortably above the normal generated working set.
+- **R8. Purge identity caches on known invalidation and memory pressure.** Publication, account, mix and filter-input changes release stale cards. A memory warning retains only visible and near-visible identities and cancels pending warm-up work.
+- **R9. Keep Search's deliberate structural rebinding.** Its slot-compatible rows intentionally cross identities; do not add identity IDs or an identity view cache without a new measured decision.
+- **R10. Board rows remain structural.** `UKBoardView` gives only externally owned head/tail views identity-stable host cells. Leaderboard score-row rebinds remain on their cheap shape/kind paths unless a new device measurement identifies row binding as the cause.
+
+## Canonical implementation
+
+| Platform | Canonical owner | Consumers |
+|---|---|---|
+| iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`, `UKFittedHeightCache` | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts |
+| Android | Native RecyclerView stable-item and `itemViewType` policy, not the UIKit identity-identifier mechanism | No UIKit rule is copied into Compose or RecyclerView |
+| Windows | Native `ItemsRepeater` / list virtualization and structural data-template policy | No UIKit rule is copied into WinUI |
+
+## Surface policy
+
+| Surface | Reuse policy |
+|---|---|
+| Notifications | 60-slot `UKIdentityReusePool`; P4 identifiers, overflow behavior and equal-binding semantics |
+| Songs and Shop list | Structural `UKSongRowCell` plus binding-key early-out |
+| Shop grid | Structural `UKShopGridCell` plus binding-key early-out |
+| Suggestions | Shared 384-entry identity LRU; protect the visible logical cards and one 10-card page on either side |
+| Song Board / `UKBoardView` | 12-slot identity pool for head/tail hosts; structural rows |
+| Search | Existing same-cell compatible-slot rebind |
+| Stack pages, page tools and carousels | Not a reusable-list target for this pattern |
+
+## Platform guidance and measured decision
+
+Apple's HIG Collections guidance says to "Use the standard row or grid layout whenever possible" ([Collections](https://developer.apple.com/design/human-interface-guidelines/collections), **should**); I35 preserves the same native rows and grids. The technical default is structural: [WWDC 18 session 225](https://developer.apple.com/videos/play/wwdc2018/225/) says a reuse identifier describes a cell's kind (**should** for ordinary lists), and [WWDC 21 session 10252](https://developer.apple.com/videos/play/wwdc2021/10252/) keeps expensive binding and layout work outside the 120 Hz frame budget (**must** preserve native recycling and prefetch behavior). I35's identity identifier departs from the structural queue only where R2's finite-list precondition makes the departure bounded and measurable.
+
+| Option | Measured result (Notifications) | Decision |
+|---|---|---|
+| A — P4 bounded per-identity reuse + binding key | 2/692 total slow; fast-coast 0; masked late 0 | **Chosen** |
+| B — Apple row model, manual layout and prefetch | 3/683 total slow; fast-coast 2; masked late 5 | Rejected for this rollout |
+| C — bounded identity content-view cache | 4/657 total slow; fast-coast 36; masked late 15 | Rejected for Notifications |
+
+**Agent decision (I35, 2026-12-04; owner may override):** choose candidate A despite the Apple's structural-identifier recommendation because the physical iPhone 18 Pro comparison removed the measured Notifications hitches with the lowest app-late and fast-coast counts. Candidate B and C remain recorded alternatives, not fallback implementations. The same comparison does not authorize per-identity identifiers for long collections; R4 keeps their structural model.
+
+**Supersedes:** the research draft's tentative preference for C. The later two-run-per-arm device evidence selected P4; C's bounded-cache idea remains in Suggestions only as the existing rendering path consolidated onto `UKIdentityLRU`.
+
+## Tests and evidence
+
+- `UIKitLayoutReuseTests`: exact P4 60-slot identifiers, cap, overflow slot, identity stability, reset, collection reuse, Notifications equal-binding and collision behavior, height-cache policy, Suggestions identity-LRU policy, Songs/Shop equal-binding accessibility actions.
+- Keep collection reuse, Dynamic Type and accessibility coverage on the native iOS simulator. The pattern is performance-only: it must not change labels, order, targets or routes.

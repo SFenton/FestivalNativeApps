@@ -623,6 +623,18 @@ Commit 3fac8804d: 60 bounded reuse identifiers, full binding equality, rebind on
 
 P4's worst contact interval is 8.342 ms, and R17's app-late frames are gone. Release build OK, guards 0 errors.
 
+## I35: P4 generalized as the collection-cell reuse pattern
+
+The later physical comparison selected P4 rather than the design draft's preferred content-view candidate:
+
+| Candidate | Total slow | Fast-coast slow | Masked late |
+|---|---:|---:|---:|
+| A — P4 per-identity reuse (`ba33b711f`) | 2 / 692 | 0 | 0 |
+| B — Apple row model, manual layout, prefetch (`97a3e8acc`) | 3 / 683 | 2 | 5 |
+| C — bounded identity content-view cache (`b314b1236`) | 4 / 657 | 36 | 15 |
+
+P4 moves into `UKIdentityReuse`; Notifications keeps the same 60 identifiers and final-slot overflow. Songs and Shop keep structural IDs with binding-key early-outs, Suggestions' existing identity cards use a bounded shared LRU with visible/near-visible protection, and `UKBoardView` applies identity slots only to heads. Search and Board rows stay structural.
+
 ## Code map
 
 Where the campaign's code moved, what each harness file owns, and the accepted and rejected candidates: [IOS_PERF_CODE_MAP.md](IOS_PERF_CODE_MAP.md). Per-page current state: [P99_PROGRESS.md](P99_PROGRESS.md#current-state-120-hz-deep-flick-campaign).

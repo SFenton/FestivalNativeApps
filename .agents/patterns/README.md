@@ -56,3 +56,4 @@ The registry only lists behaviors the native apps have already needed to share. 
 | [instrument-chip-rows](instrument-chip-rows.md) | Songs row instrument status chips on a narrow row: the fewest balanced, centred lines in service order, never clipped, overlapped or shrunk |
 | [shop-offer-status](shop-offer-status.md) | Item Shop New / Leaving Tomorrow on Songs rows, Shop rows and cards: gold outline only for New, a visible indicator only for Leaving, both spoken |
 | [search-scopes](search-scopes.md) | Global search's kinds and the profile search's All · Players · Bands on one engine per platform: native All-first scope controls that start on All and only filter, and what a result opens |
+| [list-cell-reuse](list-cell-reuse.md) | Bounded identity-stable rebinding for small finite UIKit lists, structural reuse plus binding-key early-out for large lists, and bounded identity view caches |
