@@ -493,6 +493,18 @@ class MarkerTests(unittest.TestCase):
             "held_ms": 125,
         }])
 
+    def test_native_drag_rate_hold_without_a_coast_is_dropped(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, hold=True, hold_reason=2, coast=False),
+            12,
+            image,
+            "suggestions",
+        )
+
+        self.assertNotIn("holds", parsed)
+
     def test_native_drag_rate_hold_rejects_unknown_reasons(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"
 
