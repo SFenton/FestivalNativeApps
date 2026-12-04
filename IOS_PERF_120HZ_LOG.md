@@ -428,3 +428,10 @@ I13 found dead (no commits, clean worktree); re-dispatched as I13b (MAI, perf/ha
 - The one test conflict was resolved by keeping I27's reset-wait test along with I13b's new tests.
 - **Checks:** 22 perf-plan Swift tests pass (`-DFST_PERF_TOUCH_DRIVER`), tool tests OK, docs and pattern guards 0 errors.
 - **T19** (Terra): Song Leaderboard, Search, Settings and Song Detail, 2 captures each, no dwell.
+
+## I29: reset timeouts and Notifications sample size (MAI-Code-2)
+
+- `perf/harness-reset-fixes-3` `a12004bc0`. Merge is deferred until T19 finishes.
+- **Root cause of the 17 reset timeouts** on Compete, Leaderboards and Rivals: their native coasts last 2.312–2.325 s, so the 2 s reset wait expired 8–20 ms early. No product animation or settle bug was found. The perf-only wait is now 3 s.
+- **Notifications:** the deep-flick velocity is 3800 pt/s for this page only, still 18 gestures. The model predicts 346 contact intervals, above the 300 gate with margin. An explicit `--velocity` still overrides it.
+- **Validation:** 22 Swift tests, 589 tool tests, release build and unsigned iOS perf build pass; docs 0 errors.
