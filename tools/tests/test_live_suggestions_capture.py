@@ -270,6 +270,7 @@ class MarkerTests(unittest.TestCase):
         reset_timeout=False,
         hold=False,
         hold_reason=3,
+        coast=True,
     ):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
@@ -281,11 +282,14 @@ class MarkerTests(unittest.TestCase):
         rows = [
             ("10", "Begin", "NativePageDrag", "7", "route=15"),
             ("20", "End", "NativePageDrag", "7", "route=15 completed=1 travel=180"),
-            ("20", "Begin", "NativePageCoast", "8",
-             "route=15 velocity=1,250 rate=998,000"),
-            ("30", "End", "NativePageCoast", "8",
-             "route=15 completed=1 direction=1 travel=720"),
         ]
+        if coast:
+            rows.extend([
+                ("20", "Begin", "NativePageCoast", "8",
+                 "route=15 velocity=1,250 rate=998,000"),
+                ("30", "End", "NativePageCoast", "8",
+                 "route=15 completed=1 direction=1 travel=720"),
+            ])
         if boundary:
             rows.append((
                 "25",
@@ -352,6 +356,16 @@ class MarkerTests(unittest.TestCase):
                 self.page_export(image), 12, "00112233-4455-6677-8899-AABBCCDDEEFF",
                 "suggestions",
             )
+
+    def test_shared_page_intervals_preserve_a_contact_without_a_coast(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, coast=False), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["contacts"][0]["travel"], 180)
+        self.assertEqual(parsed["coasts"], [])
 
     def test_shared_coast_boundary_is_attributed_by_signpost_identity(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"

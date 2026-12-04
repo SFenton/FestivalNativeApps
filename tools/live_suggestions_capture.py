@@ -420,7 +420,12 @@ def named_page_intervals(raw, pid, expected_image, page):
         values.sort(key=lambda item: item["start_ns"])
         for index, value in enumerate(values, 1):
             value["index"] = index
-    require(finished["contact"] and finished["coast"], "Missing shared page intervals.")
+    require(finished["contact"], "Missing shared page contact intervals.")
+    from live_flick_score import paired_page_intervals
+    try:
+        paired_page_intervals(finished["contact"], finished["coast"])
+    except ValueError as error:
+        raise CaptureError(str(error)) from error
     coasts_by_identifier = {
         value["_identifier"]: value for value in finished["coast"]
     }

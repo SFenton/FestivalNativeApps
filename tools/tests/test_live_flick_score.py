@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import tempfile
@@ -233,6 +234,102 @@ class LiveFlickScoreTests(unittest.TestCase):
             expected_fast_ns,
         )
 
+    def test_equal_count_capture_report_remains_byte_identical(self):
+        write_capture(self.directory)
+
+        report = score(self.directory)
+        encoded = json.dumps(
+            report, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+
+        self.assertEqual(
+            hashlib.sha256(encoded).hexdigest(),
+            "27f44d7b71c508a132bf96388ff0e80ade07688a0d3e46baabd9d4b74b6cf38e",
+        )
+
+    def test_real_boundary_gap_scores_as_a_no_coast_sample(self):
+        fixture = Path(__file__).parent / "fixtures" / (
+            "h3-base-songs-1-page-markers.json"
+        )
+        markers = json.loads(fixture.read_text())
+        contacts = markers["contacts"]
+        gestures = {
+            "version": 2,
+            "page": "songs",
+            "gestures": [
+                {
+                    "index": contact["index"],
+                    "direction": "reverse" if contact["travel"] < 0 else "forward",
+                    "start_mach": contact["start_ns"] - 1_000_000,
+                    "end_mach": contact["end_ns"] + 1_000_000,
+                    "moved": True,
+                }
+                for contact in contacts
+            ],
+        }
+        self.directory.joinpath("gestures.json").write_text(json.dumps(gestures))
+        self.directory.joinpath("page-markers.json").write_text(json.dumps(markers))
+        self.directory.joinpath("time-info.xml").write_text(table(
+            ("mabs-epoch", "timebase-info", "update-time"),
+            (("0", "1/1", "0"),),
+        ))
+        self.directory.joinpath("live-markers.json").write_text("[]")
+        presentation_start = contacts[0]["start_ns"] - PRESENTATION_BUDGET_NS
+        presentation_end = markers["coasts"][-1]["end_ns"] + PRESENTATION_BUDGET_NS
+        interval_count = math.ceil(
+            (presentation_end - presentation_start) / PRESENTATION_BUDGET_NS
+        )
+        lifetime_rows = []
+        swap_id = add_presentations(
+            lifetime_rows,
+            1,
+            presentation_start,
+            [PRESENTATION_BUDGET_NS] * interval_count,
+        )
+        lifetime_rows.append((
+            presentation_end + PRESENTATION_BUDGET_NS,
+            1,
+            swap_id,
+            1,
+            0,
+            None,
+        ))
+        self.directory.joinpath(
+            "coreanimation-lifetime-interval.xml"
+        ).write_text(table(
+            (
+                "start",
+                "duration",
+                "swap-id",
+                "render-duration",
+                "hitch-duration",
+                "type-label",
+            ),
+            lifetime_rows,
+        ))
+
+        report = score(self.directory)
+
+        self.assertNotEqual(report["status"], "inconclusive")
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["gesture_count"], 3)
+        self.assertEqual(
+            report["gestures"][1]["coast_status"],
+            "no-coast",
+        )
+        self.assertGreater(
+            report["gestures"][1]["windows"]["contact"]["interval_count"],
+            0,
+        )
+        self.assertEqual(
+            report["gestures"][1]["windows"]["fast-coast"]["interval_count"],
+            0,
+        )
+        self.assertEqual(
+            report["gestures"][1]["windows"]["fast-coast"]["measurement_status"],
+            "not-applicable",
+        )
+
     def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
         write_capture(self.directory, late=True)
 
@@ -251,10 +348,10 @@ class LiveFlickScoreTests(unittest.TestCase):
         self.assertEqual(coast["hitches"][0]["interval_ms"], 8.383)
         self.assertEqual(report["gestures"][0]["windows"]["contact"]["marker_counts"]["publication"], 1)
 
-    def test_missing_nth_marker_never_falls_back_to_a_shorter_capture(self):
+    def test_missing_contact_never_falls_back_to_a_shorter_capture(self):
         write_capture(self.directory)
         document = json.loads(self.directory.joinpath("page-markers.json").read_text())
-        document["coasts"].pop()
+        document["contacts"].pop()
         self.directory.joinpath("page-markers.json").write_text(json.dumps(document))
 
         report = score(self.directory)

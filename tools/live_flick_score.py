@@ -216,11 +216,16 @@ def _markers(
         or not isinstance(document.get("contacts"), list)
         or not isinstance(document.get("coasts"), list)
         or len(document["contacts"]) != gesture_count
-        or len(document["coasts"]) != gesture_count
     ):
         raise EvidenceError("invalid-page-marker-count")
-    contacts = [_interval(document, "contact", index) for index in range(1, gesture_count + 1)]
-    coasts = [_interval(document, "coast", index) for index in range(1, gesture_count + 1)]
+    contacts = [
+        _interval(document, "contact", index)
+        for index in range(1, len(document["contacts"]) + 1)
+    ]
+    coasts = [
+        _interval(document, "coast", index)
+        for index in range(1, len(document["coasts"]) + 1)
+    ]
     if any(item["route"] != page_code for item in [*contacts, *coasts]):
         raise EvidenceError("page-marker-route-mismatch")
     boundaries: dict[int, int] = {}
@@ -364,6 +369,39 @@ def _markers(
         version == PAGE_MARKER_FORMAT_VERSION,
         holds,
     )
+
+
+def paired_page_intervals(
+    contacts: list[dict], coasts: list[dict]
+) -> list[dict | None]:
+    """Pair every coast with the contact immediately before it, preserving unmatched contacts."""
+    if not contacts:
+        raise ValueError("contradictory-page-marker-order")
+    for previous, current in zip(contacts, contacts[1:]):
+        if previous["start_ns"] >= current["start_ns"] or previous["end_ns"] >= current["start_ns"]:
+            raise ValueError("contradictory-page-marker-order")
+    for previous, current in zip(coasts, coasts[1:]):
+        if previous["start_ns"] >= current["start_ns"] or previous["end_ns"] >= current["start_ns"]:
+            raise ValueError("contradictory-page-marker-order")
+
+    paired: list[dict | None] = [None] * len(contacts)
+    for coast in coasts:
+        candidates = []
+        for index, contact in enumerate(contacts):
+            next_start = (
+                contacts[index + 1]["start_ns"]
+                if index + 1 < len(contacts)
+                else math.inf
+            )
+            if contact["end_ns"] <= coast["start_ns"] < next_start:
+                candidates.append(index)
+        if len(candidates) != 1 or paired[candidates[0]] is not None:
+            raise ValueError("unpaired-coast-marker")
+        index = candidates[0]
+        if index + 1 < len(contacts) and coast["end_ns"] > contacts[index + 1]["start_ns"]:
+            raise ValueError("coast-overlaps-next-contact")
+        paired[index] = coast
+    return paired
 
 
 def _events(directory: Path) -> list[dict]:
@@ -702,13 +740,17 @@ def _score(directory: Path) -> dict:
     proxy_status = "not-needed"
     if not supports_boundaries:
         legacy_proxies, proxy_status = _legacy_boundary_proxies(directory, coasts)
+    try:
+        paired_coasts = paired_page_intervals(contacts, coasts)
+    except ValueError as error:
+        raise EvidenceError(str(error)) from error
     frames = _frames(directory)
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
     issues: list[str] = []
     scored = []
 
-    for gesture, contact, coast in zip(gestures, contacts, coasts):
+    for gesture, contact, coast in zip(gestures, contacts, paired_coasts):
         try:
             gesture_start, gesture_end = mach_window_ns(
                 clock, gesture["start_mach"], gesture["end_mach"]
@@ -718,17 +760,31 @@ def _score(directory: Path) -> dict:
         expected = 1 if gesture["direction"] == "forward" else -1
         gesture_issues = []
         contact_sign = (contact["travel"] > 0) - (contact["travel"] < 0)
-        coast_sign = (coast["travel"] > 0) - (coast["travel"] < 0)
-        boundary_stop = (
+        coast_sign = (
+            (coast["travel"] > 0) - (coast["travel"] < 0)
+            if coast is not None
+            else 0
+        )
+        no_coast_boundary_stop = (
+            coast is None
+            and not contact["completed"]
+            and contact["travel"] == 0
+        )
+        boundary_stop = coast is not None and (
             not coast["completed"]
             and coast["direction"] == 0
             and coast["travel"] == 0
         )
-        if not contact["completed"] or (not coast["completed"] and not boundary_stop):
+        if (
+            (not contact["completed"] and not no_coast_boundary_stop)
+            or (coast is not None and not coast["completed"] and not boundary_stop)
+        ):
             gesture_issues.append("incomplete-native-interval")
-        if contact_sign != expected:
+        if contact_sign != expected and not no_coast_boundary_stop:
             gesture_issues.append("contact-direction-mismatch")
-        if not boundary_stop and (coast["direction"] != expected or coast_sign != expected):
+        if coast is not None and not boundary_stop and (
+            coast["direction"] != expected or coast_sign != expected
+        ):
             gesture_issues.append("coast-direction-mismatch")
         if (
             contact["start_ns"] < gesture_start - MAX_BOUNDARY_MATCH_NS
@@ -736,32 +792,42 @@ def _score(directory: Path) -> dict:
             or not gesture_start - MAX_BOUNDARY_MATCH_NS <= contact["start_ns"] < contact["end_ns"]
         ):
             gesture_issues.append("contact-outside-gesture-bracket")
-        if abs(coast["start_ns"] - contact["end_ns"]) > MAX_BOUNDARY_MATCH_NS:
-            gesture_issues.append("coast-not-paired-with-release")
-        velocity = coast["release_velocity_pt_s"]
-        boundary_ns = boundaries.get(coast["index"])
-        boundary_source = "signpost" if boundary_ns is not None else None
-        if boundary_ns is None and not supports_boundaries:
-            boundary_ns = legacy_proxies.get(coast["index"])
-            boundary_source = "proxy" if boundary_ns is not None else None
-        if boundary_source is None:
-            boundary_source = "not-observed" if supports_boundaries else "missing"
+        if coast is None:
+            velocity = 0
+            boundary_ns = None
+            boundary_source = "not-applicable"
+            modeled_fast_end = contact["end_ns"]
+            fast_end = contact["end_ns"]
+            post_boundary_start = contact["end_ns"]
+            coast_end = contact["end_ns"]
+        else:
+            if abs(coast["start_ns"] - contact["end_ns"]) > MAX_BOUNDARY_MATCH_NS:
+                gesture_issues.append("coast-not-paired-with-release")
+            velocity = coast["release_velocity_pt_s"]
+            boundary_ns = boundaries.get(coast["index"])
+            boundary_source = "signpost" if boundary_ns is not None else None
+            if boundary_ns is None and not supports_boundaries:
+                boundary_ns = legacy_proxies.get(coast["index"])
+                boundary_source = "proxy" if boundary_ns is not None else None
+            if boundary_source is None:
+                boundary_source = "not-observed" if supports_boundaries else "missing"
 
-        modeled_fast_end = (
-            coast["start_ns"]
-            if boundary_stop
-            else (_modeled_fast_coast_end(coast) or coast["start_ns"])
-        )
-        fast_end = (
-            coast["start_ns"]
-            if boundary_stop
-            else (_fast_coast_end(coast, boundary_ns) or coast["start_ns"])
-        )
-        post_boundary_start = (
-            min(boundary_ns, modeled_fast_end)
-            if boundary_ns is not None
-            else modeled_fast_end
-        )
+            modeled_fast_end = (
+                coast["start_ns"]
+                if boundary_stop
+                else (_modeled_fast_coast_end(coast) or coast["start_ns"])
+            )
+            fast_end = (
+                coast["start_ns"]
+                if boundary_stop
+                else (_fast_coast_end(coast, boundary_ns) or coast["start_ns"])
+            )
+            post_boundary_start = (
+                min(boundary_ns, modeled_fast_end)
+                if boundary_ns is not None
+                else modeled_fast_end
+            )
+            coast_end = coast["end_ns"]
 
         windows = {
             "contact": _window(
@@ -777,7 +843,7 @@ def _score(directory: Path) -> dict:
             ),
             "fast-coast": _window(
                 "release-to-below-300-pt-per-second",
-                coast["start_ns"],
+                coast["start_ns"] if coast is not None else contact["end_ns"],
                 fast_end,
                 frames,
                 events,
@@ -785,7 +851,11 @@ def _score(directory: Path) -> dict:
                 "unavailable-no-offset-marker-before-threshold",
                 contact["start_ns"],
                 gate_role="fast-coast",
-                allow_empty=boundary_stop or abs(velocity) <= FAST_COAST_THRESHOLD_PT_S,
+                allow_empty=(
+                    coast is None
+                    or boundary_stop
+                    or abs(velocity) <= FAST_COAST_THRESHOLD_PT_S
+                ),
             ),
             "post-boundary": _window(
                 "content-boundary-to-modeled-fast-cut",
@@ -802,19 +872,23 @@ def _score(directory: Path) -> dict:
             "tail": _window(
                 "modeled-fast-cut-to-settle",
                 modeled_fast_end,
-                coast["end_ns"],
+                coast_end,
                 frames,
                 events,
                 None,
                 "unavailable-no-offset-marker-at-threshold",
                 contact["start_ns"],
                 gate_role="report-only",
-                allow_empty=modeled_fast_end == coast["end_ns"],
+                allow_empty=modeled_fast_end == coast_end,
             ),
             "fixed-400ms": _window(
                 "release-to-400ms",
-                coast["start_ns"],
-                min(coast["end_ns"], coast["start_ns"] + FIXED_COAST_CROSSCHECK_NS),
+                coast["start_ns"] if coast is not None else contact["end_ns"],
+                min(
+                    coast_end,
+                    (coast["start_ns"] if coast is not None else contact["end_ns"])
+                    + FIXED_COAST_CROSSCHECK_NS,
+                ),
                 frames,
                 events,
                 None,
@@ -825,10 +899,10 @@ def _score(directory: Path) -> dict:
             "moving": _window(
                 "drag-begin-to-settle",
                 contact["start_ns"],
-                coast["end_ns"],
+                coast_end,
                 frames,
                 events,
-                contact["travel"] + coast["travel"],
+                contact["travel"] + (coast["travel"] if coast is not None else 0),
                 "contact-plus-coast",
                 contact["start_ns"],
                 gate_role="report-only",
@@ -850,7 +924,9 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
-        if hold := holds.get(coast["index"]):
+        if coast is None:
+            gesture_report["coast_status"] = "no-coast"
+        if coast is not None and (hold := holds.get(coast["index"])):
             gesture_report["drag_rate_hold"] = {
                 **hold,
                 "reason_label": DRAG_RATE_HOLD_REASONS[hold["reason"]],
@@ -894,11 +970,17 @@ def _score(directory: Path) -> dict:
             })
         scored.append(gesture_report)
 
-    for earlier, later in zip(scored, scored[1:]):
-        earlier_index = earlier["index"] - 1
-        if coasts[earlier_index]["end_ns"] > contacts[later["index"] - 1]["start_ns"]:
-            issues.append("coast-overlaps-next-contact")
-    if frames[0]["presented_ns"] > contacts[0]["start_ns"] or frames[-1]["presented_ns"] < coasts[-1]["end_ns"]:
+    for index, earlier in enumerate(scored[:-1]):
+        coast = paired_coasts[index]
+        if coast is not None and coast["end_ns"] > contacts[index + 1]["start_ns"]:
+            earlier["issues"] = sorted(set(earlier["issues"] + ["coast-overlaps-next-contact"]))
+    run_end = max(
+        contact["end_ns"]
+        if coast is None
+        else coast["end_ns"]
+        for contact, coast in zip(contacts, paired_coasts)
+    )
+    if frames[0]["presented_ns"] > contacts[0]["start_ns"] or frames[-1]["presented_ns"] < run_end:
         issues.append("trace-does-not-cover-all-gestures")
     if issues:
         for gesture in scored:
@@ -955,12 +1037,12 @@ def _score(directory: Path) -> dict:
             window.pop("_intervals_ns", None)
     scroll_depth = 0
     max_scroll_depth = 0
-    for contact, coast in zip(contacts, coasts):
-        scroll_depth += contact["travel"] + coast["travel"]
+    for contact, coast in zip(contacts, paired_coasts):
+        scroll_depth += contact["travel"] + (coast["travel"] if coast is not None else 0)
         max_scroll_depth = max(max_scroll_depth, scroll_depth)
     run_events = [
         event for event in events
-        if contacts[0]["start_ns"] <= event["time_ns"] <= coasts[-1]["end_ns"]
+        if contacts[0]["start_ns"] <= event["time_ns"] <= run_end
     ]
     assumptions = [
         "frame presentation time is Frame Lifetimes start plus duration",
@@ -1017,6 +1099,10 @@ def _score(directory: Path) -> dict:
     if holds:
         assumptions.append(
             "native drag-rate hold duration and reason are report-only diagnostics",
+        )
+    if any(coast is None for coast in paired_coasts):
+        assumptions.append(
+            "contacts without a native coast are valid no-coast samples; contact is graded and fast-coast is empty",
         )
     return result
 
