@@ -91,6 +91,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         } else if !(scroll is UICollectionView) { return false }
         if let overview = controller as? UKLeaderboardsViewController { return overview.ukHasRankedOverviewContent }
         if let rankings = controller as? UKFullRankingsViewController { return rankings.ukDisplaysRankedRows(in: scroll) }
+        if let board = controller as? UKSongBoardViewController { return board.ukDisplaysBoardRows(in: scroll) }
         if let suggestions = controller as? UKSuggestionsViewController { return suggestions.ukDisplaysSuggestedRows(in: scroll) }
         var queue: [(UIView, Int)]
         if let collection = scroll as? UICollectionView {

@@ -38,6 +38,62 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
     }
 
+    @Test func songBoardProvesVisibleChunkedRowsWithoutGenericTreeDepth() throws {
+        let song = try JSONDecoder().decode(Song.self, from: Data(
+            """
+            {"songId":"fixture-song","title":"Fixture Song","artist":"Fixture Artist"}
+            """.utf8
+        ))
+        let page = UKSongBoardProofController(song: song)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 700))
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        page.view.layoutIfNeeded()
+
+        let rows = (0..<25).map { index in
+            (
+                "row-\(index)",
+                UKLeaderboardRow(kind: .song, make: {
+                    let card = UIView()
+                    let nested = UIView()
+                    let entry = UIView()
+                    entry.accessibilityIdentifier = "fst.song-leaderboard.row.\(index)"
+                    entry.translatesAutoresizingMaskIntoConstraints = false
+                    nested.addSubview(entry)
+                    nested.translatesAutoresizingMaskIntoConstraints = false
+                    card.addSubview(nested)
+                    NSLayoutConstraint.activate([
+                        entry.leadingAnchor.constraint(equalTo: nested.leadingAnchor),
+                        entry.trailingAnchor.constraint(equalTo: nested.trailingAnchor),
+                        entry.topAnchor.constraint(equalTo: nested.topAnchor),
+                        entry.bottomAnchor.constraint(equalTo: nested.bottomAnchor),
+                        nested.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                        nested.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                        nested.topAnchor.constraint(equalTo: card.topAnchor),
+                        nested.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+                        card.heightAnchor.constraint(equalToConstant: 44),
+                    ])
+                    return card
+                }, apply: { _ in })
+            )
+        }
+        page.boardView.setContent(headViews: [], rowItems: rows)
+        page.boardView.collectionView.layoutIfNeeded()
+        let list = page.boardView.collectionView
+
+        #expect(page.boardView.rowIDs.count == 25)
+        #expect(list.numberOfItems(inSection: 1) < page.boardView.rowIDs.count)
+        #expect(!list.visibleCells.isEmpty)
+        #expect(page.ukDisplaysBoardRows(in: list))
+        #expect(UKObservedScrollPage.songLeaderboard.hasProof(list, in: page))
+
+        page.boardView.setContent(headViews: [], rowItems: [])
+        page.boardView.collectionView.layoutIfNeeded()
+        #expect(!page.ukDisplaysBoardRows(in: list))
+        #expect(!UKObservedScrollPage.songLeaderboard.hasProof(list, in: page))
+    }
+
     @Test func smallOffscreenEstimateChangesAreNotConfusedWithMovementOrClamping() {
         let original: ClosedRange<CGFloat> = -116...6400
         #expect(UKObservedPageDrag.provesTravel(from: -116, to: 526, was: original, now: -116...6392))
@@ -122,5 +178,26 @@ private final class ScrollDelegateProbe: NSObject, UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollCalls += 1
     }
+}
+
+@MainActor
+private final class UKSongBoardProofController: UKSongBoardViewController {
+    init(song: Song) {
+        super.init(
+            context: UKContext(
+                session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+            ),
+            song: song,
+            idPrefix: "fst.song-leaderboard",
+            spinnerLabel: "Loading leaderboard",
+            spinnerIdentifier: "fst.song-leaderboard.loading",
+            initiallyLoading: false
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func boardDidLoad() {}
 }
 #endif
