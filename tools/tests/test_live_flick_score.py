@@ -14,7 +14,9 @@ from tools.live_suggestions_capture import save_flick_markdown
 from tools.live_flick_score import (
     PRESENTATION_BUDGET_NS,
     VSYNC_120_NS,
+    _graded_static_press_intervals,
     _graded_touch_down_ramp_intervals,
+    _static_press_intervals,
     _touch_down_ramp_intervals,
     score,
 )
@@ -81,6 +83,85 @@ def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
             "min-quanta": "2",
         })
     return contact, swaps, frames
+
+
+def static_press_fixture(*, missing_slots=1, ending_latency_ns=25_000_000,
+                         empty_update_after_move=False):
+    """Build resolved no-damage UpdateSequence and lifetime evidence."""
+    start = 1_000_000_000
+    contact = {"start_ns": start, "end_ns": start + 100_000_000}
+    interval_ns = (missing_slots + 1) * VSYNC_120_NS
+    left_presented = start + 30_000_000
+    right_presented = left_presented + interval_ns
+    move_started = (
+        start + (10_000_000 if missing_slots == 1 else 30_000_000)
+    )
+    presentations = [
+        left_presented - 2 * VSYNC_120_NS,
+        left_presented - VSYNC_120_NS,
+        left_presented,
+        right_presented,
+        right_presented + VSYNC_120_NS,
+        right_presented + 2 * VSYNC_120_NS,
+    ]
+    frames = [
+        {
+            "swap_id": index,
+            "presented_ns": presented,
+            "hitch_ms": 0,
+        }
+        for index, presented in enumerate(presentations, 1)
+    ]
+    right_generation = right_presented - ending_latency_ns
+    swaps = []
+    for frame in frames:
+        generation = (
+            right_generation
+            if frame["swap_id"] == 4
+            else frame["presented_ns"] - 25_000_000
+        )
+        swaps.append({
+            "swap-id": str(frame["swap_id"]),
+            "timestamp": str(frame["presented_ns"]),
+            "generation-time": str(generation),
+            "display-name": "Built-In Display",
+            "desired-presentation-time": str(frame["presented_ns"]),
+            "min-quanta": "2",
+        })
+    empty_updates = []
+    left_generation = left_presented - 25_000_000
+    for slot in range(missing_slots):
+        update_start = left_generation + 3_000_000 + slot * VSYNC_120_NS
+        if empty_update_after_move:
+            update_start = move_started + 1_000_000
+        empty_updates.append({
+            "name": "UpdateSequence",
+            "start_ns": update_start,
+            "end_ns": update_start + 2_000_000,
+            "duration_ns": 2_000_000,
+            "main": True,
+        })
+    motion_start = max(move_started, right_generation - 1_000_000)
+    spans = [
+        *empty_updates,
+        {
+            "name": "UpdateSequence",
+            "start_ns": motion_start,
+            "end_ns": right_generation + 1_000_000,
+            "duration_ns": (
+                right_generation + 1_000_000 - motion_start
+            ),
+            "main": True,
+        },
+    ]
+    return (
+        contact,
+        move_started,
+        swaps,
+        frames,
+        spans,
+        {(left_presented, right_presented): "unknown"},
+    )
 
 
 def write_capture(
@@ -413,6 +494,89 @@ class LiveFlickScoreTests(unittest.TestCase):
             _touch_down_ramp_intervals(*baseline),
         )
 
+    def test_static_press_excludes_no_damage_interval_before_motion(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture()
+        )
+
+        static_press = _static_press_intervals(
+            contact,
+            move_started,
+            swaps,
+            frames,
+            spans,
+            classifications,
+        )
+
+        self.assertEqual(len(static_press), 1)
+        self.assertEqual(static_press[0][1] - static_press[0][0], 2 * VSYNC_120_NS)
+
+    def test_static_press_keeps_app_late_next_frame_graded(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture(ending_latency_ns=33_300_000)
+        )
+
+        self.assertEqual(
+            _graded_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            ),
+            [],
+        )
+
+    def test_static_press_keeps_empty_update_after_move_graded(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture(empty_update_after_move=True)
+        )
+
+        self.assertEqual(
+            _graded_static_press_intervals(
+                contact,
+                move_started,
+                swaps,
+                frames,
+                spans,
+                classifications,
+            ),
+            [],
+        )
+
+    def test_static_press_excludes_one_multi_slot_dwell_gap(self):
+        contact, move_started, swaps, frames, spans, classifications = (
+            static_press_fixture(missing_slots=2)
+        )
+
+        static_press = _graded_static_press_intervals(
+            contact,
+            move_started,
+            swaps,
+            frames,
+            spans,
+            classifications,
+        )
+
+        self.assertEqual(len(static_press), 1)
+        self.assertEqual(static_press[0][1] - static_press[0][0], 24_999_999)
+
+    def test_static_press_takes_precedence_over_touch_down_ramp(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+
+        self.assertEqual(
+            _graded_touch_down_ramp_intervals(
+                contact,
+                swaps,
+                frames,
+                {ramp[0]: "rate-transition"},
+                static_press_intervals={ramp[0]},
+            ),
+            [],
+        )
+
     def test_two_complete_gestures_score_all_four_windows(self):
         write_capture(self.directory)
 
@@ -439,6 +603,16 @@ class LiveFlickScoreTests(unittest.TestCase):
              for gesture in report["gestures"]],
             ["descriptive", "descriptive"],
         )
+        self.assertEqual(report["pooled"]["static_press"], {
+            "count": 0,
+            "interval_ms": [],
+            "gestures": [],
+            "availability": "unavailable",
+        })
+        self.assertEqual(
+            report["slow_interval_evidence"]["move_start"],
+            "unavailable",
+        )
         expected_fast_ns = round(
             math.log(300 / 1_250) / math.log(0.998) * 1_000_000
         )
@@ -457,7 +631,7 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
-            "f6df0e415a58aac54da4326d87db239aec869ee5503055803155419fa7be0d96",
+            "7b8f45e1977e2fc3331d3fadc5ceaa5c0c637606ae38af244bab7c779df0a842",
         )
 
     def test_slow_contact_intervals_have_report_only_classifications(self):

@@ -665,3 +665,66 @@ class MarkerTests(unittest.TestCase):
             "moved": True,
         }])
         self.assertEqual(receipt["conditions"], [{"thermal": 0, "low_power": False}])
+
+    def test_inapp_receipt_prefers_move_marker_and_falls_back_to_press_plan(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "message", "emit-location",
+        )
+        plan = {
+            "workload": "deep-flicks",
+            "dwell_duration": 0.02,
+            "gestures": [{
+                "direction": "reverse",
+                "start_y": 0.07,
+                "end_y": 0.94,
+                "velocity": 4_500,
+                "press_duration": 0.005,
+                "hold_duration": 0,
+            }],
+        }
+
+        def receipt(marker):
+            node = ET.fromstring("<node><schema/></node>")
+            for col in cols:
+                ET.SubElement(
+                    ET.SubElement(node.find("schema"), "col"), "mnemonic"
+                ).text = col
+            rows = [
+                (
+                    "10",
+                    "PerfTouchGestureBegan",
+                    "index=1 direction=18,446,744,073,709,551,615 "
+                    "start_mach=14,000,000 thermal=0 low_power=0",
+                ),
+            ]
+            if marker:
+                rows.append(("25000010", "PerfTouchMoveStarted", "index=1"))
+            rows.append((
+                "30000020",
+                "PerfTouchGestureEnded",
+                "index=1 end_mach=15,000,000",
+            ))
+            for stamp, name, message in rows:
+                node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                    <process><pid>12</pid></process><event-type>Event</event-type>
+                    <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                    <string>DynamicTracing</string><string>{message}</string>
+                    <return-location><uuid>{image}</uuid></return-location></row>"""))
+            root = ET.Element("trace-query-result")
+            root.append(node)
+            return capture.named_perf_receipt(
+                ET.tostring(root), 12, image, "songs", plan
+            )
+
+        exact = receipt(True)
+        self.assertEqual(exact["version"], 3)
+        self.assertEqual(exact["gestures"][0]["move_started_ns"], 25_000_010)
+        self.assertEqual(exact["gestures"][0]["move_start_source"], "signpost")
+        self.assertEqual(exact["gestures"][0]["direction"], "reverse")
+
+        fallback = receipt(False)
+        self.assertEqual(fallback["version"], 3)
+        self.assertEqual(fallback["gestures"][0]["move_started_ns"], 25_000_010)
+        self.assertEqual(fallback["gestures"][0]["move_start_source"], "fallback")
