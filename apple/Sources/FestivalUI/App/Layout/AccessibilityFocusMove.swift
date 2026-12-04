@@ -101,25 +101,6 @@ final class AccessibilityFocusTrace {
     }
 }
 
-/// The trace element itself (Debug, `FST_DEBUG_A11Y_FOCUS_TRACE=1`): 1 pt, nearly clear,
-/// so it never changes a capture, but present in the element tree.
-struct AccessibilityFocusTraceView: View {
-    var body: some View {
-        #if DEBUG
-        if AccessibilityFocusTrace.isEnabled {
-            Text(AccessibilityFocusTrace.shared.last.isEmpty ? "none" : AccessibilityFocusTrace.shared.last)
-                .font(.system(size: 1))
-                .frame(width: 1, height: 1)
-                .opacity(0.02)
-                .allowsHitTesting(false)
-                .accessibilityLabel(AccessibilityFocusTrace.shared.last.isEmpty ? "none" : AccessibilityFocusTrace.shared.last)
-                .accessibilityIdentifier("fst.nav.a11y-focus")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        }
-        #endif
-    }
-}
-
 // MARK: - Anchor
 
 extension View {

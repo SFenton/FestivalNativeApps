@@ -112,48 +112,6 @@ final class UKGlassView: UIView {
     }
 }
 
-/// Groups adjacent glass surfaces so iOS 26 blends and morphs them
-/// (``FestivalGlassGroup``); a plain container before iOS 26.
-final class UKGlassGroupView: UIView {
-    /// Where the glass-decorated children go.
-    let contentView = UIView()
-
-    /// Creates a group.
-    ///
-    /// - Parameter spacing: Distance at which neighbouring glass shapes start to merge.
-    init(spacing: CGFloat? = nil) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        let host: UIView
-        if #available(iOS 26.0, *) {
-            let container = UIGlassContainerEffect()
-            if let spacing { container.spacing = spacing }
-            let view = UIVisualEffectView(effect: container)
-            host = view
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-            view.contentView.addSubview(contentView)
-        } else {
-            host = self
-            addSubview(contentView)
-        }
-        _ = host
-        contentView.translatesAutoresizingMaskIntoConstraints = false
-        guard let parent = contentView.superview else { return }
-        NSLayoutConstraint.activate([
-            contentView.leadingAnchor.constraint(equalTo: parent.leadingAnchor), contentView.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-            contentView.topAnchor.constraint(equalTo: parent.topAnchor), contentView.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-}
-
 extension UIColor {
     /// The colour's alpha component.
     var ukAlpha: CGFloat {

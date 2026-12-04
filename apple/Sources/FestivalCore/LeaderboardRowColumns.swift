@@ -50,8 +50,6 @@ public struct LeaderboardRowColumns: Sendable, Equatable {
 
     // MARK: - Breakpoints
 
-    /// Web `NARROW_BREAKPOINT` / `ACCURACY_BREAKPOINT` (420).
-    public static let narrowBreakpoint: Double = 420
     /// Web `MEDIUM_BREAKPOINT` / `SEASON_BREAKPOINT` (520), shared with ``ScoreRowSeasonPolicy``.
     public static let mediumBreakpoint: Double = ScoreRowSeasonPolicy.breakpoint
     /// Web `MOBILE_BREAKPOINT` (768), from which the song leaderboard shows stars.

@@ -61,21 +61,6 @@ extension DeviceLayout {
         )
     }
 
-    /// Cutout-safe overlay insets (``overlayInsets``) as UIKit insets.
-    var uikitOverlayInsets: UIEdgeInsets {
-        UIEdgeInsets(
-            top: overlayInsets.top, left: overlayInsets.leading,
-            bottom: overlayInsets.bottom, right: overlayInsets.trailing
-        )
-    }
-
-    /// Hardware cutout insets (``cutoutInsets``) as UIKit insets.
-    var uikitCutoutInsets: UIEdgeInsets {
-        UIEdgeInsets(
-            top: cutoutInsets.top, left: cutoutInsets.leading,
-            bottom: cutoutInsets.bottom, right: cutoutInsets.trailing
-        )
-    }
 }
 
 extension DrawerPlacement {
@@ -113,13 +98,4 @@ extension OnDemandSplitPolicy {
     }
 }
 
-extension DeviceLayout {
-    /// ``freeSpan(layoutDirection:)`` for a UIKit layout direction.
-    ///
-    /// - Parameter rightToLeft: Whether the layout is right to left.
-    /// - Returns: The free horizontal span, or nil before the first geometry pass.
-    func uikitFreeSpan(rightToLeft: Bool) -> ClosedRange<CGFloat>? {
-        freeSpan(layoutDirection: rightToLeft ? .rightToLeft : .leftToRight)
-    }
-}
 #endif
