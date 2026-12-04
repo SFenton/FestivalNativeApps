@@ -1,6 +1,8 @@
 """Verify retail identity and the privacy boundary of the live Suggestions host."""
 
+import io
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import json
@@ -14,6 +16,7 @@ import tempfile
 from tools import live_suggestions_capture as capture
 from tools import live_scroll_observation
 from tools.live_flick_score import PAGES
+from tools.tests.test_live_flick_score import write_capture
 
 
 class ReportTests(unittest.TestCase):
@@ -91,6 +94,70 @@ class ReportTests(unittest.TestCase):
                 "page": "songs",
                 "gestures": receipt["gestures"],
             })
+
+    def test_exported_xml_and_rescore_support_gzip_artifacts(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "capture-metadata.json").write_text(json.dumps({
+                "surface": "suggestions",
+                "driver": "inapp",
+                "gesture_pattern": "forward,forward",
+                "marker_image_uuids": ["AABBCCDD"],
+            }))
+            compressed_source = directory / "coreanimation-lifetime-interval.xml"
+            exports = directory / "exports"
+            exports.mkdir()
+            saved = exports / compressed_source.name
+            compressed_source.rename(saved)
+            capture.persist_exported_xml(
+                saved, directory, threshold=saved.stat().st_size - 1
+            )
+
+            report = capture.rescore_capture(directory)
+
+            self.assertEqual(report["cadence"]["status"], "pass")
+            self.assertTrue(
+                (directory / "coreanimation-lifetime-interval.xml.gz").is_file()
+            )
+            output = directory / "report.rescore.json"
+            capture.save_report(output, report)
+            self.assertEqual(json.loads(output.read_text()), report)
+
+    def test_rescore_reports_missing_frame_export_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "coreanimation-lifetime-interval.xml").unlink()
+            stderr = io.StringIO()
+
+            with redirect_stderr(stderr):
+                status = capture.main(["rescore", str(directory)])
+
+            self.assertEqual(status, 2)
+            self.assertIn(
+                "Unscored: Cannot rescore: missing "
+                "coreanimation-lifetime-interval.xml (or .gz).",
+                stderr.getvalue(),
+            )
+            self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_rescore_in_place_replaces_both_report_forms(self):
+        with tempfile.TemporaryDirectory() as private:
+            directory = Path(private)
+            write_capture(directory)
+            (directory / "capture-metadata.json").write_text(json.dumps({
+                "surface": "suggestions",
+                "driver": "inapp",
+            }))
+            (directory / "report.json").write_text(json.dumps({"cadence": {"status": "miss"}}))
+            (directory / "report.md").write_text("old")
+
+            status = capture.main(["rescore", str(directory), "--in-place"])
+
+            self.assertEqual(status, 0)
+            self.assertEqual(json.loads((directory / "report.json").read_text())["cadence"]["status"], "pass")
+            self.assertIn("Status: `pass`", (directory / "report.md").read_text())
 
     def test_harness_defaults_to_inapp_and_preserves_xctest_override(self):
         root = Path(__file__).resolve().parents[2]
@@ -268,6 +335,9 @@ class MarkerTests(unittest.TestCase):
         reset=False,
         reset_timed_out=False,
         reset_timeout=False,
+        hold=False,
+        hold_reason=3,
+        coast=True,
     ):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
@@ -279,11 +349,14 @@ class MarkerTests(unittest.TestCase):
         rows = [
             ("10", "Begin", "NativePageDrag", "7", "route=15"),
             ("20", "End", "NativePageDrag", "7", "route=15 completed=1 travel=180"),
-            ("20", "Begin", "NativePageCoast", "8",
-             "route=15 velocity=1,250 rate=998,000"),
-            ("30", "End", "NativePageCoast", "8",
-             "route=15 completed=1 direction=1 travel=720"),
         ]
+        if coast:
+            rows.extend([
+                ("20", "Begin", "NativePageCoast", "8",
+                 "route=15 velocity=1,250 rate=998,000"),
+                ("30", "End", "NativePageCoast", "8",
+                 "route=15 completed=1 direction=1 travel=720"),
+            ])
         if boundary:
             rows.append((
                 "25",
@@ -309,6 +382,17 @@ class MarkerTests(unittest.TestCase):
                 "",
                 "index=1 waited_ms=2,001",
             ))
+        if hold:
+            rows.extend([
+                ("20", "Begin", "NativeDragRateHold", "9", ""),
+                (
+                    "145",
+                    "End",
+                    "NativeDragRateHold",
+                    "9",
+                    f"reason={hold_reason} heldMs=125",
+                ),
+            ])
         for stamp, event_type, name, identifier, message in rows:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
                 <process><pid>12</pid></process><event-type>{event_type}</event-type>
@@ -339,6 +423,16 @@ class MarkerTests(unittest.TestCase):
                 self.page_export(image), 12, "00112233-4455-6677-8899-AABBCCDDEEFF",
                 "suggestions",
             )
+
+    def test_shared_page_intervals_preserve_a_contact_without_a_coast(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, coast=False), 12, image, "suggestions"
+        )
+
+        self.assertEqual(parsed["contacts"][0]["travel"], 180)
+        self.assertEqual(parsed["coasts"], [])
 
     def test_shared_coast_boundary_is_attributed_by_signpost_identity(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"
@@ -380,6 +474,35 @@ class MarkerTests(unittest.TestCase):
             "time_ns": 8,
             "waited_ms": 2_001,
         }])
+
+    def test_native_drag_rate_hold_parses_numeric_release_diagnostic(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        parsed = capture.named_page_intervals(
+            self.page_export(image, hold=True, hold_reason=3),
+            12,
+            image,
+            "suggestions",
+        )
+
+        self.assertEqual(parsed["holds"], [{
+            "coast_index": 1,
+            "start_ns": 20,
+            "end_ns": 145,
+            "reason": 3,
+            "held_ms": 125,
+        }])
+
+    def test_native_drag_rate_hold_rejects_unknown_reasons(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+
+        with self.assertRaisesRegex(capture.CaptureError, "hold end metadata"):
+            capture.named_page_intervals(
+                self.page_export(image, hold=True, hold_reason=8),
+                12,
+                image,
+                "suggestions",
+            )
 
     def test_timed_out_driver_reset_requires_its_timeout_marker(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"

@@ -1,0 +1,72 @@
+{
+  "version": 4,
+  "contacts": [
+    {
+      "completed": true,
+      "end_ns": 9937767875,
+      "index": 1,
+      "route": 1,
+      "start_ns": 9747737208,
+      "travel": 750
+    },
+    {
+      "completed": false,
+      "end_ns": 20493993875,
+      "index": 2,
+      "route": 1,
+      "start_ns": 20318798625,
+      "travel": 0
+    },
+    {
+      "completed": true,
+      "end_ns": 23011459000,
+      "index": 3,
+      "route": 1,
+      "start_ns": 22844620500,
+      "travel": -716
+    }
+  ],
+  "coasts": [
+    {
+      "completed": true,
+      "deceleration_rate_ppm": 998000,
+      "direction": 1,
+      "end_ns": 10873511791,
+      "index": 1,
+      "release_velocity_pt_s": 4422,
+      "route": 1,
+      "start_ns": 9937786583,
+      "travel": 9440
+    },
+    {
+      "completed": true,
+      "deceleration_rate_ppm": 998000,
+      "direction": -1,
+      "end_ns": 23333724500,
+      "index": 2,
+      "release_velocity_pt_s": -4407,
+      "route": 1,
+      "start_ns": 23011746208,
+      "travel": -1061
+    }
+  ],
+  "boundaries": [
+    {
+      "coast_index": 1,
+      "time_ns": 10095978625
+    }
+  ],
+  "resets": [],
+  "reset_wait_timeouts": [
+    {
+      "gesture_index": 2,
+      "time_ns": 12263011208,
+      "waited_ms": 2017
+    },
+    {
+      "gesture_index": 3,
+      "time_ns": 22818967666,
+      "waited_ms": 2015
+    }
+  ]
+}

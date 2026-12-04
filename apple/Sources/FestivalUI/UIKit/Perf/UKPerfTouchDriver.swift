@@ -65,6 +65,13 @@ enum UKPerfTouchDriver {
 
 // MARK: - Page registry
 
+/// Perf-only content-extension signal exposed by a native page's scroll owner.
+@MainActor
+protocol UKPerfTouchContentExtending: AnyObject {
+    /// Whether another continuation can still grow the owner's scroll range.
+    var ukPerfCanExtendContent: Bool { get }
+}
+
 /// Fixed route contracts that can be added without changing touch injection.
 @MainActor
 private struct UKPerfTouchPage {
@@ -188,6 +195,12 @@ private struct UKPerfTouchPage {
             pending.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    func canExtendContent(for scroll: UIScrollView) -> Bool {
+        guard let owner = Self.controller(owning: scroll)
+            as? any UKPerfTouchContentExtending else { return false }
+        return owner.ukPerfCanExtendContent
     }
 
     private static func controller(owning view: UIView) -> UIViewController? {
@@ -320,7 +333,24 @@ private final class UKPerfTouchRun {
         var needsReset = gesture.direction == .forward
             ? range.maximum - offset < required
             : offset - range.minimum < required
-        while needsReset, (reservesModeledForwardCoast || !allowBoundaryReset),
+        let waitsForForwardExtension = plan.workload.isDeep && gesture.direction == .forward
+        let shouldWait = UKPerfTouchRangeWaitPolicy.shouldWait(
+            workload: plan.workload,
+            direction: gesture.direction,
+            canExtendContent: page.canExtendContent(for: scroll)
+        )
+        if needsReset, waitsForForwardExtension, !shouldWait {
+            let available = gesture.direction == .forward
+                ? range.maximum - offset
+                : offset - range.minimum
+            UKPerfTouchTrace.rangeWaitSkipped(
+                index: index,
+                requiredPoints: required,
+                availablePoints: max(0, available)
+            )
+            return
+        }
+        while needsReset, (shouldWait || !allowBoundaryReset),
               CACurrentMediaTime() < deadline {
             try await Task.sleep(for: .milliseconds(50))
             range = scrollOffsetRange(scroll)
@@ -329,7 +359,7 @@ private final class UKPerfTouchRun {
                 ? range.maximum - offset < required
                 : offset - range.minimum < required
         }
-        if needsReset, reservesModeledForwardCoast {
+        if needsReset, shouldWait {
             let available = gesture.direction == .forward
                 ? range.maximum - offset
                 : offset - range.minimum
@@ -984,6 +1014,22 @@ enum UKPerfTouchTrace {
         )
         write(
             "FST_PERF_RANGE_WAIT_TIMEOUT index=\(index) "
+                + "required=\(Int(requiredPoints.rounded())) "
+                + "available=\(Int(availablePoints.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func rangeWaitSkipped(index: Int, requiredPoints: Double, availablePoints: Double) {
+        os_signpost(
+            .event, log: log, name: "PerfDeepForwardRangeWaitSkipped",
+            "index=%{public}d required=%{public}d available=%{public}d",
+            Int32(index),
+            Int32(requiredPoints.rounded()),
+            Int32(availablePoints.rounded())
+        )
+        write(
+            "FST_PERF_RANGE_WAIT_SKIPPED index=\(index) "
                 + "required=\(Int(requiredPoints.rounded())) "
                 + "available=\(Int(availablePoints.rounded()))"
         )

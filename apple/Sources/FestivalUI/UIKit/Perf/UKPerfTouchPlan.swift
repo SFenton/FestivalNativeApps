@@ -18,6 +18,24 @@ enum UKPerfTouchDirection: String, Codable, Sendable {
     case reverse
 }
 
+/// Pure policy for waiting on content extension before a deep forward gesture.
+struct UKPerfTouchRangeWaitPolicy {
+    /// Resolves whether a forward gesture may gain more range while the owner loads content.
+    ///
+    /// - Parameters:
+    ///   - workload: Active synthetic workload.
+    ///   - direction: Gesture movement direction.
+    ///   - canExtendContent: Whether the current page owner can still append content.
+    /// - Returns: `true` only for a deep forward gesture on an extensible owner.
+    static func shouldWait(
+        workload: UKPerfTouchWorkload,
+        direction: UKPerfTouchDirection,
+        canExtendContent: Bool
+    ) -> Bool {
+        workload.isDeep && direction == .forward && canExtendContent
+    }
+}
+
 /// Pure scroll-state policy used before the perf driver repositions a list.
 struct UKPerfTouchScrollRest {
     private static let stabilityTolerance = 0.001
