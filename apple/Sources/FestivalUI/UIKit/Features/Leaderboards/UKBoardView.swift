@@ -192,6 +192,7 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
 /// card (leaderboard-row R10). Headers scroll with the rows.
 @MainActor
 final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource {
+    private static let headReuseIdentifierCapacity = 12
     private enum Section: Hashable { case head, rows, tail }
     private struct Item: Hashable {
         let id: String
@@ -210,6 +211,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private let listHost = UIView()
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var bottomEdge: UKScrollEdge?
+    private var headReuseIdentifiers = UKIdentityReusePool<String>(
+        identifierPrefix: "UKBoardHostCell", capacity: UKBoardView.headReuseIdentifierCapacity
+    )
     private var heads: [String: UIView] = [:]
     private var headOrder: [String] = []
     private var tailOrder: [String] = []
@@ -307,7 +311,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         collectionView.alwaysBounceVertical = true
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
-        collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.reuseIdentifier)
+        headReuseIdentifiers.allIdentifiers.forEach {
+            collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: $0)
+        }
         collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.bareReuseIdentifier)
         collectionView.register(UKScoreBlockCell.self, forCellWithReuseIdentifier: UKScoreBlockCell.reuse)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -400,7 +406,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
                 return cell
             }
             let cell = collectionView.dequeueReusableCell(
-                withReuseIdentifier: UKBoardHostCell.reuseIdentifier, for: indexPath
+                withReuseIdentifier: headReuseIdentifiers.identifier(for: item.id), for: indexPath
             ) as! UKBoardHostCell
             if let view = heads[item.id] { cell.host(view) }
             return cell
@@ -422,6 +428,9 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         let nextHeadOrder = headViews.map(\.id)
         let nextRowOrder = rowItems.map(\.id)
         let nextTailOrder = tailViews.map(\.id)
+        (nextHeadOrder + nextTailOrder).forEach {
+            _ = headReuseIdentifiers.identifier(for: $0)
+        }
         if headOrder != nextHeadOrder || rowOrder != nextRowOrder || tailOrder != nextTailOrder {
             collectionView.ukScrollReflowIntentDidChange()
         }

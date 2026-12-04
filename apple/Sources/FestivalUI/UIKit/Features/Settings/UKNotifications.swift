@@ -4,33 +4,6 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
-/// A bounded set of stable reuse identifiers for a small Notifications feed.
-struct UKNotificationReuseIdentifierPool {
-    static let capacity = 60
-    private static let dedicatedCapacity = capacity - 1
-    private static let overflowIdentifier = reuseIdentifier(at: capacity - 1)
-
-    /// All identifiers UIKit must know before the diffable data source dequeues cells.
-    static let registeredIdentifiers = (0..<capacity).map(reuseIdentifier(at:))
-
-    private var identifiersByNotification: [String: String] = [:]
-
-    /// Returns one stable identifier for a notification, sharing the final slot beyond the cap.
-    mutating func reuseIdentifier(for notificationID: String) -> String {
-        if let identifier = identifiersByNotification[notificationID] { return identifier }
-        guard identifiersByNotification.count < Self.dedicatedCapacity else {
-            return Self.overflowIdentifier
-        }
-        let identifier = Self.registeredIdentifiers[identifiersByNotification.count]
-        identifiersByNotification[notificationID] = identifier
-        return identifier
-    }
-
-    private static func reuseIdentifier(at index: Int) -> String {
-        "UKNotificationCell.\(index)"
-    }
-}
-
 // MARK: - Sheet page
 
 /// The Notifications sheet (``NotificationsSheet``), the native port of the web's
@@ -56,7 +29,9 @@ final class UKNotificationsViewController:
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
-    private var reuseIdentifiers = UKNotificationReuseIdentifierPool()
+    private var reuseIdentifiers = UKIdentityReusePool<String>(
+        identifierPrefix: "UKNotificationCell", capacity: 60
+    )
     private var startsAtCoverPinLine = false
     private var needsVisibleEntrance = false
 
@@ -127,11 +102,11 @@ final class UKNotificationsViewController:
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor), collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collection.topAnchor.constraint(equalTo: view.topAnchor), collection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        UKNotificationReuseIdentifierPool.registeredIdentifiers.forEach {
+        reuseIdentifiers.allIdentifiers.forEach {
             collection.register(UKNotificationCell.self, forCellWithReuseIdentifier: $0)
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [unowned self] collection, indexPath, id in
-            let identifier = reuseIdentifiers.reuseIdentifier(for: id)
+            let identifier = reuseIdentifiers.identifier(for: id)
             let cell = collection.dequeueReusableCell(
                 withReuseIdentifier: identifier, for: indexPath
             ) as! UKNotificationCell
@@ -297,7 +272,7 @@ final class UKNotificationsViewController:
             snapshot.appendSections([section])
             snapshot.appendItems(older, toSection: section)
         }
-        snapshot.itemIdentifiers.forEach { _ = reuseIdentifiers.reuseIdentifier(for: $0) }
+        snapshot.itemIdentifiers.forEach { _ = reuseIdentifiers.identifier(for: $0) }
         let existing = Set(dataSource.snapshot().itemIdentifiers)
         snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false)
@@ -425,7 +400,7 @@ final class UKNotificationHeader: UICollectionReusableView {
 /// with bold runs, flag chips, and the trailing unread dot / chevron column. The row reads as
 /// one element, "title. message", followed by the flag labels.
 @MainActor
-final class UKNotificationCell: UKSelfSizingCell {
+final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private enum Layout {
         static let horizontalInset: CGFloat = 16
         static let verticalInset: CGFloat = 21 // SwiftUI row padding (6) plus the plain List's inset (15).
@@ -435,33 +410,18 @@ final class UKNotificationCell: UKSelfSizingCell {
         static let unreadDiameter: CGFloat = 9 + 2 // Include the outward half of the 2 pt stroke.
     }
 
-    private struct TraitInputs: Equatable {
-        let preferredContentSizeCategory: UIContentSizeCategory
-        let legibilityWeight: UILegibilityWeight
-        let accessibilityContrast: UIAccessibilityContrast
-        let userInterfaceStyle: UIUserInterfaceStyle
-        let userInterfaceLayoutDirection: UITraitEnvironmentLayoutDirection
-        let horizontalSizeClass: UIUserInterfaceSizeClass
-        let verticalSizeClass: UIUserInterfaceSizeClass
-        let displayScale: CGFloat
-
-        init(_ traits: UITraitCollection) {
-            preferredContentSizeCategory = traits.preferredContentSizeCategory
-            legibilityWeight = traits.legibilityWeight
-            accessibilityContrast = traits.accessibilityContrast
-            userInterfaceStyle = traits.userInterfaceStyle
-            userInterfaceLayoutDirection = traits.layoutDirection
-            horizontalSizeClass = traits.horizontalSizeClass
-            verticalSizeClass = traits.verticalSizeClass
-            displayScale = traits.displayScale
-        }
-    }
-
-    private struct BindingKey: Equatable {
+    struct BindingKey: Equatable {
         let notification: AppNotification
         let isUnread: Bool
         let session: ObjectIdentifier
-        let traits: TraitInputs
+        let traits: UKRenderedTraitInputs
+    }
+
+    private struct FittedHeightKey: Equatable {
+        let binding: BindingKey
+        let width: CGFloat
+        let availableWidth: CGFloat
+        let traits: UKRenderedTraitInputs
     }
 
     /// Web `UNREAD_DOT_COLOR` (#FACC15).
@@ -481,7 +441,8 @@ final class UKNotificationCell: UKSelfSizingCell {
     private var proxyID = ""
     private var railMedia: NotificationMedia?
     private var railSession: ObjectIdentifier?
-    private var bindingKey: BindingKey?
+    private var fittedHeights = UKFittedHeightCache<FittedHeightKey>()
+    var ukLastBindingKey: BindingKey?
     private var boundSession: FestivalSession?
 
     #if DEBUG
@@ -586,12 +547,11 @@ final class UKNotificationCell: UKSelfSizingCell {
             notification: notification,
             isUnread: isUnread,
             session: ObjectIdentifier(session),
-            traits: TraitInputs(traitCollection)
+            traits: UKRenderedTraitInputs(traitCollection)
         )
         proxy.onActivate = open
         boundSession = session
-        guard key != bindingKey else { return }
-        bindingKey = key
+        guard ukBindingDidChange(key) else { return }
         #if DEBUG
         debugFullConfigureCount += 1
         #endif
@@ -608,7 +568,7 @@ final class UKNotificationCell: UKSelfSizingCell {
     }
 
     private func rebindForTraitChange() {
-        guard let bindingKey, let boundSession, let open = proxy.onActivate else { return }
+        guard let bindingKey = ukLastBindingKey, let boundSession, let open = proxy.onActivate else { return }
         configure(
             notification: bindingKey.notification,
             isUnread: bindingKey.isUnread,
@@ -726,7 +686,24 @@ final class UKNotificationCell: UKSelfSizingCell {
         let safe = contentView.safeAreaInsets
         let padding = max(Layout.horizontalInset, safe.left) + max(Layout.horizontalInset, safe.right)
         let inset = padding + Layout.railWidth + Layout.spacing * 2 + action
-        flags.availableWidth = max(0, layoutAttributes.size.width - inset)
+        let availableWidth = max(0, layoutAttributes.size.width - inset)
+        flags.availableWidth = availableWidth
+        let result = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
+        if let binding = ukLastBindingKey {
+            let key = FittedHeightKey(
+                binding: binding,
+                width: layoutAttributes.size.width,
+                availableWidth: availableWidth,
+                traits: UKRenderedTraitInputs(traitCollection)
+            )
+            if let height = fittedHeights.value(for: key) {
+                result.size.height = height
+                return result
+            }
+            let fitted = super.preferredLayoutAttributesFitting(layoutAttributes)
+            fittedHeights.set(fitted.size.height, for: key)
+            return fitted
+        }
         return super.preferredLayoutAttributesFitting(layoutAttributes)
     }
 }
