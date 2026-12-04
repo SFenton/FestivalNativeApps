@@ -17,7 +17,9 @@ Usage:
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
     [--workload flicks|sustained-drags|deep-flicks|deep-drags] \
-    [--gesture-plan plan.json]
+    [--dwell-ms 80] \
+    [--gesture-plan plan.json] \
+    [--dry-run]
 
 Build and sign FestivalMobile Release, install it in place on
 $FST_PERF_DEVICE_UDID (or the authorized iPhone 18 Pro default), open the named
@@ -44,6 +46,7 @@ PATTERN_SET=0
 VELOCITY="700"
 VELOCITY_SET=0
 WORKLOAD="flicks"
+DWELL_MS=""
 GESTURE_PLAN=""
 DRIVER="inapp"
 while [[ $# -gt 0 ]]; do
@@ -66,6 +69,10 @@ while [[ $# -gt 0 ]]; do
       WORKLOAD="${2:-}"
       shift 2
       ;;
+    --dwell-ms)
+      DWELL_MS="${2:-}"
+      shift 2
+      ;;
     --gesture-plan)
       GESTURE_PLAN="${2:-}"
       shift 2
@@ -73,6 +80,10 @@ while [[ $# -gt 0 ]]; do
     --driver)
       DRIVER="${2:-}"
       shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
       ;;
     --help|-h)
       usage
@@ -119,12 +130,25 @@ if [[ "$DRIVER" != "inapp" && "$DRIVER" != "xctest" ]]; then
   echo "Driver must be inapp or xctest." >&2
   exit 2
 fi
+if [[ -n "$DWELL_MS" ]]; then
+  if [[ "$DRIVER" != "inapp" ]]; then
+    echo "Dwell requires the in-app driver." >&2
+    exit 2
+  fi
+  if [[ ! "$DWELL_MS" =~ ^[0-9]+([.][0-9]+)?$ ]] \
+      || ! awk -v value="$DWELL_MS" 'BEGIN { exit !(value >= 0 && value <= 300) }'; then
+    echo "Dwell must be between 0 and 300 milliseconds." >&2
+    exit 2
+  fi
+fi
 if [[ "$DRIVER" == "xctest" && ("$WORKLOAD" == "deep-flicks" || "$WORKLOAD" == "deep-drags") ]]; then
   echo "Deep workloads require the in-app driver." >&2
   exit 2
 fi
 if (( PATTERN_SET == 0 )); then
-  if [[ "$WORKLOAD" == "deep-flicks" || "$WORKLOAD" == "deep-drags" ]]; then
+  if [[ "$WORKLOAD" == "deep-flicks" ]]; then
+    PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
+  elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
   fi
 fi
@@ -171,16 +195,18 @@ else
 fi
 SOURCE_DIR="$RUN/source"
 
-PYTHONPATH="$ROOT/tools" python3 - "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" <<'PY'
+PYTHONPATH="$ROOT/tools" python3 - \
+  "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" "$DWELL_MS" <<'PY'
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
-pattern, velocity, workload, plan_value = sys.argv[1:]
+pattern, velocity, workload, plan_value, dwell_ms = sys.argv[1:]
 validated_gesture_plan(
     plan_value or None,
     pattern=pattern,
     velocity=float(velocity),
     workload=workload,
+    dwell_ms=float(dwell_ms) if dwell_ms else None,
 )
 PY
 
@@ -194,6 +220,7 @@ page=$PAGE
 flick_pattern=$PATTERN
 flick_velocity=$VELOCITY
 workload=$WORKLOAD
+dwell_ms=${DWELL_MS:-0}
 driver=$DRIVER
 gesture_plan=${GESTURE_PLAN:-<generated>}
 device=\${FST_PERF_DEVICE_UDID:-$DEFAULT_DEVICE_UDID}
@@ -282,20 +309,21 @@ BINARY_SHA256="$(shasum -a 256 "$BINARY" | awk '{print $1}')"
 PYTHONPATH="$ROOT/tools" python3 - \
   "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
   "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" \
-  "$WORKLOAD" "$GESTURE_PLAN" "$DRIVER" <<'PY'
+  "$WORKLOAD" "$GESTURE_PLAN" "$DRIVER" "$DWELL_MS" <<'PY'
 import json
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
 (
     path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity,
-    workload, plan_value, driver,
+    workload, plan_value, driver, dwell_ms,
 ) = sys.argv[1:]
 plan = validated_gesture_plan(
     plan_value or None,
     pattern=pattern,
     velocity=float(velocity),
     workload=workload,
+    dwell_ms=float(dwell_ms) if dwell_ms else None,
 )
 with open(path, "x", encoding="utf-8") as stream:
     json.dump({
@@ -349,6 +377,7 @@ export FST_FLICK_PAGE="$PAGE"
 export FST_FLICK_PATTERN="$PATTERN"
 export FST_FLICK_VELOCITY="$VELOCITY"
 export FST_FLICK_WORKLOAD="$WORKLOAD"
+export FST_FLICK_DWELL_MS="$DWELL_MS"
 export FST_FLICK_GESTURE_PLAN="$GESTURE_PLAN"
 export FST_FLICK_UUID="$MACH_O_UUID"
 export FST_FLICK_REPORT="$REPORT"
@@ -384,6 +413,9 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
         --flick-velocity "$FST_FLICK_VELOCITY"
         --workload "$FST_FLICK_WORKLOAD"
       )
+    fi
+    if [[ -n "$FST_FLICK_DWELL_MS" ]]; then
+      plan_args+=(--dwell-ms "$FST_FLICK_DWELL_MS")
     fi
     if [[ "$FST_FLICK_DRIVER" == "inapp" ]]; then
       python3 "$FST_FLICK_ROOT/tools/live_suggestions_capture.py" inapp-record \

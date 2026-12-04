@@ -32,7 +32,10 @@ class ReportTests(unittest.TestCase):
                 "hold_duration": 0,
             }],
         }
-        self.assertEqual(capture.validated_gesture_plan(plan), plan)
+        self.assertEqual(
+            capture.validated_gesture_plan(plan),
+            {**plan, "dwell_duration": 0},
+        )
         plan["gestures"][0]["end_y"] = 0.8
         with self.assertRaisesRegex(capture.CaptureError, "out of bounds"):
             capture.validated_gesture_plan(plan)
@@ -40,10 +43,11 @@ class ReportTests(unittest.TestCase):
     def test_deep_flick_plan_has_realistic_chained_contacts(self):
         plan = capture.validated_gesture_plan(None, workload="deep-flicks")
 
-        self.assertEqual(len(plan["gestures"]), 16)
+        self.assertEqual(plan["dwell_duration"], 0)
+        self.assertEqual(len(plan["gestures"]), 18)
         self.assertEqual(
             [gesture["direction"] for gesture in plan["gestures"]],
-            ["forward"] * 12 + ["reverse"] * 4,
+            ["forward"] * 14 + ["reverse"] * 4,
         )
         self.assertTrue(all(gesture["velocity"] == 4_500 for gesture in plan["gestures"]))
         self.assertTrue(all(gesture["gap_after"] == 0.3 for gesture in plan["gestures"]))
@@ -54,6 +58,22 @@ class ReportTests(unittest.TestCase):
             ) <= 0.16
             for gesture in plan["gestures"]
         ))
+
+    def test_gesture_plan_encodes_and_bounds_dwell_duration(self):
+        plan = capture.validated_gesture_plan(
+            None,
+            pattern="forward",
+            workload="deep-flicks",
+            dwell_ms=80,
+        )
+        self.assertEqual(plan["dwell_duration"], 0.08)
+        with self.assertRaisesRegex(capture.CaptureError, "0-300"):
+            capture.validated_gesture_plan(
+                None,
+                pattern="forward",
+                workload="deep-flicks",
+                dwell_ms=301,
+            )
 
     def test_only_complete_private_output_is_published_and_never_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -182,8 +202,27 @@ class ReportTests(unittest.TestCase):
             cwd=root, check=True, text=True, capture_output=True,
         ).stdout
         self.assertIn("flick_velocity=4500", deep)
-        self.assertEqual(deep.count("forward"), 12)
+        self.assertEqual(deep.count("forward"), 14)
         self.assertEqual(deep.count("reverse"), 4)
+        dwell = subprocess.run(
+            common + ["--workload", "deep-flicks", "--dwell-ms", "80"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("dwell_ms=80", dwell)
+        invalid_dwell = subprocess.run(
+            common + ["--dwell-ms", "301"],
+            cwd=root, text=True, capture_output=True,
+        )
+        self.assertEqual(invalid_dwell.returncode, 2)
+        self.assertIn("between 0 and 300", invalid_dwell.stderr)
+        trailing_dry_run = subprocess.run(
+            [
+                str(script), "HEAD", "driver-trailing-dry-run",
+                "--page", "songs", "--dry-run",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("driver=inapp", trailing_dry_run)
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]

@@ -707,12 +707,22 @@ def validate_flick_pattern(value):
     return ",".join(tokens)
 
 
-def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flicks"):
+def validated_gesture_plan(
+    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None
+):
     """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
+    if dwell_ms is not None:
+        require(
+            isinstance(dwell_ms, (int, float))
+            and not isinstance(dwell_ms, bool)
+            and math.isfinite(dwell_ms)
+            and 0 <= dwell_ms <= 300,
+            "Dwell must be 0-300 milliseconds.",
+        )
     if value is None:
         deep = workload in {"deep-flicks", "deep-drags"}
         directions = (
-            ["forward"] * 12 + ["reverse"] * 4
+            ["forward"] * (14 if workload == "deep-flicks" else 12) + ["reverse"] * 4
             if deep and pattern is None
             else validate_flick_pattern(pattern).split(",")
         )
@@ -729,6 +739,7 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
                 "Native gesture velocity must be 250-10000 points/second.")
         value = {
             "workload": workload,
+            "dwell_duration": (dwell_ms or 0) / 1_000,
             "gestures": [
                 {
                     "direction": direction,
@@ -750,10 +761,24 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             value = json.loads(path.read_text(encoding="utf-8"))
         else:
             value = json.loads(value)
-    require(isinstance(value, dict) and set(value) == {"workload", "gestures"},
-            "Gesture plan must contain workload and gestures only.")
+    require(
+        isinstance(value, dict)
+        and set(value) >= {"workload", "gestures"}
+        and set(value) <= {"workload", "dwell_duration", "gestures"},
+        "Gesture plan must contain workload and gestures, with optional dwell_duration.",
+    )
+    if dwell_ms is not None:
+        value = {**value, "dwell_duration": dwell_ms / 1_000}
     require(value["workload"] in {"flicks", "sustained-drags", "deep-flicks", "deep-drags"},
             "Gesture plan workload must be flicks, sustained-drags, deep-flicks or deep-drags.")
+    dwell_duration = value.get("dwell_duration", 0)
+    require(
+        isinstance(dwell_duration, (int, float))
+        and not isinstance(dwell_duration, bool)
+        and math.isfinite(dwell_duration)
+        and 0 <= dwell_duration <= 0.3,
+        "Dwell duration must be 0-300 milliseconds.",
+    )
     gestures = value["gestures"]
     require(isinstance(gestures, list) and 1 <= len(gestures) <= 20,
             "Gesture plan must contain 1-20 gestures.")
@@ -791,7 +816,11 @@ def validated_gesture_plan(value, *, pattern=None, velocity=None, workload="flic
             "Gesture plan values are out of bounds.",
         )
         clean.append({key: gesture[key] for key in (*required, *optional) if key in gesture})
-    return {"workload": value["workload"], "gestures": clean}
+    return {
+        "workload": value["workload"],
+        "dwell_duration": dwell_duration,
+        "gestures": clean,
+    }
 
 
 def export_receipt(result, directory, *, flick_page=None):
@@ -1225,7 +1254,7 @@ def inapp_record(
         "driver": "inapp",
         "driver_caveat": (
             "In-process touches bypass backboardd's HID touch-rate boost; the driver "
-            "pre-arms its 120 Hz forcing link one frame before touch-began; "
+            "pre-arms its 120 Hz UI update link for three updates before touch-began; "
             "compare only with in-app-driver captures, not XCTest numbers."
         ),
         "conditions_at_drag_start": conditions,
@@ -1300,30 +1329,51 @@ def save_flick_markdown(path, report, *, replace=False):
         f"- Release velocities: `{','.join(map(str, report.get('release_velocities_pt_s', [])))}` pt/s",
         f"- Maximum witnessed scroll depth: `{cadence.get('max_scroll_depth_pt', 0)}` pt",
         f"- Continuation batches loaded: `{cadence.get('continuation_batches_loaded', 0)}`",
+        "- Slow-interval evidence: "
+        f"`display-swap={cadence.get('slow_interval_evidence', {}).get('display_swap', 'missing')}` "
+        f"`commit-signposts={cadence.get('slow_interval_evidence', {}).get('commit_signposts', 'missing')}`",
+        "- Touch-down-ramp: "
+        f"`{cadence.get('slow_interval_evidence', {}).get('touch_down_ramp', 'unavailable')}` "
+        f"({cadence.get('pooled', {}).get('touch_down_ramp', {}).get('count', 0)} excluded)",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
         "## Pooled",
         "",
-        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Batches | Artwork | Publication | Notice |",
-        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Window | Role | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Batches | Artwork | Publication | Notice |",
+        "|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
 
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
-    for name in ("contact", "fast-coast", "post-boundary", "tail"):
+    for name in ("contact_raw", "contact", "fast-coast", "post-boundary", "tail"):
         window = cadence.get("pooled", {}).get(name)
         if window is None:
             continue
         markers = window["marker_counts"]
+        classifications = window["slow_interval_classification_counts"]
         lines.append(
             f"| {name} | {window['gate_role']} | {window['measurement_status']} | "
             f"{window['interval_count']} | {milliseconds(window['p95_ns'])} | "
             f"{milliseconds(window['p99_ns'])} | {milliseconds(window['max_ns'])} | "
-            f"{window['over_budget_count']} | {markers['batch-append']} | "
+            f"{window['over_budget_count']} | {classifications['hole']} | "
+            f"{classifications['rate-transition']} | {classifications['app-late']} | "
+            f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
+
+    ramp = cadence.get("pooled", {}).get("touch_down_ramp", {})
+    if ramp:
+        lines.extend([
+            "",
+            "## Touch-down-ramp (strict exclusion)",
+            "",
+            f"- Availability: `{ramp.get('availability', 'unavailable')}`",
+            f"- Count: `{ramp.get('count', 0)}`",
+            f"- Interval ms: `{ramp.get('interval_ms', [])}`",
+            f"- Gestures: `{ramp.get('gestures', [])}`",
+        ])
 
     hitches = [
         (window_name, hitch)
@@ -1335,15 +1385,15 @@ def save_flick_markdown(path, report, *, replace=False):
             "",
             "## Hitch attribution",
             "",
-            "| Window | Gesture | Start from gesture (ms) | End from gesture (ms) | Interval |",
-            "|:---|---:|---:|---:|---:|",
+            "| Window | Gesture | Start from gesture (ms) | End from gesture (ms) | Interval | Classification |",
+            "|:---|---:|---:|---:|---:|:---|",
         ])
         for window_name, hitch in hitches:
             lines.append(
                 f"| {window_name} | {hitch['gesture']} | "
                 f"{hitch['gesture_offset_start_ms']:.3f} | "
                 f"{hitch['gesture_offset_end_ms']:.3f} | "
-                f"{hitch['interval_ms']:.3f} ms |"
+                f"{hitch['interval_ms']:.3f} ms | `{hitch['classification']}` |"
             )
 
     marker_events = [
@@ -1411,22 +1461,29 @@ def save_flick_markdown(path, report, *, replace=False):
         "",
         "## Per-gesture detail (descriptive)",
         "",
-        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Travel pt | Batches | Artwork | Publication | Notice |",
-        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Gesture | Coast | Window | Status | Intervals | p95 | p99 | Max | >8.3833 ms | Hole | Rate | App late | Unknown | Travel pt | Batches | Artwork | Publication | Notice |",
+        "|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ])
     for gesture in cadence.get("gestures", []):
         for name in (
-            "contact", "fast-coast", "post-boundary", "tail", "fixed-400ms", "moving"
+            "contact_raw", "contact", "fast-coast", "post-boundary", "tail",
+            "fixed-400ms", "moving"
         ):
+            if name not in gesture["windows"]:
+                continue
             window = gesture["windows"][name]
             markers = window["marker_counts"]
+            classifications = window["slow_interval_classification_counts"]
             travel = "-" if window["travel_pt"] is None else str(window["travel_pt"])
             lines.append(
                 f"| {gesture['index']} | {gesture.get('coast_status', 'observed')} | "
                 f"{name} | {window['measurement_status']} | "
                 f"{window['interval_count']} | "
                 f"{milliseconds(window['p95_ns'])} | {milliseconds(window['p99_ns'])} | "
-                f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | {travel} | "
+                f"{milliseconds(window['max_ns'])} | {window['over_budget_count']} | "
+                f"{classifications['hole']} | {classifications['rate-transition']} | "
+                f"{classifications['app-late']} | {classifications['unknown']} | "
+                f"{travel} | "
                 f"{markers['batch-append']} | {markers['artwork']} | "
                 f"{markers['publication']} | {markers['notice']} |"
             )
@@ -1555,6 +1612,11 @@ def main(argv=None):
             cmd.add_argument("--flick-pattern")
             cmd.add_argument("--flick-velocity", type=float)
             cmd.add_argument(
+                "--dwell-ms",
+                type=float,
+                help="Stationary synthetic-touch dwell after began (0-300 ms)",
+            )
+            cmd.add_argument(
                 "--workload",
                 choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
                 default="flicks",
@@ -1597,6 +1659,7 @@ def main(argv=None):
                 pattern=args.flick_pattern,
                 velocity=args.flick_velocity,
                 workload=args.workload,
+                dwell_ms=args.dwell_ms,
             )
             with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
                 report = inapp_record(

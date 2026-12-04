@@ -178,6 +178,7 @@ struct UKPerfTouchPlanTests {
             """.utf8
         ))
         let gesture = try #require(plan.gestures.first)
+        #expect(plan.dwellDuration == 0)
         #expect(gesture.velocityProfile == .constant)
         let duration = gesture.movingDuration(distancePoints: 560)
         #expect(abs(duration - 0.8) < 0.000_001)
@@ -324,15 +325,33 @@ struct UKPerfTouchPlanTests {
             direction: .forward,
             canExtendContent: true
         ))
+        #expect(UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: true,
+            workload: .deepFlicks,
+            direction: .forward,
+            canExtendContent: true
+        ) == .waitForContent)
+        #expect(UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: true,
+            workload: .deepFlicks,
+            direction: .forward,
+            canExtendContent: false
+        ) == .resetFinitePage)
+        #expect(UKPerfTouchRangeWaitPolicy.decision(
+            needsRange: false,
+            workload: .deepFlicks,
+            direction: .forward,
+            canExtendContent: false
+        ) == .none)
     }
 
-    @Test func deepFlicksPreserveSixteenChainedContacts() throws {
-        let gestures = (0..<16).map { index in
+    @Test func deepFlicksPreserveEighteenChainedContacts() throws {
+        let gestures = (0..<18).map { index in
             """
             {
-              "direction": "\(index < 12 ? "forward" : "reverse")",
-              "start_y": \(index < 12 ? 0.94 : 0.07),
-              "end_y": \(index < 12 ? 0.07 : 0.94),
+              "direction": "\(index < 14 ? "forward" : "reverse")",
+              "start_y": \(index < 14 ? 0.94 : 0.07),
+              "end_y": \(index < 14 ? 0.07 : 0.94),
               "velocity": 5000,
               "press_duration": 0.02,
               "hold_duration": 0,
@@ -345,10 +364,48 @@ struct UKPerfTouchPlanTests {
         ))
 
         #expect(plan.workload == .deepFlicks)
-        #expect(plan.gestures.count == 16)
-        #expect(plan.gestures.filter { $0.direction == .forward }.count == 12)
+        #expect(plan.gestures.count == 18)
+        #expect(plan.gestures.filter { $0.direction == .forward }.count == 14)
         #expect(plan.gestures.filter { $0.direction == .reverse }.count == 4)
         #expect(plan.gestures.allSatisfy { $0.gapAfter == 0.3 })
+    }
+
+    @Test func dwellDurationDefaultsToZeroAndRejectsValuesAboveThreeHundredMilliseconds() throws {
+        let withDwell = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "flicks",
+              "dwell_duration": 0.08,
+              "gestures": [{
+                "direction": "forward",
+                "start_y": 0.9,
+                "end_y": 0.1,
+                "velocity": 700,
+                "press_duration": 0.05,
+                "hold_duration": 0
+              }]
+            }
+            """.utf8
+        ))
+        #expect(abs(withDwell.dwellDuration - 0.08) < 0.000_001)
+        #expect(throws: DecodingError.self) {
+            try UKPerfTouchPlan.decode(Data(
+                """
+                {
+                  "workload": "flicks",
+                  "dwell_duration": 0.301,
+                  "gestures": [{
+                    "direction": "forward",
+                    "start_y": 0.9,
+                    "end_y": 0.1,
+                    "velocity": 700,
+                    "press_duration": 0.05,
+                    "hold_duration": 0
+                  }]
+                }
+                """.utf8
+            ))
+        }
     }
 
     @Test func deepDragsRejectExcessiveContactGap() {

@@ -9,8 +9,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.apple_perf import frame_presentations, read_trace_table
 from tools.live_suggestions_capture import save_flick_markdown
-from tools.live_flick_score import PRESENTATION_BUDGET_NS, score
+from tools.live_flick_score import (
+    PRESENTATION_BUDGET_NS,
+    VSYNC_120_NS,
+    _graded_touch_down_ramp_intervals,
+    _touch_down_ramp_intervals,
+    score,
+)
 
 
 def table(columns, rows):
@@ -36,6 +43,46 @@ def add_presentations(rows, swap_id, start, intervals):
     return swap_id
 
 
+def touch_down_ramp_fixture(*, pre_touch_at_120=False, second_slow=False,
+                           with_pre_arm=False):
+    """Build direct frame/swap evidence for the strict contact-ramp policy."""
+    start = 1_000_000_000
+    contact = {"start_ns": start, "end_ns": start + 100_000_000}
+    offsets = [-90_000_000, -70_000_000, -50_000_000]
+    if with_pre_arm:
+        offsets.append(-20_000_000)
+    if second_slow:
+        offsets.extend([1_000_000, 9_333_333, 26_000_000])
+    else:
+        offsets.extend([1_000_000, 17_667_667, 26_001_000])
+    frames = [
+        {"swap_id": index, "presented_ns": start + offset}
+        for index, offset in enumerate(offsets, 1)
+    ]
+    swaps = []
+    for index, frame in enumerate(frames, 1):
+        desired = frame["presented_ns"]
+        if index <= 3 and pre_touch_at_120:
+            desired = start - 90_000_000 + (index - 1) * VSYNC_120_NS
+        if frame["presented_ns"] > start:
+            generation = (
+                start - 10_000_000
+                if frame is frames[-3]
+                else start + 2_000_000 + (index - 5) * VSYNC_120_NS
+            )
+        else:
+            generation = frame["presented_ns"] - 16_000_000
+        swaps.append({
+            "swap-id": str(frame["swap_id"]),
+            "timestamp": str(frame["presented_ns"]),
+            "generation-time": str(generation),
+            "display-name": "Built-In Display",
+            "desired-presentation-time": str(desired),
+            "min-quanta": "2",
+        })
+    return contact, swaps, frames
+
+
 def write_capture(
     directory: Path,
     *,
@@ -45,6 +92,7 @@ def write_capture(
     short_contact=False,
     gesture_count=2,
     contact_hitch_count=None,
+    contact_hitch_interval_ns=None,
     boundary_at=None,
     boundary_signposts=False,
     resets=None,
@@ -93,7 +141,11 @@ def write_capture(
                 contact_gaps[position] += 1
         elif contact_hitch_count and index == 1:
             for position in range(10, 10 + contact_hitch_count):
-                contact_gaps[position] += 1
+                contact_gaps[position] = (
+                    contact_hitch_interval_ns
+                    if contact_hitch_interval_ns is not None
+                    else contact_gaps[position] + 1
+                )
         if late and index == 1:
             for position in range(10, 20):
                 coast_gaps[position] += 1
@@ -190,6 +242,123 @@ def write_capture(
     ))
 
 
+def write_contact_attribution(directory: Path, classification: str) -> None:
+    """Add retained swap and signpost evidence for the first slow contact interval."""
+    lifetime_rows = read_trace_table(
+        directory.joinpath("coreanimation-lifetime-interval.xml").read_text()
+    )
+    frames = frame_presentations(lifetime_rows)
+    markers = json.loads(directory.joinpath("page-markers.json").read_text())
+    contact = markers["contacts"][0]
+    selected = [
+        frame for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    previous, earlier, later = None, None, None
+    for position, (left, right) in enumerate(zip(selected, selected[1:])):
+        if right["presented_ns"] - left["presented_ns"] > PRESENTATION_BUDGET_NS:
+            previous = selected[position - 1] if position else None
+            earlier, later = left, right
+            break
+    if previous is None or earlier is None or later is None:
+        raise AssertionError("expected a classified contact interval")
+
+    desired = {frame["swap_id"]: frame["presented_ns"] for frame in frames}
+    if classification == "rate-transition":
+        desired[previous["swap_id"]] = (
+            desired[earlier["swap_id"]] - 20_000_000
+        )
+    swaps = []
+    for frame in frames:
+        swaps.append((
+            frame["swap_id"],
+            frame["presented_ns"],
+            frame["presented_ns"] - 16_000_000,
+            0,
+            "Built-In Display",
+            "26",
+            desired[frame["swap_id"]],
+            2,
+        ))
+    directory.joinpath("display-surface-swap.xml").write_text(table(
+        (
+            "swap-id",
+            "timestamp",
+            "generation-time",
+            "hid-time",
+            "display-name",
+            "framebuffer-index",
+            "desired-presentation-time",
+            "min-quanta",
+        ),
+        swaps,
+    ))
+
+    if classification not in {"hole", "app-late"}:
+        return
+    if classification == "hole":
+        started = (
+            earlier["presented_ns"] - 16_000_000
+            + VSYNC_120_NS
+        )
+        ended = started + 1_000_000
+        name = "Commit"
+    else:
+        started = earlier["presented_ns"] - 1_000_000
+        ended = started + PRESENTATION_BUDGET_NS + 1
+        name = "UpdateSequence"
+    signposts = [
+        (
+            started,
+            "Main Thread 0x1",
+            "FestivalMobile",
+            "Begin",
+            "Interval",
+            "diagnostic-1",
+            name,
+            None,
+            None,
+            "com.apple.quartzcore",
+            "Display",
+            None,
+            None,
+        ),
+        (
+            ended,
+            "Main Thread 0x1",
+            "FestivalMobile",
+            "End",
+            "Interval",
+            "diagnostic-1",
+            name,
+            None,
+            None,
+            "com.apple.quartzcore",
+            "Display",
+            None,
+            None,
+        ),
+    ]
+    directory.joinpath("os-signpost.xml").write_text(table(
+        (
+            "event-time",
+            "thread",
+            "process",
+            "event-type",
+            "scope",
+            "identifier",
+            "signpost-name",
+            "format",
+            "backtrace",
+            "subsystem",
+            "category",
+            "message",
+            "location",
+        ),
+        signposts,
+    ))
+
+
 class LiveFlickScoreTests(unittest.TestCase):
     """Nearest-rank and variable-gesture behavior without a device."""
 
@@ -199,6 +368,50 @@ class LiveFlickScoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_touch_down_ramp_excludes_first_motion_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+
+        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+
+        self.assertEqual(len(ramp), 1)
+        self.assertEqual(ramp[0][1], contact["start_ns"] + 17_667_667)
+
+    def test_touch_down_ramp_does_not_exclude_120_hz_touch_down(self):
+        contact, swaps, frames = touch_down_ramp_fixture(pre_touch_at_120=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(contact, swaps, frames),
+            [],
+        )
+
+    def test_touch_down_ramp_does_not_exclude_second_mid_motion_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture(second_slow=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(contact, swaps, frames),
+            [],
+        )
+
+    def test_touch_down_ramp_does_not_exclude_app_late_interval(self):
+        contact, swaps, frames = touch_down_ramp_fixture()
+        ramp = _touch_down_ramp_intervals(contact, swaps, frames)
+
+        self.assertEqual(
+            _graded_touch_down_ramp_intervals(
+                contact, swaps, frames, {ramp[0]: "app-late"}
+            ),
+            [],
+        )
+
+    def test_touch_down_ramp_ignores_driver_pre_arm_inside_45_ms(self):
+        baseline = touch_down_ramp_fixture()
+        pre_armed = touch_down_ramp_fixture(with_pre_arm=True)
+
+        self.assertEqual(
+            _touch_down_ramp_intervals(*pre_armed),
+            _touch_down_ramp_intervals(*baseline),
+        )
 
     def test_two_complete_gestures_score_all_four_windows(self):
         write_capture(self.directory)
@@ -244,8 +457,42 @@ class LiveFlickScoreTests(unittest.TestCase):
 
         self.assertEqual(
             hashlib.sha256(encoded).hexdigest(),
-            "27f44d7b71c508a132bf96388ff0e80ade07688a0d3e46baabd9d4b74b6cf38e",
+            "f6df0e415a58aac54da4326d87db239aec869ee5503055803155419fa7be0d96",
         )
+
+    def test_slow_contact_intervals_have_report_only_classifications(self):
+        for classification in ("hole", "rate-transition", "app-late", "unknown"):
+            with self.subTest(classification=classification):
+                fixture = self.directory / classification
+                fixture.mkdir()
+                write_capture(
+                    fixture,
+                    contact_hitch_count=1,
+                    contact_hitch_interval_ns=2 * VSYNC_120_NS,
+                )
+                if classification != "unknown":
+                    write_contact_attribution(fixture, classification)
+
+                report = score(fixture)
+                contact = report["gestures"][0]["windows"]["contact"]
+                counts = contact["slow_interval_classification_counts"]
+
+                self.assertEqual(report["status"], "pass")
+                self.assertEqual(
+                    contact["hitches"][0]["classification"],
+                    classification,
+                )
+                self.assertEqual(counts[classification], 1)
+                self.assertEqual(
+                    report["pooled"]["contact"]
+                    ["slow_interval_classification_counts"][classification],
+                    1,
+                )
+                markdown = fixture / "report.md"
+                save_flick_markdown(markdown, {"cadence": report})
+                self.assertIn(
+                    f"`{classification}`", markdown.read_text()
+                )
 
     def test_real_boundary_gap_scores_as_a_no_coast_sample(self):
         fixture = Path(__file__).parent / "fixtures" / (

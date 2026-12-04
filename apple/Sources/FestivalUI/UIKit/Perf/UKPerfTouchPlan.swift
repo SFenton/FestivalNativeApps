@@ -20,6 +20,30 @@ enum UKPerfTouchDirection: String, Codable, Sendable {
 
 /// Pure policy for waiting on content extension before a deep forward gesture.
 struct UKPerfTouchRangeWaitPolicy {
+    enum Decision: Equatable, Sendable {
+        case none
+        case waitForContent
+        case resetFinitePage
+    }
+
+    /// Resolves deep-forward work after the available scroll range is measured.
+    ///
+    /// - Parameters:
+    ///   - needsRange: Whether the next flick lacks its required remaining range.
+    ///   - workload: Active synthetic workload.
+    ///   - direction: Gesture movement direction.
+    ///   - canExtendContent: Whether the page may append more forward range.
+    /// - Returns: A pure wait, finite-page reset, or normal-preparation decision.
+    static func decision(
+        needsRange: Bool,
+        workload: UKPerfTouchWorkload,
+        direction: UKPerfTouchDirection,
+        canExtendContent: Bool
+    ) -> Decision {
+        guard needsRange, workload.isDeep, direction == .forward else { return .none }
+        return canExtendContent ? .waitForContent : .resetFinitePage
+    }
+
     /// Resolves whether a forward gesture may gain more range while the owner loads content.
     ///
     /// - Parameters:
@@ -272,6 +296,7 @@ struct UKPerfTouchGesture: Sendable {
 /// Strict, bounded in-process gesture input shared by the harness and offline tests.
 struct UKPerfTouchPlan: Sendable {
     let workload: UKPerfTouchWorkload
+    let dwellDuration: TimeInterval
     let gestures: [UKPerfTouchGesture]
 
     /// Decodes the harness's JSON plan from a base64 argument or app-container file.
@@ -283,21 +308,32 @@ struct UKPerfTouchPlan: Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let raw = try decoder.decode(RawPlan.self, from: data)
+        guard raw.dwellDuration.map({ (0...0.3).contains($0) && $0.isFinite }) ?? true else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: [CodingKeys.dwellDuration], debugDescription: "Dwell must be 0-300 ms.")
+            )
+        }
         guard (1...20).contains(raw.gestures.count) else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-20 gestures.")
             )
         }
         let gestures = try raw.gestures.map { try $0.validated() }
-        return Self(workload: raw.workload, gestures: gestures)
+        return Self(
+            workload: raw.workload,
+            dwellDuration: raw.dwellDuration ?? 0,
+            gestures: gestures
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
         case gestures
+        case dwellDuration = "dwell_duration"
     }
 
     private struct RawPlan: Decodable {
         let workload: UKPerfTouchWorkload
+        let dwellDuration: Double?
         let gestures: [RawGesture]
     }
 

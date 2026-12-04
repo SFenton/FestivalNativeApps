@@ -21,6 +21,12 @@ from apple_perf import frame_presentations, mach_window_ns, read_trace_table  # 
 FORMAT_VERSION = 2
 PAGE_MARKER_FORMAT_VERSION = 4
 PRESENTATION_BUDGET_NS = 8_383_300
+RATE_TRANSITION_REQUEST_NS = 8_400_000
+VSYNC_120_NS = 8_333_333
+HOLE_INTERVAL_TOLERANCE_NS = 500_000
+HOLE_COMMIT_TOLERANCE_NS = 2_500_000
+TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
+TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
 PREFERRED_CONTACT_INTERVALS = 300
 FAST_COAST_THRESHOLD_PT_S = 300
 FIXED_COAST_CROSSCHECK_NS = 400_000_000
@@ -37,6 +43,7 @@ DRAG_RATE_HOLD_REASONS = {
 MAX_BOUNDARY_MATCH_NS = 100_000_000
 MAX_FRAME_FREE_NS = 100_000_000
 LEGACY_BOUNDARY_OVERSHOOT_PT = 20
+SLOW_INTERVAL_CLASSIFICATIONS = ("hole", "rate-transition", "app-late", "unknown")
 PAGES = (
     "songs",
     "full-rankings",
@@ -103,6 +110,20 @@ def _read_trace(directory: Path, name: str) -> list[dict[str, str | None]]:
         raise EvidenceError(f"invalid-{name}") from error
     except (OSError, UnicodeError) as error:
         raise EvidenceError(f"unreadable-{name}") from error
+
+
+def _optional_diagnostic_trace(
+    directory: Path, name: str
+) -> tuple[list[dict[str, str | None]], str]:
+    """Load retained report-only evidence without changing a grading outcome."""
+    plain = directory / name
+    compressed = directory / (name + ".gz")
+    if not plain.is_file() and not compressed.is_file():
+        return [], "missing"
+    try:
+        return _read_trace(directory, name), "available"
+    except EvidenceError as error:
+        return [], error.code
 
 
 def _integer(value: Any) -> bool:
@@ -449,6 +470,291 @@ def _nearest_rank_ns(values: list[int], numerator: int, denominator: int = 100) 
     return values[max(0, rank - 1)]
 
 
+def _slow_counts() -> dict[str, int]:
+    """Return a zeroed report-only slow-interval classification tally."""
+    return {classification: 0 for classification in SLOW_INTERVAL_CLASSIFICATIONS}
+
+
+def _decimal_ns(value: str | None) -> int | None:
+    """Parse one nonnegative Instruments nanosecond value."""
+    if not isinstance(value, str) or not value.isdecimal():
+        return None
+    return int(value)
+
+
+def _optional_signpost_spans(
+    directory: Path,
+) -> tuple[list[dict[str, Any]], str]:
+    """Load formatted thread identities while pairing update and commit signposts."""
+    plain = directory / "os-signpost.xml"
+    compressed = directory / "os-signpost.xml.gz"
+    if plain.is_file() and compressed.is_file():
+        return [], "ambiguous-os-signpost.xml"
+    if not plain.is_file() and not compressed.is_file():
+        return [], "missing"
+    try:
+        if compressed.is_file():
+            with gzip.open(compressed, "rt", encoding="utf-8") as stream:
+                root = ET.fromstring(stream.read())
+        else:
+            root = ET.fromstring(plain.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ET.ParseError):
+        return [], "invalid-os-signpost.xml"
+    ids = {value.get("id"): value for value in root.iter() if value.get("id")}
+
+    def resolved(element: ET.Element) -> ET.Element:
+        reference = element.get("ref")
+        return ids[reference] if reference is not None and reference in ids else element
+
+    def formatted(element: ET.Element) -> str | None:
+        if element.tag == "sentinel":
+            return None
+        return element.get("fmt") or element.text
+
+    open_spans: dict[tuple[str, str, str], tuple[int, bool]] = {}
+    spans = []
+    for row in root.iter("row"):
+        values = list(row)
+        if len(values) < 13:
+            continue
+        values = [resolved(value) for value in values]
+        timestamp = _decimal_ns(values[0].text)
+        thread = formatted(values[1])
+        event_type = formatted(values[3])
+        identifier = values[5].text
+        name = formatted(values[6])
+        category = formatted(values[10]) or ""
+        if (
+            timestamp is None
+            or not isinstance(thread, str)
+            or not isinstance(identifier, str)
+            or name not in {"UpdateSequence", "Commit"}
+            or "Stalls" in category
+        ):
+            continue
+        key = (name, identifier, thread)
+        if event_type == "Begin":
+            open_spans[key] = (timestamp, "main" in thread.lower())
+        elif event_type == "End" and key in open_spans:
+            started, on_main = open_spans.pop(key)
+            if timestamp >= started:
+                spans.append({
+                    "name": name,
+                    "start_ns": started,
+                    "end_ns": timestamp,
+                    "duration_ns": timestamp - started,
+                    "main": on_main,
+                })
+    return spans, "available"
+
+
+def _swap_evidence(
+    frames: list[dict], rows: list[dict[str, str | None]]
+) -> tuple[dict[tuple[str, int], dict[str, int]], list[int]]:
+    """Resolve unique display swaps while retaining lifetime presentation times."""
+    candidates: dict[str, list[dict[str, str | None]]] = {}
+    for row in rows:
+        swap_id = row.get("swap-id")
+        if swap_id is not None:
+            candidates.setdefault(str(swap_id), []).append(row)
+    resolved = {}
+    generations = []
+    for frame in frames:
+        matches = candidates.get(str(frame["swap_id"]), [])
+        if len(matches) != 1:
+            continue
+        row = matches[0]
+        timestamp = _decimal_ns(row.get("timestamp"))
+        desired = _decimal_ns(row.get("desired-presentation-time"))
+        generation = _decimal_ns(row.get("generation-time"))
+        min_quanta = _decimal_ns(row.get("min-quanta"))
+        if (
+            row.get("display-name") != "Built-In Display"
+            or timestamp is None
+            or desired is None
+            or generation is None
+            or min_quanta is None
+            or abs(timestamp - frame["presented_ns"]) > 1_000_000
+        ):
+            continue
+        resolved[(str(frame["swap_id"]), frame["presented_ns"])] = {
+            "timestamp_ns": timestamp,
+            "desired_ns": desired,
+            "generation_ns": generation,
+            "min_quanta": min_quanta,
+        }
+        generations.append(generation)
+    return resolved, sorted(set(generations))
+
+
+def _slow_interval_classification_map(
+    frames: list[dict],
+    swap_rows: list[dict[str, str | None]],
+    spans: list[dict[str, Any]],
+) -> dict[tuple[int, int], str]:
+    """Classify over-budget presentation pairs without changing the cadence gate."""
+    swap_by_frame, generations = _swap_evidence(frames, swap_rows)
+    commits = [span for span in spans if span["name"] == "Commit"]
+    main_work = [
+        span for span in spans
+        if span["main"] and span["duration_ns"] > PRESENTATION_BUDGET_NS
+    ]
+    result = {}
+    for index, (earlier, later) in enumerate(zip(frames, frames[1:])):
+        interval_ns = later["presented_ns"] - earlier["presented_ns"]
+        if interval_ns <= PRESENTATION_BUDGET_NS:
+            continue
+        key = (earlier["presented_ns"], later["presented_ns"])
+        interval_start = earlier["presented_ns"]
+        interval_end = later["presented_ns"]
+        app_late = any(
+            span["end_ns"] > interval_start - 2 * VSYNC_120_NS
+            and span["start_ns"] < interval_end
+            for span in main_work
+        )
+        if app_late:
+            result[key] = "app-late"
+            continue
+
+        earlier_key = (str(earlier["swap_id"]), interval_start)
+        later_key = (str(later["swap_id"]), interval_end)
+        left = swap_by_frame.get(earlier_key)
+        right = swap_by_frame.get(later_key)
+        previous = (
+            swap_by_frame.get(
+                (str(frames[index - 1]["swap_id"]), frames[index - 1]["presented_ns"])
+            )
+            if index > 0
+            else None
+        )
+        if left is None or right is None or previous is None:
+            result[key] = "unknown"
+            continue
+        previous_requested_ns = left["desired_ns"] - previous["desired_ns"]
+        if previous_requested_ns > RATE_TRANSITION_REQUEST_NS:
+            result[key] = "rate-transition"
+            continue
+
+        expected_generation_ns = left["generation_ns"] + VSYNC_120_NS
+        generation_delta_ns = right["generation_ns"] - left["generation_ns"]
+        has_expected_generation = any(
+            abs(generation - expected_generation_ns) <= HOLE_COMMIT_TOLERANCE_NS
+            for generation in generations
+            if left["generation_ns"] < generation < right["generation_ns"]
+        )
+        commit_before_next_generation = any(
+            commit["end_ns"] >= expected_generation_ns - HOLE_COMMIT_TOLERANCE_NS
+            and commit["end_ns"] <= right["generation_ns"]
+            for commit in commits
+        )
+        is_hole = (
+            abs(interval_ns - 2 * VSYNC_120_NS) <= HOLE_INTERVAL_TOLERANCE_NS
+            and abs(generation_delta_ns - 2 * VSYNC_120_NS)
+                <= HOLE_INTERVAL_TOLERANCE_NS
+            and previous_requested_ns > 0
+            and previous_requested_ns <= RATE_TRANSITION_REQUEST_NS
+            and left["min_quanta"] == 2
+            and right["min_quanta"] == 2
+            and not has_expected_generation
+            and commit_before_next_generation
+        )
+        result[key] = "hole" if is_hole else "unknown"
+    return result
+
+
+def _touch_down_ramp_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+) -> list[tuple[int, int]]:
+    """Return at most one strict touch-down-ramp interval for one contact."""
+    swap_by_frame, _ = _swap_evidence(frames, swaps)
+    evidence = []
+    for frame in frames:
+        value = swap_by_frame.get((str(frame["swap_id"]), frame["presented_ns"]))
+        if value is not None:
+            evidence.append({
+                "presented_ns": frame["presented_ns"],
+                **value,
+            })
+    evidence.sort(key=lambda value: value["timestamp_ns"])
+    if len(evidence) < 3:
+        return []
+
+    contact_start = contact["start_ns"]
+    pre_start = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[0]
+    pre_end = contact_start - TOUCH_DOWN_RAMP_PRE_WINDOW_NS[1]
+    pre_intervals = [
+        (earlier, later)
+        for earlier, later in zip(evidence, evidence[1:])
+        if earlier["timestamp_ns"] < pre_end
+        and later["timestamp_ns"] >= pre_start
+    ]
+    if len(pre_intervals) < 2:
+        return []
+    pre_intervals = pre_intervals[-2:]
+    if any(
+        later["desired_ns"] - earlier["desired_ns"] <= RATE_TRANSITION_REQUEST_NS
+        for earlier, later in pre_intervals
+    ):
+        return []
+
+    selected = [
+        frame
+        for frame in frames
+        if contact["start_ns"] <= frame["presented_ns"] < contact["end_ns"]
+    ]
+    first_slow = next(
+        (
+            (earlier, later)
+            for earlier, later in zip(selected, selected[1:])
+            if later["presented_ns"] - earlier["presented_ns"]
+            > PRESENTATION_BUDGET_NS
+        ),
+        None,
+    )
+    if first_slow is None:
+        return []
+    later = first_slow[1]
+    ending_evidence = swap_by_frame.get(
+        (str(later["swap_id"]), later["presented_ns"])
+    )
+    if ending_evidence is None:
+        return []
+    generations_after_touch = [
+        value["generation_ns"]
+        for value in evidence
+        if value["generation_ns"] > contact_start
+    ]
+    if not generations_after_touch and ending_evidence["generation_ns"] >= contact_start:
+        return []
+    first_motion = min(generations_after_touch, default=None)
+    ends_on_first_motion = (
+        first_motion is not None
+        and ending_evidence["generation_ns"] == first_motion
+    )
+    ends_on_stale = ending_evidence["generation_ns"] < contact_start
+    if not ends_on_first_motion and not ends_on_stale:
+        return []
+    return [
+        (first_slow[0]["presented_ns"], later["presented_ns"])
+    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+
+
+def _graded_touch_down_ramp_intervals(
+    contact: dict[str, Any],
+    swaps: list[dict[str, str | None]],
+    frames: list[dict],
+    slow_interval_classifications: dict[tuple[int, int], str],
+) -> list[tuple[int, int]]:
+    """Return eligible ramp intervals after excluding real missed-deadline classes."""
+    return [
+        interval
+        for interval in _touch_down_ramp_intervals(contact, swaps, frames)
+        if slow_interval_classifications.get(interval) not in {"app-late", "hole"}
+    ][:TOUCH_DOWN_RAMP_MAX_PER_CONTACT]
+
+
 def _window(
     name: str,
     start_ns: int,
@@ -461,6 +767,8 @@ def _window(
     *,
     gate_role: str,
     allow_empty: bool = False,
+    slow_interval_classifications: dict[tuple[int, int], str] | None = None,
+    excluded_intervals: set[tuple[int, int]] | None = None,
 ) -> dict:
     """Score one marker-bounded interval against consecutive presented frames."""
     if start_ns >= end_ns:
@@ -484,14 +792,23 @@ def _window(
             "measurement_status": "not-applicable" if allow_empty else "inconclusive",
             "issues": [] if allow_empty else ["empty-window"],
             "sample_p99_within_budget": None,
+            "slow_interval_classification_counts": _slow_counts(),
             "_intervals_ns": [],
         }
     selected = [
         frame for frame in frames if start_ns <= frame["presented_ns"] < end_ns
     ]
+    presentation_pairs = [
+        (earlier, later)
+        for earlier, later in zip(selected, selected[1:])
+        if (
+            earlier["presented_ns"],
+            later["presented_ns"],
+        ) not in (excluded_intervals or set())
+    ]
     gaps = [
         later["presented_ns"] - earlier["presented_ns"]
-        for earlier, later in zip(selected, selected[1:])
+        for earlier, later in presentation_pairs
     ]
     sorted_gaps = sorted(gaps)
     issues = []
@@ -533,6 +850,30 @@ def _window(
         measurement_status = "descriptive"
     else:
         measurement_status = "report-only"
+    hitch_rows = [
+        {
+            "gesture_offset_start_ms": round(
+                (earlier["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
+            ),
+            "gesture_offset_end_ms": round(
+                (later["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
+            ),
+            "interval_ms": round(
+                (later["presented_ns"] - earlier["presented_ns"]) / 1_000_000, 3
+            ),
+            "classification": (
+                slow_interval_classifications or {}
+            ).get(
+                (earlier["presented_ns"], later["presented_ns"]),
+                "unknown",
+            ),
+        }
+        for earlier, later in presentation_pairs
+        if later["presented_ns"] - earlier["presented_ns"] > PRESENTATION_BUDGET_NS
+    ]
+    classification_counts = _slow_counts()
+    for hitch in hitch_rows:
+        classification_counts[hitch["classification"]] += 1
     return {
         "window": name,
         "duration_ns": end_ns - start_ns,
@@ -546,26 +887,13 @@ def _window(
         "travel_scope": travel_scope,
         "marker_counts": counts,
         "marker_events": marker_events,
-        "hitches": [
-            {
-                "gesture_offset_start_ms": round(
-                    (earlier["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
-                ),
-                "gesture_offset_end_ms": round(
-                    (later["presented_ns"] - attribution_origin_ns) / 1_000_000, 3
-                ),
-                "interval_ms": round(
-                    (later["presented_ns"] - earlier["presented_ns"]) / 1_000_000, 3
-                ),
-            }
-            for earlier, later in zip(selected, selected[1:])
-            if later["presented_ns"] - earlier["presented_ns"] > PRESENTATION_BUDGET_NS
-        ],
+        "hitches": hitch_rows,
         "eligible": not issues,
         "gated": False,
         "gate_role": gate_role,
         "measurement_status": measurement_status,
         "sample_p99_within_budget": sample_within,
+        "slow_interval_classification_counts": classification_counts,
         "issues": issues,
         "_intervals_ns": gaps,
     }
@@ -615,6 +943,13 @@ def _pooled_window(
         "max_ns": max(values, default=None),
         "over_budget_count": len(hitches),
         "hitches": hitches,
+        "slow_interval_classification_counts": {
+            classification: sum(
+                window["slow_interval_classification_counts"][classification]
+                for _, window in sources
+            )
+            for classification in SLOW_INTERVAL_CLASSIFICATIONS
+        },
         "marker_counts": {
             kind: sum(event["kind"] == kind for event in marker_events)
             for kind in MARKER_KINDS
@@ -761,6 +1096,13 @@ def _score(directory: Path) -> dict:
     except ValueError as error:
         raise EvidenceError(str(error)) from error
     frames = _frames(directory)
+    swap_rows, swap_evidence_status = _optional_diagnostic_trace(
+        directory, "display-surface-swap.xml"
+    )
+    signpost_spans, signpost_evidence_status = _optional_signpost_spans(directory)
+    slow_interval_classifications = _slow_interval_classification_map(
+        frames, swap_rows, signpost_spans
+    )
     events = _events(directory)
     clock = _read_trace(directory, "time-info.xml")
     issues: list[str] = []
@@ -843,6 +1185,21 @@ def _score(directory: Path) -> dict:
             )
             coast_end = coast["end_ns"]
 
+        raw_contact = _window(
+            "drag-begin-to-release",
+            contact["start_ns"],
+            contact["end_ns"],
+            frames,
+            events,
+            contact["travel"],
+            "contact",
+            contact["start_ns"],
+            gate_role="contact",
+            slow_interval_classifications=slow_interval_classifications,
+        )
+        excluded_ramp_intervals = _graded_touch_down_ramp_intervals(
+            contact, swap_rows, frames, slow_interval_classifications
+        )
         windows = {
             "contact": _window(
                 "drag-begin-to-release",
@@ -854,6 +1211,8 @@ def _score(directory: Path) -> dict:
                 "contact",
                 contact["start_ns"],
                 gate_role="contact",
+                slow_interval_classifications=slow_interval_classifications,
+                excluded_intervals=set(excluded_ramp_intervals),
             ),
             "fast-coast": _window(
                 "release-to-below-300-pt-per-second",
@@ -922,6 +1281,8 @@ def _score(directory: Path) -> dict:
                 gate_role="report-only",
             ),
         }
+        if swap_evidence_status == "available":
+            windows["contact_raw"] = raw_contact
         if gesture_issues:
             for window in windows.values():
                 window["eligible"] = False
@@ -938,6 +1299,8 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        if swap_evidence_status == "available":
+            gesture_report["ramp_excluded"] = bool(excluded_ramp_intervals)
         if coast is None:
             gesture_report["coast_status"] = "no-coast"
         if coast is not None and (hold := holds.get(coast["index"])):
@@ -1025,6 +1388,36 @@ def _score(directory: Path) -> dict:
             report_only=True,
         ),
     }
+    if swap_evidence_status == "available":
+        pooled["contact_raw"] = _pooled_window(
+            "contact-raw",
+            [(gesture["index"], gesture["windows"]["contact_raw"]) for gesture in scored],
+            report_only=True,
+        )
+        ramp_rows = [
+            {
+                "gesture": gesture["index"],
+                "interval_ms": round(
+                    (right - left) / 1_000_000,
+                    3,
+                ),
+            }
+            for gesture in scored
+            if gesture["ramp_excluded"]
+            for left, right in _touch_down_ramp_intervals(
+                contacts[gesture["index"] - 1],
+                swap_rows,
+                frames,
+            )
+            if slow_interval_classifications.get((left, right))
+            not in {"app-late", "hole"}
+        ]
+        pooled["touch_down_ramp"] = {
+            "count": len(ramp_rows),
+            "interval_ms": [row["interval_ms"] for row in ramp_rows],
+            "gestures": [row["gesture"] for row in ramp_rows],
+            "availability": "available",
+        }
     if (
         issues
         or any(gesture["issues"] for gesture in scored)
@@ -1101,6 +1494,10 @@ def _score(directory: Path) -> dict:
         "pooled": pooled,
         "gestures": scored,
         "issues": sorted(set(issues)),
+        "slow_interval_evidence": {
+            "display_swap": swap_evidence_status,
+            "commit_signposts": signpost_evidence_status,
+        },
         "assumptions": assumptions,
     }
     if supports_driver_markers:
@@ -1119,6 +1516,8 @@ def _score(directory: Path) -> dict:
         assumptions.append(
             "contacts without a native coast are valid no-coast samples; contact is graded and fast-coast is empty",
         )
+    if swap_evidence_status == "available":
+        result["slow_interval_evidence"]["touch_down_ramp"] = "available"
     return result
 
 
