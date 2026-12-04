@@ -89,11 +89,20 @@ struct UKPerfTouchPage {
     let observedPage: UKObservedScrollPage
     let scrollIdentifier: String?
     let destination: Destination
+    let primesSelfSizingRange: Bool
 
-    /// Search results use self-sizing cells whose bottom bound must be realized before gesture one.
-    var primesSelfSizingRange: Bool {
-        if case .search = destination { return true }
-        return false
+    init(
+        name: String,
+        observedPage: UKObservedScrollPage,
+        scrollIdentifier: String?,
+        destination: Destination,
+        primesSelfSizingRange: Bool = false
+    ) {
+        self.name = name
+        self.observedPage = observedPage
+        self.scrollIdentifier = scrollIdentifier
+        self.destination = destination
+        self.primesSelfSizingRange = primesSelfSizingRange
     }
 
     static let all: [Self] = [
@@ -123,11 +132,11 @@ struct UKPerfTouchPage {
         ),
         .init(
             name: "global-search", observedPage: .globalSearch, scrollIdentifier: nil,
-            destination: .search
+            destination: .search, primesSelfSizingRange: true
         ),
         .init(
             name: "search", observedPage: .globalSearch, scrollIdentifier: nil,
-            destination: .search
+            destination: .search, primesSelfSizingRange: true
         ),
         .init(
             name: "settings", observedPage: .settings, scrollIdentifier: "fst.settings.page.scroll",
@@ -139,7 +148,8 @@ struct UKPerfTouchPage {
         ),
         .init(
             name: "song-leaderboard", observedPage: .songLeaderboard,
-            scrollIdentifier: "fst.song-leaderboard.rows", destination: .songLeaderboard
+            scrollIdentifier: "fst.song-leaderboard.rows", destination: .songLeaderboard,
+            primesSelfSizingRange: true
         ),
         .init(
             name: "player-profile", observedPage: .playerProfile,

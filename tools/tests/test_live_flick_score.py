@@ -288,6 +288,7 @@ def write_capture(
     resets=None,
     reset_wait_timeouts=None,
     native_hold=False,
+    range_prime=False,
 ) -> None:
     """Write N complete contacts/coasts with exact page and event metadata."""
     directions = ["forward", "forward", "reverse", "forward"][:gesture_count]
@@ -395,7 +396,7 @@ def write_capture(
                 ),
             }]
         )
-    if resets or reset_wait_timeouts or native_hold:
+    if resets or reset_wait_timeouts or native_hold or range_prime:
         page_markers["version"] = 4
         page_markers["boundaries"] = page_markers.get("boundaries", [])
         page_markers["resets"] = [
@@ -417,6 +418,13 @@ def write_capture(
             }
             for gesture_index in reset_wait_timeouts or ()
         ]
+    if range_prime:
+        page_markers["range_primes"] = [{
+            "gesture_index": 0,
+            "time_ns": contacts[0]["start_ns"] - 25_000_000,
+            "before_maximum_pt": 591,
+            "after_maximum_pt": 735,
+        }]
     if native_hold:
         coast = coasts[0]
         page_markers["holds"] = [{
@@ -1404,6 +1412,31 @@ class LiveFlickScoreTests(unittest.TestCase):
         save_flick_markdown(markdown, {"cadence": report})
         self.assertIn(
             "| 2 | `PerfDriverResetWaitTimeout` | -6.000 | 2001 | - | - | 1 |",
+            markdown.read_text(),
+        )
+
+    def test_driver_range_prime_is_report_only_and_rendered_per_plan(self):
+        write_capture(self.directory, range_prime=True)
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["driver_range_prime_count"], 1)
+        self.assertEqual(report["gestures"][0]["driver_range_primes"], [{
+            "gesture_index": 0,
+            "time_ns": 9_985_000_000,
+            "before_maximum_pt": 591,
+            "after_maximum_pt": 735,
+            "contact_offset_ms": -25.0,
+        }])
+        self.assertEqual(
+            report["gestures"][0]["driver_markers"][0]["kind"],
+            "PerfRangePrimed",
+        )
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn(
+            "| 1 | `PerfRangePrimed` | -25.000 | - | 591 | 735 | - |",
             markdown.read_text(),
         )
 
