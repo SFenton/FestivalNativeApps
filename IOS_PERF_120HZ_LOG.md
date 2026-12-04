@@ -586,3 +586,15 @@ Fix #1 (P4, MAI) gives each notification a stable reuse identifier (bounded pool
 - The board is one 25-row page with only 789 pt of scroll range. The 87% stroke leaves 39 pt of runway, so every coast hits the end about 7 ms after release.
 - The ~60 Hz cadence after the content edge is normal iOS bounce (R11 gives up the 120 Hz request at the edge), the same on Search, Songs and Suggestions.
 - Fix (I34, MAI): a Song Leaderboard plan at 3,000 pt/s with a 0.74→0.10 stroke, giving about 9 fast-coast intervals per gesture.
+
+## I33 + I34 merged (6c08205f6)
+
+- **I33 (stationary-hold exclusion, R16 rule, plus a report-only `masked_late_app_frames` count):** on a rescore of 27 captures:
+  - All 10 dwell (`h8-yd-*`) captures pass.
+  - Non-dwell verdicts are unchanged.
+  - n drops by 8–34 per run; every gated page stays at 300 or above.
+  - Notifications still misses: 13/314, 12/316, 12/316.
+- **I34:** the Song Leaderboard deep-flick plan is now 3,000 pt/s with a 0.74→0.10 stroke. Other pages' plans are unchanged.
+- **Validation:** tools OK, guards 0 errors.
+
+T26 captures Song Leaderboard ×2 on 6c08205f6.
