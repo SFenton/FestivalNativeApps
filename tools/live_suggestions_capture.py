@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe native page drags/flicks in installed FST; launch and setup require explicit opt-in."""
+"""Capture and offline-rescore perf-only in-app native page flicks."""
 
 import argparse
 import base64
@@ -9,9 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
-import plistlib
 import re
-import signal
 import shutil
 import subprocess
 import sys
@@ -24,12 +22,6 @@ import xml.etree.ElementTree as ET
 RETAIL = "com.sfenton.festivalscoretracker.native"
 MODEL = "iPhone 18 Pro"
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
-RECEIPT = "live-suggestions-gestures"
-FLICK_RECEIPT = "live-page-flicks"
-TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testLiveSuggestionsThreeNativeDrags"
-FLICK_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testLivePageNativeFlicks"
-OPEN_TAB_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenExistingSuggestionsTab"
-OPEN_PAGE_TEST_ID = "LiveSuggestionsGestures/LiveSuggestionsGestureTests/testOpenNamedPage"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
            "PublicationNotice": "notice",
@@ -713,128 +705,6 @@ def installed_app(udid):
     return app
 
 
-def installed_identity(udid, *, launch_if_stopped=False, wait_seconds=0):
-    """Resolve the retail PID; only the separately authorized setup may launch a stopped app."""
-    app = installed_app(udid)
-    container = canonical_path(app["url"])
-    # CoreDevice's executable is a URL, not a string predicate field; match its JSON path in memory.
-    def matching_pids():
-        return [p["processIdentifier"] for p in device_info(udid, "processes")["runningProcesses"]
-                if canonical_path(p.get("executable", "")) == container + "/FestivalMobile"]
-
-    pids = matching_pids()
-    if not pids and launch_if_stopped:
-        checked(["xcrun", "devicectl", "device", "process", "launch", "--device", udid, "--timeout", "25",
-                 "--quiet", RETAIL], "Ordinary installed FST launch", 35)
-        pids = matching_pids()
-    deadline = time.monotonic() + wait_seconds
-    while not pids and time.monotonic() < deadline:
-        time.sleep(0.35)
-        pids = matching_pids()
-    require(len(pids) == 1 and int(pids[0]) > 0,
-            "Open the normal FST app on the requested populated page and leave it unlocked; no attachable PID.")
-    return app, int(pids[0])
-
-
-def run_test(
-    manifest,
-    test_id,
-    udid,
-    result,
-    *,
-    recorder_launch=None,
-    sustained=False,
-    flick_page=None,
-    flick_pattern=None,
-    flick_velocity=None,
-    gesture_plan=None,
-):
-    """Run exactly one opted-in runner test with no retries, parallelism or diagnostics collection."""
-    valid_tests = {TEST_ID, FLICK_TEST_ID, OPEN_TAB_TEST_ID, OPEN_PAGE_TEST_ID}
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("TEST_RUNNER_", "FST_"))}
-    require(test_id in valid_tests, "Unknown observation test.")
-    if test_id == OPEN_TAB_TEST_ID:
-        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_OPEN_TAB"] = "1"
-    elif test_id == OPEN_PAGE_TEST_ID:
-        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_OPEN_PAGE"] = "1"
-    elif test_id == FLICK_TEST_ID:
-        env["TEST_RUNNER_FST_LIVE_PAGE_FLICKS"] = "1"
-    else:
-        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_GESTURES"] = "1"
-    if test_id in {OPEN_PAGE_TEST_ID, FLICK_TEST_ID}:
-        require(flick_page in PAGE_NAMES, "A registered native page is required.")
-        env["TEST_RUNNER_FST_LIVE_PAGE"] = flick_page
-    if test_id == FLICK_TEST_ID:
-        pattern = validate_flick_pattern(flick_pattern)
-        plan = validated_gesture_plan(
-            gesture_plan,
-            pattern=pattern,
-            velocity=flick_velocity,
-            workload="flicks",
-        )
-        env["TEST_RUNNER_FST_LIVE_SCROLL_PLAN"] = json.dumps(plan, separators=(",", ":"))
-    if sustained:
-        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_SUSTAINED"] = "1"
-    if recorder_launch is not None:
-        env["TEST_RUNNER_FST_LIVE_SUGGESTIONS_WAIT_FOR_TRACED_LAUNCH"] = "1"
-    args = ["xcodebuild", "test-without-building", "-xctestrun", manifest, "-destination", f"id={udid}",
-             "-destination-timeout", "18", "-only-testing:" + test_id, "-parallel-testing-enabled", "NO",
-             "-maximum-test-execution-time-allowance", "120", "-test-timeouts-enabled", "YES",
-             "-collect-test-diagnostics", "never", "-enablePerformanceTestsDiagnostics", "NO",
-             "-resultBundlePath", result]
-    if recorder_launch is None:
-        outcome = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=150, env=env)
-        code, output = outcome.returncode, outcome.stdout
-    else:
-        logfile = result.parent / "runner.log"
-        with logfile.open("xb") as stream:
-            proc = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, env=env)
-            try:
-                deadline = time.monotonic() + 55
-                while proc.poll() is None and time.monotonic() < deadline:
-                    if re.search(rb"Test Case .*testLiveSuggestionsThreeNativeDrags.*started", logfile.read_bytes()):
-                        break
-                    time.sleep(.2)
-                else:
-                    raise CaptureError("Standalone runner did not reach its foreground wait; no launch.")
-                recorder_launch()
-                code = proc.wait(timeout=130)
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    proc.wait(timeout=15)
-        output = logfile.read_bytes()
-    if code:
-        for token, message in (
-            (b"FST_SETUP_NO_SELECTED_PROFILE", "FST has no selected profile; Suggestions cannot populate."),
-            (b"FST_SETUP_FIRST_RUN", "The first-run screen is blocking the Suggestions tab."),
-            (b"FST_SETUP_TAB_UNAVAILABLE", "The native Suggestions tab is not available."),
-            (b"FST_SETUP_NO_RESULTS", "Suggestions opened but this profile has no results."),
-            (b"FST_SETUP_SYNCING", "Suggestions opened but this profile's scores are syncing."),
-            (b"FST_SETUP_ROWS_UNAVAILABLE", "Suggestions opened but no results became available."),
-            (b"FST_SETUP_PAGE_UNAVAILABLE", "The runner has no registered contract for that page."),
-            (b"FST_SETUP_PAGE_ROWS_UNAVAILABLE", "The requested page did not become populated."),
-            (b"FST_FLICK_PATTERN_INVALID", "The requested native flick pattern is invalid."),
-            (b"FST_FLICK_CONTACT_TOO_SHORT", "A gesture plan produces less than 450 ms of moving contact."),
-            (b"Suggestions content movement could not be verified", "A drag did not produce verifiable row movement."),
-            (b"Suggestions did not settle to a visible native list", "A flick did not settle to a visible page."),
-            (b"A visible Suggestions row hit is required", "No hittable Suggestions row was found."),
-            (b"A visible native Suggestions list is required", "The populated Suggestions list was not visible."),
-            (b"A visible native page list and row are required", "The requested page was not ready."),
-            (b"The app must already be running", "The installed app stopped before the test could observe it."),
-            (b"FST_TRACE_LAUNCH_NOT_FOREGROUND", "Instruments launch did not reach the foreground."),
-        ):
-            if token in output:
-                raise CaptureError(message)
-        drags = sum(b"Press " in line and b"drag to" in line for line in output.splitlines())
-        raise CaptureError(f"Native Suggestions test failed (exit {code}; "
-                           f"{drags} logged drag commands); no complete receipt.")
-    summary = json.loads(checked(["xcrun", "xcresulttool", "get", "test-results", "summary",
-                                  "--path", result], "Test summary"))
-    require(summary.get("passedTests") == 1 and summary.get("failedTests") == 0
-            and summary.get("skippedTests") == 0, "One complete, unskipped Suggestions journey is required.")
-
-
 def validate_flick_pattern(value):
     """Normalize one bounded forward/reverse sequence for N native flicks."""
     pattern = value or "forward,forward,forward,reverse"
@@ -976,64 +846,6 @@ def validated_gesture_plan(
     }
 
 
-def export_receipt(result, directory, *, flick_page=None):
-    """Export the single explicitly named timing attachment, never screenshots or the activity tree."""
-    out = directory / "receipt"
-    receipt_name = RECEIPT if flick_page is None else FLICK_RECEIPT
-    checked(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--filter", receipt_name + "*",
-             "--output-path", out], "Timing attachment export")
-    manifest = json.loads((out / "manifest.json").read_bytes())
-    entries = [a for target in manifest for a in target["attachments"]]
-    require(len(entries) == 1 and not entries[0]["isAssociatedWithFailure"], "Missing unique gesture receipt.")
-    name = entries[0]["exportedFileName"]
-    require(Path(name).name == name, "Invalid attachment path.")
-    data = json.loads((out / name).read_bytes())
-    if flick_page is None:
-        require(data.get("version") == 1 and isinstance(data.get("gestures"), list)
-                and len(data["gestures"]) == 3, "Incomplete live gestures.")
-    else:
-        require(data.get("version") == 2 and data.get("page") == flick_page
-                and isinstance(data.get("gestures"), list) and 1 <= len(data["gestures"]) <= 8,
-                "Incomplete native page flicks.")
-    clean = []
-    for i, g in enumerate(data["gestures"], 1):
-        require(g.get("index") == i and g.get("moved") is True
-                and all(type(g.get(k)) is int for k in ("start_mach", "end_mach"))
-                and 0 < g["start_mach"] < g["end_mach"]
-                and (not clean or clean[-1]["end_mach"] < g["start_mach"]),
-                "Missing ordered gesture markers or movement.")
-        expected = {"index", "direction", "start_mach", "end_mach", "moved"} if flick_page else {
-            "index", "start_mach", "end_mach", "moved"
-        }
-        require(set(g) == expected, "Unexpected gesture receipt fields.")
-        if flick_page:
-            require(g.get("direction") in {"forward", "reverse"}, "Invalid native flick direction.")
-        clean.append({k: g[k] for k in expected})
-    receipt = {"version": 2 if flick_page else 1, "gestures": clean}
-    if flick_page:
-        receipt["page"] = flick_page
-    (directory / "gestures.json").write_text(json.dumps(receipt))
-    conditions = data.get("conditions", [])
-    require(len(conditions) == len(clean)
-            and all(isinstance(c, dict) and set(c) == {"thermal", "low_power"}
-                    and type(c["thermal"]) is int and c["thermal"] in range(4)
-                    and type(c["low_power"]) is bool for c in conditions),
-            "Missing device conditions.")
-    return conditions
-
-
-def finish_recording(proc):
-    """Finalize our own bounded Instruments session, even when the runner refuses the page."""
-    if proc.poll() is None:
-        proc.send_signal(signal.SIGINT)
-    try:
-        proc.wait(timeout=45)
-    except subprocess.TimeoutExpired:
-        proc.terminate()
-        proc.wait(timeout=15)
-        raise CaptureError("Instruments failed to finalize the capture.")
-
-
 def write_inapp_receipt(data, directory, *, page, plan):
     """Validate the in-process receipt and expose the scorer's unchanged sidecar schema."""
     require(isinstance(data, dict)
@@ -1100,167 +912,6 @@ def require_usb_pro(udid):
             "Expected the explicitly named physical iPhone 18 Pro, not a simulator or another phone.")
     require(info.get("connectionProperties", {}).get("transportType", "").lower() in {"wired", "usb"},
             "The live run requires the requested USB connection.")
-
-
-def record(
-    udid,
-    manifest,
-    test_id,
-    tmp,
-    *,
-    marked_uuid=None,
-    sustained=False,
-    observe_pages=False,
-    flick_page=None,
-    flick_pattern=None,
-    flick_velocity=None,
-    expected_marker_uuid=None,
-    gesture_plan=None,
-    gesture_workload="flicks",
-):
-    """Observe exactly one signed app, by PID or an explicitly authorized Instruments launch."""
-    require_usb_pro(udid)
-    flicks = flick_page is not None
-    require(not (sustained and flicks), "Native flicks and sustained drags are separate workloads.")
-    if flicks:
-        require(marked_uuid is None, "Native flicks attach to the already-open installed app.")
-        require(not observe_pages, "Native flicks already use the shared page witness.")
-        require(expected_marker_uuid, "Supply the exact marker Mach-O UUID for native flicks.")
-        require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}",
-                             expected_marker_uuid), "Expected marker Mach-O UUID is invalid.")
-        test_id = FLICK_TEST_ID
-    if marked_uuid is None:
-        app, pid = installed_identity(udid)
-    else:
-        require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", marked_uuid),
-                "Provide the exact marker Mach-O UUID of the signed Release.")
-        app, pid = installed_app(udid), None
-        path = canonical_path(app["url"]) + "/FestivalMobile"
-        if any(canonical_path(p.get("executable", "")) == path
-               for p in device_info(udid, "processes")["runningProcesses"]):
-            current, previous_pid = installed_identity(udid)
-            require(current["url"] == app["url"], "FST installation changed before the capture.")
-            checked(["xcrun", "devicectl", "device", "process", "terminate", "--device", udid, "--pid",
-                     str(previous_pid), "--quiet", "--timeout", "15"], "Stop only the verified prior FST process", 25)
-    trace, result = tmp / "frames.trace", tmp / "gesture.xcresult"
-    options = tmp / "options.json"
-    subsystems = [SUBSYSTEM]
-    if flicks:
-        subsystems.append(PAGE_SUBSYSTEM)
-    if observe_pages:
-        require(marked_uuid is not None, "Passive page attribution requires a verified marked binary.")
-        from live_scroll_observation import SUBSYSTEM as page_subsystem
-        subsystems.append(page_subsystem)
-    options.write_text(json.dumps({"os_signpost": {"dynamicTracingEnabledSubsystems": subsystems,
-                                                   "recordAllProcessesInSingleProcessMode": False}}))
-    log = tmp / "attach.log"
-    with log.open("xb") as output:
-        proc = None
-
-        def start_recording():
-            nonlocal proc
-            target = ["--attach", str(pid)] if marked_uuid is None else ["--launch", "--", RETAIL]
-            proc = subprocess.Popen(["xcrun", "xctrace", "record", "--device", udid, "--no-prompt",
-                                     "--time-limit", "140s" if sustained else "95s", "--output", trace, "--instrument", "Core Animation FPS",
-                                     "--instrument", "Frame Lifetimes", "--instrument", "os_signpost",
-                                     "--recording-options", options, *target], stdout=output, stderr=subprocess.STDOUT)
-            deadline = time.monotonic() + 35
-            while proc.poll() is None and time.monotonic() < deadline:
-                if "ctrl-c to stop" in log.read_text(errors="replace").lower():
-                    break
-                time.sleep(0.2)
-            else:
-                raise CaptureError("Instruments did not confirm the requested recording.")
-
-        try:
-            if marked_uuid is None:
-                start_recording()
-            run_test(manifest, test_id, udid, result, sustained=sustained,
-                     flick_page=flick_page, flick_pattern=flick_pattern,
-                     flick_velocity=flick_velocity,
-                     gesture_plan=gesture_plan,
-                     recorder_launch=start_recording if marked_uuid is not None else None)
-            if marked_uuid is None:
-                require(proc.poll() is None, "Recording ended before the journey completed.")
-            else:
-                require(proc.wait(timeout=155) == 0, "Instruments did not finalize the launched trace.")
-        finally:
-            if proc is not None:
-                finish_recording(proc)
-    after = installed_app(udid)
-    require((after["url"], after["version"], after["bundleVersion"]) ==
-            (app["url"], app["version"], app["bundleVersion"]), "Retail installation changed.")
-    if marked_uuid is None:
-        require(installed_identity(udid)[1] == pid, "Retail PID changed.")
-    conditions = export_receipt(result, tmp, flick_page=flick_page)
-    export = ["xcrun", "xctrace", "export", "--input", trace]
-    toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
-    if marked_uuid is not None:
-        process = toc.find("./run/info/target/process")
-        require(process is not None and (process.get("pid") or "").isdecimal() and process.get("type") == "launched",
-                "Missing recorder-launched target.")
-        pid = int(process.get("pid"))
-    run = check_target(toc, udid, pid, app["url"])
-    for schema in ("coreanimation-lifetime-interval", "time-info", "display-surface-swap"):
-        checked(export + ["--xpath", job_table(run, schema, pid), "--output", tmp / (schema + ".xml")],
-                f"Export {schema}", 120)
-    instrumented = [t for t in run.findall("data/table") if t.get("schema") == "os-signpost"
-                    and t.get("target-pid") == "SINGLE" and t.get("dynamic-tracing-enabled-subsystems")]
-    image_uuids = set()
-    page_evidence = None
-    if len(instrumented) == 1:
-        selector = ('/trace-toc/run[@number="1"]/data/table[@schema="os-signpost" and '
-                    '@target-pid="SINGLE" and @dynamic-tracing-enabled-subsystems]')
-        raw = checked(export + ["--xpath", selector], "Export target markers", 150)
-        (tmp / "os-signpost.xml").write_bytes(raw)
-        events = named_events(raw, pid, image_uuids)
-        (tmp / "live-markers.json").write_text(json.dumps(events))
-        if flicks:
-            page_markers = named_page_intervals(
-                raw, pid, expected_marker_uuid, flick_page
-            )
-            (tmp / "page-markers.json").write_text(json.dumps(page_markers))
-            image_uuids.add(expected_marker_uuid.upper())
-        if observe_pages:
-            from live_scroll_observation import decode_drags, grade, coverage, recording_id, ROUTES
-            from apple_perf import frame_presentations, read_trace_table
-            pages = grade(decode_drags(raw, pid, marked_uuid),
-                          frame_presentations(read_trace_table((tmp / "coreanimation-lifetime-interval.xml").read_text())),
-                          read_trace_table((tmp / "display-surface-swap.xml").read_text()))
-            page_evidence = {"recording_id": recording_id(run, marked_uuid, pid),
-                             "inventory": coverage(pages), "pages": {ROUTES[k - 1]: v for k, v in pages.items()},
-                             "input": "Suggestions has three scripted drags; no other page receives generated input"}
-    expected_uuid = marked_uuid or expected_marker_uuid
-    if flicks:
-        require((tmp / "page-markers.json").is_file() and (tmp / "live-markers.json").is_file(),
-                "Missing target-attributed native flick markers.")
-    if expected_uuid is not None:
-        require(image_uuids == {expected_uuid.upper()}, "Marker image does not match the authorized Release.")
-    if flicks:
-        from live_flick_score import score
-    else:
-        from live_suggestions_score import score
-    scored = score(tmp)
-    plan = validated_gesture_plan(
-        gesture_plan,
-        pattern=flick_pattern,
-        velocity=flick_velocity,
-        workload=gesture_workload,
-        page=flick_page,
-    ) if flicks else None
-    return {"device": MODEL, "os": run.find("info/target/device").get("os-version"),
-            "bundle": RETAIL, "version": app["version"], "build": app["bundleVersion"],
-            "marker_image_uuids": sorted(image_uuids),
-            "gesture_workload": plan["workload"] if flicks else ("sustained" if sustained else "standard"),
-            "gesture_pattern": (
-                ",".join(step["direction"] for step in plan["gestures"])
-                if flicks else None
-            ),
-            "gesture_plan": plan,
-            "passive_page_evidence": page_evidence,
-            "surface": flick_page or "suggestions",
-            "mode": "installed Release, existing profile, ordinary networking",
-            "conditions_at_drag_start": conditions, "utc": datetime.now(timezone.utc).isoformat(), "cadence": scored}
 
 
 def inapp_record(
@@ -1441,30 +1092,6 @@ def inapp_record(
             ) + "\n").encode(),
         )
     return report
-
-
-def preflight(manifest, udid):
-    """Validate a runner-only test manifest and its signed host without contacting any device."""
-    require(manifest.is_file() and manifest.suffix == ".xctestrun", "Expected a built iOS runner manifest.")
-    checked([sys.executable, Path(__file__).parent / "live_suggestions_driver/verify_xctestrun.py", manifest],
-            "Standalone runner manifest preflight")
-    target, = plistlib.loads(manifest.read_bytes())["TestConfigurations"][0]["TestTargets"]
-    relative = target["TestHostPath"].removeprefix("__TESTROOT__/")
-    require(relative in {f"{config}-iphoneos/LiveSuggestionsGestures-Runner.app"
-                         for config in ("Debug", "Release")}, "Unexpected device runner host path.")
-    host = manifest.parent / relative
-    info = plistlib.loads((host / "Info.plist").read_bytes())
-    require(info["CFBundleIdentifier"] == "com.sfenton.live-suggestions-gestures.xctrunner"
-            and info["DTPlatformName"] == "iphoneos", "Unexpected runner package.")
-    checked(["codesign", "--verify", "--deep", "--strict", host], "Runner signature")
-    profile = plistlib.loads(checked(["security", "cms", "-D", "-i", host / "embedded.mobileprovision"],
-                                     "Runner development provisioning"))
-    require(profile["ExpirationDate"].replace(tzinfo=timezone.utc) > datetime.now(timezone.utc),
-            "Expired runner provisioning.")
-    if udid:
-        require(re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{16}", udid), "Specify a physical device UDID.")
-        require(udid.lower() in {v.lower() for v in profile.get("ProvisionedDevices", [])},
-                "The installed local runner profile does not cover this iPhone.")
 
 
 def save_report(path, report, *, replace=False):
@@ -1802,72 +1429,40 @@ def rescore_capture(directory):
 
 
 def main(argv=None):
-    """Offline preflight by default; recording requires a held phone and explicit opt-in."""
+    """Capture one in-app device run or rescore retained artifacts offline."""
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "open-tab", "open-page", "record", "inapp-record", "rescore"):
-        cmd = subs.add_parser(name)
-        if name == "rescore":
-            cmd.add_argument("capture_dir", type=Path)
-            cmd.add_argument(
-                "--in-place",
-                action="store_true",
-                help="Replace report.json and report.md instead of writing report.rescore files",
-            )
-            continue
-        if name != "inapp-record":
-            cmd.add_argument("--manifest", type=Path, required=True)
-        cmd.add_argument("--device", required=name != "preflight")
-        if name in {"open-tab", "open-page"}:
-            cmd.add_argument("--open-existing-profile", action="store_true", required=True)
-        if name == "open-page":
-            cmd.add_argument("--page", default="suggestions")
-        if name == "record":
-            mode = cmd.add_mutually_exclusive_group(required=True)
-            mode.add_argument(
-                "--observe-loaded-suggestions",
-                "--observe-loaded-page",
-                dest="observe_loaded_suggestions",
-                action="store_true",
-            )
-            mode.add_argument("--launch-marked-suggestions", metavar="MACH_O_UUID",
-                              help="Launch the identified Release once, open the existing tab and verify marker identity")
-            cmd.add_argument("--sustained", action="store_true", help="Select sustained native drags on the test runner")
-            cmd.add_argument("--flicks", action="store_true", help="Run the variable-length native coast workload")
-            cmd.add_argument("--page", default="suggestions", help="Registered native page name")
-            cmd.add_argument("--flick-pattern", help="Comma-separated forward/reverse sequence (default: 3/1)")
-            cmd.add_argument("--flick-velocity", type=float, help="High native gesture velocity in points/second")
-            cmd.add_argument("--gesture-plan", help="JSON object or path describing sustained-drags/flicks")
-            cmd.add_argument(
-                "--workload",
-                choices=("flicks", "sustained-drags"),
-                default="flicks",
-            )
-            cmd.add_argument("--expected-marker-image-uuid", help="Exact installed Mach-O UUID for an attached flick run")
-            cmd.add_argument("--include-passive-pages", action="store_true",
-                             help="Also attribute any natural page drags; does not automate additional pages")
-            cmd.add_argument("--output", type=Path, required=True, help="New private aggregate JSON file")
-            cmd.add_argument("--markdown", type=Path, help="New markdown summary (native flicks only)")
-        if name == "inapp-record":
-            cmd.add_argument("--page", required=True, choices=PAGE_NAMES)
-            cmd.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
-            cmd.add_argument("--flick-pattern")
-            cmd.add_argument("--flick-velocity", type=float)
-            cmd.add_argument(
-                "--dwell-ms",
-                type=float,
-                help="Stationary synthetic-touch dwell after began (0-300 ms)",
-            )
-            cmd.add_argument(
-                "--workload",
-                choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
-                default="flicks",
-            )
-            cmd.add_argument("--expected-marker-image-uuid", required=True)
-            cmd.add_argument("--output", type=Path, required=True)
-            cmd.add_argument("--markdown", type=Path, required=True)
-            cmd.add_argument("--screenshot-before", type=Path)
-            cmd.add_argument("--screenshot-after", type=Path)
+
+    inapp = subs.add_parser("inapp-record")
+    inapp.add_argument("--device", required=True)
+    inapp.add_argument("--page", required=True, choices=PAGE_NAMES)
+    inapp.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
+    inapp.add_argument("--flick-pattern")
+    inapp.add_argument("--flick-velocity", type=float)
+    inapp.add_argument(
+        "--dwell-ms",
+        type=float,
+        help="Stationary synthetic-touch dwell after began (0-300 ms)",
+    )
+    inapp.add_argument(
+        "--workload",
+        choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
+        default="flicks",
+    )
+    inapp.add_argument("--expected-marker-image-uuid", required=True)
+    inapp.add_argument("--output", type=Path, required=True)
+    inapp.add_argument("--markdown", type=Path, required=True)
+    inapp.add_argument("--screenshot-before", type=Path)
+    inapp.add_argument("--screenshot-after", type=Path)
+
+    rescore = subs.add_parser("rescore")
+    rescore.add_argument("capture_dir", type=Path)
+    rescore.add_argument(
+        "--in-place",
+        action="store_true",
+        help="Replace report.json and report.md instead of writing report.rescore files",
+    )
+
     args = parser.parse_args(argv)
     os.environ["DEVELOPER_DIR"] = DEVELOPER
     try:
@@ -1888,117 +1483,47 @@ def main(argv=None):
             status = report["cadence"]["status"]
             print(f"Rescored capture: {status}. Aggregate report: {report_path}")
             return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
-        if args.command == "inapp-record":
-            require(not args.output.exists() and args.output.parent.is_dir(),
-                    "Output must be a new file.")
-            require(not args.markdown.exists() and args.markdown.parent.is_dir(),
-                    "Markdown output must be a new file.")
-            require(args.gesture_plan is None or (
-                args.flick_pattern is None and args.flick_velocity is None
-            ), "Use either --gesture-plan or legacy pattern/velocity options.")
-            plan = validated_gesture_plan(
-                args.gesture_plan,
-                pattern=args.flick_pattern,
-                velocity=args.flick_velocity,
-                workload=args.workload,
-                dwell_ms=args.dwell_ms,
-                page=args.page,
-            )
-            with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
-                try:
-                    report = inapp_record(
-                        args.device,
-                        Path(private),
-                        page=args.page,
-                        plan=plan,
-                        expected_marker_uuid=args.expected_marker_image_uuid,
-                        screenshot_before=args.screenshot_before,
-                        screenshot_after=args.screenshot_after,
-                        artifact_directory=args.output.parent,
-                    )
-                    save_report(args.output, report)
-                    save_flick_markdown(args.markdown, report)
-                except (
-                    OSError,
-                    ValueError,
-                    KeyError,
-                    ET.ParseError,
-                    subprocess.TimeoutExpired,
-                ) as error:
-                    write_inapp_failure_diagnostic(args.output.parent, error)
-                    raise
-            status = report["cadence"]["status"]
-            print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
-            return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
-        manifest = args.manifest.resolve(strict=True)
-        preflight(manifest, args.device)
-        if args.command == "preflight":
-            print("Signed runner-only preflight passed. No device or production access.")
-            return 0
-        if args.command == "open-tab":
-            require_usb_pro(args.device)
-            app, pid = installed_identity(args.device, launch_if_stopped=True, wait_seconds=10)
-            with tempfile.TemporaryDirectory(prefix="fst-suggestions-tab-") as private:
-                run_test(manifest, OPEN_TAB_TEST_ID, args.device, Path(private) / "setup.xcresult")
-            after, after_pid = installed_identity(args.device)
-            require((pid, app["url"]) == (after_pid, after["url"]), "FST changed during tab navigation.")
-            print("Populated Suggestions verified in the installed app; no measurement gestures issued.")
-            return 0
-        if args.command == "open-page":
-            require_usb_pro(args.device)
-            app, pid = installed_identity(args.device, launch_if_stopped=True, wait_seconds=10)
-            page = args.page.lower()
-            require(page in PAGE_NAMES, "Unknown native page.")
-            with tempfile.TemporaryDirectory(prefix="fst-native-page-") as private:
-                run_test(
-                    manifest,
-                    OPEN_PAGE_TEST_ID,
+
+        require(not args.output.exists() and args.output.parent.is_dir(),
+                "Output must be a new file.")
+        require(not args.markdown.exists() and args.markdown.parent.is_dir(),
+                "Markdown output must be a new file.")
+        require(args.gesture_plan is None or (
+            args.flick_pattern is None and args.flick_velocity is None
+        ), "Use either --gesture-plan or legacy pattern/velocity options.")
+        plan = validated_gesture_plan(
+            args.gesture_plan,
+            pattern=args.flick_pattern,
+            velocity=args.flick_velocity,
+            workload=args.workload,
+            dwell_ms=args.dwell_ms,
+            page=args.page,
+        )
+        with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
+            try:
+                report = inapp_record(
                     args.device,
-                    Path(private) / "setup.xcresult",
-                    flick_page=page,
+                    Path(private),
+                    page=args.page,
+                    plan=plan,
+                    expected_marker_uuid=args.expected_marker_image_uuid,
+                    screenshot_before=args.screenshot_before,
+                    screenshot_after=args.screenshot_after,
+                    artifact_directory=args.output.parent,
                 )
-            after, after_pid = installed_identity(args.device)
-            require((pid, app["url"]) == (after_pid, after["url"]), "FST changed during page setup.")
-            print(f"Populated {page} verified in the installed app; no measurement gestures issued.")
-            return 0
-        require(not args.output.exists() and args.output.parent.is_dir(), "Output must be a new file.")
-        if args.flicks:
-            require(args.observe_loaded_suggestions, "Native flicks require an already-open populated page.")
-            require(args.expected_marker_image_uuid, "Native flicks require the expected Mach-O UUID.")
-            require(not args.sustained and not args.include_passive_pages,
-                    "Native flicks cannot be combined with another workload.")
-            require(args.markdown is None or (not args.markdown.exists() and args.markdown.parent.is_dir()),
-                    "Markdown output must be a new file.")
-            plan = validated_gesture_plan(
-                args.gesture_plan,
-                pattern=args.flick_pattern,
-                velocity=args.flick_velocity,
-                workload=args.workload,
-                page=args.page.lower(),
-            )
-            require(args.gesture_plan is None or (
-                args.flick_pattern is None and args.flick_velocity is None
-            ), "Use either --gesture-plan or legacy pattern/velocity options.")
-        else:
-            require(args.expected_marker_image_uuid is None and args.markdown is None
-                    and args.flick_pattern is None and args.flick_velocity is None
-                    and args.gesture_plan is None,
-                    "Flick-only options require --flicks.")
-        with tempfile.TemporaryDirectory(prefix="fst-suggestions-live-") as private:
-            report = record(args.device, manifest, TEST_ID, Path(private),
-                            marked_uuid=args.launch_marked_suggestions, sustained=args.sustained,
-                            observe_pages=args.include_passive_pages,
-                            flick_page=args.page.lower() if args.flicks else None,
-                            flick_pattern=validate_flick_pattern(args.flick_pattern) if args.flicks else None,
-                            flick_velocity=args.flick_velocity,
-                            expected_marker_uuid=args.expected_marker_image_uuid,
-                            gesture_plan=plan if args.flicks else None,
-                            gesture_workload=args.workload)
-            save_report(args.output, report)
-            if args.markdown:
+                save_report(args.output, report)
                 save_flick_markdown(args.markdown, report)
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                ET.ParseError,
+                subprocess.TimeoutExpired,
+            ) as error:
+                write_inapp_failure_diagnostic(args.output.parent, error)
+                raise
         status = report["cadence"]["status"]
-        print(f"Live native page: {status}. Aggregate report: {args.output}")
+        print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
         return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)
