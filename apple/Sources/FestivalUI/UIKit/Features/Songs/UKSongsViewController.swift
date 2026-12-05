@@ -300,10 +300,15 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            collectionView.collectionViewLayout.invalidateLayout()
             reconfigureRows()
             scrollChromeNeedsTextSizeUpdate = true
             view.setNeedsLayout()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.collectionView.collectionViewLayout.invalidateLayout()
+                self.collectionView.layoutIfNeeded()
+                self.updateScrollChrome()
+            }
         }
         if previous?.accessibilityContrast != traitCollection.accessibilityContrast {
             refreshScrollChromePolicy()

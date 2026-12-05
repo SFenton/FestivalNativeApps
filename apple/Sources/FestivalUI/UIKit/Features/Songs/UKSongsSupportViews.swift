@@ -64,9 +64,7 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
         }
         refreshPaint()
         fontRefresh = UKFontRefresh(self) { [weak self] in
-            guard let self else { return }
-            self.label.font = UKFont.font(.subheadline, weight: .bold)
-            (self.superview as? UICollectionView)?.collectionViewLayout.invalidateLayout()
+            self?.label.font = UKFont.font(.subheadline, weight: .bold)
         }
     }
 
