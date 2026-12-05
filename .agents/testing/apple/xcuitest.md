@@ -66,8 +66,7 @@ changes, native rail compression or rail hit regions.
 For iPad Songs, `PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterField`
 uses the large catalogue and checks that the system navigation-bar page tools stay
 separate from the managed search drawer: no tool is inside or overlaps the field, the
-44 pt hit regions remain distinct, and the folded "Sort and Filter" menu is reachable
-when the window or text size requires it. The AX5 counterpart is
+44 pt hit regions remain distinct. The AX5 counterpart is
 `testSongsToolsSitApartFromTheFilterFieldAtAX5`.
 
 With the same fixture and opt-in, run

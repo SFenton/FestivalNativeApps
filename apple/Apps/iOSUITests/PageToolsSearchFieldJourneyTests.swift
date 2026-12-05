@@ -3,7 +3,7 @@ import XCTest
 
 /// Accessibility of the page tools #89 moved out of the search bar (#442, for #89).
 ///
-/// Since R31/D23, iPhone and iPad keep Sort and Filter in the page-tools row, separate
+/// Since D23, iPhone and iPad keep Sort and Filter in the page-tools row, separate
 /// from the managed Filter Songs drawer. The iPhone Duo exception keeps Sort and Filter
 /// beside its bottom `BottomSearchField`. These journeys measure production chrome that
 /// hosted tests cannot reproduce:
@@ -953,6 +953,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                                file: file, line: line)
                 XCTAssertFalse(entries[index].node.frame.intersects(fieldNode.frame),
                                "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
+                               file: file, line: line)
+            }
+            // The Duo bottom row reads Quick Links, the field, then Sort and Filter (R31).
+            if !checksAppliedState, let first = indices.first, let last = indices.last {
+                XCTAssertFalse(first < fieldIndex && fieldIndex < last, "the field reads between the tools\n\(context)",
                                file: file, line: line)
             }
             if !fieldNode.identifier.isEmpty { audited.insert(fieldNode.identifier) }

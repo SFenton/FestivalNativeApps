@@ -382,7 +382,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        // Sample the trailing half, clear of the prompt.
+        // Exclude the rounded ends and rim; coverage lets the prompt paint over the opaque fill.
         let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
         let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
             max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12

@@ -307,6 +307,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 self.collectionView.collectionViewLayout.invalidateLayout()
                 self.collectionView.layoutIfNeeded()
                 self.updateScrollChrome()
+                // Duo bottom actions drop their labels at accessibility sizes.
+                if self.lastPlacement == .bottom { self.updateTools(pipeline: self.makePipeline()) }
             }
         }
         if previous?.accessibilityContrast != traitCollection.accessibilityContrast {
