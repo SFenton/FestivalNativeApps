@@ -2618,8 +2618,10 @@ final class SongsChromeJourneyTests: XCTestCase {
             atRest
         )
 
-        // Accessibility: nothing the title or a row covers loses its target.
-        for button in [drawer, profile] {
+        // Accessibility: nothing the title or a row covers loses its target. The UIKit
+        // shell collapses Open Navigation into the bar's More button in this window.
+        let leading = drawer.exists ? drawer : ShellUITestSupport.overflowButton(in: app)
+        for button in [leading, profile] {
             XCTAssertTrue(button.isHittable, "\(button.identifier) is covered")
             XCTAssertGreaterThanOrEqual(button.frame.height, 36, "\(button.identifier) target shrank")
             XCTAssertFalse(
