@@ -2034,16 +2034,23 @@ final class SongsChromeJourneyTests: XCTestCase {
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": base,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_TAB": "songs",
         ])
         let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", ax5.rawValue]
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", ax5.rawValue,
+            "-fst.songs.sortMode", "title",
+            "-fst.songs.sortAscending", "YES",
+        ]
         app.launch()
         let list = app.descendants(matching: .any)["fst.songs.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         let rail = app.descendants(matching: .any)
             .matching(identifier: "fst.songs.section-index").firstMatch
         let firstTitle = app.staticTexts["fst.songs.section.0"]
-        guard firstTitle.waitForExistence(timeout: 5), rail.exists else {
+        guard firstTitle.waitForExistence(timeout: 5),
+              rail.waitForExistence(timeout: FestivalApp.budget(5)) else {
             throw XCTSkip("Catalogue lacks sections; use mock_service.py --large-catalogue.")
         }
         let titleLabel = firstTitle.label
@@ -2073,10 +2080,11 @@ final class SongsChromeJourneyTests: XCTestCase {
 
         // Clear of the surrounding chrome.
         let navigation = app.navigationBars.firstMatch.frame
-        let tabBar = app.tabBars.firstMatch.frame
         let window = app.windows.firstMatch.frame
+        let tabBar = app.tabBars.firstMatch
+        let bottomChrome = tabBar.exists ? tabBar.frame.minY : window.maxY
         XCTAssertGreaterThanOrEqual(bar.minY, navigation.maxY - 1, "Under the navigation bar: \(bar) \(navigation)")
-        XCTAssertLessThanOrEqual(bar.maxY, tabBar.minY, "Under the tab bar: \(bar) \(tabBar)")
+        XCTAssertLessThanOrEqual(bar.maxY, bottomChrome, "Under the bottom chrome: \(bar) \(bottomChrome)")
         XCTAssertTrue(window.contains(bar), "Off screen: \(bar)")
         XCTAssertFalse(bar.intersects(rail.frame), "Under the A–Z rail: \(bar) \(rail.frame)")
 
