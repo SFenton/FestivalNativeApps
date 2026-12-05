@@ -80,7 +80,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let app = try launchSongs(typeSize: nil, duoWindow: "folded")
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-folded"
+            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-duo-folded"
         )
     }
 
@@ -96,7 +96,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5-duo-folded"
+            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-ax5-duo-folded"
         )
     }
 
@@ -1025,6 +1025,15 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 [fieldNode.label, fieldNode.placeholderValue ?? ""].contains("Filter Songs"),
                 "field name '\(fieldNode.label)' / '\(fieldNode.placeholderValue ?? "")'", file: file, line: line
             )
+            let fieldElement = app.descendants(matching: .any)["fst.songs.filter-field"]
+            let placeholder = RecognizedText.recognize(
+                fieldElement, label: "Filter Songs", frame: fieldNode.frame
+            )
+            XCTAssertTrue(
+                RecognizedText.showsWhole("Filter Songs", in: placeholder.text),
+                "Filter Songs placeholder clipped: '\(placeholder.text ?? "")'",
+                file: file, line: line
+            )
             for (tool, index) in zip(tools, indices) {
                 let frame = entries[index].node.frame
                 #if FST_UIKIT_PORT
@@ -1067,6 +1076,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             // Only the tools and the field; other regions have their own journeys.
             guard let element = issue.element else { return true }
             if audited.contains(element.identifier) || (field && element.elementType == .searchField) {
+                if issue.auditType == .textClipped, element.identifier == "fst.songs.filter-field",
+                   issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
+                    // UIKit predicts this from the field's scaled font without reading the
+                    // placeholder. The whole-string OCR assertion above proves the paint.
+                    return true
+                }
                 let detail = XCTAttachment(string: "\(element.identifier) \(element.frame): \(issue.detailedDescription)")
                 detail.name = "page-tools-\(name)-audit"
                 detail.lifetime = .keepAlways
