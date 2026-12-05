@@ -65,8 +65,6 @@ final class UKDrawerViewController: UIViewController {
     private var transitionAnnouncesOpening = false
     private var dragOffset: CGFloat = 0
     private var placement: DrawerPlacement?
-    private var focusToken = 0
-
     /// Creates a drawer.
     ///
     /// - Parameters:

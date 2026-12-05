@@ -383,15 +383,6 @@ class UKRivalsPageViewController:
         quickLinks?.discover([])
     }
 
-    /// Removes a section (it became empty or failed).
-    ///
-    /// - Parameter id: The section's id.
-    func unregisterQuickLink(id: String) {
-        guard quickLinkEntries.contains(where: { $0.section.id == id }) else { return }
-        quickLinkEntries.removeAll { $0.section.id == id }
-        publishQuickLinks()
-    }
-
     private func publishQuickLinks() {
         guard let quickLinks else { return }
         let ordered = quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }

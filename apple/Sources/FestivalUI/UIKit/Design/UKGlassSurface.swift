@@ -27,15 +27,6 @@ final class UKGlassView: UIView {
     /// ``cornerRadius``.
     var concentricMinimumRadius: CGFloat? { didSet { applyShape() } }
 
-    /// The resolved top-leading corner radius: concentric corners resolve against the
-    /// window, so a caller that cuts a matching hole (the drawer scrim) reads it here.
-    var effectiveCornerRadius: CGFloat {
-        if #available(iOS 26.0, *), concentricMinimumRadius != nil {
-            return effectView.effectiveRadius(corner: .topLeft)
-        }
-        return isCapsule ? bounds.height / 2 : cornerRadius
-    }
-
     /// Creates a glass surface.
     ///
     /// - Parameters:
@@ -119,48 +110,6 @@ final class UKGlassView: UIView {
             effectView.layer.borderWidth = 1
         }
     }
-}
-
-/// Groups adjacent glass surfaces so iOS 26 blends and morphs them
-/// (``FestivalGlassGroup``); a plain container before iOS 26.
-final class UKGlassGroupView: UIView {
-    /// Where the glass-decorated children go.
-    let contentView = UIView()
-
-    /// Creates a group.
-    ///
-    /// - Parameter spacing: Distance at which neighbouring glass shapes start to merge.
-    init(spacing: CGFloat? = nil) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        let host: UIView
-        if #available(iOS 26.0, *) {
-            let container = UIGlassContainerEffect()
-            if let spacing { container.spacing = spacing }
-            let view = UIVisualEffectView(effect: container)
-            host = view
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-            view.contentView.addSubview(contentView)
-        } else {
-            host = self
-            addSubview(contentView)
-        }
-        _ = host
-        contentView.translatesAutoresizingMaskIntoConstraints = false
-        guard let parent = contentView.superview else { return }
-        NSLayoutConstraint.activate([
-            contentView.leadingAnchor.constraint(equalTo: parent.leadingAnchor), contentView.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-            contentView.topAnchor.constraint(equalTo: parent.topAnchor), contentView.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 extension UIColor {

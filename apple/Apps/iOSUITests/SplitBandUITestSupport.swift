@@ -309,29 +309,6 @@ enum SplitBandUITestSupport {
         return open ? last != nil : trailingPane(app) == nil
     }
 
-    /// Samples the installed pane's frame while a pose/layout transition runs.
-    ///
-    /// - Parameters:
-    ///   - app: The running app.
-    ///   - duration: Sampling window.
-    ///   - interval: Minimum delay between XCUITest snapshots.
-    /// - Returns: Time-stamped pane frames, omitting duplicate frames.
-    @MainActor
-    static func samplePaneTransition(
-        _ app: XCUIApplication, duration: TimeInterval = 0.8, interval: TimeInterval = 0.025
-    ) -> [(elapsed: TimeInterval, frame: CGRect)] {
-        let start = Date.now
-        let deadline = start.addingTimeInterval(duration)
-        var samples: [(elapsed: TimeInterval, frame: CGRect)] = []
-        repeat {
-            if let frame = trailingPane(app), frame != samples.last?.frame {
-                samples.append((Date.now.timeIntervalSince(start), frame))
-            }
-            Thread.sleep(forTimeInterval: interval)
-        } while Date.now < deadline
-        return samples
-    }
-
     /// The band gives VoiceOver nothing to announce: no splitter anywhere, and the band,
     /// if XCUITest lists it, is an unlabelled plain node.
     ///

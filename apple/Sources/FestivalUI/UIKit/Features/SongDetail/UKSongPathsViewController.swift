@@ -366,10 +366,6 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
 
     // MARK: Loading
 
-    private var systemTiming: PathSwitchTransition.Timing {
-        PathSwitchTransition.timing(for: .image, reduceMotion: UKAccessibility.reduceMotion)
-    }
-
     private func loadPath(_ display: PathDisplayMode) async {
         let instrument = instrument, difficulty = difficulty, song = song, session = context.session
         let requestedKey = key(for: display)

@@ -199,8 +199,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         let isRow: Bool
         var isBlock = false
     }
-    private static let tailPrefix = "tail:"
-
 
     /// The reload gate around the list.
     let gate: UKReloadGate
@@ -222,7 +220,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var rowIndex: [String: Int] = [:]
     private var blockSize = 1
     private var pendingBlockLanding: (id: String, position: UICollectionView.ScrollPosition)?
-    private var chromeHeightConstraint: NSLayoutConstraint?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
@@ -271,8 +268,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     var onLayout: (() -> Void)?
     /// Decides the number of columns for the board's width; nil keeps one.
     var columnsProvider: ((CGFloat) -> Int)?
-    /// The last page whose rows were faded in.
-    var lastFadedPage: Int?
     /// Called when the chrome's measured height changed.
     var onChromeChange: (() -> Void)?
 
@@ -821,15 +816,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     ) -> CGRect? {
         guard anchor.identifier.hasPrefix("row:") else { return nil }
         return rowFrame(String(anchor.identifier.dropFirst(4)))
-    }
-
-    /// Fades the rows in once per revealed page, not on every re-render.
-    ///
-    /// - Parameter page: A key for the revealed page.
-    func fadeInRowsIfNew(page: Int) {
-        guard page != lastFadedPage else { return }
-        lastFadedPage = page
-        fadeInRows()
     }
 
     /// Fades the collection's visible content on every result revealed by the reload gate.

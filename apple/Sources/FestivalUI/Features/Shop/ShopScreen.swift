@@ -149,12 +149,6 @@ struct ShopScreen: View {
         legacyFilterLeavingTomorrow = false
     }
 
-    private var offerActionsLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
-    }
-
     var body: some View {
         // A List ↔ Grid switch, a retry or a new publication fades the shop out, shows
         // the spinner and fades the new layout in (web `useViewTransition`, issue #71).

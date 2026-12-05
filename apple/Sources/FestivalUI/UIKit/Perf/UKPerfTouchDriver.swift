@@ -20,17 +20,12 @@ enum UKPerfTouchDriver {
     /// - Parameter root: The normal app's root controller.
     static func startIfRequested(on root: UKRootViewController) {
         let arguments = ProcessInfo.processInfo.arguments
-        let environment = ProcessInfo.processInfo.environment
         let activated = arguments.contains("-FSTPerfTouchPlan")
             || arguments.contains("-FSTPerfTouchPage")
-            || environment["FST_PERF_TOUCH_PLAN"] != nil
-            || environment["FST_PERF_PAGE"] != nil
         guard activated, active == nil else { return }
         do {
             let pageValue = Self.argument("-FSTPerfTouchPage", in: arguments)
-                ?? environment["FST_PERF_PAGE"]
             let planValue = Self.argument("-FSTPerfTouchPlan", in: arguments)
-                ?? environment["FST_PERF_TOUCH_PLAN"]
             guard let pageValue, let planValue,
                   let page = UKPerfTouchPage.all.first(where: { $0.name == pageValue.lowercased() })
             else {

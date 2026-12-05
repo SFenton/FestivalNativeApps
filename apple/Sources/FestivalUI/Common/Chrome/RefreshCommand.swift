@@ -45,7 +45,6 @@ final class RefreshCommandRegistry {
         await action()
     }
 }
-
 extension EnvironmentValues {
     /// Root-owned refresh registry for ⌘R; nil outside the root shell (hosted tests).
     @Entry var refreshCommandRegistry: RefreshCommandRegistry? = nil
@@ -76,25 +75,5 @@ private struct RefreshCommandProbe: View {
                 if let refresh { registry?.register(id) { await refresh() } }
             }
             .onDisappear { registry?.unregister(id) }
-    }
-}
-
-// MARK: - Key command button
-
-/// An invisible, zero-size button that only carries a ⌘ keyboard shortcut for the
-/// root shell (hidden from VoiceOver; the visible controls stay the accessible path).
-struct KeyCommandButton: View {
-    /// Title shown in the ⌘-hold shortcut overlay and the iPadOS menu bar.
-    let title: String
-    /// Key pressed with Command.
-    let key: KeyEquivalent
-    let action: () -> Void
-
-    var body: some View {
-        Button(title, action: action)
-            .keyboardShortcut(key, modifiers: .command)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
     }
 }

@@ -236,8 +236,6 @@ final class UKScoreHistoryChartView: UIView {
     private var selectedIndex: Int?
     private let points: [UKScoreHistoryPlotView.Point]
     private let top: Double
-    private var axisElements: [UIAccessibilityElement] = []
-
     /// Creates the chart.
     ///
     /// - Parameters:

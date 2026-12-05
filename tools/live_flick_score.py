@@ -25,7 +25,6 @@ PRESENTATION_BUDGET_NS = 8_383_300
 RATE_TRANSITION_REQUEST_NS = 8_400_000
 VSYNC_120_NS = 8_333_333
 HOLE_INTERVAL_TOLERANCE_NS = 500_000
-HOLE_COMMIT_TOLERANCE_NS = 2_500_000
 TOUCH_DOWN_RAMP_PRE_WINDOW_NS = (100_000_000, 45_000_000)
 TOUCH_DOWN_RAMP_MAX_PER_CONTACT = 1
 STATIC_PRESS_MAX_PER_CONTACT = 1
@@ -657,14 +656,6 @@ def _optional_signpost_evidence(
         if index > 0 and len(timestamps) == 1
     }
     return spans, drag_offsets, resolved_touch_begans, "available"
-
-
-def _optional_signpost_spans(
-    directory: Path,
-) -> tuple[list[dict[str, Any]], str]:
-    """Load paired UpdateSequence and Commit signposts."""
-    spans, _, _, status = _optional_signpost_evidence(directory)
-    return spans, status
 
 
 def _swap_evidence(

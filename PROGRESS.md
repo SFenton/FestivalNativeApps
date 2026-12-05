@@ -35,7 +35,7 @@ apple/Sources/FestivalUI/
                   FestivalSession.swift                             → Lane P (Profile); others add FestivalSession+<Feature>.swift
   Design/         GlassSurface, SectionHeader, InstrumentIcon       → orchestrator (Lane A may add new files)
   Background/     everything                                        → Lane B (Background)
-  Common/         status views, ComingSoonView                      → Lane A
+  Common/         status views                                      → Lane A
   Features/Songs, SongDetail, Shop                                  → Lane S (Songs)
   Features/Profile                                                  → Lane P (Profile)
   Features/Leaderboards, SongLeaderboard                            → Lane L (Leaderboards)
