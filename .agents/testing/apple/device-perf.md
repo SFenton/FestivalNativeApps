@@ -6,7 +6,7 @@
 
 - Use a physical ProMotion iPhone. The default is the authorized iPhone 18 Pro; override it with `FST_PERF_DEVICE_UDID`.
 - Keep the device unlocked, trusted, on Developer Mode and a wired connection. Require nominal thermals and Low Power Mode off.
-- The script pins `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`; signing uses the repository's Apple Development team.
+- The script pins `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`; signing uses the repository's Apple Development team. Override it with `FST_PERF_DEVELOPMENT_TEAM`.
 - Device runs use the keyless public service. Do not send an API key or selected-profile headers, and do not add blocked reads; follow [service safety](../../platforms/service-safety.md). Search's perf seed is song-only and does not query players or bands.
 - An existing selected profile is required for Suggestions, Rivals, Compete, Player Profile and Notifications. Notifications also needs a populated feed.
 - Run one device workload per host. `tools/ios_flick_ab.sh` takes the `tools/devcap.py` device lease.
