@@ -94,15 +94,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             self?.updateOpenDetail()
         }
         build()
-        if let trace = UKFocusTraceView.makeIfEnabled() {
-            trace.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(trace)
-            NSLayoutConstraint.activate([
-                trace.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-                trace.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                trace.widthAnchor.constraint(equalToConstant: 1), trace.heightAnchor.constraint(equalToConstant: 1),
-            ])
-        }
     }
 
     override func viewWillAppear(_ animated: Bool) {

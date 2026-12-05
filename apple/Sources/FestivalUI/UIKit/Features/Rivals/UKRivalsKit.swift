@@ -348,6 +348,7 @@ final class UKRivalStatusPill: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         label.wrapsAtAccessibilitySizes = !singleLine
+        label.tracksLayoutWidth = false
         label.text = text
         label.font = UKFont.font(.caption2, weight: .semibold)
         label.textColor = Self.readable(tint)
@@ -573,6 +574,10 @@ final class UKRivalSongRowView: UIControl {
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        // The text column claims the free width (above UKRowLabel's 250 hugging) so its labels wrap at the row's width.
+        let fill = column.widthAnchor.constraint(equalTo: row.widthAnchor)
+        fill.priority = .defaultLow + 1
+        fill.isActive = true
         isAccessibilityElement = true
         accessibilityLabel = RivalSongRowContent.accessibilityLabel(for: song, rivalName: rivalName)
         accessibilityTraits = opensSong ? .button : .staticText

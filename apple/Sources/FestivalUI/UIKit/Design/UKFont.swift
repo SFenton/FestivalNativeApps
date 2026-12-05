@@ -238,6 +238,8 @@ final class UKLabel: UILabel {
 final class UKRowLabel: UILabel {
     /// Whether accessibility text sizes wrap this label instead of truncating it.
     var wrapsAtAccessibilitySizes = true { didSet { applyLineBehavior() } }
+    /// Whether layout pins the wrap width to the label's bounds; off for labels sized by their own text.
+    var tracksLayoutWidth = true
     private var layoutWrapping: Bool?
 
     /// Creates a row label.
@@ -290,7 +292,7 @@ final class UKRowLabel: UILabel {
     override func layoutSubviews() {
         super.layoutSubviews()
         applyLineBehavior()
-        updateWrappedHeight()
+        if tracksLayoutWidth { updateWrappedHeight() }
     }
 
     private func applyLineBehavior() {

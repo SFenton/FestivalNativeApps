@@ -138,7 +138,7 @@ final class BoardFooterFadeJourneyTests: XCTestCase {
 
         // End of the page: the last row rests whole above the pager (the fade has shrunk
         // to nothing), reachable and fully on screen.
-        assertLastRowRestsAbovePager(rows, pagerTop: pagerTop, in: app, window: window)
+        assertLastRowRestsAbovePager(pagerTop: pagerTop, in: app, window: window)
 
         // Activation at the boundary: Next pages; the arrows' states follow, and the
         // second page's last row rests above the pager too. First returns.
@@ -147,7 +147,7 @@ final class BoardFooterFadeJourneyTests: XCTestCase {
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: FestivalApp.budget(10)), "No band rows on page 2")
         assertRowsAreEnabledButtons(rows, in: app)
         let secondTop = assertPager(page: 2, in: app, window: window)
-        assertLastRowRestsAbovePager(rows, pagerTop: secondTop, in: app, window: window)
+        assertLastRowRestsAbovePager(pagerTop: secondTop, in: app, window: window)
         app.buttons["fst.player-bands.page-first"].tap()
         XCTAssertTrue(waitForPage(1, in: app), "First page did not page: \(pageInfo.value as? String ?? "nil")")
         _ = assertPager(page: 1, in: app, window: window)
@@ -233,14 +233,20 @@ final class BoardFooterFadeJourneyTests: XCTestCase {
     /// reachable and named, and the pager stays reachable.
     ///
     /// - Parameters:
-    ///   - rows: The rows.
     ///   - pagerTop: Top of the pager's controls.
     ///   - app: The running app.
     ///   - window: The app window's frame.
     @MainActor
     private func assertLastRowRestsAbovePager(
-        _ rows: XCUIElementQuery, pagerTop: CGFloat, in app: XCUIApplication, window: CGRect
+        pagerTop: CGFloat, in app: XCUIApplication, window: CGRect
     ) {
+        func bottomRow() -> XCUIElementSnapshot? {
+            let nodes = try? FestivalApp.snapshotNodes(in: app) {
+                $0.identifier.hasPrefix(Self.rowPrefix) && window.intersects($0.frame)
+            }
+            return nodes?.max { $0.frame.maxY < $1.frame.maxY }
+        }
+
         // Settled only after two drags in a row leave the bottom row in place (a single
         // unchanged reading once ended early on iPad, with the row still under the pager).
         // A reading with no row on screen never counts: after the AX5 audit XCUITest can
@@ -250,20 +256,30 @@ final class BoardFooterFadeJourneyTests: XCTestCase {
         for _ in 0..<60 where unchanged < 2 {
             let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -window.height * 0.4)))
-            let bottom = rows.allElementsBoundByIndex.map(\.frame).filter { window.intersects($0) }
-                .max { $0.maxY < $1.maxY } ?? .null
+            let bottom = bottomRow()?.frame ?? .null
             unchanged = !bottom.isNull && bottom == lastFrame ? unchanged + 1 : 0
             lastFrame = bottom
         }
-        guard let last = rows.allElementsBoundByIndex.filter({ window.intersects($0.frame) })
-            .max(by: { $0.frame.maxY < $1.frame.maxY }) else {
+
+        var last: XCUIElementSnapshot?
+        let deadline = Date().addingTimeInterval(FestivalApp.budget(5))
+        repeat {
+            last = bottomRow()
+            if let frame = last?.frame,
+               frame.maxY >= pagerTop - 8 - 12, frame.maxY <= pagerTop + 0.5 {
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        guard let last else {
             return XCTFail("No row on screen at the end of the page")
         }
         XCTAssertLessThanOrEqual(last.frame.maxY, pagerTop + 0.5, "Last row under the pager: \(last.frame) vs \(pagerTop)")
         XCTAssertGreaterThanOrEqual(last.frame.maxY, pagerTop - 8 - 12, "Last row does not rest at the pager: \(last.frame)")
-        XCTAssertTrue(last.isHittable, "Last row is not reachable: \(last.frame)")
-        XCTAssertEqual(last.elementType, .button)
-        XCTAssertFalse(last.label.isEmpty)
+        let row = app.descendants(matching: .any)[last.identifier]
+        XCTAssertTrue(row.isHittable, "Last row is not reachable: \(last.frame)")
+        XCTAssertEqual(row.elementType, .button)
+        XCTAssertFalse(row.label.isEmpty)
         let next = app.buttons["fst.player-bands.page-next"]
         let previous = app.buttons["fst.player-bands.page-previous"]
         XCTAssertTrue((next.isEnabled ? next : previous).isHittable, "Pager lost at the end of the page")

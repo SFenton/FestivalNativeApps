@@ -1822,10 +1822,17 @@ final class SongsChromeJourneyTests: XCTestCase {
             }
             return rows.min { $0.frame.minY < $1.frame.minY }
         }
+        // The pinned header reports its title text, 8 pt (`UKSongsSectionHeaderView.topPadding`)
+        // below the pin line.
+        #if FST_UIKIT_PORT
+        let headingInset: CGFloat = 8
+        #else
+        let headingInset: CGFloat = 0
+        #endif
         func atNavigationEdge(_ target: XCUIElement) -> Bool {
             let bar = app.navigationBars.firstMatch
-            return !bar.exists || abs(target.frame.minY - bar.frame.maxY) <= 1
-                || (physicalCover && abs(target.frame.minY - bar.frame.minY) <= 1)
+            return !bar.exists || abs(target.frame.minY - headingInset - bar.frame.maxY) <= 1
+                || (physicalCover && abs(target.frame.minY - headingInset - bar.frame.minY) <= 1)
         }
         func jump(to letter: String) throws -> XCUIElementSnapshot {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
