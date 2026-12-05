@@ -49,10 +49,12 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let gap: CGFloat
         /// Height of the title's first word.
         let textHeight: CGFloat
+        /// Number of horizontal ink runs on the first line.
+        let runCount: Int
 
         var description: String {
-            String(format: "icon %.1f×%.1f at x %.1f, gap %.1f, text %.1f, first ink x %.1f h %.1f, leftmost x %.1f",
-                   iconWidth, iconHeight, iconMidX, gap, textHeight, firstInkX, firstRunHeight, leftmostInkX)
+            String(format: "icon %.1f×%.1f at x %.1f, gap %.1f, text %.1f, %d runs, first ink x %.1f h %.1f, leftmost x %.1f",
+                   iconWidth, iconHeight, iconMidX, gap, textHeight, runCount, firstInkX, firstRunHeight, leftmostInkX)
         }
     }
 
@@ -119,8 +121,28 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = try launchProfile(category: category, duoWindow: duoWindow)
         let open = app.buttons["fst.quick-links.open"]
-        XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(20)), "No Quick Links button")
-        open.tap()
+        // Under the Duo rail the page group may compress into its native representative
+        // ("More page actions", page-tools-and-nav-chrome); a phone-sized simulated bar always does.
+        let representative = app.buttons["fst.shell.rail.page-actions"]
+        let reachable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            open.exists || representative.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: FestivalApp.budget(20)), .completed,
+                       "No Quick Links button")
+        func openChooser() {
+            if open.exists {
+                XCTAssertTrue(open.isHittable, "Quick Links is not reachable: \(open.frame)")
+                open.tap()
+                return
+            }
+            XCTAssertTrue(representative.isHittable, "More page actions is not reachable: \(representative.frame)")
+            representative.tap()
+            let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Quick Links")).firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: FestivalApp.budget(5)),
+                          "More page actions has no Quick Links action")
+            action.tap()
+        }
+        openChooser()
         let leadQuery = rows(app, id: Self.lead, label: "Lead")
         let symbolQuery = rows(app, id: Self.symbol, label: "Lead Rank History")
         let lead = leadQuery.firstMatch
@@ -130,6 +152,14 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let list = app.collectionViews.containing(Self.rowPredicate(id: Self.lead, label: "Lead")).firstMatch
         for _ in 0..<4 where !(lead.isHittable && symbol.exists && symbol.isHittable) && list.exists {
             list.swipeUp(velocity: .slow)
+        }
+        // A submenu nested in the Duo rail's "More page actions" is shorter than its
+        // collection view reports (iOS 27 clips it to the parent menu), so at AX sizes the
+        // symbol row draws clipped while it still reads as on screen: drag it into view.
+        if !open.exists, category != nil {
+            let start = lead.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(symbol.frame.height + 20))),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         sleep(UInt32(FestivalApp.budget(1)))
         SongsUITestSupport.record(app, name: name)
@@ -162,10 +192,18 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let symbolGlyphs = try measure(symbol, name: "\(name)-symbol")
         let context = "Lead \(leadGlyphs); symbol \(symbolGlyphs)"
         if menu && category != nil {
-            // No artwork at all: the title starts in the symbol row's text column (where its
-            // wrapped line returns) and its leading glyph is a capital, as tall as "Rank"'s R.
-            XCTAssertEqual(leadGlyphs.firstInkX, symbolGlyphs.leftmostInkX, accuracy: 4, "Text column moved: \(context)")
-            XCTAssertLessThanOrEqual(leadGlyphs.firstRunHeight, symbolGlyphs.firstRunHeight * 1.1, "Artwork drawn in a text-only menu: \(context)")
+            if !open.exists {
+                // The nested overflow's glass crop shifts the text origin; a text-only
+                // "Lead" still has at most two ink runs. iPad's direct AX5 menu covers parity.
+                XCTAssertLessThanOrEqual(
+                    leadGlyphs.runCount, 2, "Artwork drawn in a text-only menu: \(context)"
+                )
+            } else {
+                // No artwork at all: the title starts in the symbol row's text column (where its
+                // wrapped line returns) and its leading glyph is a capital, as tall as "Rank"'s R.
+                XCTAssertEqual(leadGlyphs.firstInkX, symbolGlyphs.leftmostInkX, accuracy: 4, "Text column moved: \(context)")
+                XCTAssertLessThanOrEqual(leadGlyphs.firstRunHeight, symbolGlyphs.firstRunHeight * 1.1, "Artwork drawn in a text-only menu: \(context)")
+            }
         } else {
             // Rendered icon: in the symbol's column, the same height as the symbol beside
             // the same text, and clear of the title.
@@ -203,8 +241,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             XCTAssertTrue(global.isSelected, "The menu names the current section as selected")
             symbol.tap()
             XCTAssertTrue(symbol.waitForNonExistence(timeout: FestivalApp.budget(10)), "Choosing Rank History closes the menu")
-            XCTAssertTrue(open.isHittable)
-            open.tap()
+            openChooser()
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: symbol)
             XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: FestivalApp.budget(10)), .completed,
                            "The nested section remains selected when the menu reopens")
@@ -303,8 +340,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
 
     /// Find a row's icon and the title word beside it.
     ///
-    /// Ink is any pixel that differs clearly from the row's background (sampled at its
-    /// vertical middle, just inside the leading edge), so a coloured disc, a tinted symbol
+    /// Ink is any pixel that differs clearly from the row's background (sampled at the
+    /// same scan line, just inside the leading edge), so a coloured disc, a tinted symbol
     /// and the title all count whatever the chooser's material. Only the first line of ink
     /// counts (rows separated by more than 2 pt end it): at AX5 a wrapped title's second
     /// line starts under the icon. Columns of ink are grouped
@@ -321,10 +358,13 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// - Returns: The measurements in points, or nil when the row has fewer than two runs.
     static func rowGlyphs(_ pixels: [UInt8], width: Int, height: Int, scale: CGFloat) -> RowGlyphs? {
         let sampleX = min(width - 1, Int(scale * 3))
-        let background = (0..<3).map { Int(pixels[((height / 2) * width + sampleX) * 4 + $0]) }
+        let background = (0..<height).flatMap { y in
+            let offset = (y * width + sampleX) * 4
+            return (0..<3).map { Int(pixels[offset + $0]) }
+        }
         func ink(_ x: Int, _ y: Int) -> Bool {
             let offset = (y * width + x) * 4
-            return (0..<3).contains { abs(Int(pixels[offset + $0]) - background[$0]) > 60 }
+            return (0..<3).contains { abs(Int(pixels[offset + $0]) - background[y * 3 + $0]) > 60 }
         }
         // Skip the outer 2 pt: a grouped row's rounded corners and separators are not ink.
         let inset = Int(scale * 2)
@@ -371,7 +411,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             iconWidth: CGFloat(icon.count) / scale,
             iconHeight: CGFloat(extent(icon)) / scale,
             gap: CGFloat(gap) / scale,
-            textHeight: CGFloat(extent(text)) / scale
+            textHeight: CGFloat(extent(text)) / scale,
+            runCount: runs.count
         )
     }
 }

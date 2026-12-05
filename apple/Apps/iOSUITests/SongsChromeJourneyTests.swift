@@ -2294,7 +2294,9 @@ final class SongsChromeJourneyTests: XCTestCase {
                 pinnedSamples += 1
                 XCTAssertFalse(first.exists, "\(step): duplicate in-list copy")
                 XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
-                XCTAssertEqual(heading.frame.minY, line, accuracy: 1.5, "\(step): title missed the pin line")
+                // The pinned header reports its title text, 8 pt (`UKSongsSectionHeaderView.topPadding`)
+                // below the pin line.
+                XCTAssertEqual(heading.frame.minY - 8, line, accuracy: 1.5, "\(step): title missed the pin line")
             }
             #else
             let row = first.frame.minY
@@ -2520,6 +2522,14 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// - Parameter legacyScrollGeometry: Force the iOS 17 scroll-reading path.
     @MainActor
     private func assertProgrammaticParkSettles(legacyScrollGeometry: Bool) throws {
+        // No iPhone pose keeps a collapsing Songs large title any more: the phone's own pose
+        // draws a leading inline title (R28, #632) and the Duo vertical bar one persistent
+        // compact title (R14, D03/D21), so section-jump-landing R9 never moves the list there.
+        // `LargeTitleRestTests` keep the decision covered.
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom == .phone,
+            "No iPhone pose has a collapsing Songs large title (R14 D21, R28)"
+        )
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
         let log = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -2538,24 +2548,9 @@ final class SongsChromeJourneyTests: XCTestCase {
             "FST_DEBUG_SONGS_PARK_TOP": "15@\(trigger.path)",
         ]
         if legacyScrollGeometry { environment["FST_DEBUG_LEGACY_SCROLL_GEOMETRY"] = "1" }
-        // The large title lives where page tools do not float (standard placement): on an
-        // iPhone, the simulated folded window (#632, #678).
-        let simulatesFolded = UIDevice.current.userInterfaceIdiom == .phone
-        if simulatesFolded {
-            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
-            environment["FST_DEBUG_DUO_WINDOW"] = "folded"
-        }
         let app = FestivalApp.makeApp(environment)
         app.launch()
         defer { app.terminate() }
-        if simulatesFolded {
-            let readout = app.staticTexts["fst.shell.debug.duo-window"]
-            let folded = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label BEGINSWITH %@", "folded "), object: readout
-            )
-            XCTAssertEqual(XCTWaiter().wait(for: [folded], timeout: FestivalApp.budget(10)), .completed,
-                           "The app never simulated the folded window")
-        }
         XCTAssertTrue(app.buttons["fst.songs.sort"].waitForExistence(timeout: FestivalApp.budget(15)))
         // The Sort button shows before the catalogue loads: wait for a row before judging
         // the catalogue's length by the A–Z rail.

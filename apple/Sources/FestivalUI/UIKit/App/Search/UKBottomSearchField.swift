@@ -239,12 +239,28 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         return max(0, container.width - padding.leading - padding.trailing - (bounds.width - field.bounds.width))
     }
 
+    /// The chrome the row sits against. A horizontal tab bar still on screen (the phone's
+    /// own bar while a Debug Duo window simulates the vertical bar) owns the bottom edge, so
+    /// the row stays above it instead of centring on a rail Search button that is not there.
+    /// Only a bar wider than tall counts, as for the floating tools (#710).
+    ///
+    /// - Parameters:
+    ///   - chrome: The layout's section chrome.
+    ///   - tabBar: The host's tab bar, if any.
+    /// - Returns: `.tabBar` under a visible horizontal tab bar, else `chrome`.
+    static func placementChrome(_ chrome: DeviceLayout.SectionChrome, tabBar: UITabBar?) -> DeviceLayout.SectionChrome {
+        guard chrome.isVerticalBar, let tabBar, tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01,
+              tabBar.bounds.width > tabBar.bounds.height else { return chrome }
+        return .tabBar
+    }
+
     private func refreshPlacement(keyboardActive: Bool) {
         guard let host, let layout = layoutProvider?() else { return }
-        let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)
-        if height?.constant != minimumHeight { height?.constant = minimumHeight }
         let view = host.view!
         guard let window = view.window else { return }
+        let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
+        let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
+        if height?.constant != minimumHeight { height?.constant = minimumHeight }
         let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
         let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -276,7 +292,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             keyboardActive: keyboardActive
         )
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
-            chrome: layout.sectionChrome, rowBottom: keyboardTop ?? container.maxY,
+            chrome: chrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
         )
         if bottom?.constant != -bottomPadding { bottom?.constant = -bottomPadding }

@@ -494,6 +494,9 @@ extension UKSongsViewController {
         }
         let visibleTop = collectionView.contentOffset.y + sectionPinInset
         let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
+        // The compositional layout pins boundary headers at the adjusted inset, which can
+        // differ from a navigation bar whose bounds stay tall after a Dynamic Type change.
+        let pinTop = collectionView.contentOffset.y + max(0, adjustedInset)
         let kind = UKSongsSectionHeaderView.kind
         let supplementaries = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
         var pinned: UICollectionViewLayoutAttributes?
@@ -504,8 +507,8 @@ extension UKSongsViewController {
             guard let candidate = collectionView.layoutAttributesForSupplementaryElement(
                 ofKind: kind, at: indexPath
             ),
-                candidate.frame.minY <= visibleTop + 0.5,
-                candidate.frame.maxY > visibleTop else { continue }
+                candidate.frame.minY <= pinTop + 0.5,
+                candidate.frame.maxY > pinTop else { continue }
             if pinned.map({ candidate.indexPath.section > $0.indexPath.section }) ?? true {
                 pinned = candidate
             }

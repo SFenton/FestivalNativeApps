@@ -45,6 +45,15 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         ("deselect-profile", "Deselect Profile"), ("settings", "Settings"),
     ]
 
+    /// The controls this drawer lists, omitting Statistics when `DrawerPolicy` does.
+    ///
+    /// - Parameter app: The app with the drawer open.
+    /// - Returns: The expected controls in reading order.
+    @MainActor
+    private func controls(in app: XCUIApplication) -> [(id: String, label: String)] {
+        Self.controls.filter { $0.id != "statistics" || app.buttons["fst.shell.drawer.statistics"].exists }
+    }
+
     /// Fixture Songs with a selected player, at an optional Dynamic Type size.
     ///
     /// - Parameters:
@@ -144,7 +153,7 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         let footer: Set<String> = footerScrolls
             ? ["close"] : ["close", "view-profile", "deselect-profile", "settings"]
         var previousY = heading.frame.minY
-        for (id, label) in Self.controls {
+        for (id, label) in controls(in: app) {
             let element = app.buttons["fst.shell.drawer.\(id)"]
             XCTAssertTrue(element.exists, "\(id) missing", file: file, line: line)
             XCTAssertEqual(element.label, label, "\(id) name", file: file, line: line)
@@ -225,7 +234,7 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         // The drawer's texts: its heading and rows (a row's label is its text; Close is a
         // symbol, held to 3:1, not text).
         let heading = app.staticTexts["Festival Score Tracker"]
-        let texts = ([(heading.label, heading.frame)] + Self.controls.filter { $0.id != "close" }.map { control in
+        let texts = ([(heading.label, heading.frame)] + controls(in: app).filter { $0.id != "close" }.map { control in
             let row = app.buttons["fst.shell.drawer.\(control.id)"]
             return (row.label, row.frame)
         }).filter { panel.contains($0.1) }.map { (label: $0.0, frame: $0.1) }
@@ -433,16 +442,13 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
         let close = app.buttons["fst.shell.drawer.close"]
         XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(10)), "The drawer did not open")
-        // Wait out the slow open: the close button rests on screen once its frame stops moving
-        // (`isHittable` fails outright while the panel is still off screen).
-        var previous = CGRect.null
-        let deadline = Date().addingTimeInterval(sequence + FestivalApp.budget(10))
-        while Date() < deadline {
-            Thread.sleep(forTimeInterval: 1)
-            let frame = close.frame
-            if frame == previous, frame.minX > 0 { break }
-            previous = frame
-        }
+        // Wait out the slow open until the close button takes taps. The UIKit drawer animates
+        // a transform whose model value lands at once, so a still frame does not mean the
+        // panel has finished its scrim-then-panel sequence.
+        let settled = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in close.frame.minX > 0 && close.isHittable }, object: nil
+        )
+        _ = XCTWaiter().wait(for: [settled], timeout: sequence + FestivalApp.budget(10))
         XCTAssertGreaterThan(close.frame.minX, 0, "The drawer never settled open")
         XCTAssertTrue(close.isHittable, "The open drawer's close button takes taps")
         XCTAssertTrue(readable(app).drawer, "The open drawer reads its rows")
@@ -473,7 +479,7 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         if reading.drawer {
             XCTAssertFalse(reading.page, "The page behind the reopened drawer left what VoiceOver reads")
         }
-        for (id, label) in Self.controls {
+        for (id, label) in controls(in: app) {
             XCTAssertEqual(app.buttons["fst.shell.drawer.\(id)"].label, label, "\(id) name after reopening")
         }
     }

@@ -48,11 +48,20 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["Rivals"].waitForExistence(timeout: FestivalApp.budget(20)), "Rivals opens")
         let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
-        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(5)), "one named page gate opens")
-        XCTAssertEqual(app.activityIndicators.count, 1, "the hub has one busy control")
-        XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "section headings wait for the page gate")
-
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row.")).firstMatch
+        // The gate's spinner is up for about a second (150 ms in, 400 ms minimum, 500 ms out),
+        // so a fast fixture can settle before the navigation bar is found. Check the gate
+        // whenever it is still up; the rows must follow either way.
+        let gateOrRows = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in spinner.exists || row.exists }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [gateOrRows], timeout: FestivalApp.budget(5)), .completed,
+                       "one named page gate opens")
+        if spinner.exists, !row.exists {
+            XCTAssertEqual(app.activityIndicators.count, 1, "the hub has one busy control")
+            XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "section headings wait for the page gate")
+        }
+
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "Rivals lists a rival")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         let songHeading = app.staticTexts["Song Rivals"]
