@@ -107,11 +107,11 @@ extension UKSongsViewController: UISearchResultsUpdating {
         constrainStatusAboveFilterField()
     }
 
-    /// Product-owned row for every managed search field, so its capsule and actions
-    /// share one Auto Layout reservation at launch and after a live text-size change.
-    private var usesInlineFilterRow: Bool { true }
+    private var usesInlineFilterRow: Bool {
+        traitCollection.userInterfaceIdiom == .pad
+    }
 
-    /// Installs the product-owned field/action row in the managed search bar.
+    /// Installs either the iPad-owned field row or the unchanged system iPhone field.
     private func installSystemFilterPlacement() {
         guard usesInlineFilterRow else {
             inlineFilterRow?.uninstall()

@@ -60,7 +60,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let clear: CGRect?
     }
     private var lastLayout: DeviceLayout?
-    private var reportedClearAccessibilityFrame: CGRect?
     private var accessibilityObserver: UKAccessibilityObserver?
 
     /// Creates a field.
@@ -169,10 +168,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     private func refreshClearButton() {
         let empty = text.isEmpty
-        if empty {
-            clearWidth?.isActive = false
-            reportedClearAccessibilityFrame = nil
-        }
+        if empty { clearWidth?.isActive = false }
         clearButton.isHidden = empty
         if !empty { clearWidth?.isActive = true }
         contentTrailing?.constant = empty ? -12 : -4
@@ -279,16 +275,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             keyboard.minY < container.maxY - 1 ? keyboard.minY : nil,
             keyboardActive: keyboardActive
         )
-        var bottomPadding = BottomSearchFieldPlacement.bottomPadding(
+        let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
             chrome: layout.sectionChrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
         )
-        if !keyboardActive, let tabBarTop = horizontalTabBarTop(in: window) {
-            bottomPadding = max(
-                bottomPadding,
-                keyboard.minY - tabBarTop + BottomSearchFieldPlacement.rowPadding
-            )
-        }
         if bottom?.constant != -bottomPadding { bottom?.constant = -bottomPadding }
         if bookActionWidth != split?.actionWidth {
             bookActionWidth = split?.actionWidth
@@ -314,7 +304,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         super.layoutSubviews()
         refreshPlacement()
         guard window != nil else { return }
-        publishClearAccessibilityLayout()
         let top = convert(bounds, to: nil).minY
         if reportedTop.map({ abs($0 - top) > 0.01 }) ?? true {
             reportedTop = top
@@ -367,38 +356,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             $0.layer.removeAnimation(forKey: Self.horizontalReflowKey)
         }
         movingContents.removeAllObjects()
-    }
-
-    /// Publishes a moved Clear target after a live pose or text-size reflow.
-    private func publishClearAccessibilityLayout() {
-        guard !clearButton.isHidden, let window else {
-            reportedClearAccessibilityFrame = nil
-            return
-        }
-        let frame = clearButton.convert(clearButton.bounds, to: window)
-        let changed = reportedClearAccessibilityFrame.map {
-            abs($0.minX - frame.minX) > 0.5
-                || abs($0.minY - frame.minY) > 0.5
-                || abs($0.width - frame.width) > 0.5
-                || abs($0.height - frame.height) > 0.5
-        } ?? true
-        guard changed else { return }
-        reportedClearAccessibilityFrame = frame
-        UIAccessibility.post(notification: .layoutChanged, argument: clearButton)
-    }
-
-    /// The top of a visible system tab bar that owns a horizontal touch layout.
-    ///
-    /// Debug Duo windows use the host iPhone's horizontal tab bar even when the model
-    /// is a folded vertical rail, so the field reserves this real edge as well.
-    ///
-    /// - Parameter window: The window containing the field and tab bar.
-    /// - Returns: The tab bar's top edge in window coordinates, or `nil` for a rail.
-    private func horizontalTabBarTop(in window: UIWindow) -> CGFloat? {
-        guard let tabBar = host?.tabBarController?.tabBar,
-              !tabBar.isHidden, tabBar.alpha > 0.01, tabBar.window === window,
-              tabBar.bounds.width > tabBar.bounds.height else { return nil }
-        return tabBar.convert(tabBar.bounds, to: window).minY
     }
 
     @objc private func focusField() {

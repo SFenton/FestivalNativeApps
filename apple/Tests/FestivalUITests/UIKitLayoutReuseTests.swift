@@ -298,62 +298,6 @@ struct UIKitLayoutReuseTests {
         }
     }
 
-    @Test("Songs actions keep their field gap through a live accessibility text-size change")
-    func songsInlineActionsKeepFieldGapAtLiveAccessibilitySize() throws {
-        let owner = UIViewController()
-        owner.traitOverrides.preferredContentSizeCategory = .large
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
-        window.rootViewController = owner
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-
-        let searchBar = UISearchBar(frame: CGRect(x: 0, y: 80, width: 402, height: 148))
-        searchBar.translatesAutoresizingMaskIntoConstraints = false
-        owner.view.addSubview(searchBar)
-        NSLayoutConstraint.activate([
-            searchBar.leadingAnchor.constraint(equalTo: owner.view.leadingAnchor),
-            searchBar.trailingAnchor.constraint(equalTo: owner.view.trailingAnchor),
-            searchBar.topAnchor.constraint(equalTo: owner.view.topAnchor, constant: 80),
-        ])
-        searchBar.layoutIfNeeded()
-
-        let actions = UKSongsFilterActions()
-        actions.update(
-            showLabels: false, canFilter: true, sortValue: "Title", filterValue: "No filters",
-            sortActive: true, filterActive: false
-        )
-        let row = UKSongsInlineSearchRow(actions: actions)
-        row.install(in: searchBar)
-
-        func assertRowIsSeparated(_ size: UIContentSizeCategory) throws {
-            owner.traitOverrides.preferredContentSizeCategory = size
-            owner.updateTraitsIfNeeded()
-            owner.view.setNeedsLayout()
-            owner.view.layoutIfNeeded()
-            row.layoutIfNeeded()
-            actions.layoutIfNeeded()
-            let sort = try #require(descendants(of: UIButton.self, in: actions).first {
-                $0.accessibilityIdentifier == "fst.songs.sort"
-            })
-            let filter = try #require(descendants(of: UIButton.self, in: actions).first {
-                $0.accessibilityIdentifier == "fst.songs.filter"
-            })
-            let fieldFrame = row.field.convert(row.field.bounds, to: window)
-            let sortFrame = sort.convert(sort.bounds, to: window)
-            let filterFrame = filter.convert(filter.bounds, to: window)
-            #expect(sortFrame.minX - fieldFrame.maxX >= BottomSearchFieldPlacement.actionGap - 0.5)
-            #expect(filterFrame.minX - sortFrame.maxX >= BottomSearchFieldPlacement.actionGap - 0.5)
-            #expect(sortFrame.width >= 44 && sortFrame.height >= 44)
-            #expect(filterFrame.width >= 44 && filterFrame.height >= 44)
-        }
-
-        try assertRowIsSeparated(.large)
-        let standardHeight = row.field.convert(row.field.bounds, to: window).height
-        try assertRowIsSeparated(.accessibilityExtraExtraExtraLarge)
-        #expect(row.field.convert(row.field.bounds, to: window).height > standardHeight)
-        try assertRowIsSeparated(.large)
-    }
-
     @Test("A Compete-shaped stack keeps its visible retained card through child-grid reflow")
     func competeStackReflowsFromVisibleCardWhileHeaderIsOffscreen() async throws {
         let flat = RailActions().chromeLayout

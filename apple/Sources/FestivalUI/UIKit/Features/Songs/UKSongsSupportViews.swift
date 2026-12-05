@@ -180,9 +180,8 @@ final class UKSongsInlineSearchRow: UIView, UITextFieldDelegate {
         field.autocorrectionType = .no
         field.returnKeyType = .search
         field.clearButtonMode = .whileEditing
-        field.font = .preferredFont(forTextStyle: .body)
-        field.adjustsFontForContentSizeCategory = true
         field.textColor = BrandUIColors.textPrimary
+        field.adjustsFontForContentSizeCategory = true
         field.overrideUserInterfaceStyle = .dark
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.accessibilityIdentifier = "fst.songs.filter-field"
