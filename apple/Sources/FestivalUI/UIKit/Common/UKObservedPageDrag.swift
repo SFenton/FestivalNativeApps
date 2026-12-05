@@ -5,7 +5,7 @@ import UIKit
 
 // MARK: - Fixed, non-identifying Instruments contract
 
-/// Numeric route codes for `tools/live_scroll_observation.py`. Never put an associated `AppRoute` value in the trace.
+/// Numeric route codes read by `tools/live_flick_score.py` (`PAGES`). Never put an associated `AppRoute` value in the trace.
 enum UKObservedScrollPage: Int32, CaseIterable {
     case songs = 1, fullRankings, fullComboRankings, compete, songDetail, songLeaderboard, songBandLeaderboard
     case bandRankings, playerProfile, statistics, rivals, allRivals, rivalDetail, rivalry, suggestions, shop
