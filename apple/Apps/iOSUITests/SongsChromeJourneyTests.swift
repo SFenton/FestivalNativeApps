@@ -82,8 +82,8 @@ final class SongsChromeJourneyTests: XCTestCase {
         if clear.waitForExistence(timeout: 2) {
             clear.tap()
         } else {
-            field.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
+            field.tap()
+            for _ in 0..<5 { field.typeText(XCUIKeyboardKey.delete.rawValue) }
         }
         for _ in 0..<50 where !(rows.count == before && pulse.exists && orbit.exists) {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -296,28 +296,33 @@ final class SongsChromeJourneyTests: XCTestCase {
                 .descendants(matching: .searchField).matching(identifier: field.identifier)
                 .firstMatch.exists
             if fieldInNavigationBar {
+                // The system drawer owns Cancel (or iOS 26's close button) beside its field.
                 let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
                 let end = barButtons.first {
                     $0.isHittable && $0.frame.minX >= active.maxX - 1
                         && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
-                        && $0.identifier != "fst.songs.sort"
-                        && $0.identifier != "fst.songs.filter"
                 }
-                if let end {
-                    end.tap()
-                } else {
-                    // iOS 27.3 can omit a stacked drawer's Cancel control when the
-                    // standalone Songs actions reserve the trailing row. Open and
-                    // close Sort to leave the managed field without guessing a
-                    // disappearing system keyboard coordinate.
-                    app.buttons["fst.songs.sort"].tap()
-                    let close = app.navigationBars.buttons["fst.songs.sort.done"]
-                    XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(5)),
-                                  "Sort did not end Filter Songs editing", line: line)
-                    close.tap()
-                }
+                let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
+                try XCTUnwrap(
+                    end,
+                    "No end-search button beside Filter Songs \(active): \(labels)",
+                    line: line
+                ).tap()
             } else {
-                try endSearchFromKeyboard(in: app, line: line)
+                // The Duo bottom field is app-owned: end editing with its native Search key.
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertTrue(
+                    keyboard.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no keyboard", line: line
+                )
+                let searchKey = keyboard.descendants(matching: .any).matching(
+                    NSPredicate(format: "label ==[c] 'Search'")
+                ).firstMatch
+                XCTAssertTrue(
+                    searchKey.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no Search key", line: line
+                )
+                searchKey.tap()
             }
             XCTAssertEqual(
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unfocused, object: field)],
@@ -341,24 +346,6 @@ final class SongsChromeJourneyTests: XCTestCase {
                 "Filter Songs moved after Search or Cancel", line: line
             )
         }
-    }
-
-    /// Ends a native field with its Search keyboard action.
-    @MainActor
-    private func endSearchFromKeyboard(in app: XCUIApplication, line: UInt = #line) throws {
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(
-            keyboard.waitForExistence(timeout: FestivalApp.budget(3)),
-            "Filter Songs has no keyboard", line: line
-        )
-        let searchKey = keyboard.descendants(matching: .any).matching(
-            NSPredicate(format: "label ==[c] 'Search'")
-        ).firstMatch
-        XCTAssertTrue(
-            searchKey.waitForExistence(timeout: FestivalApp.budget(3)),
-            "The Filter Songs field has no Search key", line: line
-        )
-        searchKey.tap()
     }
 
     /// Sample a search field's capsule in a screenshot.
@@ -395,14 +382,10 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        // Exclude the rounded ends, rim and prompt. The actions narrow the field, so
-        // sampling its trailing half proves the opaque sRGB (11, 18, 32) material without
-        // treating the placeholder as lost coverage.
+        // Exclude the rounded ends and rim. Use coverage so the inline actions and prompt
+        // can paint over the opaque sRGB (11, 18, 32) fill without changing the material verdict.
         let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
-        let materialBand = CGRect(
-            x: interior.midX, y: interior.minY, width: interior.width / 2, height: interior.height
-        )
-        let cardFill = try XCTUnwrap(bitmap.fraction(in: materialBand) { r, g, b in
+        let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
             max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12
         }, "No interior sample for \(name): \(frame)")
         return (rimPeak - middleMean, cardFill)

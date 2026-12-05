@@ -5,9 +5,8 @@ import UIKit
 
 // MARK: - Search field
 
-extension UKSongsViewController: UISearchBarDelegate, UISearchResultsUpdating {
+extension UKSongsViewController: UISearchResultsUpdating {
     func configureSearch() {
-        searchController.searchBar.delegate = self
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.hidesNavigationBarDuringPresentation = false
@@ -50,14 +49,6 @@ extension UKSongsViewController: UISearchBarDelegate, UISearchResultsUpdating {
 
     func updateSearchResults(for searchController: UISearchController) {
         setSearch(searchController.searchBar.text ?? "")
-    }
-
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-        searchBar.resignFirstResponder()
-    }
-
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        setSearch(searchText)
     }
 
     /// Keeps Filter Songs in the horizontal search chrome or at the bottom on iPhone Duo
@@ -116,12 +107,11 @@ extension UKSongsViewController: UISearchBarDelegate, UISearchResultsUpdating {
         constrainStatusAboveFilterField()
     }
 
-    /// iPad keeps the product-owned inline row; iPhone keeps the managed system field.
-    private var usesInlineFilterRow: Bool {
-        traitCollection.userInterfaceIdiom == .pad
-    }
+    /// Product-owned row for every managed search field, so its capsule and actions
+    /// share one Auto Layout reservation at launch and after a live text-size change.
+    private var usesInlineFilterRow: Bool { true }
 
-    /// Installs the idiom-appropriate field/action presentation in the managed search bar.
+    /// Installs the product-owned field/action row in the managed search bar.
     private func installSystemFilterPlacement() {
         guard usesInlineFilterRow else {
             inlineFilterRow?.uninstall()
@@ -841,28 +831,6 @@ extension UKSongsViewController {
                 bookWidth: bottomField.bookActionWidth, companionField: bottomField
             )
         }
-    }
-
-    /// Re-applies layout-dependent action presentation only when its geometry or traits changed.
-    func updateToolsAfterLayoutIfNeeded(pipeline: SongsPipeline) {
-        guard lastPlacement != .bottom, navigationItem.searchController != nil else { return }
-        let layout = context.shell?.layout ?? ukWindowLayout
-        let searchWidth = usesInlineFilterRow
-            ? inlineFilterRow?.field.bounds.width ?? 0
-            : searchController.searchBar.searchTextField.bounds.width
-        let quantize: (CGFloat) -> Int = { Int(($0 * 2).rounded()) }
-        let key = [
-            usesInlineFilterRow ? "inline" : "system",
-            String(quantize(searchController.searchBar.bounds.width)),
-            String(quantize(searchWidth)),
-            traitCollection.preferredContentSizeCategory.rawValue,
-            String(describing: layout.size),
-            String(describing: layout.pose),
-            String(describing: layout.orientation),
-        ].joined(separator: "|")
-        guard key != lastFilterActionLayoutKey else { return }
-        lastFilterActionLayoutKey = key
-        updateTools(pipeline: pipeline)
     }
 
     private func updateFilterActions(

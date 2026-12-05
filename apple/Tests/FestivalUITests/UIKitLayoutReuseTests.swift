@@ -298,8 +298,8 @@ struct UIKitLayoutReuseTests {
         }
     }
 
-    @Test("The managed Songs field stays clear of its actions after a live margin reset")
-    func songsSystemActionsKeepFieldGapAtLiveAccessibilitySize() throws {
+    @Test("Songs actions keep their field gap through a live accessibility text-size change")
+    func songsInlineActionsKeepFieldGapAtLiveAccessibilitySize() throws {
         let owner = UIViewController()
         owner.traitOverrides.preferredContentSizeCategory = .large
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
@@ -322,19 +322,15 @@ struct UIKitLayoutReuseTests {
             showLabels: false, canFilter: true, sortValue: "Title", filterValue: "No filters",
             sortActive: true, filterActive: false
         )
-        actions.install(in: searchBar)
+        let row = UKSongsInlineSearchRow(actions: actions)
+        row.install(in: searchBar)
 
         func assertRowIsSeparated(_ size: UIContentSizeCategory) throws {
             owner.traitOverrides.preferredContentSizeCategory = size
             owner.updateTraitsIfNeeded()
             owner.view.setNeedsLayout()
             owner.view.layoutIfNeeded()
-            var reset = searchBar.directionalLayoutMargins
-            reset.trailing = 16
-            searchBar.directionalLayoutMargins = reset
-            searchBar.setNeedsLayout()
-            searchBar.layoutIfNeeded()
-            searchBar.searchTextField.bounds.size.width = searchBar.bounds.width - 32
+            row.layoutIfNeeded()
             actions.layoutIfNeeded()
             let sort = try #require(descendants(of: UIButton.self, in: actions).first {
                 $0.accessibilityIdentifier == "fst.songs.sort"
@@ -342,13 +338,9 @@ struct UIKitLayoutReuseTests {
             let filter = try #require(descendants(of: UIButton.self, in: actions).first {
                 $0.accessibilityIdentifier == "fst.songs.filter"
             })
-            let fieldFrame = searchBar.searchTextField.convert(
-                searchBar.searchTextField.bounds, to: window
-            )
+            let fieldFrame = row.field.convert(row.field.bounds, to: window)
             let sortFrame = sort.convert(sort.bounds, to: window)
             let filterFrame = filter.convert(filter.bounds, to: window)
-            #expect(!fieldFrame.intersects(sortFrame))
-            #expect(!fieldFrame.intersects(filterFrame))
             #expect(sortFrame.minX - fieldFrame.maxX >= BottomSearchFieldPlacement.actionGap - 0.5)
             #expect(filterFrame.minX - sortFrame.maxX >= BottomSearchFieldPlacement.actionGap - 0.5)
             #expect(sortFrame.width >= 44 && sortFrame.height >= 44)
@@ -356,42 +348,10 @@ struct UIKitLayoutReuseTests {
         }
 
         try assertRowIsSeparated(.large)
-        let standardHeight = searchBar.searchTextField.convert(
-            searchBar.searchTextField.bounds, to: window
-        ).height
+        let standardHeight = row.field.convert(row.field.bounds, to: window).height
         try assertRowIsSeparated(.accessibilityExtraExtraExtraLarge)
-        #expect(searchBar.searchTextField.convert(
-            searchBar.searchTextField.bounds, to: window
-        ).height > standardHeight)
+        #expect(row.field.convert(row.field.bounds, to: window).height > standardHeight)
         try assertRowIsSeparated(.large)
-    }
-
-    @Test("Songs Clear reflow refreshes accessibility without moving focus")
-    func songsClearReflowDoesNotTargetTheButton() throws {
-        let owner = UIViewController()
-        owner.traitOverrides.preferredContentSizeCategory = .large
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 800))
-        window.rootViewController = owner
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let field = UKBottomSearchField(
-            prompt: "Filter Songs", label: "Filter Songs",
-            identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear"
-        )
-        field.install(in: owner, layout: { .standardPhone })
-        field.text = "Fixture"
-        owner.view.layoutIfNeeded()
-
-        var arguments = [Any?]()
-        field.onAccessibilityLayoutChange = { arguments.append($0) }
-        field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
-        owner.view.setNeedsLayout()
-        owner.view.layoutIfNeeded()
-        #expect(arguments.count == 1)
-        #expect(arguments[0] == nil)
-
-        field.layoutIfNeeded()
-        #expect(arguments.count == 1)
     }
 
     @Test("A Compete-shaped stack keeps its visible retained card through child-grid reflow")

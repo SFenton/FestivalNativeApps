@@ -213,19 +213,6 @@ extension UKRootViewController {
         if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
     }
 
-    /// The horizontal tab bar's expanded top, stable while its contents minimize on scroll.
-    ///
-    /// - Parameter window: The window that owns the bar.
-    /// - Returns: The expanded top in window coordinates, or `nil` for a vertical bar.
-    func expandedHorizontalTabBarTop(in window: UIWindow) -> CGFloat? {
-        let tabBar = tabs.tabBar
-        guard !tabBar.isHidden, tabBar.alpha > 0.01, tabBar.window === window,
-              tabBar.bounds.width > tabBar.bounds.height else { return nil }
-        let frame = tabBar.convert(tabBar.bounds, to: window)
-        let height = max(frame.height, expandedBarInset, view.safeAreaInsets.bottom)
-        return frame.maxY - height
-    }
-
     /// The drawer button, page tools and account group on a section root.
     ///
     /// - Parameter controller: The section root screen.
