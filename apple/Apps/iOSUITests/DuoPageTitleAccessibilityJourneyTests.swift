@@ -15,9 +15,10 @@ import XCTest
 ///   announces as the page heading), on screen at the top of the page;
 /// - be read before the page's content (the first row, card or setting; Statistics' empty
 ///   state and its Choose Profile button);
-/// - grow (> 1.35× its default-size line height; > 1.05× on the iPhone Duo device type, whose
-///   system bar caps it, and > 1.15× for the iPhone's own leading inline bar title beside the
-///   floating page tools, #632/#678, `system-bar-title-size`) and render whole, never "S…";
+/// - grow (> 1.35× its default-size line height; > 1.05× on the iPhone Duo device type or the
+///   simulated folded window, whose persistent compact bar caps it, and > 1.15× for the
+///   iPhone's own leading inline bar title beside the floating page tools, #632/#678,
+///   `system-bar-title-size`) and render whole, never "S…";
 /// - render ≥ 4.5:1 on the page and pass a scoped audit (Dynamic Type, clipped text,
 ///   description, contrast). iOS 27's audit flags the white system title's contrast on some
 ///   pages; that issue passes only on the measured rendered contrast (the #388 rule).
@@ -28,8 +29,8 @@ import XCTest
 /// until #477).
 ///
 /// The system large title of an iPhone (402 pt) truncates "Leaderboards" at AX5; the simulated
-/// folded window keeps that bar, so there it is checked by name, place, order and growth, and
-/// drawn whole only on the iPhone Duo device type (iPhone finding, testing/apple/accessibility.md).
+/// folded window uses the Duo's compact vertical-bar title, so there it is checked by name,
+/// place, order and growth and drawn whole (iPhone finding, testing/apple/accessibility.md).
 ///
 /// `...DuoFolded` methods simulate the folded window in the real one (`FST_DEBUG_DUO_WINDOW`,
 /// `DebugDuoWindow`: size classes and vertical-bar layout), so `apple-ci` runs them on its
@@ -166,7 +167,7 @@ final class DuoPageTitleAccessibilityJourneyTests: XCTestCase {
         }
         let height = try XCTUnwrap(reading.lineHeight, "\(state): title measured")
         let minimumHeight = standardHeight * Self.minimumTitleGrowth(duoWindow: duoWindow)
-        XCTAssertGreaterThan(height + 0.05, minimumHeight,
+        XCTAssertGreaterThan(height, minimumHeight,
                              "\(state): title grows at AX5: \(height) pt vs \(standardHeight) pt")
 
         // Contrast: the title's glyphs render ≥ 4.5:1 on the page behind it.
@@ -243,14 +244,15 @@ final class DuoPageTitleAccessibilityJourneyTests: XCTestCase {
 
     /// Minimum growth of the title's recognized line height from the default size to AX5:
     /// the project's 1.35×, except where UIKit's bar caps the title (`system-bar-title-size`,
-    /// testing/apple/accessibility.md): the iPhone Duo device type (1.10× folded on iOS 27.1)
-    /// and the iPhone's own pose, whose floating page tools give every root the leading inline
-    /// bar title instead of the large title (#632; 1.155× measured on iOS 27, #678).
+    /// testing/apple/accessibility.md): the iPhone Duo device type and simulated Duo's
+    /// persistent compact bar (1.10× folded on iOS 27.1), and the iPhone's own pose, whose
+    /// floating page tools give every root the leading inline bar title instead of the large
+    /// title (#632; 1.155× measured on iOS 27, #678).
     ///
     /// - Parameter duoWindow: The simulated Duo window, or nil for the device's own pose.
     /// - Returns: The growth floor.
     private static func minimumTitleGrowth(duoWindow: String?) -> CGFloat {
-        if isDuo { return 1.05 }
+        if isDuo || duoWindow != nil { return 1.05 }
         if UIDevice.current.userInterfaceIdiom == .phone {
             return RecognizedText.minimumBarTitleGrowth
         }

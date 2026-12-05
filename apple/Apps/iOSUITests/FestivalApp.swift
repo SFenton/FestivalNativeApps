@@ -353,14 +353,19 @@ enum FestivalApp {
 
     /// Matches a Quick Links row by its identifier or, in a native menu that drops its rows'
     /// identifiers (iOS 27 on iPad and the Duo, #626, #662), an unidentified element whose
-    /// VoiceOver label is exactly `label` (pattern `quick-links` R6).
+    /// VoiceOver label is exactly `label` (pattern `quick-links` R6). iOS 27.2 can expose
+    /// the system-drawn submenu row as a key instead of a button.
     ///
     /// - Parameters:
     ///   - id: The row's full `fst.quick-links.item.*` identifier.
     ///   - label: The row's full VoiceOver label (the section's spoken title).
     /// - Returns: The predicate.
     static func quickLinkRowPredicate(id: String, label: String) -> NSPredicate {
-        NSPredicate(format: "identifier == %@ OR (identifier == '' AND label == %@)", id, label)
+        NSPredicate(
+            format: "(elementType == %d OR elementType == %d) AND "
+                + "(identifier == %@ OR (identifier == '' AND label == %@))",
+            XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.key.rawValue, id, label
+        )
     }
 
     /// The open Quick Links chooser's row for `section`, whether a sheet (identified rows) or
@@ -370,10 +375,11 @@ enum FestivalApp {
     ///   - section: The section ID after `fst.quick-links.item.`, e.g. `band-Band_Duets`.
     ///   - label: The row's VoiceOver label, e.g. `Duos`.
     ///   - app: The app with the chooser open.
-    /// - Returns: The row's button.
+    /// - Returns: The row's button or menu key.
     @MainActor
     static func quickLinkRow(_ section: String, label: String, in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(quickLinkRowPredicate(id: "fst.quick-links.item.\(section)", label: label)).firstMatch
+        app.descendants(matching: .any)
+            .matching(quickLinkRowPredicate(id: "fst.quick-links.item.\(section)", label: label)).firstMatch
     }
 
     /// The open Quick Links chooser's row for `section`, scrolled into view.
@@ -430,10 +436,10 @@ enum FestivalApp {
     /// - Parameters:
     ///   - sections: The sections the journey may meet, including ones it must not see.
     ///   - app: The app with the chooser open.
-    /// - Returns: The rows' buttons, in hierarchy order (sort by frame for page order).
+    /// - Returns: The rows' buttons or menu keys, in hierarchy order (sort by frame for page order).
     @MainActor
     static func quickLinkRows(_ sections: [QuickLinkSection], in app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(quickLinkRowsPredicate(sections))
+        app.descendants(matching: .any).matching(quickLinkRowsPredicate(sections))
     }
 
     /// Matches any row of ``quickLinkRows(_:in:)``, e.g. to find the chooser's list with
@@ -443,7 +449,9 @@ enum FestivalApp {
     /// - Returns: The predicate.
     static func quickLinkRowsPredicate(_ sections: [QuickLinkSection]) -> NSPredicate {
         NSPredicate(
-            format: "identifier BEGINSWITH 'fst.quick-links.item.' OR (identifier == '' AND label IN %@)",
+            format: "(elementType == %d OR elementType == %d) AND "
+                + "(identifier BEGINSWITH 'fst.quick-links.item.' OR (identifier == '' AND label IN %@))",
+            XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.key.rawValue,
             sections.map(\.label)
         )
     }
@@ -458,7 +466,7 @@ enum FestivalApp {
     /// - Parameters:
     ///   - sections: The sections the journey may meet, including ones it must not see.
     ///   - root: A snapshot of the app with the chooser open.
-    /// - Returns: The rows' button snapshots.
+    /// - Returns: The rows' button or menu-key snapshots.
     @MainActor
     static func quickLinkRowNodes(_ sections: [QuickLinkSection], in root: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
         let labels = Set(sections.map(\.label))
@@ -467,9 +475,9 @@ enum FestivalApp {
         }
     }
 
-    /// Whether an element is a Quick Links row: a button with an `fst.quick-links.item.`
-    /// identifier, or an unidentified button whose label is one of `labels` (R6), as
-    /// ``quickLinkRowsPredicate(_:)``.
+    /// Whether an element is a Quick Links row: a button or menu key with an
+    /// `fst.quick-links.item.` identifier, or an unidentified row of either type whose
+    /// label is one of `labels` (R6), as ``quickLinkRowsPredicate(_:)``.
     ///
     /// - Parameters:
     ///   - elementType: The element's type.
@@ -480,7 +488,7 @@ enum FestivalApp {
     static func isQuickLinkRow(
         elementType: XCUIElement.ElementType, identifier: String, label: String, labels: Set<String>
     ) -> Bool {
-        guard elementType == .button else { return false }
+        guard elementType == .button || elementType == .key else { return false }
         return identifier.hasPrefix("fst.quick-links.item.") || (identifier.isEmpty && labels.contains(label))
     }
 

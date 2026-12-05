@@ -2497,10 +2497,10 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// 36 pt glass targets, and the first section title is not hidden under the Filter
     /// field. Needs the large fixture (skips otherwise). Runs on every supported iOS.
     ///
-    /// Since #632 the iPhone's own pose floats its page tools and gives Songs the leading
-    /// inline title, which never collapses, so the journey runs in the simulated folded
-    /// Duo window (`FST_DEBUG_DUO_WINDOW=folded`), where the same build keeps the system
-    /// large title, Open Navigation and Profile (#678).
+    /// Since #632 no iPhone pose has a collapsing Songs large title: the phone's own pose
+    /// uses the leading inline title and the Duo vertical bar keeps one compact title.
+    /// The iPad retains the automatic system large title, so `apple-ci` runs these park
+    /// journeys in its iPad leg (#678).
     @MainActor
     func testProgrammaticScrollNeverRestsPartWayThroughTheLargeTitle() throws {
         try assertProgrammaticParkSettles(legacyScrollGeometry: false)

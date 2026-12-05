@@ -188,7 +188,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(lead.frame.height, symbol.frame.height + 2, "Lead \(lead.frame), symbol \(symbol.frame)")
         }
 
-        let leadGlyphs = try measure(lead, name: "\(name)-lead")
+        let leadGlyphs = try measure(lead, name: "\(name)-lead", textOnly: menu && category != nil)
         let symbolGlyphs = try measure(symbol, name: "\(name)-symbol")
         let context = "Lead \(leadGlyphs); symbol \(symbolGlyphs)"
         if menu && category != nil {
@@ -261,7 +261,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         FestivalApp.quickLinkRowPredicate(id: id, label: label)
     }
 
-    /// The buttons matching ``rowPredicate(id:label:)``; the journey requires exactly one.
+    /// The button or menu-key rows matching ``rowPredicate(id:label:)``; the journey requires
+    /// exactly one.
     ///
     /// - Parameters:
     ///   - app: The running app with the chooser open.
@@ -270,7 +271,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// - Returns: The query.
     @MainActor
     private func rows(_ app: XCUIApplication, id: String, label: String) -> XCUIElementQuery {
-        app.buttons.matching(Self.rowPredicate(id: id, label: label))
+        app.descendants(matching: .any).matching(Self.rowPredicate(id: id, label: label))
     }
 
     /// Launch the fixture player's profile with nested sections.
@@ -320,9 +321,10 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - row: The row's button.
     ///   - name: Attachment name for the captured row.
+    ///   - textOnly: The system menu omits its instrument artwork at accessibility sizes.
     /// - Returns: The row's glyph measurements.
     @MainActor
-    private func measure(_ row: XCUIElement, name: String) throws -> RowGlyphs {
+    private func measure(_ row: XCUIElement, name: String, textOnly: Bool = false) throws -> RowGlyphs {
         let shot = row.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
@@ -332,7 +334,9 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let scale = CGFloat(image.width) / max(row.frame.width, 1)
         let pixels = try SongsUITestSupport.bitmapPixels(image)
         let glyphs = try XCTUnwrap(
-            Self.rowGlyphs(pixels, width: image.width, height: image.height, scale: scale), "No glyphs in \(name)"
+            Self.rowGlyphs(
+                pixels, width: image.width, height: image.height, scale: scale, textOnly: textOnly
+            ), "No glyphs in \(name)"
         )
         XCTContext.runActivity(named: "\(name): \(glyphs)") { _ in }
         return glyphs
@@ -355,8 +359,11 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     ///   - width: Image width in pixels.
     ///   - height: Image height in pixels.
     ///   - scale: Pixels per point.
-    /// - Returns: The measurements in points, or nil when the row has fewer than two runs.
-    static func rowGlyphs(_ pixels: [UInt8], width: Int, height: Int, scale: CGFloat) -> RowGlyphs? {
+    ///   - textOnly: Return a title-only menu row without an icon run.
+    /// - Returns: The measurements in points, or nil when required glyph runs are absent.
+    static func rowGlyphs(
+        _ pixels: [UInt8], width: Int, height: Int, scale: CGFloat, textOnly: Bool = false
+    ) -> RowGlyphs? {
         let sampleX = min(width - 1, Int(scale * 3))
         let background = (0..<height).flatMap { y in
             let offset = (y * width + sampleX) * 4
@@ -389,8 +396,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             runs.append(x...end)
             x = end + 1
         }
-        guard runs.count >= 2 else { return nil }
-        let leftmost = (inset..<max(inset + 1, width - inset)).first { x in inner.contains { ink(x, $0) } } ?? runs[0].lowerBound
+        guard let firstRun = runs.first else { return nil }
+        let leftmost = (inset..<max(inset + 1, width - inset)).first { x in inner.contains { ink(x, $0) } } ?? firstRun.lowerBound
         func extent(_ xs: ClosedRange<Int>) -> Int {
             let rows = ys.filter { y in xs.contains { ink($0, y) } }
             return (rows.max() ?? 0) - (rows.min() ?? 0) + 1
@@ -399,6 +406,20 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             let w = CGFloat(xs.count), h = CGFloat(extent(xs))
             return abs(w - h) / max(w, h)
         }
+        if textOnly {
+            return RowGlyphs(
+                firstInkX: CGFloat(firstRun.lowerBound) / scale,
+                firstRunHeight: CGFloat(extent(firstRun)) / scale,
+                leftmostInkX: CGFloat(leftmost) / scale,
+                iconMidX: 0,
+                iconWidth: 0,
+                iconHeight: 0,
+                gap: 0,
+                textHeight: CGFloat(extent(firstRun)) / scale,
+                runCount: runs.count
+            )
+        }
+        guard runs.count >= 2 else { return nil }
         let leading = squareness(runs[0]) <= squareness(runs[runs.count - 1])
         let icon = leading ? runs[0] : runs[runs.count - 1]
         let text = leading ? runs[1] : runs[runs.count - 2]
