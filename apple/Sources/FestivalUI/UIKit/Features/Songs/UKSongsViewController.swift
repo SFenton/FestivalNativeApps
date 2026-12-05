@@ -132,6 +132,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     let systemFilterActions = UKSongsFilterActions()
     var bottomFilterActions: UKSongsFilterActions?
     var inlineFilterRow: UKSongsInlineSearchRow?
+    var lastFilterActionLayoutKey = ""
     let searchController = UISearchController(searchResultsController: nil)
     let rowHeightMeasurer = UKSongRowHeightMeasurer()
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
@@ -286,7 +287,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if (widthChanged || bandChanged) && (session.selectedPlayer != nil || session.selectedBand != nil) {
             reconfigureRows()
         }
-        updateTools(pipeline: makePipeline())
+        updateToolsAfterLayoutIfNeeded(pipeline: makePipeline())
     }
 
     private var lastLayoutWidth: CGFloat = 0

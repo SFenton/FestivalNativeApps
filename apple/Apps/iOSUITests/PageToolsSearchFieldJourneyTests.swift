@@ -54,6 +54,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-default"
         )
+        assertWideSongsActionsKeepQueryAndClear(
+            in: app, systemClear: true, checksLongQuery: false
+        )
         XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
         XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
     }
@@ -67,6 +70,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         defer { app.terminate() }
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5"
+        )
+        assertWideSongsActionsKeepQueryAndClear(
+            in: app, systemClear: true, checksLongQuery: false
         )
         XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
         XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
@@ -180,7 +186,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     /// Editing reserves native Clear and the query; neither can be covered by the inline tools.
     @MainActor
     private func assertWideSongsActionsKeepQueryAndClear(
-        in app: XCUIApplication, systemClear: Bool
+        in app: XCUIApplication, systemClear: Bool, checksLongQuery: Bool = true
     ) {
         let field = SongsUITestSupport.songsSearchField(in: app)
         field.tap()
@@ -189,15 +195,17 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let paintedQuery = RecognizedText.recognize(field, label: "Flare", frame: field.frame)
         XCTAssertTrue(RecognizedText.showsWhole("Flare", in: paintedQuery.text), "Filter Songs covered its query")
 
-        let suffix = " with enough text to keep the native CaretTail visible"
-        let longQuery = "Flare" + suffix
-        field.typeText(suffix)
-        XCTAssertEqual(field.value as? String, longQuery, "Filter Songs lost a long query")
-        let paintedTail = RecognizedText.recognize(field, label: "CaretTail", frame: field.frame)
-        XCTAssertTrue(
-            RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
-            "Filter Songs covered the long-query caret tail"
-        )
+        if checksLongQuery {
+            let suffix = " with enough text to keep the native CaretTail visible"
+            let longQuery = "Flare" + suffix
+            field.typeText(suffix)
+            XCTAssertEqual(field.value as? String, longQuery, "Filter Songs lost a long query")
+            let paintedTail = RecognizedText.recognize(field, label: "CaretTail", frame: field.frame)
+            XCTAssertTrue(
+                RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
+                "Filter Songs covered the long-query caret tail"
+            )
+        }
         if systemClear {
             for tool in [Self.sort, Self.filter] {
                 let buttonFrame = app.buttons[tool.id].frame
@@ -1013,6 +1021,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         }
 
         var audited = Set(tools.map(\.id))
+        var fieldPlaceholderComplete = false
         if field {
             let fields = entries.indices.filter { index in
                 let node = entries[index].node
@@ -1029,8 +1038,9 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             let placeholder = RecognizedText.recognize(
                 fieldElement, label: "Filter Songs", frame: fieldNode.frame
             )
+            fieldPlaceholderComplete = RecognizedText.showsWhole("Filter Songs", in: placeholder.text)
             XCTAssertTrue(
-                RecognizedText.showsWhole("Filter Songs", in: placeholder.text),
+                fieldPlaceholderComplete,
                 "Filter Songs placeholder clipped: '\(placeholder.text ?? "")'",
                 file: file, line: line
             )
@@ -1077,7 +1087,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             guard let element = issue.element else { return true }
             if audited.contains(element.identifier) || (field && element.elementType == .searchField) {
                 if issue.auditType == .textClipped, element.identifier == "fst.songs.filter-field",
-                   issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
+                   fieldPlaceholderComplete {
                     // UIKit predicts this from the field's scaled font without reading the
                     // placeholder. The whole-string OCR assertion above proves the paint.
                     return true

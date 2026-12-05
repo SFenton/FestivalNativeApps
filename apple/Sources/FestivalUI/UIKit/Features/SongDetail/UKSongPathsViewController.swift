@@ -310,7 +310,9 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         let task = SongPathsSheet.title(for: instrument, pose: pose)
         navigationItem.title = task
         if #available(iOS 27.2, *) {
-            // Runtime dispatch keeps this property buildable with Xcode 27.1 SDKs.
+            // Runtime dispatch keeps this 27.2+ property buildable with the Xcode 27.1 SDK:
+            // UINavigationItemTitleAlignment uses 1 for .leading and 0 for .automatic.
+            // TODO(apple): Use the typed property when CI moves to an Xcode 27.2+ SDK.
             navigationItem.setValue(pose == .partiallyFolded ? 1 : 0, forKey: "titleAlignment")
         } else {
             navigationItem.style = pose == .partiallyFolded ? .editor : .navigator

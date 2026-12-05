@@ -356,8 +356,13 @@ final class UKSongsFilterActions: UIView {
     private var labelledFilterWidth: CGFloat?
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
+    private var systemFieldConstraints: [NSLayoutConstraint] = []
     private var originalSystemMargins: NSDirectionalEdgeInsets?
+    private var originalSystemFieldTranslatesAutoresizingMaskIntoConstraints: Bool?
+    private var originalSystemAccessibilityElements: [Any]?
     private var reservedSystemMargin: UIUserInterfaceLayoutDirection?
+    private var systemMarginObservation: NSKeyValueObservation?
+    private var systemFieldBoundsObservation: NSKeyValueObservation?
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
         let width = button.widthAnchor.constraint(equalToConstant: Self.target)
         // Let the stack collapse an unavailable action.
@@ -483,6 +488,7 @@ final class UKSongsFilterActions: UIView {
             self.field = field
             splitPresentation = false
             systemPresentation = true
+            originalSystemAccessibilityElements = searchBar.accessibilityElements
             translatesAutoresizingMaskIntoConstraints = false
             searchBar.addSubview(self)
             overlayConstraints = [
@@ -490,11 +496,14 @@ final class UKSongsFilterActions: UIView {
                     equalTo: searchBar.safeAreaLayoutGuide.trailingAnchor,
                     constant: -BottomSearchFieldPlacement.actionGap
                 ),
-                centerYAnchor.constraint(equalTo: field.centerYAnchor),
+                centerYAnchor.constraint(equalTo: searchBar.safeAreaLayoutGuide.centerYAnchor),
                 heightAnchor.constraint(equalToConstant: Self.target),
             ]
             NSLayoutConstraint.activate(overlayConstraints)
             refreshAppearance()
+            installSystemFieldConstraints(on: field, in: searchBar)
+            observeSystemFieldMargins(of: searchBar)
+            observeSystemFieldBounds(of: field)
         } else if superview !== searchBar {
             searchBar.addSubview(self)
         }
@@ -616,6 +625,9 @@ final class UKSongsFilterActions: UIView {
 
     private func refreshAccessibilityOrder() {
         accessibilityElements = orderedAccessibilityElements
+        if systemPresentation, let searchBar, let field {
+            searchBar.accessibilityElements = [field] + orderedAccessibilityElements
+        }
     }
 
     private func configuration(for button: UIButton, title: String?, active: Bool) -> UIButton.Configuration {
@@ -683,7 +695,6 @@ final class UKSongsFilterActions: UIView {
         super.layoutSubviews()
         stack.frame = bounds
         maintainPresentation()
-        reserveSystemFieldSpace()
     }
 
     override func didMoveToWindow() {
@@ -709,11 +720,47 @@ final class UKSongsFilterActions: UIView {
         if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
     }
 
+    /// Restores the reservation if UIKit resets the bar's margins during a later layout.
+    private func observeSystemFieldMargins(of searchBar: UISearchBar) {
+        systemMarginObservation = searchBar.observe(\.directionalLayoutMargins, options: [.new]) {
+            [weak self] _, _ in
+            MainActor.assumeIsolated { self?.reserveSystemFieldSpace() }
+        }
+    }
+
+    /// Re-applies the reservation when UIKit replaces the managed field's bounds.
+    private func observeSystemFieldBounds(of field: UISearchTextField) {
+        systemFieldBoundsObservation = field.observe(\.bounds, options: [.new]) {
+            [weak self] _, _ in
+            MainActor.assumeIsolated { self?.reserveSystemFieldSpace() }
+        }
+    }
+
+    /// Keeps the real managed field on the left side of the independent action group.
+    private func installSystemFieldConstraints(on field: UISearchTextField, in searchBar: UISearchBar) {
+        originalSystemFieldTranslatesAutoresizingMaskIntoConstraints =
+            field.translatesAutoresizingMaskIntoConstraints
+        field.translatesAutoresizingMaskIntoConstraints = false
+        systemFieldConstraints = [
+            field.leadingAnchor.constraint(equalTo: searchBar.safeAreaLayoutGuide.leadingAnchor),
+            field.trailingAnchor.constraint(
+                equalTo: leadingAnchor, constant: -BottomSearchFieldPlacement.actionGap
+            ),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.target),
+        ]
+        NSLayoutConstraint.activate(systemFieldConstraints)
+    }
+
     /// Lets UIKit size its `UISearchTextField` around the independent action group.
     private func reserveSystemFieldSpace() {
         guard systemPresentation, let searchBar, let field,
-              searchBar.bounds.width > 0, field.bounds.width > 0
+              searchBar.bounds.width > 0
         else { return }
+        if !systemFieldConstraints.isEmpty {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            systemFieldConstraints.forEach { $0.isActive = true }
+        }
         if originalSystemMargins == nil {
             originalSystemMargins = searchBar.directionalLayoutMargins
         }
@@ -740,13 +787,47 @@ final class UKSongsFilterActions: UIView {
             changed = true
         }
         reservedSystemMargin = direction
-        guard changed else { return }
-        searchBar.directionalLayoutMargins = margins
-        searchBar.setNeedsLayout()
+        if changed {
+            searchBar.directionalLayoutMargins = margins
+            searchBar.setNeedsLayout()
+        }
+        if let container = field.superview {
+            let actionFrame = convert(bounds, to: container)
+            if !actionFrame.isEmpty {
+                var fieldFrame = field.frame
+                if direction == .rightToLeft {
+                    let minimum = actionFrame.maxX + Self.spacing
+                    if fieldFrame.minX < minimum - 0.5 {
+                        let maximum = fieldFrame.maxX
+                        fieldFrame.origin.x = minimum
+                        fieldFrame.size.width = max(1, maximum - minimum)
+                    }
+                } else {
+                    let maximum = actionFrame.minX - Self.spacing
+                    if fieldFrame.maxX > maximum + 0.5 {
+                        fieldFrame.size.width = max(1, maximum - fieldFrame.minX)
+                    }
+                }
+                if fieldFrame != field.frame {
+                    field.frame = fieldFrame
+                }
+            }
+        }
         field.setNeedsLayout()
     }
 
     private func restoreSystemFieldSpace() {
+        systemMarginObservation = nil
+        systemFieldBoundsObservation = nil
+        NSLayoutConstraint.deactivate(systemFieldConstraints)
+        systemFieldConstraints.removeAll()
+        if let field, let translates =
+            originalSystemFieldTranslatesAutoresizingMaskIntoConstraints {
+            field.translatesAutoresizingMaskIntoConstraints = translates
+        }
+        originalSystemFieldTranslatesAutoresizingMaskIntoConstraints = nil
+        searchBar?.accessibilityElements = originalSystemAccessibilityElements
+        originalSystemAccessibilityElements = nil
         guard let searchBar, let originalSystemMargins, let reservedSystemMargin else { return }
         var margins = searchBar.directionalLayoutMargins
         if reservedSystemMargin == .rightToLeft {

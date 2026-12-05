@@ -62,6 +62,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var lastLayout: DeviceLayout?
     private var reportedClearAccessibilityFrame: CGRect?
     private var accessibilityObserver: UKAccessibilityObserver?
+    #if DEBUG
+    var onAccessibilityLayoutChange: ((Any?) -> Void)?
+    #endif
 
     /// Creates a field.
     ///
@@ -384,7 +387,15 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         } ?? true
         guard changed else { return }
         reportedClearAccessibilityFrame = frame
-        UIAccessibility.post(notification: .layoutChanged, argument: clearButton)
+        #if DEBUG
+        if let onAccessibilityLayoutChange {
+            onAccessibilityLayoutChange(nil)
+        } else {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
+        #else
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        #endif
     }
 
     /// The top of a visible system tab bar that owns a horizontal touch layout.
@@ -398,6 +409,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         guard let tabBar = host?.tabBarController?.tabBar,
               !tabBar.isHidden, tabBar.alpha > 0.01, tabBar.window === window,
               tabBar.bounds.width > tabBar.bounds.height else { return nil }
+        if let root = host?.tabBarController?.parent as? UKRootViewController,
+           let expandedTop = root.expandedHorizontalTabBarTop(in: window) {
+            return expandedTop
+        }
         return tabBar.convert(tabBar.bounds, to: window).minY
     }
 
