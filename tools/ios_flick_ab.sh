@@ -31,9 +31,13 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   DRY_RUN=1
   shift
 fi
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || $# -lt 2 ]]; then
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   usage
   exit 0
+fi
+if (( $# < 2 )); then
+  usage >&2
+  exit 2
 fi
 
 SOURCE="$1"

@@ -435,6 +435,24 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(json.loads((directory / "report.json").read_text())["cadence"]["status"], "pass")
             self.assertIn("Status: `pass`", (directory / "report.md").read_text())
 
+    def test_flick_harness_usage_exit_codes(self):
+        root = Path(__file__).resolve().parents[2]
+        script = root / "tools" / "ios_flick_ab.sh"
+        for arguments in ([], ["HEAD"], ["--dry-run"]):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(
+                    [str(script), *arguments], cwd=root, text=True, capture_output=True
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Usage:", result.stderr)
+        for option in ("-h", "--help"):
+            with self.subTest(option=option):
+                result = subprocess.run(
+                    [str(script), option], cwd=root, text=True, capture_output=True
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertIn("Usage:", result.stdout)
+
     def test_harness_uses_only_the_inapp_driver(self):
         root = Path(__file__).resolve().parents[2]
         script = root / "tools" / "ios_flick_ab.sh"
