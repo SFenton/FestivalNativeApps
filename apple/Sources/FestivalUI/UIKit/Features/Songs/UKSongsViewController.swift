@@ -107,13 +107,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var sectionFadeEdge: CGFloat?
     var sectionFadeVisibleTop: CGFloat = 0
     var sectionFadeDepth: CGFloat = 0
-    /// Moves the list for the large-title rest check and the Debug park (issue #560).
-    let titleNudger = ListScrollNudger()
     /// Finishes a large title's part-way collapse once the list rests (issue #560).
     lazy var titleRest = LargeTitleRestWatch(
-        isInteracting: { [weak self] in self?.titleNudger.isInteracting ?? false },
+        isInteracting: { [weak self] in self?.indexScrollChrome.listNudger.isInteracting ?? false },
         settle: { [weak self] target in
-            if self?.titleNudger.settleLargeTitle(at: target) == true {
+            if self?.indexScrollChrome.listNudger.settleLargeTitle(at: target) == true {
                 MainThreadStallMonitor.count("songs.largeTitle.settle")
             }
         }
@@ -322,7 +320,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.showsHorizontalScrollIndicator = false
-        titleNudger.scrollView = collectionView
+        indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
         collectionView.keyboardDismissMode = .onDrag

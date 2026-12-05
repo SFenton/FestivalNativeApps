@@ -869,7 +869,7 @@ extension UKSongsViewController {
             for _ in 0..<200 {
                 guard let self else { return }
                 if self.presented.isList, self.collectionView.window != nil {
-                    self.titleNudger.moveContent(by: -park.points)
+                    self.indexScrollChrome.listNudger.moveContent(by: -park.points)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))

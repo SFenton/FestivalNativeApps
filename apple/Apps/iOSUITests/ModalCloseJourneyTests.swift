@@ -107,6 +107,7 @@ final class ModalCloseJourneyTests: XCTestCase {
         whatsNew.tap()
         closeWithSystemClose("fst.whats-new.close", in: app, shot: "modal-close-whats-new")
         let replay = app.buttons["fst.settings.first-run.songs"]
+        ShellUITestSupport.openSettingsTopic("firstRun", showing: replay, in: app)
         SongsUITestSupport.reveal(replay, in: app, scrollingUp: true)
         replay.tap()
         closeWithSystemClose("fst.first-run.close", in: app, shot: "modal-close-first-run")
