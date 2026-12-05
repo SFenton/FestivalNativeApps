@@ -76,7 +76,8 @@ final class UKSuggestionContinuationCell: UICollectionViewCell {
     /// Compact rows have an intrinsic body height; wrapping chip and rival layouts need the actual proposed width.
     static func fittedBody(of row: UKSuggestionSongRowView, width: CGFloat) -> CGFloat {
         let intrinsic = row.intrinsicContentSize.height
-        return ceil(max(UKGroupSectionView.minimumRowHeight, intrinsic > 0 ? intrinsic : UKSelfSizing.fittingHeight(of: row, width: width)))
+        let height = row.hasCompactIntrinsicHeight ? intrinsic : UKSelfSizing.fittingHeight(of: row, width: width)
+        return ceil(max(UKGroupSectionView.minimumRowHeight, height))
     }
 
     override func layoutSubviews() {

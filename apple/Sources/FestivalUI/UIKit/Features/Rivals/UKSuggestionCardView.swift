@@ -183,6 +183,8 @@ final class UKSuggestionSongRowView: UIButton {
     private var metaSize: CGSize = .zero
     private var stacksMetadata = false
     private var spokenMetadata: [String] = []
+    /// Whether this row owns the compact hand-laid hierarchy with a width-independent height.
+    var hasCompactIntrinsicHeight: Bool { compactInfo != nil }
     static let artworkSide: CGFloat = 44
     private static let labelSpacing: CGFloat = 2
     private static let inlineSpacing: CGFloat = 12
