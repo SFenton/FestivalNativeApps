@@ -103,4 +103,4 @@ Finger-down-only grading is incomplete: it misses the accepted fast-coast regres
 
 | Date | Target | Scope | Result |
 |---|---|---|---|
-| 2026-12-04 | iPhone 18 Pro, production service, in-app driver | `users/stefen/ios-perf`, 12 `deep-flicks` pages | 12/12 pages passed contact and fast-coast gates; every fast-coast p99 was <= 8.3420 ms and Song Leaderboard retained up to 10 report-only masked-late frames |
+| 2026-12-04 | iPhone 18 Pro, production service, in-app driver | PR #877 (merged with `master`), 12 `deep-flicks` pages; review-touched pages (Compete, Leaderboards, Songs, Player Profile, Rivals) re-measured on the review-fix head | 12/12 pages passed contact and fast-coast gates; every contact and fast-coast p99 was <= 8.3422 ms (Settings has no fast-coast samples), and Song Leaderboard retained up to 10 report-only masked-late frames |
