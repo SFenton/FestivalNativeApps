@@ -207,6 +207,7 @@ jobs:
             ModalHeaderAccessibilityJourneyTests/testPathsHeaderAtAX5
             MaterialCardAccessibilityJourneyTests/testBandRankingsFloatingBarIsAccessibleAtDefaultSizeAndAX5
             MaterialCardAccessibilityJourneyTests/testBandRankingsFloatingBarIsAccessibleWithReduceTransparencyAtAX5
+            MaterialCardAccessibilityJourneyTests/testCardRowsKeepAccessibilityAcrossPrimaryPages
             PagerCardContrastJourneyTests/testPagerCardKeepsContrastOnTheMaterial
             PagerCardContrastJourneyTests/testPagerCardKeepsContrastOpaqueAndIncreasedContrast
             QuickLinksIconAccessibilityJourneyTests/testSheetInstrumentIconMatchesSymbolRow

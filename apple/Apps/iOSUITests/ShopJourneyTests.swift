@@ -50,6 +50,228 @@ final class ShopJourneyTests: XCTestCase {
         try checkHidingOpenShopNotice(textSize: .large)
     }
 
+    #if FST_UIKIT_PORT
+    /// The Shop drawer entry owns one route on Songs when invoked from another tab,
+    /// and the debug Shop tab uses the same one-step Back path.
+    @MainActor
+    func testShopFromAnotherTabHasOneSongsBackStep() throws {
+        continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let originalOrientation = XCUIDevice.shared.orientation
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let app = SongsUITestSupport.fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
+        app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
+        app.launchArguments += ["-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "list"]
+        func launch() {
+            app.launch()
+            if isPad {
+                XCTAssertTrue(WindowResize.fill(app), "Shop navigation needs a filled iPad window: \(app.windows.firstMatch.frame)")
+            }
+        }
+        launch()
+        defer {
+            app.terminate()
+            if isPad { XCUIDevice.shared.orientation = originalOrientation }
+        }
+
+        SongsUITestSupport.openItemShop(in: app)
+        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)))
+
+        let systemBack = app.buttons["BackButton"]
+        XCTAssertTrue(systemBack.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "Pushed Shop exposes the native Back button")
+        XCTAssertTrue(systemBack.isHittable, "Pushed Shop's native Back button is reachable")
+        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists,
+                       "Pushed Shop does not expose a root drawer opener")
+        systemBack.tap()
+        XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "One Back from Shop reaches the Songs root")
+        XCTAssertFalse(app.buttons["fst.shop.song.fixture-pulse"].exists)
+        let drawer = app.buttons["fst.shell.drawer.open"]
+        XCTAssertTrue(drawer.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(drawer.isHittable)
+
+        app.terminate()
+        app.launchEnvironment["FST_DEBUG_TAB"] = "shop"
+        launch()
+        XCTAssertTrue(app.buttons["fst.shop.song.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "the debug Shop tab resolves to Songs' Shop route")
+        let debugBack = app.buttons["BackButton"]
+        XCTAssertTrue(debugBack.waitForExistence(timeout: FestivalApp.budget(10)),
+                      "The debug Shop route exposes the native Back button")
+        XCTAssertTrue(debugBack.isHittable, "The debug Shop route's native Back button is reachable")
+        debugBack.tap()
+        XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "the debug Shop tab also keeps one Back step to Songs")
+    }
+
+    /// The list link and Song Detail action each open a native browser and return in place.
+    @MainActor
+    func testOfficialShopLinksReturnFromInAppBrowser() throws {
+        continueAfterFailure = false
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        let isDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+        let restorePose: (() -> Void)?
+        if #available(iOS 27.3, *), isDuo {
+            let device = XCUIDevice.shared
+            let hinge = try XCTUnwrap(device.hinge)
+            let orientation = device.orientation
+            let angle = hinge.angle
+            device.orientation = .portrait
+            hinge.angle = 0
+            restorePose = {
+                device.orientation = orientation
+                hinge.angle = angle
+            }
+        } else {
+            restorePose = nil
+        }
+        defer { restorePose?() }
+        #endif
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_SHOP_DENSE_FIXTURE_URL"]
+                ?? SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_SHOP_BROWSER": "1",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "shop",
+        ])
+        app.launchArguments += ["-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "list", "-fst.shop.offerFilter", ""]
+        app.launch()
+        defer { app.terminate() }
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        if isDuo {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                app.windows.firstMatch.frame.size == CGSize(width: 466, height: 678)
+            }, "The system browser journey uses the physical Duo cover")
+        }
+        #endif
+        let link = app.links["fst.shop.external.fixture-pulse"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+        XCTAssertTrue(link.label.contains("Open Official Item Shop"))
+        let frame = link.frame
+        link.tap()
+        dismissFixtureShopBrowser(in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { link.isHittable && link.frame == frame })
+
+        app.buttons["fst.shop.song.fixture-pulse"].tap()
+        let detailLink = app.descendants(matching: .any).matching(identifier: "fst.song-detail.shop").firstMatch
+        XCTAssertTrue(detailLink.waitForExistence(timeout: 15) && detailLink.isHittable)
+        XCTAssertTrue(detailLink.label.contains("Item Shop"))
+        let detailFrame = detailLink.frame
+        detailLink.tap()
+        dismissFixtureShopBrowser(in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+            detailLink.isHittable && detailLink.frame == detailFrame
+        })
+    }
+
+    @MainActor
+    private func dismissFixtureShopBrowser(in app: XCUIApplication) {
+        let page = app.webViews.staticTexts["Fixture Item Shop"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "The system browser loads the fixture inside the app")
+        let titles = ["Close", "Done", "Dismiss"]
+        let dismissButtons = app.buttons.matching(NSPredicate(
+            format: "label IN %@ OR identifier IN %@", titles, titles + ["CancelBarItemButton"]
+        ))
+        var visibleDismiss: XCUIElement?
+        guard FeedbackJourney.waitUntil(timeout: 5, {
+            visibleDismiss = dismissButtons.allElementsBoundByIndex.first(where: \.isHittable)
+            return visibleDismiss != nil
+        }), let dismiss = visibleDismiss else {
+            XCTFail("The system browser needs a named, reachable dismissal action.\n\(app.debugDescription)")
+            return
+        }
+        XCTAssertTrue((titles + ["Cancel"]).contains(dismiss.label))
+        XCTAssertGreaterThanOrEqual(dismiss.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        dismiss.tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 10))
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Measure square, readable Shop cards on the same physical Duo through a hinge change and rotation.
+    @MainActor
+    func testPhysicalDuoShopGridKeepsReadableOffersAcrossPoses() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let denseFixture = environment["FST_SHOP_DENSE_FIXTURE_URL"]
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": denseFixture ?? SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "shop", "FST_DEBUG_FLAT_BACKDROP": "1",
+            "FST_UI_TEST_SHOP_BROWSER": denseFixture == nil ? "0" : "1",
+        ])
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.settings.hideShop", "NO", "-fst.shop.viewMode", "grid", "-fst.shop.offerFilter", "",
+        ]
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        let pulse = app.links["fst.shop.external.fixture-pulse"]
+        let orbit = app.links["fst.shop.external.fixture-orbit"]
+
+        func check(_ pose: String, width: CGFloat, height: CGFloat, angle: CGFloat) {
+            var tiles = [(pulse, "Fixture Pulse"), (orbit, "Fixture Orbit")]
+            if denseFixture != nil, pose == "portrait" {
+                tiles.append((app.links["fst.shop.external.fixture-cadence"], "Fixture Cadence"))
+            }
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                window.frame.size == CGSize(width: width, height: height) && abs(hinge.angle - angle) < 0.05
+                    && tiles.allSatisfy { $0.0.isHittable && abs($0.0.frame.minY - pulse.frame.minY) < 1 }
+            }, "\(pose) did not present \(tiles.count) Shop cards in the first row")
+            SongsUITestSupport.record(app, name: "physical-duo-shop-grid-\(pose)")
+            let frames = tiles.map { "\($0.1): \($0.0.frame)" }.joined(separator: "; ")
+            let geometry = XCTAttachment(string: "\(window.frame) \(frames)")
+            geometry.name = "physical-duo-shop-grid-\(pose)-geometry"
+            geometry.lifetime = .keepAlways
+            add(geometry)
+            for (tile, title) in tiles {
+                XCTAssertTrue(tile.label.hasPrefix(title))
+                XCTAssertTrue(tile.label.hasSuffix("Open Official Item Shop"))
+                XCTAssertGreaterThanOrEqual(tile.frame.width, pose == "portrait" ? 190 : 160)
+                XCTAssertEqual(tile.frame.width, tile.frame.height, accuracy: 1)
+                let reading = RecognizedText.recognize(tile, label: title, frame: tile.frame)
+                XCTAssertTrue(RecognizedText.showsWhole(title, in: reading.text), "\(pose): \(reading.text ?? "No paint")")
+                if angle < .pi {
+                    XCTAssertFalse((tile.frame.minX...tile.frame.maxX).contains(window.frame.midX))
+                }
+            }
+            let sortedFrames = tiles.map { $0.0.frame }.sorted { $0.minX < $1.minX }
+            for (left, right) in zip(sortedFrames, sortedFrames.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 11)
+            }
+        }
+
+        check("flat", width: 951, height: 669, angle: .pi)
+        hinge.angle = .pi / 2
+        check("book", width: 951, height: 669, angle: .pi / 2)
+        hinge.angle = .pi
+        device.orientation = .landscapeLeft
+        check("portrait", width: 669, height: 951, angle: .pi)
+        if denseFixture != nil {
+            let frame = pulse.frame
+            pulse.tap()
+            dismissFixtureShopBrowser(in: app)
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { pulse.isHittable && pulse.frame == frame })
+        }
+    }
+    #endif
+    #endif
+
     /// The book Settings title toggles only the Shop drawer entry and preserves the highlight choice.
     @MainActor
     func testBookSettingsHideAndRestoreShopInDrawer() throws {
@@ -172,6 +394,9 @@ final class ShopJourneyTests: XCTestCase {
             app.buttons["fst.shell.drawer.\(section)"].tap()
         }
         func revealHideShop(_ hidden: XCUIElement) {
+            #if FST_UIKIT_PORT
+            ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
+            #else
             if textSize.isAccessibilityCategory {
                 ShellUITestSupport.tapToolbarItem(
                     "fst.quick-links.open", overflowLabels: ["Quick Links"], in: app
@@ -184,6 +409,7 @@ final class ShopJourneyTests: XCTestCase {
                     return
                 }
             }
+            #endif
             SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         }
 
@@ -208,9 +434,10 @@ final class ShopJourneyTests: XCTestCase {
         SongsUITestSupport.setSwitch(hidden, to: "0")
 
         app.terminate()
-        app.launchEnvironment["FST_DEBUG_TAB"] = "songs"
-        app.launchEnvironment["FST_DEBUG_ROUTE"] = "shop"
+        app.launchEnvironment["FST_DEBUG_TAB"] = "settings"
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = nil
         app.launch()
+        SongsUITestSupport.openItemShop(in: app)
         let offer = app.buttons["fst.shop.song.fixture-pulse"]
         XCTAssertTrue(offer.waitForExistence(timeout: FestivalApp.budget(15)))
         let settings = try XCTUnwrap(ShellUITestSupport.tabButtons("Settings", in: app).first(where: \.isHittable))
@@ -546,6 +773,29 @@ final class ShopJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "shop-compact-rows")
     }
 
+    /// At AX5 the first realized offer has two distinct destinations, not a leftover compact bag.
+    @MainActor
+    func testLargeTextShopLinkSitsBelowItsSongAction() {
+        continueAfterFailure = false
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_DEBUG_ROUTE": "shop",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+        app.launch()
+        let row = app.buttons["fst.shop.song.fixture-orbit"]
+        let links = app.links.matching(identifier: "fst.shop.external.fixture-orbit")
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertEqual(links.count, 1)
+        let link = links.firstMatch
+        XCTAssertTrue(row.isHittable && link.isHittable)
+        XCTAssertTrue(link.label.contains("Fixture Orbit"))
+        XCTAssertGreaterThanOrEqual(link.frame.minY, row.frame.maxY - 0.5)
+        XCTAssertGreaterThanOrEqual(link.frame.height, 44)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Intensity"].waitForExistence(timeout: 10))
+    }
+
     /// Empty Shop and a real service failure must never look like the same state.
     ///
     /// - Throws: Hidden empty text, silent HTTP error or unreadable Retry action.
@@ -588,6 +838,7 @@ final class ShopJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originalHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -641,6 +892,7 @@ final class ShopJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originalHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")

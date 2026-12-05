@@ -6,6 +6,7 @@ import unittest as _unittest
 if _sys.platform == "win32":  # Apple tooling imports the POSIX-only fcntl module.
     raise _unittest.SkipTest("Apple perf tooling runs only on macOS")
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -87,6 +88,20 @@ class RunPlanTests(unittest.TestCase):
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_FILE"], "/o/r.tsv")
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_NAME"], "Settings")
         self.assertEqual(env["SIMCTL_CHILD_FST_PERF_SECONDS"], "8")
+        census = uikit_perf.launch_env(
+            surface, Path("/o/r.tsv"), 12, "http://127.0.0.1:9", layer_census=True,
+            extra={
+                "FST_PERF_COLD_SCROLL": "1",
+                "FST_PERF_PROBE_CONTINUATION": "1",
+                "FST_PERF_REVERSE_EVERY": "1.2",
+                "FST_PERF_SUGGESTIONS_INTERRUPT": "filter",
+            },
+        )
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_LAYER_CENSUS"], "1")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_COLD_SCROLL"], "1")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_PROBE_CONTINUATION"], "1")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_REVERSE_EVERY"], "1.2")
+        self.assertEqual(census["SIMCTL_CHILD_FST_PERF_SUGGESTIONS_INTERRUPT"], "filter")
 
     def test_live_launch_sets_no_base_url_and_a_surface_can_override_defaults(self):
         surface = uikit_perf.Surface("S", {"FST_UI_TEST_CLEAR_PROFILE": "0"})
@@ -119,6 +134,22 @@ class RunPlanTests(unittest.TestCase):
     def test_fixture_service_args_and_ready_line(self):
         self.assertEqual(uikit_perf.fixture_args()[:2], ["--port", "0"])
         self.assertIn("--large-catalogue", uikit_perf.fixture_args())
+        self.assertNotIn("--dense-suggestions", uikit_perf.fixture_args())
+        self.assertNotIn("--distinct-suggestions-art", uikit_perf.fixture_args())
+        self.assertIn(
+            "--dense-suggestions",
+            uikit_perf.fixture_args(dense_suggestions=True),
+        )
+        with self.assertRaises(ValueError):
+            uikit_perf.fixture_args(large=False, dense_suggestions=True)
+        self.assertIn(
+            "--distinct-suggestions-art",
+            uikit_perf.fixture_args(
+                dense_suggestions=True, distinct_suggestions_art=True
+            ),
+        )
+        with self.assertRaises(ValueError):
+            uikit_perf.fixture_args(distinct_suggestions_art=True)
         self.assertEqual(uikit_perf.parse_fixture_port("Local test fixture service on 127.0.0.1:54321\n"), 54321)
         self.assertIsNone(uikit_perf.parse_fixture_port("starting"))
 
@@ -149,6 +180,37 @@ class SamplerTests(unittest.TestCase):
     def test_seconds_parses_ps_time(self):
         self.assertEqual(perf_sampler.seconds("1:02.50"), 62.5)
 
+    def test_sim_render_pids_are_the_render_processes_started_with_this_simulator(self):
+        udid = "AAAA-1111"
+        rows = [
+            (41297, "10:05", "/x/SimRenderServer.xpc/Contents/MacOS/SimRenderServer"),
+            (41298, "10:05", "/x/SimMetalHost.xpc/Contents/MacOS/SimMetalHost"),
+            (41301, "10:04", f"launchd_sim /x/Devices/{udid}/data/var/run/launchd_bootstrap.plist"),
+            (42140, "08:51", "/x/SimRenderServer.xpc/Contents/MacOS/SimRenderServer"),
+            (42144, "08:51", "launchd_sim /x/Devices/BBBB/data/var/run/launchd_bootstrap.plist"),
+            (50000, "10:05", "/Applications/Other.app/Contents/MacOS/Other"),
+        ]
+        self.assertEqual(perf_sampler.sim_render_pids(rows, udid), [41297, 41298])
+        self.assertEqual(perf_sampler.sim_render_pids(rows, "BBBB"), [42140])
+        self.assertEqual(perf_sampler.sim_render_pids(rows, "CCCC"), [])
+        self.assertEqual(perf_sampler.elapsed_seconds("2-01:02:03"), 2 * 86400 + 3723)
+
+    def test_gpu_seconds_add_up_the_named_processes_only(self):
+        text = (
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=5,"accumulatedGPUTime"=1500000000},'
+            '{"API"="Metal","lastSubmittedTime"=6,"accumulatedGPUTime"=500000000})\n'
+            '    "IOUserClientCreator" = "pid 41300, SimMetalHost"\n'
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=7,"accumulatedGPUTime"=250000000})\n'
+            '    "IOUserClientCreator" = "pid 41297, SimRenderServer"\n'
+            '+-o AGXDeviceUserClient  <class AGXDeviceUserClient>\n'
+            '    "AppUsage" = ({"API"="Metal","lastSubmittedTime"=8,"accumulatedGPUTime"=9000000000})\n'
+            '    "IOUserClientCreator" = "pid 148, WindowServer"\n'
+        )
+        self.assertAlmostEqual(perf_sampler.gpu_seconds(text, [41297, 41300]), 2.25)
+        self.assertEqual(perf_sampler.gpu_seconds(text, [41298]), None)
+
 
 class ReportParsingTests(unittest.TestCase):
     def test_samples_interpolate_and_window(self):
@@ -177,6 +239,15 @@ class ReportParsingTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["gpu_pct"], 30.0)
         self.assertAlmostEqual(metrics["gpu_renderer_pct"], 68 / 3)
         self.assertEqual(metrics["fps"], 59.9)
+
+    def test_scroll_metrics_add_the_simulators_own_gpu_time(self):
+        lines = SAMPLES.splitlines()
+        gpu = ["sim_gpu_s", "4.0000", "4.1000", "4.3000", ""]
+        host = uikit_perf_report.parse_samples("\n".join(f"{line}\t{value}" for line, value in zip(lines, gpu)))
+        metrics = uikit_perf_report.scroll_metrics(SCROLL, host)
+        self.assertAlmostEqual(metrics["sim_gpu_ms_per_s"], 150.0)  # 300 ms of GPU time in a 2 s window
+        self.assertAlmostEqual(metrics["sim_gpu_ms_per_frame"], 300 / (59.9 * 2))
+        self.assertTrue(math.isnan(uikit_perf_report.scroll_metrics(SCROLL, uikit_perf_report.parse_samples(SAMPLES))["sim_gpu_ms_per_s"]))
 
     def test_scroll_line_without_a_window_is_an_error(self):
         self.assertIn("error", uikit_perf_report.scroll_metrics("no scroll view: presented=none", []))

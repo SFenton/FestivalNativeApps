@@ -6,24 +6,21 @@ import UIKit
 
 // MARK: - Settings page
 
-/// The Settings page and its list/detail topic pages (``SettingsScreen``): the whole page in the
-/// web's order on iPhone and in a narrow window, the list whose groups open on the right where
-/// the window splits (iPad, unfolded iPhone Duo), or one topic's page (`topic`).
+/// The Settings topic list and its detail pages. The same topics push in a narrow window and
+/// open beside the list where the window splits (iPad, unfolded iPhone Duo).
 ///
 /// Every row writes the same `fst.*` key in the same representation as SwiftUI's `@AppStorage`
 /// (``UKSettingsStore``), so the SwiftUI app's pages and the port's pages read the change alike.
-/// The page builds once and follows `UserDefaults` and the selected player; only the cards that
-/// depend on the layout (list vs. page) or on the player are rebuilt.
+/// The page builds once and follows `UserDefaults` and the selected player.
 @MainActor
 final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding, UIScrollViewDelegate {
     private let topic: SettingsTopic?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
-    private var isList = false
     private var didBuild = false
     private var didFade = false
     private var cardsByID: [String: UIView] = [:]
     private var linkRows: [AppRoute: UKSettingsLinkRow] = [:]
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var quickLinks: UKQuickLinks?
     private let quickLinksController = QuickLinksController()
     private var toggles: [() -> Void] = []
@@ -35,7 +32,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     private var versionTask: Task<Void, Never>?
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
-    private var lastVisualOrder: Bool?
     private var lastIcons: Bool?
     private var lastHasPlayer: Bool?
     private var feedbackEnabled = false
@@ -47,7 +43,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     ///
     /// - Parameters:
     ///   - context: The page's context.
-    ///   - topic: A list/detail topic to show alone, or nil for the whole page.
+    ///   - topic: A topic to show alone, or nil for the Settings list.
     init(context: UKContext, topic: SettingsTopic? = nil) {
         self.topic = topic
         super.init(context: context)
@@ -60,10 +56,9 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
     }
 
-    /// Whether this is the root page (the whole page or the list), with Quick Links.
+    /// Whether this is the root list, with Quick Links.
     private var isRootPage: Bool { topic == nil }
     private var hasPlayer: Bool { context.session.selectedPlayer != nil }
-    private var showsTitles: Bool { topic == nil }
 
     // MARK: Page tools
 
@@ -75,7 +70,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         super.viewDidLoad()
         ukSetPageTitle(topic?.pageTitle ?? "Settings")
         scrollView.delegate = self
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scrollView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         if isRootPage {
             let quick = UKQuickLinks(controller: quickLinksController, title: "Quick Links", sections: quickLinkSections())
             quick.attach(
@@ -98,7 +93,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             _ = self?.context.shell?.splitSelection
             self?.updateOpenDetail()
         }
-        rebuild()
+        build()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -136,9 +131,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
-        let list = isRootPage && ukSectionStack?.geometry != nil
-        if didBuild, list != isList { rebuild() }
         quickLinks?.scrollViewDidScroll()
     }
 
@@ -146,16 +138,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     // MARK: Building
 
-    private func rebuild() {
-        isList = isRootPage && ukSectionStack?.geometry != nil
-        didBuild = true
-        toggles = []
-        refreshers = []
-        cardsByID = [:]
-        linkRows = [:]
-        serviceInfo?.stopPolling()
-        serviceInfo = nil
-        versionRow = nil
+    private func build() {
         var cards: [UIView] = []
         func add(_ id: String, _ view: UIView) {
             cardsByID[id] = view
@@ -163,8 +146,10 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         }
         if let topic {
             add(topic.rawValue, topicContent(topic))
-        } else if isList {
-            add("app-settings", appSettings())
+        } else {
+            add("app-settings", topicRow(.appSettings))
+            add("score-and-path", topicRow(.scoreAndPath))
+            add("leaderboard", topicRow(.leaderboard))
             add("accessibility", topicRow(.accessibility))
             add("item-shop", topicRow(.itemShop))
             add("show-instruments", topicRow(.instruments))
@@ -176,39 +161,20 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             add("licenses", licensesRow())
             add("privacy-policy", topicRow(.privacyPolicy))
             add("reset", resetBlock())
-        } else {
-            add("app-settings", appSettings())
-            add("accessibility", accessibilityCard(titled: true))
-            add("item-shop", itemShopCard(titled: true))
-            add("show-instruments", instrumentsCard(titled: true))
-            add("show-metadata", metadataCard(titled: true))
-            add("version", versionCard(titled: true))
-            add("service-info", serviceInfoCard(titled: true))
-            if SettingsFixtureTools.isEnabled() { add("fixture", UKSettingsFixtureTools(session: context.session)) }
-            add("first-run", UKFirstRunSettingsSection(session: context.session, titled: true))
-            add("licenses", licensesRow())
-            add("privacy-policy", privacyRow())
-            add("reset", resetBlock())
         }
         setCards(cards)
-        if didFade {
-            // A relayout rebuild shows its cards at once.
-            cards.forEach { $0.alpha = 1 }
-        }
-        lastVisualOrder = UKSettings.bool("fst.settings.enableVisualOrder", default: false)
+        didBuild = true
         lastIcons = UKSettings.bool("fst.settings.showInstrumentIcons", default: true)
         lastHasPlayer = hasPlayer
         syncAll()
-        if isViewLoaded, view.window != nil {
-            serviceInfo?.startPolling()
-            loadServiceVersionIfNeeded()
-        }
         updateOpenDetail()
     }
 
     private func quickLinkSections() -> [QuickLinkSection] {
         let items: [(String, String, String)] = [
-            ("app-settings", "App Settings", "gearshape.fill"),
+            ("app-settings", SettingsTopic.appSettings.rowTitle, "gearshape.fill"),
+            ("score-and-path", SettingsTopic.scoreAndPath.rowTitle, "point.topleft.down.to.point.bottomright.curvepath"),
+            ("leaderboard", SettingsTopic.leaderboard.rowTitle, "trophy.fill"),
             ("accessibility", "Accessibility", "accessibility"),
             ("item-shop", "Item Shop", "bag.fill"),
             ("show-instruments", "Show Instruments", "music.note"),
@@ -243,16 +209,11 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     private func settingsChanged() {
         guard didBuild else { return }
-        let order = UKSettings.bool("fst.settings.enableVisualOrder", default: false)
         let icons = UKSettings.bool("fst.settings.showInstrumentIcons", default: true)
         syncAll()
         if icons != lastIcons {
             lastIcons = icons
             replaceMetadataCard()
-        }
-        if order != lastVisualOrder {
-            lastVisualOrder = order
-            closeUnlistedTopic(independentVisualOrder: order)
         }
     }
 
@@ -272,9 +233,11 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     /// Rebuilds the Show Instrument Metadata card in place: its description and each
     /// switch's state follow the selected player and Show Instrument Icons.
     private func replaceMetadataCard() {
-        let id = topic == .metadata ? SettingsTopic.metadata.rawValue : "show-metadata"
+        guard topic == .metadata else { return }
+        let id = SettingsTopic.metadata.rawValue
         guard let old = cardsByID[id], let index = column.arrangedSubviews.firstIndex(of: old) else { return }
-        let new = metadataCard(titled: showsTitles)
+        toggles.removeAll()
+        let new = metadataCard(titled: false)
         column.removeArrangedSubview(old)
         old.removeFromSuperview()
         column.insertArrangedSubview(new, at: index)
@@ -282,19 +245,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         syncAll()
     }
 
-    /// Return the right-hand pane to its placeholder when the open topic's row just left the
-    /// list (pattern `split-panes` R6).
-    private func closeUnlistedTopic(independentVisualOrder: Bool) {
-        guard isList, case .settingsTopic(let open)? = ukOpenDetail,
-              !open.isListed(independentVisualOrder: independentVisualOrder) else { return }
-        context.navigator?.closeDetail()
-    }
-
     private func updateOpenDetail() {
-        guard isList else {
-            linkRows.values.forEach { $0.isOpen = false }
-            return
-        }
         let open = ukOpenDetail
         for (route, row) in linkRows { row.isOpen = route == open }
     }
@@ -316,7 +267,8 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     }
 
     private func appSettings() -> UIView {
-        let section = UKSettingsSection("App Settings", subtitle: "General Festival Score Tracker app settings.")
+        let topic = SettingsTopic.appSettings
+        let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
         var rows: [UIView] = []
         rows.append(toggle(
             "Show Instrument Icons",
@@ -332,30 +284,25 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             key: "fst.settings.enableVisualOrder", default: false, identifier: "fst.settings.enable-visual-order"
         ))
         let order = UKSettingsAccordionRow(isOpen: UKSettings.bool("fst.settings.enableVisualOrder", default: false)) { [unowned self] in
-            if isList {
-                return cardTopicRow(.songRowOrder)
-            }
             return reorderBlock(SettingsTopic.songRowOrder.rowTitle, detail: SettingsTopic.songRowOrder.subtitle) { songRowOrderList() }
         }
         refreshers.append { [weak order] in order?.follow(UKSettings.bool("fst.settings.enableVisualOrder", default: false)) }
         rows.append(order)
-        if isList {
-            rows.append(cardTopicRow(.paths))
-        } else {
-            rows.append(contentsOf: pathRows())
-        }
-        rows.append(contentsOf: invalidScoreRows())
-        rows.append(toggle(
+        if feedbackEnabled { rows.append(contentsOf: appSettingsFeedbackRows()) }
+        section.setRows(rows)
+        return section
+    }
+
+    private func leaderboardSettings() -> UIView {
+        let topic = SettingsTopic.leaderboard
+        let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+        section.setRows([toggle(
             "Enable Experimental Leaderboard Ranks",
             detail: "Enable this to see more ranking mechanisms in the Leaderboards page.",
             key: ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue,
             hint: "Adds Adjusted, Weighted, FC Rate and Max Score to Rank By on Leaderboards, Rivals and Bands",
             identifier: "fst.settings.experimental-ranks"
-        ))
-        if feedbackEnabled {
-            rows.append(contentsOf: appSettingsFeedbackRows())
-        }
-        section.setRows(rows)
+        )])
         return section
     }
 
@@ -408,7 +355,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     /// Show the feedback rows once the service reports in-app feedback is on (pure
     /// `GET /api/features`); off or unreadable keeps them hidden.
     private func loadFeedbackAvailability() {
-        guard topic == nil, !feedbackEnabled, feedbackTask == nil else { return }
+        guard topic == .appSettings, !feedbackEnabled, feedbackTask == nil else { return }
         let session = context.session
         feedbackTask = Task { [weak self] in
             let enabled = (try? await session.client().feedbackEnabled()) ?? false
@@ -416,7 +363,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             feedbackTask = nil
             guard enabled else { return }
             feedbackEnabled = true
-            if let section = cardsByID["app-settings"] as? UKSettingsSection {
+            if let section = cardsByID[SettingsTopic.appSettings.rawValue] as? UKSettingsSection {
                 section.appendRows(appSettingsFeedbackRows())
             }
         }
@@ -693,31 +640,18 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         return row
     }
 
-    private func privacyRow() -> UIView {
-        UKSettingsLinkRow(
-            title: "Privacy Policy", subtitle: "How Festival Score Tracker handles your information.",
-            label: "Privacy Policy", identifier: "fst.settings.privacy-policy"
-        ) { [weak self] in
-            guard let self else { return }
-            UKPrivacyPolicyViewController.present(from: self)
-        }
-    }
-
     private func topicRow(_ topic: SettingsTopic) -> UIView {
         let route = AppRoute.settingsTopic(topic)
         let row = UKSettingsLinkRow(
             title: topic.rowTitle, subtitle: topic.subtitle, label: topic.rowTitle, identifier: topic.accessibilityIdentifier
-        ) { [weak self] in self?.open(route) }
-        linkRows[route] = row
-        return row
-    }
-
-    private func cardTopicRow(_ topic: SettingsTopic) -> UIView {
-        let route = AppRoute.settingsTopic(topic)
-        let row = UKSettingsLinkRow(
-            title: topic.rowTitle, subtitle: topic.subtitle, label: topic.rowTitle, identifier: topic.accessibilityIdentifier,
-            inCard: true
-        ) { [weak self] in self?.open(route) }
+        ) { [weak self] in
+            guard let self else { return }
+            if topic == .privacyPolicy, ukSectionStack?.geometry == nil {
+                UKPrivacyPolicyViewController.present(from: self)
+            } else {
+                open(route)
+            }
+        }
         linkRows[route] = row
         return row
     }
@@ -731,6 +665,14 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     private func topicContent(_ topic: SettingsTopic) -> UIView {
         switch topic {
+        case .appSettings:
+            return appSettings()
+        case .scoreAndPath:
+            let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+            section.setRows(pathRows() + invalidScoreRows())
+            return section
+        case .leaderboard:
+            return leaderboardSettings()
         case .songRowOrder:
             let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
             let host = UIView()

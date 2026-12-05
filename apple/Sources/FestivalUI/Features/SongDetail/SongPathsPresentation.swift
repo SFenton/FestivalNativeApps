@@ -75,6 +75,16 @@ enum SongPathsPolicy {
         isWide(layout) ? .fullScreen : .sheet
     }
 
+    /// The lit compact Duo display takes precedence over an inner pose still reported
+    /// during a hinge transition. Standard iPhones and iPads keep their normal title.
+    ///
+    /// - Parameter layout: The current layout of the viewer's window.
+    /// - Returns: The pose to use for the title and song context.
+    nonisolated static func titlePose(for layout: DeviceLayout) -> DeviceLayout.Pose {
+        if layout.pose != .standard, layout.windowWidthClass == .compact { return .folded }
+        return layout.pose
+    }
+
     /// The view modes the View menu offers for the current layout.
     ///
     /// - Parameter layout: The window's current layout (folding while open changes it).

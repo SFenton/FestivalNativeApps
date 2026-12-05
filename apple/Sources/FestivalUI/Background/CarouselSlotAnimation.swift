@@ -1,5 +1,7 @@
 import CoreGraphics
+import FestivalDesign
 import Foundation
+import OSLog
 import QuartzCore
 import SwiftUI
 #if os(iOS)
@@ -67,7 +69,7 @@ struct CarouselSlotPlan: Equatable {
     /// Frame-rate ceiling for the drift and crossfade. The pan moves well under a
     /// point per frame at 30 fps, so ProMotion rates add GPU work but no visible
     /// smoothness to a decorative layer under Liquid Glass.
-    static let preferredFramesPerSecond: Float = 30
+    static let preferredFramesPerSecond: Float = Float(DecorationFrameClock.framesPerSecond)
 
     /// Pose at the planning instant (the resting value when nothing runs).
     let pose: CarouselSlotPose
@@ -115,6 +117,28 @@ struct CarouselSlotPlan: Equatable {
 
     /// Whether any animation runs (otherwise the slot is a still image).
     var isAnimating: Bool { motion != nil || fade != nil }
+
+    /// Whether a slot must still paint at the shared clock's current instant.
+    ///
+    /// A standby slot paints nothing. The outgoing slot remains visible only while
+    /// the active slot fades in, and a fully opaque song cover suppresses both.
+    ///
+    /// - Parameters:
+    ///   - layer: The slot being considered.
+    ///   - isActive: Whether this is the incoming top slot.
+    ///   - activeLayer: The carousel's current active slot.
+    ///   - coveredByOpaqueLayer: Whether a focused cover is already opaque.
+    ///   - now: Planning instant.
+    /// - Returns: Whether the slot should participate in painting.
+    static func shouldPaint(
+        _ layer: ArtworkBackdropState.Layer, isActive: Bool,
+        activeLayer: ArtworkBackdropState.Layer, coveredByOpaqueLayer: Bool,
+        now: Date
+    ) -> Bool {
+        guard !coveredByOpaqueLayer, layer.image != nil else { return false }
+        if isActive { return layer.visible }
+        return layer.visible || activeLayer.fadeOpacity(at: now) < 1
+    }
 
     /// Evenly spaced progress samples, one per frame at `preferredFramesPerSecond`.
     ///
@@ -251,17 +275,19 @@ extension CarouselSlotLayer: NSViewRepresentable {
 }
 #endif
 
-/// Platform host of one slot: the cover (aspect-fill, transformed) and a static
-/// black dimming layer above it, equivalent to SwiftUI's gray `colorMultiply`
-/// over opaque art.
+/// Platform host of one slot: the pre-dimmed cover (aspect-fill, transformed).
 final class CarouselSlotView: PlatformLayerHostView {
-    /// Faded container (the view's own layer is left to SwiftUI).
-    private let fadeLayer = CALayer()
     private let imageLayer = CALayer()
-    private let dimLayer = CALayer()
-    private var image: CGImage?
-    #if os(macOS)
+    private var artworkID: ObjectIdentifier?
     private var appliedLightness: Double?
+    #if os(iOS)
+    private var artworkTask: Task<Void, Never>?
+    private var fadeCompletion: ArtworkFadeCompletion?
+    /// Called after an asynchronous bitmap finishes; the host can then stop painting
+    /// an opaque fallback beneath it.
+    var onArtworkReady: (() -> Void)?
+    /// Called at the render-server endpoint of the active slot's crossfade.
+    var onFadeFinished: (() -> Void)?
     #endif
     private var key: CarouselSlotKey?
     private var timing: ArtworkBackdropState.Layer?
@@ -270,24 +296,27 @@ final class CarouselSlotView: PlatformLayerHostView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         imageLayer.contentsGravity = .resizeAspectFill
-        dimLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
-        fadeLayer.addSublayer(imageLayer)
-        fadeLayer.addSublayer(dimLayer)
         #if os(iOS)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         clipsToBounds = true
-        layer.addSublayer(fadeLayer)
+        layer.addSublayer(imageLayer)
         #elseif os(macOS)
         wantsLayer = true
         setAccessibilityElement(false)
         layer?.masksToBounds = true
-        layer?.addSublayer(fadeLayer)
+        layer?.addSublayer(imageLayer)
         #endif
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    #if os(iOS)
+    deinit {
+        artworkTask?.cancel()
+    }
+    #endif
 
     // MARK: - Layout
 
@@ -325,8 +354,6 @@ final class CarouselSlotView: PlatformLayerHostView {
         // Bounds + position (not frame) so the running transform stays valid.
         imageLayer.bounds = CGRect(origin: .zero, size: bounds.size)
         imageLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        fadeLayer.frame = bounds
-        dimLayer.frame = bounds
         CATransaction.commit()
     }
 
@@ -340,29 +367,32 @@ final class CarouselSlotView: PlatformLayerHostView {
     ///   - isActive: Whether this is the top (fading-in) slot.
     ///   - lightness: Remaining brightness after dimming.
     ///   - animate: Whether the owning page may animate.
+    ///   - painted: Whether the slot participates in the current paint.
     func apply(
         image: CGImage, layer: ArtworkBackdropState.Layer, isActive: Bool,
-        lightness: Double, animate: Bool
+        lightness: Double, animate: Bool, painted: Bool = true
     ) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        #if os(iOS)
+        isHidden = !painted
+        #endif
         #if os(macOS)
         // AppKit composites the black dimming layer so that it reads about twice as
         // bright as SwiftUI's `colorMultiply` (measured on the Songs page), so the
         // Mac multiplies the pixels once per cover instead.
-        if self.image !== image || appliedLightness != lightness {
-            self.image = image
+        if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
+            artworkID = ObjectIdentifier(image)
             appliedLightness = lightness
             imageLayer.contents = DimmedArtwork.image(image, lightness: lightness)
         }
-        if dimLayer.opacity != 0 { dimLayer.opacity = 0 }
         #else
-        if self.image !== image {
-            self.image = image
-            imageLayer.contents = image
+        if imageLayer.contents == nil { imageLayer.isOpaque = false }
+        if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
+            artworkID = ObjectIdentifier(image)
+            appliedLightness = lightness
+            prepareArtwork(image, lightness: lightness)
         }
-        let dim = Float(max(0, min(1, 1 - lightness)))
-        if dimLayer.opacity != dim { dimLayer.opacity = dim }
         #endif
         CATransaction.commit()
         let next = CarouselSlotKey(image: image, layer: layer, isActive: isActive, animate: animate)
@@ -384,7 +414,9 @@ final class CarouselSlotView: PlatformLayerHostView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.removeAllAnimations()
-        fadeLayer.removeAllAnimations()
+        #if os(iOS)
+        fadeCompletion = nil
+        #endif
         if let motion = plan.motion {
             imageLayer.transform = motion.to.transform
             let animation = CAKeyframeAnimation(keyPath: "transform")
@@ -399,19 +431,79 @@ final class CarouselSlotView: PlatformLayerHostView {
             imageLayer.transform = plan.pose.transform
         }
         if let fade = plan.fade {
-            fadeLayer.opacity = 1
+            imageLayer.opacity = 1
             let animation = CAKeyframeAnimation(keyPath: "opacity")
             animation.values = CarouselSlotPlan.fadeKeyframes(duration: fade.duration)
                 .map { NSNumber(value: $0) }
             Self.schedule(
                 animation, duration: fade.duration, elapsed: fade.elapsed, at: mediaNow
             )
-            fadeLayer.add(animation, forKey: "fade")
+            #if os(iOS)
+            let completion = ArtworkFadeCompletion { [weak self] in
+                self?.onFadeFinished?()
+            }
+            fadeCompletion = completion
+            animation.delegate = completion
+            #endif
+            imageLayer.add(animation, forKey: "fade")
         } else {
-            fadeLayer.opacity = Float(plan.opacity)
+            imageLayer.opacity = Float(plan.opacity)
         }
         CATransaction.commit()
     }
+
+    #if os(iOS)
+    /// Prepare one opaque, pre-dimmed bitmap without blocking the current frame.
+    ///
+    /// The bitmap keeps the cover's own pixel size (at most 1,024 on an edge) and the
+    /// layer scales it to fill, so a window resize, rotation or fold needs no new
+    /// render. The old dimmed image remains installed while a contrast change
+    /// renders, so a setting transition does not expose either undimmed or missing
+    /// artwork.
+    ///
+    /// - Parameters:
+    ///   - source: Newly decoded cover.
+    ///   - lightness: Remaining brightness after dimming.
+    private func prepareArtwork(_ source: CGImage, lightness: Double) {
+        artworkTask?.cancel()
+        let id = ObjectIdentifier(source)
+        let background = BrandUIColors.appBackground.cgColor
+        if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
+            // Synchronous: the host is still applying and reads the result itself.
+            installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
+            return
+        }
+        artworkTask = Task(priority: .userInitiated) { [weak self] in
+            guard let dimmed = await DimmedArtwork.preparedImage(
+                source, lightness: lightness, background: background
+            ) else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.installArtwork(dimmed, sourceID: id, lightness: lightness)
+        }
+    }
+
+    /// Install a completed opaque bitmap and notify the host.
+    ///
+    /// - Parameters:
+    ///   - image: Opaque pre-dimmed result.
+    ///   - sourceID: Identity of the source requested for this slot.
+    ///   - lightness: Requested remaining brightness.
+    ///   - notify: Whether to tell the host; false when it is the caller.
+    private func installArtwork(
+        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
+    ) {
+        guard artworkID == sourceID, appliedLightness == lightness else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        imageLayer.isOpaque = true
+        CATransaction.commit()
+        if notify { onArtworkReady?() }
+    }
+
+    /// Whether this slot has a completed opaque bitmap ready to cover the fallback.
+    var hasOpaqueArtwork: Bool { imageLayer.contents != nil && imageLayer.isOpaque }
+    #endif
 
     /// Play pre-sampled keyframes as discrete steps on the shared clock, capped
     /// at `CarouselSlotPlan.preferredFramesPerSecond` (ProMotion would otherwise
@@ -428,7 +520,7 @@ final class CarouselSlotView: PlatformLayerHostView {
     ) {
         animation.calculationMode = .discrete
         animation.duration = duration
-        animation.beginTime = mediaNow - elapsed
+        animation.beginTime = DecorationFrameClock.beginTime(mediaNow - elapsed)
         animation.fillMode = .backwards
         let fps = CarouselSlotPlan.preferredFramesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(
@@ -437,8 +529,30 @@ final class CarouselSlotView: PlatformLayerHostView {
     }
 }
 
-#if os(macOS)
-// MARK: - Pre-dimmed artwork (macOS)
+#if os(iOS)
+/// A single Core Animation endpoint callback, not a timer or display link.
+@MainActor
+final class ArtworkFadeCompletion: NSObject, @preconcurrency CAAnimationDelegate {
+    private var completion: (() -> Void)?
+
+    /// Create one endpoint callback.
+    ///
+    /// - Parameter completion: Host update to run if the animation finishes.
+    init(_ completion: @escaping () -> Void) {
+        self.completion = completion
+    }
+
+    /// Report a completed render-server fade.
+    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+        guard flag else { return }
+        let completion = self.completion
+        self.completion = nil
+        completion?()
+    }
+}
+#endif
+
+// MARK: - Pre-dimmed artwork
 
 /// Covers multiplied by the backdrop's gray once, shared by every mirror.
 ///
@@ -446,55 +560,200 @@ final class CarouselSlotView: PlatformLayerHostView {
 /// (every five seconds at most) instead of per frame.
 @MainActor
 enum DimmedArtwork {
-    private struct Entry {
-        let source: CGImage
+    private struct RenderKey: Hashable {
+        let source: ObjectIdentifier
         let lightness: Double
+    }
+
+    private final class Entry {
+        weak var source: CGImage?
+        let lightness: Double
+        let background: CGColor?
         let dimmed: CGImage
+
+        init(source: CGImage, lightness: Double, background: CGColor?, dimmed: CGImage) {
+            self.source = source
+            self.lightness = lightness
+            self.background = background
+            self.dimmed = dimmed
+        }
     }
 
     /// Most recent results (the visible cover, the standby one and a fading one).
     private static var entries: [Entry] = []
     private static let capacity = 4
+    private static var inFlight: [RenderKey: Task<CGImage?, Never>] = [:]
+    nonisolated private static let renderQueue = DispatchQueue(
+        label: "com.sfenton.festivalscoretracker.artwork-dimming",
+        qos: .userInitiated
+    )
+    private static let log = Logger(
+        subsystem: "com.sfenton.festivalscoretracker",
+        category: "artwork-background-render"
+    )
 
     /// The cover with every channel multiplied by `lightness`.
     ///
     /// - Parameters:
     ///   - source: Decoded, bounded cover.
     ///   - lightness: Remaining brightness in 0...1.
+    ///   - background: Opaque color transparent source pixels should composite over.
     /// - Returns: The dimmed copy (the source itself when nothing dims or drawing fails).
-    static func image(_ source: CGImage, lightness: Double) -> CGImage {
+    static func image(
+        _ source: CGImage, lightness: Double, background: CGColor? = nil
+    ) -> CGImage {
         guard lightness < 1 else { return source }
-        if let hit = entries.first(where: { $0.source === source && $0.lightness == lightness }) {
-            return hit.dimmed
+        if let hit = cachedImage(source, lightness: lightness, background: background) { return hit }
+        guard let dimmed = render(
+            source, lightness: lightness, background: background
+        ) else { return source }
+        return store(
+            dimmed, for: source, lightness: lightness, background: background
+        )
+    }
+
+    /// A completed cache hit, without retaining the source image.
+    ///
+    /// - Parameters:
+    ///   - source: Decoded cover.
+    ///   - lightness: Remaining brightness.
+    ///   - background: Opaque compositing fallback, or nil for the Mac's original alpha output.
+    /// - Returns: A prior dimmed result, if its source still exists.
+    static func cachedImage(
+        _ source: CGImage, lightness: Double, background: CGColor? = nil
+    ) -> CGImage? {
+        entries.removeAll { $0.source == nil }
+        return entries.first(where: {
+            $0.source === source && $0.lightness == lightness
+                && Self.sameColor($0.background, background)
+        })?.dimmed
+    }
+
+    /// Render an opaque iOS bitmap away from the main thread and cache it on return.
+    ///
+    /// - Parameters:
+    ///   - source: Decoded cover.
+    ///   - lightness: Remaining brightness.
+    ///   - background: Opaque brand color beneath transparent source pixels.
+    /// - Returns: The completed bitmap, or nil if Core Graphics could not allocate it.
+    static func preparedImage(
+        _ source: CGImage, lightness: Double, background: CGColor
+    ) async -> CGImage? {
+        if let hit = cachedImage(source, lightness: lightness, background: background) {
+            return hit
         }
-        guard let dimmed = render(source, lightness: lightness) else { return source }
-        entries.insert(Entry(source: source, lightness: lightness, dimmed: dimmed), at: 0)
+        let key = RenderKey(source: ObjectIdentifier(source), lightness: lightness)
+        let task = inFlight[key] ?? Task(priority: .userInitiated) {
+            await Self.renderSerially(source, lightness: lightness, background: background)
+        }
+        inFlight[key] = task
+        let dimmed = await task.value
+        inFlight[key] = nil
+        guard !Task.isCancelled else { return nil }
+        guard let dimmed else {
+            log.error(
+                "Could not render \(source.width)x\(source.height) artwork for lightness \(lightness)"
+            )
+            return nil
+        }
+        return store(dimmed, for: source, lightness: lightness, background: background)
+    }
+
+    /// Render one bitmap at a time, off the main thread.
+    ///
+    /// - Parameters:
+    ///   - source: Decoded cover.
+    ///   - lightness: Requested multiplier.
+    ///   - background: Opaque compositing color.
+    /// - Returns: The rendered bitmap, if allocation succeeds.
+    private nonisolated static func renderSerially(
+        _ source: CGImage, lightness: Double, background: CGColor
+    ) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            renderQueue.async {
+                continuation.resume(returning: render(
+                    source, lightness: lightness, background: background
+                ))
+            }
+        }
+    }
+
+    /// Store one result in the four-cover MRU cache.
+    ///
+    /// - Parameters:
+    ///   - dimmed: Completed bitmap.
+    ///   - source: Source whose lifetime validates the weak cache key.
+    ///   - lightness: Requested multiplier.
+    ///   - background: Opaque compositing fallback.
+    /// - Returns: `dimmed`.
+    private static func store(
+        _ dimmed: CGImage, for source: CGImage, lightness: Double, background: CGColor?
+    ) -> CGImage {
+        entries.removeAll {
+            $0.source === source && $0.lightness == lightness
+                && Self.sameColor($0.background, background)
+        }
+        entries.insert(
+            Entry(source: source, lightness: lightness, background: background, dimmed: dimmed),
+            at: 0
+        )
         if entries.count > capacity { entries.removeLast(entries.count - capacity) }
         return dimmed
     }
 
-    /// Draw the cover, then multiply it by an opaque gray.
+    /// Draw the cover at its own pixel size, then multiply it by an opaque gray.
+    ///
+    /// The result is never larger than the decoded cover (1,024 pixels on an edge at
+    /// most, about 4 MB); the layer that shows it scales it to fill.
     ///
     /// - Parameters:
     ///   - source: Cover.
     ///   - lightness: Gray level.
+    ///   - background: Opaque color to flatten over (the result then has no alpha
+    ///     channel, so Core Animation composites it without blending), or nil to
+    ///     preserve the Mac's original alpha-capable output.
     /// - Returns: The multiplied bitmap, or nil when no context could be made.
-    nonisolated static func render(_ source: CGImage, lightness: Double) -> CGImage? {
+    nonisolated static func render(
+        _ source: CGImage, lightness: Double, background: CGColor? = nil
+    ) -> CGImage? {
         let width = source.width, height = source.height
+        let alpha = background == nil
+            ? CGImageAlphaInfo.premultipliedFirst
+            : CGImageAlphaInfo.noneSkipFirst
         guard width > 0, height > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8,
                 bytesPerRow: 0, space: space,
-                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                bitmapInfo: alpha.rawValue
                     | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if let background {
+            context.setFillColor(background)
+            context.fill(rect)
+        }
         context.draw(source, in: rect)
         context.setBlendMode(.multiply)
-        context.setFillColor(CGColor(srgbRed: lightness, green: lightness, blue: lightness, alpha: 1))
+        let value = min(max(lightness, 0), 1)
+        context.setFillColor(
+            CGColor(srgbRed: value, green: value, blue: value, alpha: 1)
+        )
         context.fill(rect)
         return context.makeImage()
     }
+
+    /// Compare two optional colors without retaining their object identity.
+    ///
+    /// - Parameters:
+    ///   - lhs: First cache color.
+    ///   - rhs: Second cache color.
+    /// - Returns: Whether Core Foundation considers the colors equal.
+    private static func sameColor(_ lhs: CGColor?, _ rhs: CGColor?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): true
+        case let (first?, second?): CFEqual(first, second)
+        default: false
+        }
+    }
 }
-#endif

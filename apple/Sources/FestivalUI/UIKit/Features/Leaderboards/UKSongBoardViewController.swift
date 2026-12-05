@@ -41,7 +41,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     /// The session.
     var session: FestivalSession { context.session }
     private let observations = UKObservationBag()
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
 
     init(
@@ -91,8 +91,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        boardView.collectionView.accessibilityIdentifier = "\(idPrefix).rows"
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         boardView.chrome.accessibilityIdentifier = "\(idPrefix).bottom-chrome"
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: boardView.collectionView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         ukInstallAccountItems()
         ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)
         titleSlot = UKPinnedTitleSlot(item: navigationItem)
@@ -121,14 +123,18 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         backgroundRegistration.viewWillAppear()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
-    }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         backgroundRegistration.viewDidDisappear()
+    }
+
+    /// Proves the visible board has bound song rows without scanning nested block-cell trees.
+    ///
+    /// - Parameter scroll: The proposed native scroll owner.
+    /// - Returns: Whether this controller owns the scroll view and has visible bound rows.
+    func ukDisplaysBoardRows(in scroll: UIScrollView) -> Bool {
+        scroll === boardView.collectionView && !boardView.rowIDs.isEmpty
+            && !boardView.collectionView.visibleCells.isEmpty
     }
 
     // MARK: Header
@@ -169,7 +175,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         let hidden = SongHeaderScrollAway.isHidden(offset: offset, headerBottom: frame.maxY)
         if hidden != headerHidden {
             headerHidden = hidden
-            updatePinnedTitle()
+            titleSlot.setShown(hidden, animated: true)
         }
     }
 
@@ -202,7 +208,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
         let key = "\(showsSongHeader)|\(song.songId)|\(captionText ?? "")|\(boardTitle)"
         if key != pinnedKey {
             pinnedKey = key
-            UKSongBarTitleView.configureNavigationItem(navigationItem, keepsVisible: showsSongHeader)
             if showsSongHeader {
                 titleSlot.setTitle(UKSongBoardSeam.makePinnedTitle(song, session, captionText, captionInstrument, "\(idPrefix).pinned-title"))
             } else if !ukWindowLayout.sectionChrome.isVerticalBar {
@@ -213,7 +218,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
                 titleSlot.setTitle(nil)
             }
         }
-        ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)
+        ukSetPageTitle(
+            showsSongHeader ? song.title : boardTitle, mode: .inline,
+            keepsNavigationBarVisible: showsSongHeader
+        )
         titleSlot.setShown(headerHidden, animated: true)
     }
 

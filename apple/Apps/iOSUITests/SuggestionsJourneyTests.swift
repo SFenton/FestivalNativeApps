@@ -12,8 +12,7 @@ import XCTest
 /// the real reachable outcome — `fst.suggestions.list` or `fst.suggestions.no-results`, never
 /// a stuck `fst.suggestions.loading` — rather than assuming a populated mix. See
 /// `.agents/pages/suggestions/ios.md` and PROGRESS.md's Suggestions follow-up note for a
-/// dedicated richer-catalogue fixture that would let a later pass assert specific categories
-/// and drive the incremental-load and Start New Mix states without a skip.
+/// richer `--large-catalogue` fixture used to exercise incremental loading and Start New Mix.
 final class SuggestionsJourneyTests: XCTestCase {
     /// Launch without a previously selected app profile.
     ///
@@ -188,39 +187,55 @@ final class SuggestionsJourneyTests: XCTestCase {
 
     /// Hiding an instrument updates the rows of an existing mixed-instrument card in place.
     @MainActor
-    func testSuggestionsInstrumentFilterRefreshesExistingMixedCard() {
+    func testSuggestionsInstrumentFilterRefreshesExistingMixedCard() throws {
         continueAfterFailure = false
         let app = fixtureApp()
-        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
         app.launchEnvironment["FST_DEBUG_ROUTE"] = "suggestions"
         app.launchArguments += ["-fst.suggestions.filter", ""]
         app.launch()
 
-        let hidden = app.buttons.matching(identifier: "fst.suggestions.row.fixture-pulse|Solo_Drums").firstMatch
-        let retained = app.buttons.matching(identifier: "fst.suggestions.row.fixture-orbit|Solo_PeripheralDrums").firstMatch
-        XCTAssertTrue(hidden.waitForExistence(timeout: 15))
-        XCTAssertTrue(retained.exists)
-        XCTAssertTrue(hidden.label.hasSuffix("Drums"))
+        let list = awaitSuggestionsSettled(in: app)
+        func mixedPair() throws -> (String, XCUIElementSnapshot, XCUIElementSnapshot)? {
+            let categories = try FestivalApp.snapshotNodes(in: list) { $0.identifier.hasPrefix("fst.suggestions.category.") }
+            for category in categories {
+                let rows = FestivalApp.nodes(in: category) {
+                    $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") && $0.identifier.contains("|")
+                }
+                if let first = rows.first, let other = rows.dropFirst().first(where: {
+                    $0.identifier.split(separator: "|").last != first.identifier.split(separator: "|").last
+                }) { return (category.identifier, first, other) }
+            }
+            return nil
+        }
+        let (categoryID, first, other) = try XCTUnwrap(mixedPair(), "Fixture did not emit a mixed-instrument category")
+        let instrumentID = try XCTUnwrap(first.identifier.split(separator: "|").last.map(String.init))
+        let category = list.descendants(matching: .any).matching(identifier: categoryID).firstMatch
+        let hidden = category.buttons.matching(identifier: first.identifier).firstMatch
+        let retained = category.buttons.matching(identifier: other.identifier).firstMatch
+        XCTAssertTrue(hidden.exists && retained.exists)
 
         let filter = app.buttons["fst.suggestions.filter-button"]
         XCTAssertTrue(filter.isHittable)
         filter.tap()
-        let drums = app.switches["fst.suggestions.filter.instrument.Solo_Drums"]
-        XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        let selected = app.switches["fst.suggestions.filter.instrument.\(instrumentID)"]
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
         let bass = app.switches["fst.suggestions.filter.instrument.Solo_Bass"]
+        let drums = app.switches["fst.suggestions.filter.instrument.Solo_Drums"]
         XCTAssertTrue(bass.isHittable && drums.isHittable)
         XCTAssertTrue(drums.label.hasPrefix("Drums"))
         XCTAssertGreaterThanOrEqual(drums.frame.height, 56)
         XCTAssertEqual(drums.frame.minY - bass.frame.minY, 58, accuracy: 1)
-        XCTAssertEqual(drums.value as? String, "1")
-        drums.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertEqual(drums.value as? String, "0")
+        XCTAssertEqual(selected.value as? String, "1")
+        selected.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(selected.value as? String, "0")
         app.buttons["fst.suggestions.filter.done"].tap()
 
         let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: hidden)
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed, "The existing card still speaks the excluded row")
-        XCTAssertTrue(retained.isHittable, "The remaining mixed-card row should stay accessible")
-        XCTAssertTrue(retained.label.hasSuffix("Pro Drums"))
+        for _ in 0..<4 where !retained.isHittable { list.swipeUp(velocity: .slow) }
+        XCTAssertTrue(retained.isHittable, "The remaining row of the same mixed card should stay accessible")
+        XCTAssertEqual(retained.label, other.label)
     }
 
     /// The Instrument-Specific section is the shared InstrumentSelector (deferred mode,
@@ -358,17 +373,214 @@ final class SuggestionsJourneyTests: XCTestCase {
         assertPlacement("after dismissing the filter")
     }
 
-    /// Prove incremental loading when the fixture mix exceeds one page, otherwise skip
-    /// rather than fail a fixture limitation that a richer catalogue would remove.
+    /// Returning to the top rematerializes Suggestions' system title without covering
+    /// the leading visible row. The page's base scroller is hidden, so this is the collection's
+    /// native title/scroll-edge seam (UIKit, scroll-edge R6).
+    @MainActor
+    func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        if let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"] {
+            app.launchEnvironment["FST_API_BASE_URL"] = base
+        }
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        defer { app.terminate() }
+        try assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in: app)
+    }
+
+    /// The leading row visible when the title returns clears it without requiring
+    /// a reverse swipe all the way to the catalogue start.
+    @MainActor
+    private func assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in app: XCUIApplication) throws {
+        let list = app.descendants(matching: .any).matching(identifier: "fst.suggestions.list").firstMatch
+        try XCTSkipUnless(list.waitForExistence(timeout: 20), "The fixture did not produce a Suggestions list")
+        XCTAssertTrue(list.isHittable, "The Suggestions list is not reachable for reverse scrolling")
+        // Keep the audit out of the live reverse-scroll state used for hit testing.
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
+        let navigation = app.navigationBars.firstMatch
+        let title = navigation.staticTexts.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
+        let window = app.windows.firstMatch.frame
+        let categories = { try FestivalApp.snapshotNodes(in: list) {
+            $0.identifier.hasPrefix("fst.suggestions.category.") && !$0.frame.isEmpty && $0.frame.intersects(window)
+        } }
+        let initial = try categories().min { $0.frame.minY < $1.frame.minY }
+        let first = try XCTUnwrap(initial, "No Suggestions category before scrolling")
+        for _ in 0..<3 { list.swipeUp(velocity: .slow) }
+        let scrolled = try categories().first { $0.identifier == first.identifier }
+        if let scrolled {
+            XCTAssertLessThan(scrolled.frame.minY, first.frame.minY - 1, "The Suggestions list never moved")
+        }
+        var leadingVisible: (
+            row: XCUIElementSnapshot,
+            painted: CGRect,
+            viewport: CGRect,
+            rows: [XCUIElementSnapshot]
+        )?
+        for _ in 0..<8 {
+            list.swipeDown(velocity: .slow)
+            guard title.exists else { continue }
+            let content = list.frame.intersection(window)
+            let top = max(content.minY, navigation.frame.maxY)
+            guard !content.isNull, top < content.maxY else { continue }
+            let viewport = CGRect(
+                x: content.minX, y: top, width: content.width, height: content.maxY - top
+            )
+            let rows = try FestivalApp.snapshotNodes(in: list) {
+                $0.elementType == .button
+                    && $0.identifier.hasPrefix("fst.suggestions.row.")
+                    && !$0.frame.isEmpty
+                    && $0.frame.intersects(viewport)
+            }
+            // An offscreen AX remnant or a sliver at the scroll edge isn't a row target.
+            let targets = rows.filter {
+                // Tapping the row itself uses its centre, not the centre of the exposed sliver.
+                let hitArea = CGRect(x: $0.frame.midX - 22, y: $0.frame.midY - 22, width: 44, height: 44)
+                return viewport.contains(hitArea) && $0.frame.contains(hitArea)
+            }.sorted {
+                $0.frame.minY < $1.frame.minY
+            }
+            if let row = targets.first(where: { reachableSuggestionRow($0, in: list) != nil }) {
+                leadingVisible = (row, row.frame.intersection(viewport), viewport, rows)
+            }
+            if leadingVisible != nil { break }
+        }
+        let leading = try XCTUnwrap(
+            leadingVisible, "No Suggestions row became visible while the title returned"
+        )
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "Suggestions title did not return")
+        XCTAssertFalse(leading.row.label.isEmpty, "The leading visible Suggestions row has no name")
+        let hierarchy = leading.rows.map { row in
+            let painted = row.frame.intersection(leading.viewport)
+            return "button id='\(row.identifier)' label='\(row.label)' frame=\(row.frame) painted=\(painted)"
+        }.joined(separator: "\n")
+        XCTContext.runActivity(named: "suggestions-return-to-top-ax5-painted-region") { activity in
+            let attachment = XCTAttachment(string: """
+            window=\(window)
+            navigation=\(navigation.frame)
+            title=\(title.frame)
+            list=\(list.frame)
+            paintedViewport=\(leading.viewport)
+            leadingID=\(leading.row.identifier)
+            leadingFrame=\(leading.row.frame)
+            leadingPainted=\(leading.painted)
+            rows:
+            \(hierarchy)
+            """)
+            attachment.name = "suggestions-return-to-top-ax5-geometry"
+            attachment.lifetime = .keepAlways
+            activity.add(attachment)
+        }
+        record(app, name: "suggestions-return-to-top-ax5")
+        let titleReading = RecognizedText.recognize(title, label: "Suggestions", frame: title.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Suggestions", in: titleReading.text),
+                      "The returned title did not paint in full")
+        let namedRow = try XCTUnwrap(
+            reachableSuggestionRow(leading.row, in: list),
+            "The painted row is no longer reachable: \(leading.row.identifier) \(leading.row.frame)"
+        )
+        namedRow.tap()
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(15)),
+                      "The leading visible row did not open Song Detail")
+        let songTitle = try XCTUnwrap(leading.row.label.components(separatedBy: ", ").first)
+        XCTAssertTrue(hero.label.hasPrefix("\(songTitle), "), "Tapped \(leading.row.label), but opened \(hero.label)")
+        record(app, name: "suggestions-return-to-top-ax5-song-detail")
+    }
+
+    /// Resolve the same named row at its captured location, even if another category repeats its song.
+    @MainActor
+    private func reachableSuggestionRow(_ row: XCUIElementSnapshot, in list: XCUIElement) -> XCUIElement? {
+        list.buttons.matching(identifier: row.identifier).allElementsBoundByIndex.first {
+            guard $0.exists, $0.isHittable, $0.label == row.label else { return false }
+            let frame = $0.frame
+            return abs(frame.midX - row.frame.midX) < 1 && abs(frame.midY - row.frame.midY) < 1
+        }
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Run the reverse-scroll title journey against the real unfolded Duo hinge and window.
+    @MainActor
+    func testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        try withPhysicalUnfoldedDuo(
+            arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        ) { app in
+            try assertSuggestionsReturnToTopKeepsTheLargeTitleClear(in: app)
+        }
+    }
+    #endif
+
+    /// Scroll the populated mix at both speeds and observe more cards than fit in the
+    /// first batch. If the mix ends, verify that it can restart.
     ///
     /// - Throws: A load-more trigger that never fires despite enough rows to need it.
     @MainActor
     func testSuggestionsIncrementalLoadWhenMixIsLargeEnough() throws {
         continueAfterFailure = false
         let app = fixtureApp()
-        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        let largeCatalogue = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+        if let largeCatalogue { app.launchEnvironment["FST_API_BASE_URL"] = largeCatalogue }
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = largeCatalogue == nil
+            ? "fixture-player-1:Fixture Player 1"
+            : "fixture-suggestions-dense:Dense Suggestions"
         app.launch()
+        defer { app.terminate() }
+        try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)
+    }
+
+    #if FST_UIKIT_PORT
+    /// A recycled song beyond the first compact batch remains a named, full-height button opening the song it displays.
+    @MainActor
+    func testCompactContinuationSongOpensItsCurrentDetail() throws {
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"])
+        let components = try XCTUnwrap(URLComponents(string: origin))
+        try XCTSkipUnless(components.scheme == "http" && components.host == "127.0.0.1", "Requires the dense loopback catalogue")
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
+        app.launch()
+        defer { app.terminate() }
+        let list = awaitSuggestionsSettled(in: app)
+        XCTAssertEqual(list.identifier, "fst.suggestions.list")
+        var target: XCUIElementSnapshot?
+        for _ in 0..<18 {
+            list.swipeUp(velocity: .fast)
+            let safe = list.frame.intersection(app.windows.firstMatch.frame).insetBy(dx: 4, dy: 110)
+            let cells = try FestivalApp.snapshotNodes(in: list) { $0.elementType == .cell && safe.intersects($0.frame) }
+            for cell in cells {
+                // First-batch cells contain entire named category cards; a continuation song occupies its own cell.
+                guard FestivalApp.nodes(in: cell, where: { $0.identifier.hasPrefix("fst.suggestions.category.") }).isEmpty else { continue }
+                let rows = FestivalApp.nodes(in: cell) { $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") }
+                if rows.count == 1, let row = rows.first, safe.contains(CGPoint(x: row.frame.midX, y: row.frame.midY)) {
+                    target = row
+                    break
+                }
+            }
+            if target != nil { break }
+        }
+        let row = try XCTUnwrap(target, "Expected to reach an individual continuation song outside the first batch")
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        XCTAssertFalse(row.label.isEmpty)
+        try XCTUnwrap(reachableSuggestionRow(row, in: list)).tap()
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 12))
+        XCTAssertFalse(hero.label.isEmpty)
+        let title = try XCTUnwrap(row.label.components(separatedBy: ", ").first)
+        XCTAssertTrue(hero.label.hasPrefix("\(title), "), "Tapped \(row.label) but opened \(hero.label)")
+    }
+    #endif
+
+    /// Exercise mixed-speed scrolling and Start New Mix in one already launched app.
+    @MainActor
+    private func assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(
+        in app: XCUIApplication, largeCatalogue: String?
+    ) throws {
         let settled = awaitSuggestionsSettled(in: app)
+        if largeCatalogue != nil {
+            XCTAssertEqual(settled.identifier, "fst.suggestions.list", "The large catalogue must populate the mix")
+        }
         guard settled.identifier == "fst.suggestions.list" else {
             throw XCTSkip(
                 "Fixture mix produced no categories for fixture-player-1; a richer "
@@ -376,10 +588,19 @@ final class SuggestionsJourneyTests: XCTestCase {
             )
         }
         let list = settled
+        let categories = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+        var seen = Set(categories.allElementsBoundByIndex.map(\.identifier))
         let startNewMix = app.buttons["fst.suggestions.start-new-mix"]
-        for _ in 0..<10 {
+        for index in 0..<16 {
             if startNewMix.exists { break }
-            list.swipeUp()
+            list.swipeUp(velocity: index.isMultiple(of: 2) ? .slow : .fast)
+            seen.formUnion(categories.allElementsBoundByIndex.map(\.identifier))
+        }
+        if largeCatalogue != nil {
+            XCTAssertGreaterThan(seen.count, 10, "The scroll must expose at least one continuation batch")
+        } else {
+            try XCTSkipUnless(seen.count > 10, "Use --large-catalogue to exercise a continuation batch")
         }
         // One more drag lifts the footer clear of the tab bar.
         if startNewMix.exists && !startNewMix.isHittable { list.swipeUp() }
@@ -388,15 +609,220 @@ final class SuggestionsJourneyTests: XCTestCase {
             XCTAssertTrue(startNewMix.isHittable)
             startNewMix.tap()
             // A new mix regenerates behind the page spinner before the list returns.
-            XCTAssertTrue(awaitSuggestionsSettled(in: app).exists)
+            let restarted = awaitSuggestionsSettled(in: app)
+            XCTAssertEqual(restarted.identifier, "fst.suggestions.list")
+            let regenerated = categories.firstMatch
+            XCTAssertTrue(regenerated.waitForExistence(timeout: 10), "The replacement mix never drew a category")
             record(app, name: "suggestions-mix-restarted")
-        } else {
-            throw XCTSkip(
-                "Fixture mix never exhausted within ten swipes; too few categories to "
-                    + "observe incremental loading with the default fixture"
+        }
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Run the mixed-speed incremental journey on the physical unfolded Duo.
+    @MainActor
+    func testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        try withPhysicalUnfoldedDuo { app in
+            try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(
+                in: app,
+                largeCatalogue: ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+                    ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
             )
         }
     }
+
+    /// Open the lit inner landscape on an opted-in Duo and restore its original pose.
+    ///
+    /// - Parameters:
+    ///   - arguments: Additional launch arguments.
+    ///   - body: Assertions in the running Suggestions app.
+    @available(iOS 27.3, *)
+    @MainActor
+    private func withPhysicalUnfoldedDuo(
+        arguments: [String] = [], body: (XCUIApplication) throws -> Void
+    ) throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the large-catalogue fixture"
+        )
+        guard let origin = environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+            ?? environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
+        else {
+            throw XCTSkip("Set TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL to mock_service.py --large-catalogue")
+        }
+        let fixture = try XCTUnwrap(URLComponents(string: origin))
+        try XCTSkipUnless(
+            fixture.scheme == "http" && (fixture.host == "127.0.0.1" || fixture.host == "localhost")
+                && fixture.port != nil,
+            "The physical Duo journey requires an owned loopback large-catalogue fixture"
+        )
+
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchArguments += arguments
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(window.frame.width - 951) < 1
+                && abs(window.frame.height - 669) < 1
+        }, "Expected the physical 951x669 inner landscape window, got \(window.frame) at \(hinge.angle) rad")
+        try body(app)
+    }
+
+    /// Song buttons and the scrolling viewport stay beside either system rail after rotation or folding.
+    @MainActor
+    func testDuoSuggestionsRespectSystemRailAcrossPoses() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try assertRailClearance(at: .large)
+    }
+
+    /// The same native song row loses fine detail behind the heading, not in the clear viewport.
+    @MainActor
+    func testDuoSuggestionsPaintTheNativeHeaderEdge() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try withPhysicalUnfoldedDuo { app in
+            let list = app.descendants(matching: .any)["fst.suggestions.list"].firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 20))
+            let window = app.windows.firstMatch.frame
+            let title = app.navigationBars.staticTexts["Suggestions"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 10))
+            let titleFrame = title.frame
+            let candidates = try FestivalApp.snapshotNodes(in: list) {
+                $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.") &&
+                    $0.frame.midX > window.midX && $0.frame.minY > titleFrame.maxY + 10 &&
+                    $0.frame.midY < window.midY
+            }
+            let item = try XCTUnwrap(candidates.first)
+            let row = try XCTUnwrap(reachableSuggestionRow(item, in: list))
+            let name = row.label
+            XCTAssertFalse(name.isEmpty)
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            @MainActor func detail() throws -> Double {
+                let band = CGRect(x: row.frame.minX + 16, y: row.frame.midY - 15, width: row.frame.width - 32, height: 30)
+                let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window)
+                let scale = CGFloat(image.width) / window.width
+                let crop = try XCTUnwrap(image.cropping(to: band.offsetBy(dx: -window.minX, dy: -window.minY)
+                    .applying(CGAffineTransform(scaleX: scale, y: scale)).integral))
+                let pixels = try SongsUITestSupport.bitmapPixels(crop)
+                let step = max(1, Int(scale.rounded()))
+                var total = 0
+                for y in 0..<crop.height {
+                    for x in step..<crop.width {
+                        let i = (y * crop.width + x) * 4
+                        total += abs(Int(pixels[i + 1]) - Int(pixels[i + 1 - step * 4]))
+                    }
+                }
+                return Double(total) / Double((crop.width - step) * crop.height)
+            }
+            let clear = try detail()
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.65))
+            let dy = titleFrame.midY - row.frame.midY
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            XCTAssertTrue(title.exists)
+            XCTAssertEqual(row.frame.midY, title.frame.midY, accuracy: 16)
+            XCTAssertEqual(row.label, name)
+            let under = try detail()
+            record(app, name: "suggestions-row-under-native-header")
+            XCTAssertGreaterThan(clear, 2, "The fixture row must have visible detail before scrolling")
+            XCTAssertLessThan(under, clear * 0.85, "The header did not soften the passing row (\(under) vs \(clear))")
+        }
+    }
+
+    /// At AX5 the enlarged song buttons remain beside either rail and Filter stays reachable.
+    @MainActor
+    func testDuoSuggestionsRespectEitherRailAtAX5() throws {
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires the Duo hinge") }
+        try assertRailClearance(at: .accessibilityExtraExtraExtraLarge)
+    }
+
+    @available(iOS 27.3, *)
+    @MainActor
+    private func assertRailClearance(at textSize: UIContentSizeCategory) throws {
+        try withPhysicalUnfoldedDuo(arguments: ["-UIPreferredContentSizeCategoryName", textSize.rawValue]) { app in
+            let device = XCUIDevice.shared
+            let hinge = try XCTUnwrap(device.hinge)
+            let list = app.collectionViews["fst.suggestions.list"]
+            let window = app.windows.firstMatch
+            let poses: [(String, UIDeviceOrientation, CGFloat, CGSize)] = [
+                ("flat", .portrait, .pi, CGSize(width: 951, height: 669)),
+                ("book", .portrait, .pi / 2, CGSize(width: 951, height: 669)),
+                ("cover", .portrait, 0, CGSize(width: 466, height: 678)),
+                ("cover-left", .landscapeLeft, 0, CGSize(width: 678, height: 466)),
+                ("cover-right", .landscapeRight, 0, CGSize(width: 678, height: 466)),
+                ("inner-portrait", .landscapeLeft, .pi, CGSize(width: 669, height: 951)),
+                ("partially-folded-portrait", .landscapeLeft, .pi / 2, CGSize(width: 669, height: 951)),
+            ]
+            var overlaps: [String] = []
+            var railSides: Set<String> = []
+            for (name, orientation, angle, size) in poses where !textSize.isAccessibilityCategory || name.hasPrefix("cover-") {
+                hinge.angle = angle
+                device.orientation = orientation
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                    abs(hinge.angle - angle) < 0.05 && window.frame.size == size && list.exists
+                }, "\(name): the requested Duo viewport was not reached")
+                let tab = app.buttons.matching(NSPredicate(format: "label == %@", "Suggestions")).firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 10), "\(name): missing native Suggestions tab")
+                SongsUITestSupport.waitUntilFrameSettles(tab)
+                let viewport = window.frame
+                let rows = try FestivalApp.snapshotNodes(in: list) {
+                    $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.")
+                        && !$0.frame.isEmpty && viewport.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+                }
+                XCTAssertFalse(rows.isEmpty, "\(name): no visible song buttons")
+                XCTAssertTrue(rows.allSatisfy { !$0.label.isEmpty && $0.frame.height >= 44 }, "\(name): inaccessible song action")
+                record(app, name: "suggestions-rail-\(name)-\(textSize.rawValue)")
+                XCTContext.runActivity(named: "Rail geometry \(name)") { activity in
+                    let attachment = XCTAttachment(string: "\(name): window \(viewport), tab \(tab.frame), list \(list.frame), first row \(rows.first?.frame ?? .zero)")
+                    attachment.name = "geometry-\(name)"
+                    attachment.lifetime = .keepAlways
+                    activity.add(attachment)
+                }
+                if angle > 0 && size.height > size.width {
+                    let filter = app.buttons["fst.suggestions.filter-button"]
+                    XCTAssertTrue(filter.isHittable)
+                    XCTAssertLessThanOrEqual(filter.frame.maxY, tab.frame.minY + 1)
+                } else {
+                    let left = tab.frame.midX < window.frame.midX
+                    railSides.insert(left ? "left" : "right")
+                    let fits: (CGRect) -> Bool = { left ? $0.minX >= tab.frame.maxX - 1 : $0.maxX <= tab.frame.minX + 1 }
+                    if !fits(list.frame) || !rows.allSatisfy({ fits($0.frame) }) {
+                        overlaps.append("\(name): tab \(tab.frame), list \(list.frame), rows \(rows.map(\.frame))")
+                    }
+                    if angle == 0 {
+                        let row = try XCTUnwrap(rows.first)
+                        if abs(row.frame.minX - list.frame.minX - 16) > 1 || abs(list.frame.maxX - row.frame.maxX - 16) > 1 {
+                            overlaps.append("\(name): incorrect margins: list \(list.frame), row \(row.frame)")
+                        }
+                    }
+                }
+                ShellUITestSupport.tapToolbarItem("fst.suggestions.filter-button", overflowLabels: ["Filter", "Filter Suggestions"], in: app)
+                let done = app.buttons["fst.suggestions.filter.done"]
+                XCTAssertTrue(done.waitForExistence(timeout: 10), "\(name): Filter must open")
+                done.tap()
+            }
+            XCTAssertEqual(railSides, ["left", "right"])
+            XCTAssertTrue(overlaps.isEmpty, overlaps.joined(separator: "\n"))
+        }
+    }
+    #endif
 
     /// Attach the app's current display to the Xcode result bundle.
     ///

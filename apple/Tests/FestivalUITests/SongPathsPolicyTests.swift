@@ -68,6 +68,17 @@ struct SongPathsPolicyTests {
         }
     }
 
+    /// A full-window viewer can see the cover's compact traits before the hinge report settles.
+    @Test func pathsTitleFollowsTheLitDisplayDuringFolding() {
+        let compactWithUnsettledHinge = DeviceLayout.resolve(LayoutSignals(
+            size: folded.size, widthClass: .compact, verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        #expect(SongPathsPolicy.titlePose(for: compactWithUnsettledHinge) == .folded)
+        #expect(SongPathsPolicy.titlePose(for: book) == .partiallyFolded)
+        #expect(SongPathsPolicy.titlePose(for: unfoldedPortrait) == .unfolded)
+        #expect(SongPathsPolicy.titlePose(for: phone) == .standard)
+    }
+
     @Test func sideBySideFallsBackToTheSettingsDefaultWhereItDoesNotFit() {
         #expect(SongPathsPolicy.resolve(.sideBySide, layout: folded, fallback: .text) == .text)
         #expect(SongPathsPolicy.resolve(.sideBySide, layout: phone, fallback: .image) == .image)

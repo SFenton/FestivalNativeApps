@@ -2,58 +2,55 @@
 import FestivalCore
 import UIKit
 
-// MARK: - Page top edge
+// MARK: - Native viewport edges
 
-/// Applies the native page scroll edge and the shared ``TopEdgeScrim``.
-/// App accessibility settings select the hard style even without system settings.
+/// Styles a native bar edge without observing scroll position or masking the list.
 @MainActor
-final class UKPageTopScrollEdge {
+final class UKScrollEdge {
+    private weak var scrollView: UIScrollView?
+    private var interactions: [UIInteraction] = []
+    private var contrastRegistration: UITraitChangeRegistration?
     private var settingsObserver: UKAccessibilityObserver?
-    private let scrim = UIView()
-    private let gradient = CAGradientLayer()
+    private let passiveDragRate: AnyObject?
 
-    /// Attaches the style to a page's scroller behind the navigation bar.
-    ///
+    /// Binds the navigation edge, or a custom bar overlapping the bottom of the scroll view.
     /// - Parameters:
-    ///   - scrollView: The page's scroll view.
-    ///   - host: The full page view, including the area behind floating chrome.
-    init(scrollView: UIScrollView, in host: UIView) {
-        scrim.isUserInteractionEnabled = false
-        scrim.accessibilityElementsHidden = true
-        gradient.colors = [
-            UIColor.black.withAlphaComponent(TopEdgeScrim.maximumOpacity).cgColor,
-            UIColor.black.withAlphaComponent(0).cgColor,
-        ]
-        scrim.layer.addSublayer(gradient)
-        host.addSubview(scrim)
-        if #available(iOS 26.0, *) {
-            Self.update(scrollView)
-            settingsObserver = UKAccessibilityObserver { [weak scrollView] in
-                if let scrollView { Self.update(scrollView) }
-            }
-            scrollView.registerForTraitChanges([UITraitAccessibilityContrast.self]) { (view: UIScrollView, _) in
-                Self.update(view)
-            }
+    ///   - scrollView: The actual scrolling content beneath the bar.
+    ///   - bottomOverlays: Containers of floating bottom controls. Omit for a navigation edge.
+    init?(scrollView: UIScrollView, bottomOverlays: UIView...) {
+        guard #available(iOS 26.0, *) else { return nil }
+        self.scrollView = scrollView
+        passiveDragRate = UKNativeDragRate.acquire(scrollView)
+        for overlay in bottomOverlays {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = scrollView
+            interaction.edge = .bottom
+            overlay.addInteraction(interaction)
+            interactions.append(interaction)
+        }
+        update()
+        settingsObserver = UKAccessibilityObserver { [weak self] in self?.update() }
+        contrastRegistration = scrollView.registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+            [weak self] (_: UIScrollView, _: UITraitCollection) in self?.update()
         }
     }
 
-    /// Keeps the scrim across the page, including its horizontal safe areas.
-    func layout() {
-        guard let host = scrim.superview else { return }
-        let height = TopEdgeScrim.height(topInset: host.safeAreaInsets.top.rounded())
-        let frame = CGRect(origin: host.bounds.origin, size: CGSize(width: host.bounds.width, height: height))
-        guard scrim.frame != frame else { return }
-        scrim.frame = frame
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = scrim.bounds
-        CATransaction.commit()
+    isolated deinit {
+        if let contrastRegistration { scrollView?.unregisterForTraitChanges(contrastRegistration) }
+        for interaction in interactions { interaction.view?.removeInteraction(interaction) }
     }
 
-    @available(iOS 26.0, *)
-    private static func update(_ scrollView: UIScrollView) {
-        let edge = PageTopScrollEdge.resolve(hardEdge: UKAccessibility.hardEdge(scrollView.traitCollection))
-        scrollView.topEdgeEffect.style = edge == .hard ? .hard : .soft
+    #if DEBUG
+    var debugPassiveDragRateOwner: ObjectIdentifier? {
+        passiveDragRate.map(ObjectIdentifier.init)
+    }
+    #endif
+
+    private func update() {
+        guard #available(iOS 26.0, *), let scrollView else { return }
+        let effect = interactions.isEmpty ? scrollView.topEdgeEffect : scrollView.bottomEdgeEffect
+        let style: UIScrollEdgeEffect.Style = UKAccessibility.hardEdge(scrollView.traitCollection) ? .hard : .soft
+        if effect.style != style { effect.style = style }
     }
 }
 
@@ -67,43 +64,62 @@ final class UKEdgeFadeMask {
     /// One stop: a y offset in the masked view and the alpha there (0 hides, 1 shows).
     typealias Stop = (y: CGFloat, alpha: CGFloat)
 
-    private let gradient = CAGradientLayer()
+    private var gradient: CAGradientLayer?
     private(set) weak var view: UIView?
-    private var stops: [Stop] = [(0, 1)]
+    private var stops: [Stop] = []
+    #if DEBUG
+    private(set) var debugLayerWriteCount = 0
+    #endif
 
     /// Masks `view`.
     ///
     /// - Parameter view: The container whose content fades.
     init(view: UIView) {
         self.view = view
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.frame = view.bounds
-        view.layer.mask = gradient
-        apply(stops: [(0, 1)])
     }
 
     /// Removes the mask.
     func remove() {
-        if view?.layer.mask === gradient { view?.layer.mask = nil }
+        guard let gradient, view?.layer.mask === gradient else { return }
+        view?.layer.mask = nil
+        #if DEBUG
+        debugLayerWriteCount += 1
+        #endif
     }
 
     /// Resizes the mask to the view; call from `layoutSubviews` / `viewDidLayoutSubviews`.
     func layout() {
-        guard let view else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = view.bounds
-        CATransaction.commit()
-        apply(stops: stops)
+        guard let view, let gradient, view.layer.mask === gradient,
+              gradient.frame != view.bounds else { return }
+        write(stops: stops, to: gradient, frame: view.bounds)
     }
 
     /// Sets the stops, ascending in y.
     ///
     /// - Parameter stops: Alpha stops; the last one extends to the bottom edge.
     func apply(stops: [Stop]) {
+        guard let view else { return }
+        let gradient = gradient ?? makeGradient()
+        guard view.layer.mask !== gradient || gradient.frame != view.bounds || !sameStops(self.stops, stops) else {
+            return
+        }
         self.stops = stops
-        let height = max(gradient.bounds.height, 1)
+        write(stops: stops, to: gradient, frame: view.bounds, attaching: view.layer.mask !== gradient)
+    }
+
+    private func makeGradient() -> CAGradientLayer {
+        if let gradient { return gradient }
+        let made = CAGradientLayer()
+        made.startPoint = CGPoint(x: 0.5, y: 0)
+        made.endPoint = CGPoint(x: 0.5, y: 1)
+        gradient = made
+        return made
+    }
+
+    private func write(
+        stops: [Stop], to gradient: CAGradientLayer, frame: CGRect, attaching: Bool = false
+    ) {
+        let height = max(frame.height, 1)
         var previous: CGFloat = 0
         var locations: [NSNumber] = []
         var colors: [CGColor] = []
@@ -119,133 +135,20 @@ final class UKEdgeFadeMask {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        gradient.frame = frame
         gradient.locations = locations
         gradient.colors = colors
+        if attaching, let view { view.layer.mask = gradient }
         CATransaction.commit()
-    }
-}
-
-// MARK: - Modal top fade
-
-/// Content under a sheet's header fades in as it scrolls (``ModalTopEdgeFadeModifier``):
-/// the header area is hidden and a ramp of ``ModalTopEdgeFade/rampHeight`` below it grows
-/// from clear to opaque with the scroll offset. A hard edge under Reduce Transparency or
-/// increased contrast (``ScrollEdgeHardEdge``).
-@MainActor
-final class UKModalTopEdgeFade {
-    private let mask: UKEdgeFadeMask
-    private weak var scrollView: UIScrollView?
-    private var offsetObservation: NSKeyValueObservation?
-    private var settingsObserver: UKAccessibilityObserver?
-    /// A ramp height the content asks for (`ModalTopEdgeFadeRampKey`); nil for the default.
-    var rampOverride: CGFloat? { didSet { update() } }
-
-    /// Attaches the fade.
-    ///
-    /// - Parameters:
-    ///   - maskedView: The non-scrolling container that holds the scroll view, under the
-    ///     navigation bar.
-    ///   - scrollView: The scroll view that drives the ramp.
-    init(maskedView: UIView, scrollView: UIScrollView) {
-        mask = UKEdgeFadeMask(view: maskedView)
-        self.scrollView = scrollView
-        offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.update() }
-        }
-        settingsObserver = UKAccessibilityObserver { [weak self] in self?.update() }
-        update()
+        #if DEBUG
+        debugLayerWriteCount += 1
+        #endif
     }
 
-    /// Recomputes the mask; call after layout.
-    func layout() {
-        mask.layout()
-        update()
+    private func sameStops(_ lhs: [Stop], _ rhs: [Stop]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { $0.y == $1.y && $0.alpha == $1.alpha }
     }
-
-    /// Recomputes the mask from the scroll offset and the settings.
-    func update() {
-        guard let view = mask.view, let scrollView else { return }
-        let hardEdge = UKAccessibility.hardEdge(view.traitCollection)
-        let ramp = hardEdge ? 0 : (rampOverride ?? ModalTopEdgeFade.rampHeight)
-        let header = ModalTopEdgeFade.headerHeight(safeAreaInset: view.safeAreaInsets.top, containerOffset: 0)
-        let offset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        let edge = ModalTopEdgeFade.edgeOpacity(progress: ModalTopEdgeFade.progress(scrollOffset: offset, rampHeight: ramp))
-        var stops: [UKEdgeFadeMask.Stop] = [(0, 0), (header, 0)]
-        if ramp > 0 {
-            stops += [(header, edge), (header + ramp, 1)]
-        } else {
-            stops += [(header, 1)]
-        }
-        mask.apply(stops: stops)
-    }
-
-    /// Removes the fade.
-    func remove() { mask.remove() }
-}
-
-// MARK: - Bottom chrome fade
-
-/// Rows fade out where bottom chrome (a pager, switcher or footer) overlaps them
-/// (``BottomChromeFade``): the ramp's distance follows how much content is left under
-/// the last visible row (``ScrollEdgeFade/bottomDistance(lastRowOverflow:)``).
-@MainActor
-final class UKBottomChromeFade {
-    private let mask: UKEdgeFadeMask
-    private weak var scrollView: UIScrollView?
-    private var observations: [NSKeyValueObservation] = []
-    private var settingsObserver: UKAccessibilityObserver?
-    /// Top of the bottom chrome in the masked view's coordinates; nil while there is none
-    /// (nothing fades).
-    var chromeTop: CGFloat? { didSet { update() } }
-
-    /// Attaches the fade.
-    ///
-    /// - Parameters:
-    ///   - maskedView: The non-scrolling container that holds the scroll view.
-    ///   - scrollView: The scroll view that drives the ramp distance.
-    init(maskedView: UIView, scrollView: UIScrollView) {
-        mask = UKEdgeFadeMask(view: maskedView)
-        self.scrollView = scrollView
-        observations = [
-            scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.update() }
-            },
-            scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.update() }
-            },
-        ]
-        settingsObserver = UKAccessibilityObserver { [weak self] in self?.update() }
-        update()
-    }
-
-    /// Recomputes the mask; call after layout.
-    func layout() {
-        mask.layout()
-        update()
-    }
-
-    /// Recomputes the mask.
-    func update() {
-        guard let view = mask.view, let scrollView else { return }
-        guard let chromeTop else {
-            mask.apply(stops: [(0, 1)])
-            return
-        }
-        let overflow = ScrollEdgeFade.contentOverflow(
-            contentHeight: Double(scrollView.contentSize.height), offsetY: Double(scrollView.contentOffset.y),
-            containerHeight: Double(scrollView.bounds.height), bottomInset: Double(scrollView.adjustedContentInset.bottom)
-        )
-        let distance = ScrollEdgeFade.bottomDistance(lastRowOverflow: overflow).rounded()
-        let ramp = UKAccessibility.hardEdge(view.traitCollection) ? 0 : ScrollEdgeFade.ramp(distance, hardEdge: false)
-        let height = Double(view.bounds.height)
-        let stops = ScrollEdgeFade.bottom(height: height, obscured: height - Double(chromeTop), distance: ramp)
-        mask.apply(stops: [
-            (0, 1), (CGFloat(stops.fadeStart) * view.bounds.height, 1), (CGFloat(stops.fadeEnd) * view.bounds.height, 0),
-        ])
-    }
-
-    /// Removes the fade.
-    func remove() { mask.remove() }
 }
 
 // MARK: - Pinned header fade
@@ -275,7 +178,7 @@ final class UKPinnedHeaderEdgeFade {
     ///   - scrollOffset: Distance scrolled from the resting top (offset plus top inset).
     func update(edge: CGFloat?, scrollOffset: CGFloat) {
         guard let view = mask.view, let edge else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
         let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
@@ -286,15 +189,13 @@ final class UKPinnedHeaderEdgeFade {
     }
 
     /// Applies the pinned ramp to a single row, including its separator.
-    func updateRow(top: CGFloat, edge: CGFloat?, scrollOffset: CGFloat) {
+    func updateRow(top: CGFloat, edge: CGFloat?, depth: CGFloat) {
         guard let view = mask.view, let edge else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
-        let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
-        let depth = PinnedHeaderEdgeFade.depth(scrollOffset: scrollOffset, fade: fade)
         guard let cut = PinnedHeaderEdgeFade.cut(rowTop: top, edge: edge, depth: depth) else {
-            mask.apply(stops: [(0, 1)])
+            mask.remove()
             return
         }
         let height = view.bounds.height
@@ -309,6 +210,19 @@ final class UKPinnedHeaderEdgeFade {
         if cut > 0 { stops.append((cut, 0)) }
         stops.append((end, endAlpha))
         mask.apply(stops: stops)
+    }
+
+    /// Resolves settings for isolated callers; scrolling consumers pass one `depth` per pass.
+    func updateRow(top: CGFloat, edge: CGFloat?, scrollOffset: CGFloat) {
+        guard let view = mask.view, let edge else {
+            mask.remove()
+            return
+        }
+        let fade = PinnedHeaderEdgeFade.height(hardEdge: UKAccessibility.hardEdge(view.traitCollection))
+        updateRow(
+            top: top, edge: edge,
+            depth: PinnedHeaderEdgeFade.depth(scrollOffset: scrollOffset, fade: fade)
+        )
     }
 
     /// Places a decorative system separator inside the content that receives the row mask.
@@ -328,5 +242,10 @@ final class UKPinnedHeaderEdgeFade {
 
     /// Removes the fade.
     func remove() { mask.remove() }
+
+    #if DEBUG
+    /// Core Animation batches issued by this fade in a Debug build.
+    var debugLayerWriteCount: Int { mask.debugLayerWriteCount }
+    #endif
 }
 #endif

@@ -19,7 +19,7 @@ import SwiftUI
 /// | List page (leading pane top) | Detail roots (trailing pane) |
 /// |---|---|
 /// | Rivals root, `.rivals`, `.allRivals` | `.rivalDetail` |
-/// | Compete root, `.compete` | `.rivalDetail` (issue #369) |
+/// | Compete root, `.compete` | `.rivalDetail`, Full/Combo Rankings and `.allRivals` (UIKit) |
 /// | Leaderboards root, `.leaderboards` | `.fullRankings`, `.bandRankings`; `.player`, `.band` (full page) |
 /// | `.songDetail` | `.songLeaderboard`, `.songBandLeaderboard` (issue #367), `.playerHistory` |
 /// | Settings root | `.licenses`, `.settingsTopic` (issue #371) |
@@ -40,6 +40,23 @@ import SwiftUI
 /// page. The list page stays alive, hidden, behind it, so Back returns to it with its
 /// place kept (``Cover``).
 enum OnDemandSplitPolicy {
+    /// Which Apple renderer consumes the route cut.
+    enum Renderer: Sendable, Equatable {
+        /// iOS, iPadOS and iPhone Duo's UIKit shell.
+        case uikit
+        /// The native macOS shell.
+        case desktop
+
+        /// The renderer compiled into this product build.
+        static var current: Self {
+            #if os(iOS)
+            .uikit
+            #else
+            .desktop
+            #endif
+        }
+    }
+
     /// A page whose items open in the trailing pane.
     enum ListPage: Sendable, Equatable {
         /// Rivals hub or All Rivals.
@@ -56,8 +73,9 @@ enum OnDemandSplitPolicy {
         /// Whether a route pushed from this page opens in the trailing pane.
         ///
         /// - Parameter route: Route pushed directly from the list page.
+        /// - Parameter renderer: Apple renderer consuming the route cut.
         /// - Returns: True for this page's detail routes.
-        func accepts(_ route: AppRoute) -> Bool {
+        func accepts(_ route: AppRoute, renderer: Renderer = .current) -> Bool {
             switch (self, route) {
             case (.rivals, .rivalDetail), (.compete, .rivalDetail),
                  (.leaderboards, .fullRankings), (.leaderboards, .bandRankings),
@@ -66,6 +84,8 @@ enum OnDemandSplitPolicy {
                  (.songDetail, .playerHistory),
                  (.settings, .licenses), (.settings, .settingsTopic):
                 true
+            case (.compete, .fullRankings), (.compete, .fullComboRankings), (.compete, .allRivals):
+                renderer == .uikit
             default:
                 false
             }
@@ -135,6 +155,16 @@ enum OnDemandSplitPolicy {
         let detail: [AppRoute]
         /// The list page on top of the leading pane.
         let page: ListPage
+        /// The shell interpreting the detail routes.
+        private let renderer: Renderer
+
+        /// Creates the list and detail paths for the given renderer.
+        init(list: [AppRoute], detail: [AppRoute], page: ListPage, renderer: Renderer = .current) {
+            self.list = list
+            self.detail = detail
+            self.page = page
+            self.renderer = renderer
+        }
 
         /// The open item's route, if any.
         var selection: AppRoute? { detail.first }
@@ -143,6 +173,14 @@ enum OnDemandSplitPolicy {
         var cover: Cover {
             guard let selection else { return .none }
             if OnDemandSplitPolicy.isFullPage(selection) { return .overList }
+            if renderer == .uikit, detail.dropFirst().contains(.statistics) {
+                switch selection {
+                case .fullRankings, .fullComboRankings, .songLeaderboard:
+                    return .overSplit
+                default:
+                    break
+                }
+            }
             return detail.contains(where: OnDemandSplitPolicy.isFullPage) ? .overSplit : .none
         }
     }
@@ -217,16 +255,19 @@ enum OnDemandSplitPolicy {
     /// - Parameters:
     ///   - section: Section owning the path.
     ///   - path: The section's navigation path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The cut, or nil when the top page is not a list page.
-    static func cut(section: FestivalSection, path: [AppRoute]) -> Cut? {
+    static func cut(
+        section: FestivalSection, path: [AppRoute], renderer: Renderer = .current
+    ) -> Cut? {
         var owner = rootPage(of: section)
         for (index, route) in path.enumerated() {
-            if let page = owner, page.accepts(route) {
-                return Cut(list: Array(path[..<index]), detail: Array(path[index...]), page: page)
+            if let page = owner, page.accepts(route, renderer: renderer) {
+                return Cut(list: Array(path[..<index]), detail: Array(path[index...]), page: page, renderer: renderer)
             }
             owner = page(of: route)
         }
-        return owner.map { Cut(list: path, detail: [], page: $0) }
+        return owner.map { Cut(list: path, detail: [], page: $0, renderer: renderer) }
     }
 
     /// The section path after the leading pane's stack writes its path.
@@ -240,9 +281,13 @@ enum OnDemandSplitPolicy {
     ///   - newList: Path the leading pane's stack wrote.
     ///   - path: Current section path.
     ///   - section: Section owning the path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The new section path.
-    static func path(settingList newList: [AppRoute], in path: [AppRoute], section: FestivalSection) -> [AppRoute] {
-        guard let cut = cut(section: section, path: path), newList == cut.list else { return newList }
+    static func path(
+        settingList newList: [AppRoute], in path: [AppRoute], section: FestivalSection,
+        renderer: Renderer = .current
+    ) -> [AppRoute] {
+        guard let cut = cut(section: section, path: path, renderer: renderer), newList == cut.list else { return newList }
         return path
     }
 
@@ -253,9 +298,13 @@ enum OnDemandSplitPolicy {
     ///   - tail: Path the trailing pane's stack wrote.
     ///   - path: Current section path.
     ///   - section: Section owning the path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The new path; unchanged while nothing is open.
-    static func path(settingDetailTail tail: [AppRoute], in path: [AppRoute], section: FestivalSection) -> [AppRoute] {
-        guard let cut = cut(section: section, path: path), let root = cut.selection else { return path }
+    static func path(
+        settingDetailTail tail: [AppRoute], in path: [AppRoute], section: FestivalSection,
+        renderer: Renderer = .current
+    ) -> [AppRoute] {
+        guard let cut = cut(section: section, path: path, renderer: renderer), let root = cut.selection else { return path }
         return cut.list + [root] + tail
     }
 
@@ -266,9 +315,13 @@ enum OnDemandSplitPolicy {
     ///   - route: The row's detail route.
     ///   - path: Current section path.
     ///   - section: Section owning the path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The new path.
-    static func path(selecting route: AppRoute, in path: [AppRoute], section: FestivalSection) -> [AppRoute] {
-        (cut(section: section, path: path)?.list ?? path) + [route]
+    static func path(
+        selecting route: AppRoute, in path: [AppRoute], section: FestivalSection,
+        renderer: Renderer = .current
+    ) -> [AppRoute] {
+        (cut(section: section, path: path, renderer: renderer)?.list ?? path) + [route]
     }
 
     /// The section path after closing the trailing pane (close button, Escape).
@@ -276,9 +329,12 @@ enum OnDemandSplitPolicy {
     /// - Parameters:
     ///   - path: Current section path.
     ///   - section: Section owning the path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The list-only path, or nil when nothing is open.
-    static func pathClosingDetail(_ path: [AppRoute], section: FestivalSection) -> [AppRoute]? {
-        guard let cut = cut(section: section, path: path), cut.selection != nil else { return nil }
+    static func pathClosingDetail(
+        _ path: [AppRoute], section: FestivalSection, renderer: Renderer = .current
+    ) -> [AppRoute]? {
+        guard let cut = cut(section: section, path: path, renderer: renderer), cut.selection != nil else { return nil }
         return cut.list
     }
 
@@ -288,10 +344,13 @@ enum OnDemandSplitPolicy {
     /// - Parameters:
     ///   - path: Current section path.
     ///   - section: Section owning the path.
+    ///   - renderer: Apple renderer consuming the route cut.
     /// - Returns: The new path, or nil when the leading pane is at its section root.
-    static func pathAfterListBack(_ path: [AppRoute], section: FestivalSection) -> [AppRoute]? {
-        if let closed = pathClosingDetail(path, section: section) { return closed }
-        let list = cut(section: section, path: path)?.list ?? path
+    static func pathAfterListBack(
+        _ path: [AppRoute], section: FestivalSection, renderer: Renderer = .current
+    ) -> [AppRoute]? {
+        if let closed = pathClosingDetail(path, section: section, renderer: renderer) { return closed }
+        let list = cut(section: section, path: path, renderer: renderer)?.list ?? path
         return list.isEmpty ? nil : Array(list.dropLast())
     }
 

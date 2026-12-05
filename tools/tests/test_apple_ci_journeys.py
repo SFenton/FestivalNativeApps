@@ -458,15 +458,17 @@ class AppleCIJourneysTests(unittest.TestCase):
 
     def test_page_tools_keyboard_journey_runs_in_ci(self) -> None:
         # #442 (for #89): hardware-keyboard focus on Songs' page tools, its own --a11y invocation.
+        selector = "PageToolsSearchFieldJourneyTests/testPageToolsAreInTheKeyboardFocusGroupAndOperable"
         self.assertIn(
             "--a11y full-keyboard-access --fail-on-skip --retries 1 \\\n"
-            "            --timeout 900 --only PageToolsSearchFieldJourneyTests/testPageToolsAreInTheKeyboardFocusGroupAndOperable",
+            f"            --timeout 900 --only {selector}",
             self.workflow,
         )
+        self.assert_selectors_exist([selector], [UITESTS])
 
     def test_page_tools_journeys_run_on_iphone_duo_and_ipad(self) -> None:
-        # #442 (for #89): tools apart from the Filter Songs field and a one-icon Quick Links, at default size and
-        # AX5, on iPhone, the simulated folded Duo (iPhone only: it skips on iPad) and iPad.
+        # Separate page tools and a one-icon Quick Links, at default size and AX5, apart from
+        # Filter Songs on iPhone and iPad, plus the R31 bottom-row actions on folded Duo.
         iphone, ipad = self.blocks
         journey = "PageToolsSearchFieldJourneyTests/"
         shared = [

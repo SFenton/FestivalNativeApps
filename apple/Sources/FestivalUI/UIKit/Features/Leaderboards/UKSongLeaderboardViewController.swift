@@ -21,6 +21,8 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
     private var page: Int
     private var state: SoloLeaderboardScreen.LoadState = .loading
     private var shownPayload: LeaderboardPayload?
+    private var shownRequest: RequestKey?
+    private var scoreWidths = LeaderboardRowColumns.PagedSongScoreWidths()
     private var focusPending: Bool
     private var loadTask: Task<Void, Never>?
     private var lastRequest: RequestKey?
@@ -126,6 +128,11 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                     move(to: corrected)
                     return
                 }
+                if shownRequest?.publicationRevision != requested.publicationRevision || shownRequest?.leeway != requested.leeway {
+                    scoreWidths = .init()
+                }
+                shownRequest = requested
+                scoreWidths.include(payload.leaderboard.entries, totalEntries: payload.leaderboard.totalEntries)
                 shownPayload = payload
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
@@ -167,12 +174,13 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         )
     }
 
-    private func sectionColumns(_ payload: LeaderboardPayload?) -> LeaderboardRowColumns {
-        let rows = (payload?.leaderboard.entries ?? []) + [selectedPlayerEntry()].compactMap { $0 }
-        let columns = LeaderboardRowColumns.fit(
-            .songLeaderboard, width: Double(WideColumns.columnPageWidth(boardView.bounds.width, columns: boardView.columns)),
-            ranks: rows.map(\.rank), scores: rows.map(\.score)
-        )
+    private func sectionColumns(_ payload: LeaderboardPayload) -> LeaderboardRowColumns {
+        let entries = payload.leaderboard.entries
+        let selected = selectedPlayerEntry()
+        let rows = entries + [selected].compactMap { $0 }
+        let width = Double(WideColumns.columnPageWidth(boardView.bounds.width, columns: boardView.columns))
+        let columns = selected.map { scoreWidths.fit(width: width, selected: $0) }
+            ?? LeaderboardRowColumns.fit(.songLeaderboard, width: width, ranks: entries.map(\.rank), scores: entries.map(\.score))
         return fittingSplitNames(
             columns,
             names: rows.map { RankingRowName(name: SongLeaderboardEntryRow.displayName($0), emphasized: isSelectedAccount($0.accountId)) },
@@ -231,14 +239,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
             heads.append(("result", resultArea(status)))
         }
         for entry in rowsPayload?.leaderboard.entries ?? [] {
+            let route = playerRoute(for: entry)
+            let open: () -> Void = { [weak self] in self?.context.navigator?.push(route) }
             let model = UKSongScoreRowView.Model(
                 entry: entry, isPlayer: isSelectedAccount(entry.accountId), currentSeason: session.catalogCurrentSeason,
-                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)"
+                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open
             )
-            let route = playerRoute(for: entry)
             rows.append((entry.id, UKLeaderboardRow(
                 kind: .song, make: { UKSongScoreRowView() }, apply: { ($0 as? UKSongScoreRowView)?.apply(model) },
-                isSelectedBand: false, onTap: { [weak self] in self?.context.navigator?.push(route) }
+                isSelectedBand: false, onTap: open
             )))
         }
         let footer = makeFooter(columns: columns)

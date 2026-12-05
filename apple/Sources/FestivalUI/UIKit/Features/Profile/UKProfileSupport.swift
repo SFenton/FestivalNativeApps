@@ -1,6 +1,7 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
+import FentonAppleCore
 import UIKit
 
 // MARK: - Width-dependent views
@@ -182,6 +183,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         case fixed(Int)
         /// Profile sections pair at regular width and stack at compact width.
         case regularWidthPair(compactRowSpacing: CGFloat)
+        /// Landscape sections pair only if both measured columns can fit their content.
+        case readablePair
         /// The stat-tile grid's adaptive rule (``StatGridColumns``).
         case stat(minimumTile: Double, minimumColumns: Int)
         /// As many columns of at least this width as fit.
@@ -193,18 +196,36 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         var widths: [CGFloat]
     }
 
+    private struct Placement {
+        let cell: UIView
+        let leading: NSLayoutConstraint
+        let width: NSLayoutConstraint
+    }
+
     /// Column rule; changing it re-plans at the current width.
     var columns: Columns { didSet { if columns != oldValue { replan(force: true) } } }
     /// The window layout provider (for the Duo fold).
     var layoutProvider: () -> DeviceLayout = { .standardPhone }
+    /// Whether a cell fits the proposed column width and current text size.
+    var cellFits: (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
     private let spacing: CGFloat
     private let rowSpacing: CGFloat
     private let stretches: Bool
     private let rows = UIStackView()
     private var cells: [UIView] = []
     private var plan: Plan?
+    private var plannedLayout: DeviceLayout?
+    private var reflowFrames: [ObjectIdentifier: CGRect] = [:]
+    private let movingContents = NSHashTable<UIView>.weakObjects()
+    private var motionObserver: UKAccessibilityObserver?
     private var width: CGFloat = 0
     private var active: [NSLayoutConstraint] = []
+    private var placements: [Placement] = []
+    private var appliedColumnCount = 0
+    private weak var reflowScrollView: UIScrollView?
+    private var reflowTransitionToken: UInt64?
+    private var reflowGeneration: UInt64 = 0
+    private static let reflowKey = "festival.hinge-reflow"
 
     /// Creates a grid.
     ///
@@ -223,6 +244,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         rows.axis = .vertical
         rows.spacing = self.rowSpacing
         ukPin(rows)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (grid: UKProfileColumnGrid, _) in
+            if grid.columns == .readablePair { grid.replan(force: false) }
+        }
     }
 
     @available(*, unavailable)
@@ -232,6 +256,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     ///
     /// - Parameter newCells: The views, in reading order.
     func setCells(_ newCells: [UIView]) {
+        stopReflow()
         cells = newCells
         replan(force: true)
     }
@@ -241,24 +266,36 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         replan(force: false)
     }
 
+    /// Rechecks content fit when a previously unresolved cell receives its data.
+    func invalidateContentFit() { replan(force: false) }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        // A fold only shows once the grid has a frame in the window.
-        if bounds.width > 0, abs(bounds.width - width) < 1 { replan(force: false) }
+        // A parent preparing its next size can still see the previous frame.
+        // Once the grid is laid out, its actual width is authoritative.
+        if bounds.width > 0 {
+            width = bounds.width
+            replan(force: false)
+        }
+        playReflow()
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { replan(force: false) }
+        if window != nil {
+            replan(force: false)
+        } else {
+            stopReflow()
+        }
     }
 
-    private func hingeBand(minimumSide: CGFloat) -> HingeBand? {
+    private func hingeBand(in layout: DeviceLayout, minimumSide: CGFloat) -> HingeBand? {
         guard bounds.width > 0, abs(bounds.width - width) < 1 else { return nil }
-        guard let band = UKHinge.band(in: self, layout: layoutProvider(), gutter: spacing, minimumSide: minimumSide) else { return nil }
+        guard let band = UKHinge.band(in: self, layout: layout, gutter: spacing, minimumSide: minimumSide) else { return nil }
         return abs(band.width - width) < 1 ? band : nil
     }
 
-    private func makePlan(width: CGFloat) -> Plan {
+    private func makePlan(width: CGFloat, layout: DeviceLayout) -> Plan {
         guard width > 0 else { return Plan(offsets: [0], widths: [0]) }
         let count: Int
         let band: HingeBand?
@@ -266,21 +303,42 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         switch columns {
         case let .fixed(fixed):
             count = max(1, fixed)
-            band = count >= 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(max(1, count / 2))
         case .regularWidthPair:
-            count = layoutProvider().widthClass == .regular ? 2 : 1
-            band = count == 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            count = layout.widthClass == .regular ? 2 : 1
+            band = count == 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(1)
+        case .readablePair:
+            let fold = hingeBand(in: layout, minimumSide: 0)
+            let single: Plan
+            if let fold, fold.trailingWidth > fold.leadingWidth {
+                single = Plan(offsets: [fold.leadingWidth + fold.gap], widths: [fold.trailingWidth])
+            } else {
+                single = Plan(offsets: [0], widths: [fold?.leadingWidth ?? width])
+            }
+            guard WideColumns.count(layout: layout, width: width + WideColumns.rowMargins) == 2 else { return single }
+            let proposed: Plan
+            if let fold {
+                let spec = HingeColumns.spec(band: fold, spacing: spacing, perSide: .columns(1))
+                proposed = Plan(offsets: spec.offsets, widths: spec.widths)
+            } else {
+                let half = (width - spacing) / 2
+                proposed = Plan(offsets: [0, half + spacing], widths: [half, half])
+            }
+            guard proposed.widths.count == 2, proposed.widths.allSatisfy({ $0 >= WideColumns.minimumColumnWidth }),
+                  cells.indices.allSatisfy({ cellFits($0, proposed.widths[$0 % 2], traitCollection) })
+            else { return single }
+            return proposed
         case let .stat(minimumTile, minimumColumns):
             count = StatGridColumns.count(
                 forWidth: Double(width), minimumTileWidth: minimumTile, spacing: Double(spacing), minimumColumns: minimumColumns
             )
-            band = hingeBand(minimumSide: max(CGFloat(minimumTile), HingeColumns.minimumSide))
+            band = hingeBand(in: layout, minimumSide: max(CGFloat(minimumTile), HingeColumns.minimumSide))
             perSide = .fit(minimum: CGFloat(minimumTile))
         case let .adaptive(minimum):
             count = HingeColumns.fitCount(width: width, minimum: minimum, spacing: spacing)
-            band = count >= 2 ? hingeBand(minimumSide: HingeColumns.minimumSide) : nil
+            band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .fit(minimum: minimum)
         }
         if let band {
@@ -292,24 +350,142 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     }
 
     private func replan(force: Bool) {
-        let next = makePlan(width: width)
+        let layout = layoutProvider()
+        let next = makePlan(width: width, layout: layout)
         guard force || next != plan else { return }
+        if !force, let previous = plannedLayout, previous.size == layout.size,
+           reflowFrames.isEmpty, !UKAccessibility.reduceMotion,
+           let window, let presentedWindow = window.layer.presentation() {
+            let hingeChanged = previous.splitHinge != layout.splitHinge
+            for cell in cells {
+                guard hingeChanged || cell.layer.animation(forKey: Self.reflowKey) != nil,
+                      let presented = cell.layer.presentation(),
+                      cell.alpha == 1, presented.opacity >= 0.99 else { continue }
+                let frame = presented.convert(presented.bounds, to: presentedWindow)
+                if !frame.isEmpty, presentedWindow.bounds.intersects(frame) {
+                    reflowFrames[ObjectIdentifier(cell)] = frame
+                }
+            }
+            if !reflowFrames.isEmpty {
+                beginReflowTransition()
+                setNeedsLayout()
+            }
+        }
+        plannedLayout = layout
         plan = next
         rebuild(next)
     }
 
-    private func rebuild(_ plan: Plan) {
-        NSLayoutConstraint.deactivate(active)
-        active.removeAll()
-        for row in rows.arrangedSubviews {
-            rows.removeArrangedSubview(row)
-            row.removeFromSuperview()
+    /// Glides surviving cards and their fitted contents from their painted horizontal spans.
+    private func playReflow() {
+        guard !reflowFrames.isEmpty else { return }
+        let frames = reflowFrames
+        reflowFrames.removeAll()
+        guard !UKAccessibility.reduceMotion, let window, let plan else { return }
+        rows.layoutIfNeeded()
+        if motionObserver == nil {
+            motionObserver = UKAccessibilityObserver { [weak self] in
+                if UKAccessibility.reduceMotion { self?.stopReflow() }
+            }
         }
+        var animated = false
+        CATransaction.begin()
+        let generation = reflowGeneration
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                self?.finishReflowTransition(generation)
+            }
+        }
+        for (index, cell) in cells.enumerated() {
+            guard let row = cell.superview, let start = frames[ObjectIdentifier(cell)],
+                  !cell.bounds.isEmpty, cell.transform.isIdentity else { continue }
+            // The new leading constraint can precede the new frame during this layout pass.
+            let column = index % plan.offsets.count
+            var target = cell.frame
+            target.origin.x = plan.offsets[column]
+            target.size.width = plan.widths[column]
+            let from = row.convert(start, from: window)
+            cell.layer.removeAnimation(forKey: Self.reflowKey)
+            guard UKHorizontalReflow.animate(cell, from: from, to: target, key: Self.reflowKey) else { continue }
+            if abs(from.width - target.width) > 0.5 {
+                UKHorizontalReflow.animateFittedContents(of: cell, key: Self.reflowKey, tracking: movingContents)
+            }
+            animated = true
+        }
+        CATransaction.commit()
+        if !animated { finishReflowTransition(generation) }
+    }
+
+    /// Stops the glide at the final layout without changing unrelated animations.
+    private func stopReflow() {
+        reflowGeneration &+= 1
+        movingContents.allObjects.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
+        movingContents.removeAllObjects()
+        reflowFrames.removeAll()
+        cells.forEach { $0.layer.removeAnimation(forKey: Self.reflowKey) }
+        finishReflowTransition(reflowGeneration)
+    }
+
+    private func beginReflowTransition() {
+        guard reflowTransitionToken == nil else { return }
+        guard let scrollView = ukScrollReflowAncestor,
+              let token = scrollView.ukScrollReflowChildTransitionWillBegin() else { return }
+        reflowScrollView = scrollView
+        reflowTransitionToken = token
+        reflowGeneration &+= 1
+    }
+
+    private func finishReflowTransition(_ generation: UInt64) {
+        guard generation == reflowGeneration,
+              let token = reflowTransitionToken else { return }
+        reflowTransitionToken = nil
+        reflowScrollView?.ukScrollReflowChildTransitionDidFinish(token)
+        reflowScrollView = nil
+    }
+
+    private func rebuild(_ plan: Plan) {
         let count = max(1, plan.widths.count)
         if case let .regularWidthPair(compactRowSpacing) = columns, count == 1 {
             rows.spacing = compactRowSpacing
         } else {
             rows.spacing = rowSpacing
+        }
+        if appliedColumnCount == count, placements.count == cells.count,
+           zip(placements, cells).allSatisfy({ $0.cell === $1 }) {
+            let refit = {
+                for (index, placement) in self.placements.enumerated() {
+                    let offset = index % count
+                    placement.leading.constant = plan.offsets[offset]
+                    placement.width.constant = plan.widths[offset]
+                    placement.cell.ukPrepare(width: plan.widths[offset])
+                }
+            }
+            if UKAccessibility.reduceMotion {
+                UIView.performWithoutAnimation {
+                    refit()
+                    self.rows.setNeedsLayout()
+                    self.rows.layoutIfNeeded()
+                }
+            } else {
+                refit()
+                if !reflowFrames.isEmpty {
+                    for row in rows.arrangedSubviews where row.subviews.contains(where: {
+                        reflowFrames[ObjectIdentifier($0)] != nil
+                    }) {
+                        row.setNeedsLayout()
+                        row.layoutIfNeeded()
+                    }
+                }
+            }
+            setNeedsLayout()
+            return
+        }
+        NSLayoutConstraint.deactivate(active)
+        active.removeAll()
+        placements.removeAll()
+        for row in rows.arrangedSubviews {
+            rows.removeArrangedSubview(row)
+            row.removeFromSuperview()
         }
         for start in stride(from: 0, to: cells.count, by: count) {
             let row = UIView()
@@ -317,9 +493,13 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             for (offset, cell) in cells[start ..< min(start + count, cells.count)].enumerated() {
                 cell.translatesAutoresizingMaskIntoConstraints = false
                 row.addSubview(cell)
+                let leading = cell.leadingAnchor.constraint(
+                    equalTo: row.leadingAnchor, constant: plan.offsets[offset]
+                )
+                let width = cell.widthAnchor.constraint(equalToConstant: plan.widths[offset])
+                placements.append(Placement(cell: cell, leading: leading, width: width))
                 active += [
-                    cell.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: plan.offsets[offset]),
-                    cell.widthAnchor.constraint(equalToConstant: plan.widths[offset]),
+                    leading, width,
                     cell.topAnchor.constraint(equalTo: row.topAnchor),
                     stretches
                         ? cell.bottomAnchor.constraint(equalTo: row.bottomAnchor)
@@ -330,6 +510,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             rows.addArrangedSubview(row)
         }
         NSLayoutConstraint.activate(active)
+        appliedColumnCount = count
     }
 }
 

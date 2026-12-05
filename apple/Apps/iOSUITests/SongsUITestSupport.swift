@@ -18,6 +18,21 @@ enum SongsUITestSupport {
         ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
     }
 
+    /// Returns a Duo screenshot upright in the measured window's coordinate system.
+    /// The physical inner landscape display can deliver its framebuffer a quarter turn left.
+    @MainActor
+    static func uprightDuoBitmap(_ screenshot: XCUIScreenshot, window: CGRect) throws -> CGImage {
+        let bitmap = try XCTUnwrap(screenshot.image.cgImage)
+        guard (bitmap.width > bitmap.height) != (window.width > window.height) else { return bitmap }
+        let size = CGSize(width: bitmap.height, height: bitmap.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIImage(cgImage: bitmap, scale: 1, orientation: .right).draw(in: CGRect(origin: .zero, size: size))
+        }
+        return try XCTUnwrap(image.cgImage)
+    }
+
     /// Start each fixture journey without a previously selected app profile.
     ///
     /// - Returns: Native app launcher that clears only the Debug selected-identity key.
@@ -58,6 +73,7 @@ enum SongsUITestSupport {
     static func showSelectedScoreMetadata(in app: XCUIApplication) {
         rootControl("Settings", app: app).tap()
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         XCTAssertTrue(icons.waitForExistence(timeout: 10))
         XCTAssertTrue(icons.isEnabled)
         reveal(icons, in: app, scrollingUp: false)
@@ -277,6 +293,7 @@ enum SongsUITestSupport {
     static func showFixtureShop(in app: XCUIApplication) throws -> String {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         let original = try XCTUnwrap(hidden.value as? String)
         setSwitch(hidden, to: "0")
@@ -295,6 +312,7 @@ enum SongsUITestSupport {
     ) {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         setSwitch(hidden, to: original)
     }
@@ -641,8 +659,8 @@ enum SongsUITestSupport {
         return tab
     }
 
-    /// Open the Statistics destination from its tab when visible, otherwise from the
-    /// leading drawer (compact phones hide Statistics when the Search tab is present).
+    /// Open the Statistics destination from its tab when visible, otherwise from
+    /// the selected player's Profile button.
     ///
     /// - Parameter app: Foreground app with a selected player.
     @MainActor
@@ -654,10 +672,14 @@ enum SongsUITestSupport {
         }
         let songs = rootControl("Songs", app: app)
         if songs.waitForExistence(timeout: 5), songs.isHittable { songs.tap() }
+        #if FST_UIKIT_PORT
+        ShellUITestSupport.tapToolbarItem("fst.shell.profile", overflowLabels: ["Profile"], in: app)
+        #else
         ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
         let statistics = app.buttons["fst.shell.drawer.statistics"]
         XCTAssertTrue(statistics.waitForExistence(timeout: 10), "Statistics drawer row missing")
         statistics.tap()
+        #endif
     }
 
     /// Whether an accessibility-audit issue is the system search field's placeholder
@@ -1007,26 +1029,6 @@ enum SongsUITestSupport {
             background, text,
             luminances.filter { $0 > background * 3 }.count
         )
-    }
-
-    /// Checks that a page on the uniform fixture backdrop fades across both sides of the window.
-    @MainActor
-    static func assertPageScrim(
-        in app: XCUIApplication, window: CGRect, file: StaticString = #filePath, line: UInt = #line
-    ) throws {
-        let image = try XCTUnwrap(app.screenshot().image.cgImage, file: file, line: line)
-        let scaleX = CGFloat(image.width) / window.width
-        let scaleY = CGFloat(image.height) / window.height
-        let bytes = try bitmapPixels(image)
-        func red(at x: CGFloat, _ y: CGFloat) -> Int {
-            let index = (Int(y * scaleY) * image.width + Int(x * scaleX)) * 4
-            return Int(bytes[index])
-        }
-        for x in [CGFloat(12), window.width - 12] {
-            let top = red(at: x, 24), middle = red(at: x, 50), below = red(at: x, 154)
-            XCTAssertGreaterThan(below - top, 10, "Scrim reaches x=\(x): \(top), \(middle), \(below)", file: file, line: line)
-            XCTAssertGreaterThan(middle, top, "The scrim fades instead of drawing a flat plate at \(x)", file: file, line: line)
-        }
     }
 
     /// Decode one native screenshot into opaque RGBA bytes for visual assertions.

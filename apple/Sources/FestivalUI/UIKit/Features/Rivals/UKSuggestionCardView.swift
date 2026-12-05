@@ -166,14 +166,29 @@ final class UKSuggestionSongRowView: UIButton {
         }
     }
 
-    private let item: SuggestionSongItem
+    private var item: SuggestionSongItem
     private let session: FestivalSession
-    private let categoryKey: String
-    private let categoryInstrument: Instrument?
-    private let currentSeason: Int?
-    private let visibleInstruments: Set<Instrument>
+    private var categoryKey: String
+    private var categoryInstrument: Instrument?
+    private var currentSeason: Int?
+    private var visibleInstruments: Set<Instrument>
     private let presentation: Presentation
+    private var defersArtwork: Bool
+    private weak var artwork: UKArtworkTileView?
+    private let contentInsets: NSDirectionalEdgeInsets
     private var content: UIView?
+    private typealias Info = (art: UKArtworkTileView, title: UKRowLabel, artist: UKRowLabel)
+    private var compactInfo: Info?
+    private var compactMetadata: UIView?
+    private var metaSize: CGSize = .zero
+    private var stacksMetadata = false
+    private var spokenMetadata: [String] = []
+    /// Whether this row owns the compact hand-laid hierarchy with a width-independent height.
+    var hasCompactIntrinsicHeight: Bool { compactInfo != nil }
+    static let artworkSide: CGFloat = 44
+    private static let labelSpacing: CGFloat = 2
+    private static let inlineSpacing: CGFloat = 12
+    private static let stackedSpacing: CGFloat = 6
     /// Called when pressed.
     var onSelect: (() -> Void)?
 
@@ -187,9 +202,12 @@ final class UKSuggestionSongRowView: UIButton {
     ///   - currentSeason: Effective current season, highlighted on season pills.
     ///   - visibleInstruments: Settings-visible charts for the status chips.
     ///   - presentation: A live row, or an inert guide illustration with gated art.
+    ///   - contentInsets: Card seam padding around the row's content.
+    ///   - defersArtwork: Wait for the containing batch to expose the card before loading its cover.
     init(
         item: SuggestionSongItem, session: FestivalSession, categoryKey: String, categoryInstrument: Instrument?,
-        currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live
+        currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live,
+        contentInsets: NSDirectionalEdgeInsets = .zero, defersArtwork: Bool = false
     ) {
         self.item = item
         self.session = session
@@ -198,6 +216,8 @@ final class UKSuggestionSongRowView: UIButton {
         self.currentSeason = currentSeason
         self.visibleInstruments = visibleInstruments
         self.presentation = presentation
+        self.defersArtwork = defersArtwork
+        self.contentInsets = contentInsets
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -231,34 +251,119 @@ final class UKSuggestionSongRowView: UIButton {
 
     private func rebuild() {
         content?.removeFromSuperview()
+        content = nil
+        if let compactInfo {
+            [compactInfo.art, compactInfo.title, compactInfo.artist].forEach { $0.removeFromSuperview() }
+            compactMetadata?.removeFromSuperview()
+            self.compactInfo = nil
+            compactMetadata = nil
+        }
+        invalidateIntrinsicContentSize()
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let (metadata, spoken) = makeMetadata()
-        let info = songInfo()
+        spokenMetadata = spoken
         let stacked = layout.stacksMetadata(
             regularWidth: traitCollection.horizontalSizeClass == .regular, accessibilitySize: accessibilitySize, showsStars: showsStars
         )
+        defer {
+            ukFlattenAccessibility()
+            if !presentation.isGuide {
+                accessibilityLabel = ([item.song.title, subtitle] + spoken).filter { !$0.isEmpty }.joined(separator: ", ")
+            }
+        }
+        if !presentation.isGuide, !accessibilitySize, layout != .rival, layout != .instrumentChips {
+            let info = makeInfo()
+            compactInfo = info
+            compactMetadata = metadata
+            metaSize = metadata?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+            stacksMetadata = metadata != nil && stacked
+            for view in ([info.art, info.title, info.artist] as [UIView]) + [metadata].compactMap({ $0 }) {
+                view.translatesAutoresizingMaskIntoConstraints = true
+                view.isUserInteractionEnabled = false
+                addSubview(view)
+            }
+            setNeedsLayout()
+            return
+        }
+        let info = songInfo()
         let root: UIStackView
         if stacked, let metadata {
             root = UIStackView(arrangedSubviews: [info, metadata])
             root.axis = .vertical
-            root.spacing = 6
+            root.spacing = Self.stackedSpacing
             root.alignment = .trailing
             info.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
         } else {
             root = UIStackView(arrangedSubviews: [info] + (metadata.map { [$0] } ?? []))
             root.axis = .horizontal
-            root.spacing = 12
+            root.spacing = Self.inlineSpacing
             root.alignment = .center
         }
         root.isUserInteractionEnabled = false
         root.translatesAutoresizingMaskIntoConstraints = false
         addSubview(root)
-        root.ukPin(to: self)
+        NSLayoutConstraint.activate([
+            root.leadingAnchor.constraint(equalTo: leadingAnchor, constant: contentInsets.leading),
+            root.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -contentInsets.trailing),
+            root.topAnchor.constraint(equalTo: topAnchor, constant: contentInsets.top),
+            root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -contentInsets.bottom),
+        ])
         content = root
-        ukFlattenAccessibility()
-        if !presentation.isGuide {
-            accessibilityLabel = ([item.song.title, subtitle] + spoken).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private enum CompactMetadata: Equatable {
+        case hidden, accuracy(Double?), season(Int?, current: Bool), percentile(String?, Instrument?), single(Int?, Instrument?)
+    }
+
+    private var compactMetadataValue: CompactMetadata? {
+        switch layout {
+        case .hidden: .hidden
+        case .unfcAccuracy: .accuracy(SuggestionRowLayout.unfcAccuracy(percent: item.percent))
+        case .season: .season(seasonAchieved, current: seasonAchieved == currentSeason)
+        case .percentile: .percentile(item.percentileDisplay, rowInstrument)
+        case .singleInstrument: .single(showsStars ? item.stars : nil, rowInstrument)
+        case .rival, .instrumentChips: nil
         }
+    }
+
+    /// Rebinds one collection slot in place. The owning cell assigns the new navigation action.
+    func bind(_ next: SuggestionSongItem, key: String, season: Int?, instruments: Set<Instrument>) {
+        let previous = compactMetadataValue
+        item = next
+        categoryKey = key
+        categoryInstrument = SuggestionRowLayout.categoryInstrument(key)
+        currentSeason = season
+        visibleInstruments = instruments
+        accessibilityIdentifier = "fst.suggestions.row.\(next.id)"
+        guard let info = compactInfo, let value = compactMetadataValue,
+              !UKFont.isAccessibilitySize(traitCollection) else { rebuild(); return }
+        info.title.text = next.song.title
+        info.artist.text = subtitle
+        info.art.configure(raw: next.song.albumArt, session: session)
+        if previous != value {
+            compactMetadata?.removeFromSuperview()
+            let (metadata, spoken) = makeMetadata()
+            compactMetadata = metadata
+            spokenMetadata = spoken
+            metaSize = metadata?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+            if let metadata {
+                metadata.translatesAutoresizingMaskIntoConstraints = true
+                metadata.isUserInteractionEnabled = false
+                addSubview(metadata)
+                metadata.isAccessibilityElement = false
+                metadata.ukFlattenAccessibility()
+            }
+        }
+        if let pill = compactMetadata as? UKSuggestionMetadataPill {
+            let kind: SongMetadataKind = layout == .season ? .season : .accuracy
+            pill.accessibilityIdentifier = "fst.songs.metadata.\(kind.rawValue).\(next.song.songId)"
+        }
+        stacksMetadata = compactMetadata != nil && layout.stacksMetadata(
+            regularWidth: traitCollection.horizontalSizeClass == .regular, accessibilitySize: false, showsStars: showsStars
+        )
+        accessibilityLabel = ([next.song.title, subtitle] + spokenMetadata).filter { !$0.isEmpty }.joined(separator: ", ")
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     private func songInfo() -> UIView {
@@ -273,22 +378,59 @@ final class UKSuggestionSongRowView: UIButton {
             row.alignment = .center
             return row
         }
-        let art = UKArtworkTileView(size: 44)
-        art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
-        let group = UKMarqueeSyncGroup()
-        let title = UKMarqueeLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold))
-        let artist = UKMarqueeLabel(subtitle, font: UKFont.font(.caption1))
-        title.animationEnabled = presentation.allowsArtwork
-        artist.animationEnabled = presentation.allowsArtwork
-        title.syncGroup = group
-        artist.syncGroup = group
+        let (art, title, artist) = makeInfo()
         let column = UIStackView(arrangedSubviews: [title, artist])
         column.axis = .vertical
-        column.spacing = 2
+        column.spacing = Self.labelSpacing
         let row = UIStackView(arrangedSubviews: [art, column])
-        row.spacing = 12
+        row.spacing = Self.inlineSpacing
         row.alignment = .center
         return row
+    }
+
+    private func makeInfo() -> Info {
+        let art = UKArtworkTileView(size: Self.artworkSide)
+        artwork = art
+        if !defersArtwork { art.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session) }
+        return (art, UKRowLabel(item.song.title, font: UKFont.font(.subheadline, weight: .semibold)),
+                UKRowLabel(subtitle, font: UKFont.font(.caption1)))
+    }
+
+    /// Performs the row's normal cached-or-async cover lookup on the first visible frame.
+    func beginDeferredArtwork() {
+        guard defersArtwork else { return }
+        defersArtwork = false
+        artwork?.configure(raw: presentation.allowsArtwork ? item.song.albumArt : nil, session: session)
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard let info = compactInfo else { return super.intrinsicContentSize }
+        let textHeight = info.title.intrinsicContentSize.height + Self.labelSpacing + info.artist.intrinsicContentSize.height
+        let line = max(Self.artworkSide, textHeight)
+        let body = stacksMetadata ? line + Self.stackedSpacing + metaSize.height : max(line, metaSize.height)
+        return CGSize(width: UIView.noIntrinsicMetric, height: contentInsets.top + body + contentInsets.bottom)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let info = compactInfo else { return }
+        let leading = contentInsets.leading
+        let trailing = bounds.width - contentInsets.trailing
+        let stackSpace = stacksMetadata ? metaSize.height + Self.stackedSpacing : 0
+        let center = (bounds.height + contentInsets.top - contentInsets.bottom - stackSpace) / 2
+        let titleHeight = info.title.intrinsicContentSize.height
+        let artistHeight = info.artist.intrinsicContentSize.height
+        let y = center - (titleHeight + Self.labelSpacing + artistHeight) / 2
+        let start = leading + Self.artworkSide + Self.inlineSpacing
+        let width = max(0, trailing - start - (compactMetadata == nil || stacksMetadata ? 0 : Self.inlineSpacing + metaSize.width))
+        func frame(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: effectiveUserInterfaceLayoutDirection == .rightToLeft ? bounds.width - x - w : x, y: y, width: w, height: h)
+        }
+        info.art.frame = frame(leading, center - Self.artworkSide / 2, Self.artworkSide, Self.artworkSide)
+        info.title.frame = frame(start, y, width, titleHeight)
+        info.artist.frame = frame(start, y + titleHeight + Self.labelSpacing, width, artistHeight)
+        let metaY = stacksMetadata ? bounds.height - contentInsets.bottom - metaSize.height : center - metaSize.height / 2
+        compactMetadata?.frame = frame(trailing - metaSize.width, metaY, metaSize.width, metaSize.height)
     }
 
     private static func redaction(width: CGFloat, height: CGFloat) -> UIView {
@@ -393,11 +535,10 @@ final class UKSuggestionSongRowView: UIButton {
         SuggestionSongRowView.tier(display)
     }
 
-    /// A rival category's badge: the name (truncated past 12 characters) in a blue capsule.
+    /// A rival category's badge: the full name in a tail-truncating blue capsule.
     private func rivalBadge(_ name: String) -> UIView {
         let blue = UIColor(red: 66 / 255, green: 133 / 255, blue: 244 / 255, alpha: 1)
-        let label = UKLabel(name.count > 12 ? "\(name.prefix(11))\u{2026}" : name, style: .caption2, weight: .semibold, color: blue, lines: 1)
-        label.accessibilityLabel = name
+        let label = UKRowLabel(name, font: UKFont.font(.caption2, weight: .semibold), color: blue)
         let holder = UIView()
         holder.backgroundColor = blue.withAlphaComponent(0.2)
         holder.layer.cornerRadius = 8
@@ -407,7 +548,8 @@ final class UKSuggestionSongRowView: UIButton {
             label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8), label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
             label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4), label.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -4),
         ])
-        holder.setContentHuggingPriority(.required, for: .horizontal)
+        holder.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        holder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return holder
     }
 }
@@ -418,6 +560,33 @@ final class UKSuggestionSongRowView: UIButton {
 /// the title, description and (for a single-instrument category) its instrument icon above
 /// the card, the song rows flat inside it.
 final class UKSuggestionCardView: UIView {
+    private var deferredRows: [UKSuggestionSongRowView] = []
+
+    /// A compact batch may mount a real card before its cover images are needed.
+    func beginDeferredArtwork() {
+        for row in deferredRows { row.beginDeferredArtwork() }
+        deferredRows.removeAll()
+    }
+
+    /// One actual cell measurement belongs to this immutable category; stale widths
+    /// and traits never share a fit, and accessibility text always measures afresh.
+    var measuredCell: (width: CGFloat, traits: UITraitCollection, height: CGFloat)?
+
+    /// The flow layout and the first mounted batch use the same actual fit, not two layout solves.
+    func fittedHeight(at width: CGFloat, traits: UITraitCollection) -> CGFloat {
+        let standard = !traits.preferredContentSizeCategory.isAccessibilityCategory
+        if standard, let fit = measuredCell, fit.width == width, fit.traits == traits { return fit.height }
+        let height = UKSelfSizing.fittingHeight(of: self, width: width)
+        if standard { measuredCell = (width, traits, height) }
+        return height
+    }
+    /// Vertical breathing room between a Suggestions row and its material card edge.
+    static let rowVerticalInset: CGFloat = 10
+    private static let rowHorizontalInset: CGFloat = 16
+    static var rowInsets: NSDirectionalEdgeInsets {
+        .init(top: rowVerticalInset, leading: rowHorizontalInset, bottom: rowVerticalInset, trailing: rowHorizontalInset)
+    }
+
     /// Creates the card.
     ///
     /// - Parameters:
@@ -425,9 +594,14 @@ final class UKSuggestionCardView: UIView {
     ///   - context: The page's context (session, navigation).
     ///   - currentSeason: Effective current season.
     ///   - visibleInstruments: Settings-visible charts.
-    convenience init(category: SuggestionCategory, context: UKContext, currentSeason: Int?, visibleInstruments: Set<Instrument>) {
+    ///   - defersArtwork: Keep the real rows without starting offscreen demand loads.
+    convenience init(
+        category: SuggestionCategory, context: UKContext, currentSeason: Int?,
+        visibleInstruments: Set<Instrument>, defersArtwork: Bool = false
+    ) {
         self.init(
-            category: category, session: context.session, currentSeason: currentSeason, visibleInstruments: visibleInstruments
+            category: category, session: context.session, currentSeason: currentSeason,
+            visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
         ) { [weak navigator = context.navigator] song in
             navigator?.push(.songDetail(song))
         }
@@ -441,22 +615,17 @@ final class UKSuggestionCardView: UIView {
     ///   - currentSeason: Effective current season; omitted for sample data.
     ///   - visibleInstruments: Charts used to lay out the status chips.
     ///   - presentation: Live rows or decorative guide illustrations.
+    ///   - defersArtwork: Whether the containing batch starts cover loading on visibility.
     ///   - onSelect: Live navigation action.
     init(
         category: SuggestionCategory, session: FestivalSession, currentSeason: Int? = nil,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases),
-        presentation: UKSuggestionSongRowView.Presentation = .live, onSelect: ((Song) -> Void)? = nil
+        presentation: UKSuggestionSongRowView.Presentation = .live, defersArtwork: Bool = false, onSelect: ((Song) -> Void)? = nil
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let categoryInstrument = SuggestionRowLayout.categoryInstrument(category.key)
-        let header = UKSectionHeaderView(category.title, subtitle: category.description)
-        let top = UIStackView(arrangedSubviews: [header])
-        top.spacing = 12
-        top.alignment = .top
-        if let categoryInstrument {
-            top.addArrangedSubview(UKInstrumentIconView(categoryInstrument, size: 36, hidesFromAccessibility: true))
-        }
+        let top = Self.makeHeading(for: category)
         let topHolder = UIView()
         top.translatesAutoresizingMaskIntoConstraints = false
         topHolder.addSubview(top)
@@ -464,12 +633,14 @@ final class UKSuggestionCardView: UIView {
             top.leadingAnchor.constraint(equalTo: topHolder.leadingAnchor, constant: 4), top.trailingAnchor.constraint(equalTo: topHolder.trailingAnchor, constant: -4),
             top.topAnchor.constraint(equalTo: topHolder.topAnchor), top.bottomAnchor.constraint(equalTo: topHolder.bottomAnchor),
         ])
-        let group = UKGroupSectionView()
+        let group = UKGroupSectionView(rows: .flush(separatorInset: FestivalGroupRows.padded.separatorInset))
         group.setRows(category.songs.map { item in
             let row = UKSuggestionSongRowView(
                 item: item, session: session, categoryKey: category.key, categoryInstrument: categoryInstrument,
-                currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation
+                currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation,
+                contentInsets: Self.rowInsets, defersArtwork: defersArtwork
             )
+            if defersArtwork { deferredRows.append(row) }
             if let onSelect { row.onSelect = { onSelect(item.song) } }
             return row
         })
@@ -489,5 +660,17 @@ final class UKSuggestionCardView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The same heading and icon appear on a full category card and above its independently recycled rows.
+    static func makeHeading(for category: SuggestionCategory) -> UIStackView {
+        let header = UKSectionHeaderView(category.title, subtitle: category.description)
+        let stack = UIStackView(arrangedSubviews: [header])
+        stack.spacing = 12
+        stack.alignment = .top
+        if let instrument = SuggestionRowLayout.categoryInstrument(category.key) {
+            stack.addArrangedSubview(UKInstrumentIconView(instrument, size: 36, hidesFromAccessibility: true))
+        }
+        return stack
+    }
 }
 #endif

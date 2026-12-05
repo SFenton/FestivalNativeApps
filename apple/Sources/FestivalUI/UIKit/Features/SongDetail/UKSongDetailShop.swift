@@ -119,15 +119,17 @@ enum UKSongDetailShopAction {
     /// The Shop link and its optional live floating glyph.
     ///
     /// - Parameters:
-    ///   - offer: The song's validated Shop row.
     ///   - tone: Shop status tone, nil when highlighting is off.
     ///   - chrome: The section chrome (a vertical bar needs a titled symbol item).
     ///   - floating: The item is hosted in the floating row instead of the bar.
+    ///   - openShop: Presents the current offer.
     /// - Returns: The page tool for the current chrome.
-    static func tool(offer: ShopSong, tone: ShopStatusTone?, chrome: DeviceLayout.SectionChrome, floating: Bool) -> UKPageTool {
+    static func tool(
+        tone: ShopStatusTone?, chrome: DeviceLayout.SectionChrome, floating: Bool, openShop: @escaping () -> Void
+    ) -> UKPageTool {
         let identifier = "fst.song-detail.shop"
         let image = UIImage(systemName: "bag")
-        let open = UIAction(title: "Item Shop", image: image) { _ in UIApplication.shared.open(offer.shopUrl) }
+        let open = UIAction(title: "Item Shop", image: image) { _ in openShop() }
         open.accessibilityIdentifier = identifier
         let style = SongDetailShopActionStyle.resolve(tone: tone, chrome: chrome)
         let item: UIBarButtonItem

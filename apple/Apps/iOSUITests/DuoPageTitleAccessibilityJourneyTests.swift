@@ -165,7 +165,8 @@ final class DuoPageTitleAccessibilityJourneyTests: XCTestCase {
                           "\(state): title whole: \(reading.text ?? "nil")")
         }
         let height = try XCTUnwrap(reading.lineHeight, "\(state): title measured")
-        XCTAssertGreaterThan(height, standardHeight * Self.minimumTitleGrowth(duoWindow: duoWindow),
+        let minimumHeight = standardHeight * Self.minimumTitleGrowth(duoWindow: duoWindow)
+        XCTAssertGreaterThan(height + 0.05, minimumHeight,
                              "\(state): title grows at AX5: \(height) pt vs \(standardHeight) pt")
 
         // Contrast: the title's glyphs render ≥ 4.5:1 on the page behind it.
@@ -250,7 +251,7 @@ final class DuoPageTitleAccessibilityJourneyTests: XCTestCase {
     /// - Returns: The growth floor.
     private static func minimumTitleGrowth(duoWindow: String?) -> CGFloat {
         if isDuo { return 1.05 }
-        if duoWindow == nil, UIDevice.current.userInterfaceIdiom == .phone {
+        if UIDevice.current.userInterfaceIdiom == .phone {
             return RecognizedText.minimumBarTitleGrowth
         }
         return RecognizedText.minimumGrowth

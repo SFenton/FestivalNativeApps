@@ -49,12 +49,14 @@ final class UKRootViewController: UIViewController {
     var windowRouteApplied = false
     var liveToken = UUID()
     var chromeControllers = NSHashTable<UIViewController>.weakObjects()
+    let chromeOwners = NSMapTable<UKSectionStack, UIViewController>.weakToWeakObjects()
     var accessoryFocusToken = 0
     weak var layoutWindow: UIWindow?
     /// The simulated Duo window readout (`UKDebugDuoWindowReadout`), Debug only.
     var duoReadout: UIView?
     var splitOpenSections: Set<FestivalSection> = []
     var refreshTask: Task<Void, Never>?
+    private var needsNotificationRefreshOnForeground = false
     var openingApplied = false
     let focusAnchor = AccessibilityFocusAnchor.AnchorView()
     var tabsHidden = false
@@ -64,6 +66,7 @@ final class UKRootViewController: UIViewController {
     /// asserts in `-[UITab viewController]` (selecting a player rebuilt the set and crashed).
     var sectionTabs: [FestivalSection: AnyObject] = [:]
     let floatingTools = UKFloatingPageToolsView()
+    let scrollReflow = UKScrollReflowCoordinator()
     var floatingConstraints: [NSLayoutConstraint] = []
     var floatingBottom: NSLayoutConstraint?
     var expandedBarInset: CGFloat = 0
@@ -101,6 +104,7 @@ final class UKRootViewController: UIViewController {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = BrandUIColors.appBackground
+        scrollReflow.installDebugTrace(in: view)
         addChild(tabs)
         tabs.view.frame = view.bounds
         tabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -134,9 +138,9 @@ final class UKRootViewController: UIViewController {
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(sceneForeground), name: UIScene.willEnterForegroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneBackground), name: UIScene.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(sceneForeground), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.didActivateNotification, object: nil)
         session.acquireLiveUpdates(liveToken)
         #if DEBUG
         installDebugDuoWindow()
@@ -156,8 +160,19 @@ final class UKRootViewController: UIViewController {
         NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func sceneForeground() { session.acquireLiveUpdates(liveToken) }
-    @objc private func sceneBackground() { session.releaseLiveUpdates(liveToken) }
+    @objc private func sceneForeground(_ notification: Notification) {
+        session.acquireLiveUpdates(liveToken)
+        guard needsNotificationRefreshOnForeground,
+              let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        needsNotificationRefreshOnForeground = false
+        refreshNotifications()
+    }
+
+    @objc private func sceneBackground(_ notification: Notification) {
+        session.releaseLiveUpdates(liveToken)
+        guard let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        needsNotificationRefreshOnForeground = true
+    }
 
     /// The Debug focus-trace element (`FST_DEBUG_A11Y_FOCUS_TRACE=1`) at the window's top
     /// trailing corner, above every page, so a journey reads the last focus move on any

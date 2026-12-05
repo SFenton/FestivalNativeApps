@@ -598,6 +598,7 @@ final class FestivalMobileUITests: XCTestCase {
         app.launch()
         rootControl("Settings", app: app).tap()
         let motion = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         XCTAssertTrue(motion.waitForExistence(timeout: 10))
         let original = try XCTUnwrap(motion.value as? String)
         XCTAssertTrue(["0", "1"].contains(original))
@@ -619,6 +620,7 @@ final class FestivalMobileUITests: XCTestCase {
         app.launch()
         rootControl("Settings", app: app).tap()
         let restored = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: restored, in: app)
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertEqual(restored.value as? String, changed)
         SongsUITestSupport.reveal(restored, in: app, scrollingUp: true)
@@ -646,6 +648,7 @@ final class FestivalMobileUITests: XCTestCase {
         let motion = app.switches["fst.settings.reduce-motion"]
         let disableArt = app.switches["fst.settings.disable-artwork-animation"]
         let opaque = app.switches["fst.settings.less-transparency"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         reveal(motion, in: app, scrollingUp: true)
         let originalMotion = try XCTUnwrap(motion.value as? String)
         setSwitch(motion, to: "0")
@@ -854,6 +857,7 @@ final class FestivalMobileUITests: XCTestCase {
     private func showSelectedScoreMetadata(in app: XCUIApplication) {
         rootControl("Settings", app: app).tap()
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         XCTAssertTrue(icons.waitForExistence(timeout: 10))
         XCTAssertTrue(icons.isEnabled)
         reveal(icons, in: app, scrollingUp: false)
@@ -967,6 +971,7 @@ final class FestivalMobileUITests: XCTestCase {
     private func showFixtureShop(in app: XCUIApplication) throws -> String {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         let original = try XCTUnwrap(hidden.value as? String)
         setSwitch(hidden, to: "0")
@@ -985,6 +990,7 @@ final class FestivalMobileUITests: XCTestCase {
     ) {
         rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         reveal(hidden, in: app, scrollingUp: true)
         setSwitch(hidden, to: original)
     }
@@ -1554,68 +1560,6 @@ final class FestivalMobileUITests: XCTestCase {
         return signature
     }
 
-    /// Prove original synthetic Shop stripes were actually painted before loss.
-    ///
-    /// - Parameter app: Loaded Shop page on a compact phone or regular tablet.
-    /// - Throws: Artwork still absent after visible rows or an invalid screenshot crop.
-    @MainActor
-    private func assertShopArtworkVisible(in app: XCUIApplication) async throws {
-        let tablet = UIDevice.current.userInterfaceIdiom == .pad
-        let item = app.descendants(matching: .any).matching(
-            identifier: tablet
-                ? "fst.shop.external.fixture-pulse"
-                : "fst.shop.song.fixture-pulse"
-        ).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 10))
-        let frame = item.frame
-        let window = app.windows.firstMatch.frame
-        var spread = 0
-        var sample = [Int]()
-        var cropSize = CGSize.zero
-        for _ in 0..<30 {
-            let image = try XCTUnwrap(app.screenshot().image.cgImage)
-            let scaleX = Double(image.width) / window.width
-            let scaleY = Double(image.height) / window.height
-            let originX = frame.minX + (tablet ? 12 : 4)
-            let originY = tablet ? frame.minY + 12 : frame.midY - 8
-            let sampleWidth = tablet ? frame.width * 0.6 : min(44, frame.width / 4)
-            let crop = try XCTUnwrap(image.cropping(to: CGRect(
-                x: (originX - window.minX) * scaleX,
-                y: (originY - window.minY) * scaleY,
-                width: sampleWidth * scaleX, height: 16 * scaleY
-            ).integral))
-            let pixels = try bitmapPixels(crop)
-            cropSize = CGSize(width: crop.width, height: crop.height)
-            let greens = (0..<16).map { column -> Int in
-                let x = (column * crop.width + crop.width / 2) / 16
-                let offset = ((crop.height / 2) * crop.width + x) * 4
-                return Int(pixels[offset + 1])
-            }
-            sample = greens
-            spread = (greens.max() ?? 0) - (greens.min() ?? 0)
-            if spread > 15 { return }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        record(app, name: "shop-art-after-sampling")
-        let healthURL = URL(string: "http://127.0.0.1:8773/__fixture__/health")!
-        let listener: String
-        do {
-            let (_, response) = try await URLSession.shared.data(from: healthURL)
-            listener = "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)"
-        } catch {
-            listener = error.localizedDescription
-        }
-        XCTFail(
-            "Original Shop artwork never painted; green spread \(spread), "
-                + "samples \(sample), crop \(cropSize), item \(frame), "
-                + "window \(window), listener \(listener)"
-        )
-    }
-
-    private struct ShopStopConfirmation: Decodable {
-        let stopping: Bool
-    }
-
     /// Only an explicitly signaled local fixture may move publication seven to eight.
     private struct FixturePublicationAdvance: Decodable {
         let publicationId: Int
@@ -1659,19 +1603,6 @@ final class FestivalMobileUITests: XCTestCase {
         let (data, response) = try await URLSession.shared.data(from: url)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         return try JSONDecoder().decode(FixturePublicationJoinReads.self, from: data)
-    }
-
-    /// Trigger only the fixture's one-shot loss after visible Shop artwork proof.
-    ///
-    /// - Throws: An unarmed listener, unexpected HTTP response or invalid acknowledgement.
-    @MainActor
-    private func disconnectVisibleShopFixture() async throws {
-        let url = try XCTUnwrap(
-            URL(string: "http://127.0.0.1:8773/__fixture__/shop-visible")
-        )
-        let (data, response) = try await URLSession.shared.data(from: url)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue(try JSONDecoder().decode(ShopStopConfirmation.self, from: data).stopping)
     }
 
     /// Require visible neutral-white fixture pixels after native 0.7 dimming.

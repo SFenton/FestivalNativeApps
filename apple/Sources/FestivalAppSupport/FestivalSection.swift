@@ -86,14 +86,14 @@ package enum FestivalTabPolicy {
     package static let phoneTabLimit = 5
 
     /// Sections a phone tab bar drops first to leave room for the Search tab, in order.
-    /// Each stays in the drawer, which pushes it when it is not a tab (``DrawerMenu``).
+    /// A dropped section remains reachable through the drawer or the Profile button.
     package static let dropOrderForSearchTab: [FestivalSection] = [.statistics, .rivals, .suggestions, .leaderboards]
 
     /// Fit compact phone tabs beside the trailing Search tab (issue #92).
     ///
     /// HIG Tab bars: on iPhone a tab bar shows up to five tabs before "More", and a hidden
     /// Search tab would defeat it. With a player selected, Statistics leaves the bar
-    /// (Songs · Suggestions · Compete · Settings · Search) and opens from the drawer.
+    /// (Songs · Suggestions · Compete · Settings · Search) and opens from Profile on UIKit.
     /// Songs, Compete and Settings are never dropped: the drawer lists neither Compete
     /// nor a pushable Settings.
     ///
@@ -109,9 +109,9 @@ package enum FestivalTabPolicy {
         return result
     }
 
-    /// The page the drawer pushes for a section the phone tab bar dropped to fit the
-    /// Search tab (``fittingSearchTab(_:limit:)``), so a launch or link naming it still
-    /// opens it rather than a neighbouring tab.
+    /// The page to push for a section the phone tab bar dropped to fit the Search tab
+    /// (``fittingSearchTab(_:limit:)``), so a launch or link naming it still opens it
+    /// rather than a neighbouring tab.
     ///
     /// - Parameters:
     ///   - section: Requested root section.

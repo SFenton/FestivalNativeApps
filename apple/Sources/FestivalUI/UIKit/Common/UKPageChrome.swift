@@ -7,6 +7,82 @@ import UIKit
 
 nonisolated(unsafe) private var pageTitleModeKey: UInt8 = 0
 
+private struct UKPageTitleMode {
+    let mode: FestivalTitlePlacement.PageMode
+    let keepsNativeModeOnOpenDuo: Bool
+    let keepsNavigationBarVisible: Bool
+}
+
+/// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
+/// scrolling, so its persistent compact title is native navigation chrome instead.
+enum UKPageTitlePolicy {
+    /// Resolves the native title display mode for a page.
+    ///
+    /// - Parameters:
+    ///   - mode: The page's requested mode.
+    ///   - floatsPageTools: Whether this window uses floating tools and leading titles.
+    ///   - keepsNativeMode: Whether an open-Duo page keeps its native horizontal mode.
+    ///   - chrome: The window's current section chrome.
+    /// - Returns: The mode the navigation item should keep.
+    static func displayMode(
+        _ mode: FestivalTitlePlacement.PageMode, floatsPageTools: Bool,
+        keepsNativeMode: Bool, chrome: DeviceLayout.SectionChrome
+    ) -> FestivalTitlePlacement.PageMode {
+        guard !chrome.isVerticalBar else { return .inline }
+        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepsNativeMode)
+        return placement.displayMode(for: mode)
+    }
+
+    /// Whether scrolling must leave the page's navigation title painted.
+    ///
+    /// - Parameters:
+    ///   - requested: The page explicitly keeps its compact title visible.
+    ///   - chrome: The window's current section chrome.
+    /// - Returns: `true` for a persistent Duo rail title or an explicit custom title owner.
+    static func keepsNavigationBarVisible(
+        requested: Bool, chrome: DeviceLayout.SectionChrome
+    ) -> Bool {
+        requested || chrome.isVerticalBar
+    }
+}
+
+// MARK: - Page scroll viewport
+
+/// Shared geometry for page scrollers that sit behind native bars.
+@MainActor
+enum UKPageScrollViewport {
+    /// Places a newly revealed page at its content's true top, compensating once for
+    /// UIKit's adjusted top inset.
+    ///
+    /// - Parameter scrollView: The page scroller.
+    /// - Returns: Whether the scroller is attached and its initial offset was applied.
+    @discardableResult
+    static func placeAtInitialTop(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView.window != nil, !scrollView.isHidden else { return false }
+        let offset = CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top)
+        if abs(scrollView.contentOffset.y - offset.y) > 0.5 {
+            scrollView.setContentOffset(offset, animated: false)
+        }
+        return true
+    }
+
+    /// Finds the first visible, independently scrolling view below a page-state host.
+    /// Skip non-scrolling holders but still consider their scrolling descendants.
+    ///
+    /// - Parameter host: The visible host that owns the page result.
+    /// - Returns: The first enabled nested scroller, if one exists.
+    static func scrollingDescendant(in host: UIView) -> UIScrollView? {
+        guard !host.isHidden, host.alpha > 0.01, !host.bounds.isEmpty else { return nil }
+        if let scrollView = host as? UIScrollView, scrollView.isScrollEnabled {
+            return scrollView
+        }
+        for subview in host.subviews {
+            if let scrollView = scrollingDescendant(in: subview) { return scrollView }
+        }
+        return nil
+    }
+}
+
 extension UIViewController {
     /// Sets the page title the way ``View/festivalNavigationTitle(_:)`` does: the
     /// navigation title plus a title display mode. Automatic follows the system (large
@@ -17,14 +93,21 @@ extension UIViewController {
     ///   - title: The page title.
     ///   - mode: Requested display mode.
     ///   - outerMode: The enclosing page's mode, inherited by an `automatic` child.
+    ///   - keepsNativeModeOnOpenDuo: Preserve the native title's scroll behavior on the flat inner display.
+    ///   - keepsNavigationBarVisible: Keep the compact navigation title visible while its page scrolls.
     func ukSetPageTitle(
         _ title: String, mode: FestivalTitlePlacement.PageMode = .automatic,
-        outerMode: FestivalTitlePlacement.PageMode? = nil
+        outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false,
+        keepsNavigationBarVisible: Bool = false
     ) {
         self.title = title
         navigationItem.title = title
         let effective = FestivalTitlePlacement.effectiveMode(mode, outer: outerMode)
-        objc_setAssociatedObject(navigationItem, &pageTitleModeKey, effective, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let preference = UKPageTitleMode(
+            mode: effective, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo,
+            keepsNavigationBarVisible: keepsNavigationBarVisible
+        )
+        objc_setAssociatedObject(navigationItem, &pageTitleModeKey, preference, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         ukRefreshPageTitlePlacement(floatsPageTools: ukSectionStack?.ukShell?.floatsPageTools == true)
     }
 
@@ -33,15 +116,27 @@ extension UIViewController {
     ///
     /// - Parameter floatsPageTools: The section uses a horizontal tab bar with floating tools.
     func ukRefreshPageTitlePlacement(floatsPageTools: Bool) {
-        guard let mode = objc_getAssociatedObject(navigationItem, &pageTitleModeKey) as? FestivalTitlePlacement.PageMode else {
+        guard let preference = objc_getAssociatedObject(navigationItem, &pageTitleModeKey) as? UKPageTitleMode else {
             return
         }
-        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools)
-        switch placement.displayMode(for: mode) {
+        let layout = ukWindowLayout
+        let keepNative = preference.keepsNativeModeOnOpenDuo && layout.pose == .unfolded
+        let mode = UKPageTitlePolicy.displayMode(
+            preference.mode, floatsPageTools: floatsPageTools,
+            keepsNativeMode: keepNative, chrome: layout.sectionChrome
+        )
+        switch mode {
         case .automatic: navigationItem.largeTitleDisplayMode = .automatic
         case .inline: navigationItem.largeTitleDisplayMode = .never
         case .large: navigationItem.largeTitleDisplayMode = .always
         }
+        if #available(iOS 27.0, *) {
+            let keepsVisible = UKPageTitlePolicy.keepsNavigationBarVisible(
+                requested: preference.keepsNavigationBarVisible, chrome: layout.sectionChrome
+            )
+            navigationItem.navigationBarMinimization.minimizationBehavior = keepsVisible ? .never : .automatic
+        }
+        let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
         navigationItem.style = placement.usesEditorRole ? .editor : .navigator
     }
 }
@@ -50,7 +145,7 @@ extension UIViewController {
 
 /// A page title with instrument artwork (``InstrumentPageTitle``): the `header` style is
 /// the large in-page title with the icon(s) beside or above it; `pinned` is the compact
-/// bar title with a marquee. One heading element (title and subtitle combined).
+/// bar title with contained text. One heading element (title and subtitle combined).
 final class UKInstrumentPageTitleView: UIView {
     /// ``InstrumentPageTitle/Style``.
     enum Style {
@@ -58,6 +153,8 @@ final class UKInstrumentPageTitleView: UIView {
         case header
         /// Compact title pinned in the navigation bar.
         case pinned
+        /// Decorative combo artwork when the system already names the board.
+        case artwork
     }
 
     private let instruments: [Instrument]
@@ -87,7 +184,8 @@ final class UKInstrumentPageTitleView: UIView {
         self.style = style
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        isAccessibilityElement = true
+        isAccessibilityElement = style != .artwork
+        accessibilityElementsHidden = style == .artwork
         accessibilityLabel = [title, subtitle].compactMap { $0 }.joined(separator: ", ")
         accessibilityTraits = .header
         accessibilityIdentifier = identifier
@@ -111,7 +209,7 @@ final class UKInstrumentPageTitleView: UIView {
 
     private func rebuild() {
         content?.removeFromSuperview()
-        let header = style == .header
+        let header = style != .pinned
         let iconSide = UKFont.scaled(header ? 36 : 24, relativeTo: header ? .largeTitle : .headline, traits: traitCollection)
         let subtitleSide = UKFont.scaled(header ? 18 : 14, relativeTo: header ? .subheadline : .caption1, traits: traitCollection)
         let outer = UIStackView()
@@ -131,11 +229,14 @@ final class UKInstrumentPageTitleView: UIView {
                 column.addArrangedSubview(row)
                 column.setCustomSpacing(6, after: row)
             }
-            column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
+            if style != .artwork {
+                column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
+            }
         } else {
-            let marquee = UKMarqueeLabel(titleText, font: UKFont.font(.headline))
-            marquee.wrapsAtAccessibilitySizes = false
-            column.addArrangedSubview(marquee)
+            let title = UKRowLabel(
+                titleText, font: UKFont.font(.headline), wrapsAtAccessibilitySizes: false
+            )
+            column.addArrangedSubview(title)
         }
         if let subtitleText {
             let line = UIStackView()
@@ -205,10 +306,10 @@ final class UKSongHeaderTextView: UIView {
 }
 
 /// An instrument-and-text line under a song's artist (``SongBoardLine``): a body-scaled
-/// 20 pt icon and a marquee.
+/// 20 pt icon and a tail-truncating row label.
 final class UKSongBoardLine: UIView {
-    /// The text marquee (put it in a ``UKMarqueeSyncGroup`` to scroll with its siblings).
-    let marquee: UKMarqueeLabel
+    /// The board line's text.
+    let label: UKRowLabel
 
     /// Creates the line.
     ///
@@ -216,7 +317,7 @@ final class UKSongBoardLine: UIView {
     ///   - instrument: Icon, or nil for text only.
     ///   - text: The text.
     init(instrument: Instrument?, text: String) {
-        marquee = UKMarqueeLabel(text)
+        label = UKRowLabel(text)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let stack = UIStackView()
@@ -226,7 +327,7 @@ final class UKSongBoardLine: UIView {
         if let instrument {
             stack.addArrangedSubview(UKInstrumentIconView(instrument, size: UKFont.scaled(20, relativeTo: .body), hidesFromAccessibility: true))
         }
-        stack.addArrangedSubview(marquee)
+        stack.addArrangedSubview(label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -304,14 +405,87 @@ enum UKLeaderboardRowMetrics {
 class UKSelfSizingCell: UICollectionViewCell {
     /// Rounding scale for the fitted height. Use the display scale to match pixel-aligned native lists.
     var fittingHeightScale: CGFloat { 1 }
+    #if DEBUG
+    /// Number of direct self-sizing measurements, for fit-path regression tests.
+    private(set) var debugSelfSizingFitCount = 0
+    #endif
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
+        #if DEBUG
+        debugSelfSizingFitCount += 1
+        #endif
+        // Keep the layout's attributes, but don't fit the cell twice at the proposed width.
+        let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
         attributes.size = CGSize(
             width: layoutAttributes.size.width,
             height: UKSelfSizing.fittingHeight(of: contentView, width: layoutAttributes.size.width, scale: fittingHeightScale)
         )
         return attributes
+    }
+}
+
+/// A bounded batch of separately fitted native cards, with one collection-cell realization.
+/// Each card keeps its own control, accessibility children and measured frame.
+class UKFittedCardBatchCell<Card: UIView>: UKSelfSizingCell {
+    private(set) var cards: [Card] = []
+    private var gap: CGFloat = 0
+    private var fit: (width: CGFloat, traits: UITraitCollection, heights: [CGFloat])?
+    var didPositionCards: (() -> Void)?
+
+    /// Installs the current cards without detaching views another cell has since claimed.
+    ///
+    /// - Parameters:
+    ///   - next: Native cards in reading order.
+    ///   - spacing: Space between cards, not part of any card's action.
+    ///   - contentChanged: Invalidate measurements after rebinding retained views.
+    func setCards(_ next: [Card], spacing: CGFloat, contentChanged: Bool = false) {
+        let same = next.elementsEqual(cards) { $0 === $1 && $0.superview === contentView }
+        guard !same || contentChanged || gap != spacing else { return }
+        if !same {
+            let keep = Set(next.map(ObjectIdentifier.init))
+            for card in cards where card.superview === contentView && !keep.contains(ObjectIdentifier(card)) {
+                card.removeFromSuperview()
+            }
+            for card in next {
+                card.translatesAutoresizingMaskIntoConstraints = true
+                contentView.addSubview(card)
+            }
+            cards = next
+        }
+        gap = spacing
+        fit = nil
+        setNeedsLayout()
+    }
+
+    /// The height one card needs at the actual proposed width. Immutable card types may reuse a previous fit.
+    func fittedHeight(_ card: Card, width: CGFloat) -> CGFloat {
+        UKSelfSizing.fittingHeight(of: card, width: width)
+    }
+
+    private func heights(at width: CGFloat) -> [CGFloat] {
+        let cacheable = !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if cacheable, let fit, fit.width == width && fit.traits == traitCollection { return fit.heights }
+        let heights = cards.map { fittedHeight($0, width: width) }
+        if cacheable { fit = (width, traitCollection, heights) }
+        return heights
+    }
+
+    override func preferredLayoutAttributesFitting(_ proposed: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        let result = proposed.copy() as! UICollectionViewLayoutAttributes
+        guard proposed.size.width > 0 else { return result }
+        result.size.height = heights(at: proposed.size.width).reduce(0, +) + CGFloat(max(0, cards.count - 1)) * gap
+        return result
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard contentView.bounds.width > 0 else { return }
+        var y: CGFloat = 0
+        for (card, height) in zip(cards, heights(at: contentView.bounds.width)) {
+            card.frame = CGRect(x: 0, y: y, width: contentView.bounds.width, height: height)
+            y += height + gap
+        }
+        didPositionCards?()
     }
 }
 

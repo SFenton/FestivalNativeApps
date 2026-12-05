@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.client import IncompleteRead
 from unittest.mock import patch
@@ -13,9 +14,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from tools.mock_service import (
-    DEMO_SONGS, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S, FixtureHandler, FixtureServer, ROOT,
-    RIVALS_FREEZE_RETRY_AFTER,
-    fixture_artwork, fixture_path_image,
+    DEMO_SONGS, DENSE_SUGGESTIONS_ACCOUNT, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S,
+    FixtureHandler, FixtureServer, ROOT, RIVALS_FREEZE_RETRY_AFTER,
+    dense_suggestions_profile, fixture_artwork, fixture_path_image,
+    fixture_suggestions_artwork,
     _band_detail, _band_ranking_entry, _ranking_entry, _song_band_leaderboard_entry,
 )
 
@@ -53,8 +55,14 @@ class MockServiceTests(unittest.TestCase):
             "largeRankings": False,
             "largeCatalogue": False,
             "longTitles": False,
+            "longRowText": False,
             "serviceInfoDiscovery": False,
+            "shopDense": False,
+            "denseSuggestions": False,
+            "distinctSuggestionsArt": False,
             "songLeaderboardPaging": False,
+            "songLeaderboardJump": False,
+            "denseSongDetail": False,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
             "tools/mock_service.py",
@@ -89,6 +97,94 @@ class MockServiceTests(unittest.TestCase):
         self.assertEqual(error.exception.headers["X-FST-Publication-Id"], "7")
         with urlopen(self.base + "/api/songs?scenario=empty") as response:
             self.assertEqual(json.load(response)["count"], 0)
+
+    def test_dense_suggestions_fixture_has_realistic_scored_rows_and_staggered_art(self):
+        """The opt-in loopback case has bounded score and artwork arrival variety."""
+        profile = dense_suggestions_profile()
+        self.assertEqual(profile["accountId"], DENSE_SUGGESTIONS_ACCOUNT)
+        self.assertEqual(profile["totalScores"], 432)
+        self.assertEqual(len({score["ins"] for score in profile["scores"]}), 9)
+        self.assertEqual(len({score["si"] for score in profile["scores"]}), 108)
+        server = FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            large_catalogue=True, dense_suggestions=True,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base + "/api/songs") as response:
+                songs = json.load(response)
+            with urlopen(base + f"/api/player/{DENSE_SUGGESTIONS_ACCOUNT}") as response:
+                selected = json.load(response)
+            self.assertEqual(songs["count"], 110)
+            paths = {song["albumArt"] for song in songs["songs"][2:]}
+            self.assertGreaterEqual(len(paths), 20)
+            self.assertEqual(len(selected["scores"]), 432)
+            with urlopen(base + "/__fixture__/art/pulse.png?delayMs=0") as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["Content-Type"], "image/png")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.base + "/__fixture__/art/pulse.png?delayMs=40")
+        self.assertEqual(error.exception.code, 400)
+
+    def test_dense_suggestions_distinct_art_has_108_decodable_cache_keys(self):
+        """The production-shaped variant emits 108 unique PNG payloads and URLs."""
+        server = FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            large_catalogue=True, dense_suggestions=True,
+            distinct_suggestions_art=True,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base + "/api/songs") as response:
+                songs = json.load(response)["songs"][2:]
+            paths = [song["albumArt"] for song in songs]
+            self.assertEqual(len(set(paths)), 108)
+            self.assertEqual(
+                len(set(
+                    hashlib.sha256(fixture_suggestions_artwork(index)).digest()
+                    for index in range(1, 109)
+                )),
+                108,
+            )
+            for path in (paths[0], paths[-1]):
+                with urlopen(base + path) as response:
+                    data = response.read()
+                self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+                offset = 8
+                compressed = b""
+                while offset < len(data):
+                    length = int.from_bytes(data[offset:offset + 4], "big")
+                    kind = data[offset + 4:offset + 8]
+                    payload = data[offset + 8:offset + 8 + length]
+                    if kind == b"IDAT":
+                        compressed += payload
+                    offset += 12 + length
+                scanlines = zlib.decompress(compressed)
+                self.assertEqual(len(scanlines), 128 * (1 + 128 * 4))
+                pixels = {
+                    tuple(scanlines[row + 1 + column:row + 5 + column])
+                    for row in range(0, len(scanlines), 513)
+                    for column in range(0, 512, 4)
+                }
+                self.assertGreater(len(pixels), 16)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(
+                self.base
+                + "/__fixture__/art/suggestion-1.png?delayMs=40"
+            )
+        self.assertEqual(error.exception.code, 400)
 
     def test_service_info_and_version_are_idle_operational_reads(self):
         """Settings Service Info reads an idle, unfrozen contract-2 body and a version."""
@@ -289,6 +385,69 @@ class MockServiceTests(unittest.TestCase):
                 self.assertEqual(read(control + "release"), {"phase": "release"})
             self.assertEqual(pending.result()["entries"], [])
 
+    def test_full_rankings_holds_only_the_addressed_full_page(self):
+        """Next cannot hold a preview or the first page of a different instrument."""
+        next_request = "/api/rankings/Solo_Guitar?page=2&pageSize=25"
+        control = "/__fixture__/hold-full-rankings?target=next&phase="
+        ready = self.server.full_rankings_ready[("Solo_Guitar", 2, 25)]
+        entered = threading.Event()
+        wait_for_release = ready.wait
+
+        def wait(timeout=None):
+            entered.set()
+            return wait_for_release(timeout)
+
+        def read(path):
+            with urlopen(self.base + path, timeout=5) as response:
+                return json.load(response)
+
+        with patch.object(ready, "wait", side_effect=wait), ThreadPoolExecutor() as pool:
+            self.assertEqual(read(control + "hold"), {"phase": "hold"})
+            pending = pool.submit(read, next_request)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(read("/api/rankings/Solo_Guitar?page=2&pageSize=10")["pageSize"], 10)
+                self.assertEqual(read("/api/rankings/Solo_Drums?page=1&pageSize=25")["instrument"], "Solo_Drums")
+                self.assertFalse(pending.done())
+            finally:
+                self.assertEqual(read(control + "release"), {"phase": "release"})
+            self.assertEqual(pending.result()["page"], 2)
+
+    def test_rivals_retry_hold_parks_only_the_failed_lead_scope(self):
+        """Retry parks one synthetic 503 and counts only the failure fixture's reads."""
+        control = "/__fixture__/hold-song-rivals?target=retry&phase="
+        ready = self.server.song_rivals_ready["fixture-riv-503"]
+        entered = threading.Event()
+        wait_for_release = ready.wait
+
+        def wait(timeout=None):
+            entered.set()
+            return wait_for_release(timeout)
+
+        def read(path):
+            with urlopen(self.base + path, timeout=5) as response:
+                return json.load(response)
+
+        with patch.object(ready, "wait", side_effect=wait), ThreadPoolExecutor() as pool:
+            self.assertEqual(read(control + "hold"), {"phase": "hold"})
+            pending = pool.submit(read, "/api/player/fixture-riv-503/rivals/Solo_Guitar")
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(read("/api/player/fixture-riv/rivals/Solo_Guitar")["combo"], "Solo_Guitar")
+                for path in ("rivals/Solo_Bass", "leaderboard-rivals/Solo_Guitar"):
+                    with self.assertRaises(HTTPError) as error:
+                        read("/api/player/fixture-riv-503/" + path)
+                    self.assertEqual(error.exception.code, 503)
+                self.assertFalse(pending.done())
+                self.assertEqual(read("/__fixture__/rivals-retry-reads"), {
+                    "song:Solo_Guitar": 1, "song:Solo_Bass": 1, "leaderboard:Solo_Guitar:totalscore": 1,
+                })
+            finally:
+                self.assertEqual(read(control + "release"), {"phase": "release"})
+            with self.assertRaises(HTTPError) as error:
+                pending.result()
+            self.assertEqual(error.exception.code, 503)
+
     def test_outside_viewer_ranks_outside_every_top_five(self):
         """`fixture-riv-ranked` (#370, #493) reads 45th of 60 on instrument and combo boards, never on them."""
         with urlopen(self.base + "/api/rankings/Solo_Guitar/fixture-riv-ranked") as response:
@@ -404,6 +563,70 @@ class MockServiceTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_long_row_text_mode_widens_catalogue_rankings_search_and_rivals(self):
+        """`--long-row-text` supplies synthetic overflow for native row captures."""
+        server = FixtureServer(("127.0.0.1", 0), FixtureHandler, long_row_text=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urlopen(base + "/api/songs") as response:
+                catalogue = json.load(response)
+            pulse = next(song for song in catalogue["songs"] if song["songId"] == "fixture-pulse")
+            self.assertGreater(len(pulse["title"]), 80)
+
+            with urlopen(base + "/api/rankings/Solo_Guitar?page=1&pageSize=3") as response:
+                rankings = json.load(response)
+            self.assertGreater(len(rankings["entries"][0]["displayName"]), 80)
+
+            with urlopen(base + "/api/account/search?q=Fixture&limit=2") as response:
+                players = json.load(response)
+            self.assertGreater(len(players["results"][0]["displayName"]), 80)
+
+            with urlopen(base + "/api/player/fixture-player-1/rivals/all") as response:
+                rivals = json.load(response)
+            self.assertGreater(len(rivals["above"][0]["displayName"]), 80)
+            self.assertGreater(len(rivals["below"][0]["displayName"]), 80)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_dense_song_detail_has_realistic_previews_and_matching_boards(self):
+        """Exercise all 120 preview rows, their drill-downs, and the unchanged sparse control."""
+        from tools.mock_service import INSTRUMENTS
+
+        def read(base, path):
+            with urlopen(base + path) as response:
+                return json.load(response)
+
+        chart = "/api/leaderboard/fixture-pulse/"
+        self.assertEqual(read(self.base, chart + "Solo_Bass?top=10")["count"], 0)
+        with FixtureServer(("127.0.0.1", 0), FixtureHandler, dense_song_detail=True) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                songs = read(base, "/api/songs")["songs"]
+                pulse = next(song for song in songs if song["songId"] == "fixture-pulse")
+                self.assertEqual(len([v for v in pulse["difficulty"].values() if v != 99 and v is not None]), 9)
+                for instrument in INSTRUMENTS:
+                    preview = read(base, chart + instrument + "?top=10")
+                    board = read(base, chart + instrument + "?top=25")
+                    self.assertEqual((preview["count"], board["count"]), (10, 25))
+                    self.assertEqual(preview["entries"], board["entries"][:10])
+                bands = read(base, chart + "bands/all?top=10")["bands"]
+                self.assertEqual([b["bandType"] for b in bands], ["Band_Duets", "Band_Trios", "Band_Quad"])
+                for size, band in enumerate(bands, 2):
+                    board = read(base, chart + "bands/" + band["bandType"] + "?top=25")
+                    self.assertEqual((band["count"], board["count"]), (10, 25))
+                    self.assertEqual(band["entries"], board["entries"][:10])
+                    self.assertTrue(all(len(e["members"]) == size for e in band["entries"]))
+                    self.assertGreater(len({tuple(m["instruments"]) for e in band["entries"] for m in e["members"]}), 1)
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+
     def test_song_leaderboard_paging_mode_slows_later_pages_and_fails_the_last(self):
         """`--song-leaderboard-paging`: four Lead pages, later ones slow, page 4 fails (#316)."""
         from tools import mock_service
@@ -434,6 +657,38 @@ class MockServiceTests(unittest.TestCase):
             paging.shutdown()
             paging.server_close()
             thread.join(timeout=2)
+
+    def test_song_leaderboard_jump_mode_returns_the_selected_score_on_delayed_page_four(self):
+        """The selected profile and successful page 4 agree; page 1 needs a wider score column."""
+        from tools import mock_service
+        with FixtureServer(("127.0.0.1", 0), FixtureHandler, song_leaderboard_jump=True) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            board = base + "/api/leaderboard/fixture-pulse/Solo_Guitar?top=25"
+            try:
+                with urlopen(base + "/api/player/fixture-page-jump") as response:
+                    player = json.load(response)
+                with patch.object(mock_service.time, "sleep") as sleep:
+                    with urlopen(board) as response:
+                        first = json.load(response)
+                    sleep.assert_not_called()
+                    with urlopen(board + "&offset=75") as response:
+                        last = json.load(response)
+                    sleep.assert_called_once_with(mock_service.SONG_LEADERBOARD_JUMP_PAGE_SECONDS)
+                self.assertEqual(first["totalEntries"], 100)
+                self.assertEqual(len(last["entries"]), 25)
+                self.assertGreater(max(e["score"] for e in first["entries"]), 99_999)
+                self.assertLess(max(e["score"] for e in last["entries"]), 100_000)
+                self.assertNotIn(player["accountId"], {e["accountId"] for e in first["entries"]})
+                selected, = [e for e in last["entries"] if e["accountId"] == player["accountId"]]
+                profile_score, = player["scores"]
+                self.assertEqual(selected["displayName"], player["displayName"])
+                self.assertEqual((selected["rank"], selected["score"], selected["season"]),
+                                 (profile_score["rk"], profile_score["sc"], profile_score["sn"]))
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
 
     def test_multi_instrument_song_history_feeds_instrument_switching(self):
         """`fixture-history-multi` has Lead (pages), Bass (one page) and gold Drums rows."""
@@ -1152,6 +1407,20 @@ class MockServiceTests(unittest.TestCase):
                 with urlopen(self.base + "/__fixture__/hold-paths") as response:
                     self.assertEqual(json.load(response), {"held": False, "waiting": 0})
 
+    def test_dense_shop_serves_three_distinct_offers_and_a_loopback_browser_page(self):
+        """The native Shop journey can measure three offers and recognize the browser page."""
+        with urlopen(self.base + "/api/shop") as response:
+            etag = response.headers["ETag"]
+        self.server.shop_dense = True
+        with urlopen(self.base + "/api/shop") as response:
+            dense = json.load(response)
+            self.assertNotEqual(response.headers["ETag"], etag)
+        self.assertEqual(dense["count"], 3)
+        self.assertEqual(len({offer["songId"] for offer in dense["songs"]}), 3)
+        with urlopen(self.base + "/__fixture__/shop-browser") as response:
+            self.assertEqual(response.headers.get_content_type(), "text/html")
+            self.assertIn(b"<h1>Fixture Item Shop</h1>", response.read())
+
     def test_public_shop_feed_is_synthetic_pinned_and_explicit_on_errors(self):
         """Shop badge states and every failure are distinct from an empty feed."""
         with urlopen(self.base + "/api/shop") as response:
@@ -1473,6 +1742,18 @@ class MockServiceTests(unittest.TestCase):
         self.assertEqual(failed.exception.code, 503)
         with urlopen(self.base + "/api/songs") as response:
             self.assertEqual(json.load(response)["count"], 2)
+
+    def test_rail_artwork_fixture_serves_two_distinct_light_covers(self):
+        """A pair of loadable covers lets the resting-rail journey exercise motion."""
+        with urlopen(self.base + "/api/songs?scenario=art-rail") as response:
+            catalogue = json.load(response)
+        self.assertEqual(catalogue["count"], 2)
+        covers = []
+        for song in catalogue["songs"]:
+            with urlopen(self.base + song["albumArt"]) as response:
+                self.assertEqual(response.headers.get_content_type(), "image/png")
+                covers.append(response.read())
+        self.assertEqual(len(set(covers)), 2)
 
     def test_initial_white_failure_recovers_without_changing_publication(self):
         """First-run catalogue 503 must not hide the next same-generation white art."""

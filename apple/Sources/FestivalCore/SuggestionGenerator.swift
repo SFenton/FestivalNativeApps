@@ -47,7 +47,7 @@ public struct SeededSuggestionRng: SuggestionRng, Sendable {
 /// repeated `getNext` calls behave like the web's infinite scroll rather than repeating
 /// themselves.
 ///
-/// Not thread-safe; use from one isolation context (the app calls it from `@MainActor`).
+/// Not thread-safe; each mutable generator must have one isolation context.
 public final class SuggestionGenerator {
     /// Tuning knobs, mirroring `SuggestionGeneratorOptions` on the web.
     public struct Options: Sendable {
@@ -361,7 +361,9 @@ public final class SuggestionGenerator {
     /// Fresh-candidate count feeding the emit-probability table; mirrors the web's
     /// `getFreshCount` / `getFreshSongCount`, which always key on plain song id.
     private func freshCount(_ pool: [Candidate]) -> Int {
-        pool.filter { !sessionShownSongs.contains($0.song.songId) }.count
+        pool.reduce(into: 0) { count, candidate in
+            if !sessionShownSongs.contains(candidate.song.songId) { count += 1 }
+        }
     }
 
     private func shouldEmit(key: String, candidateCount: Int) -> Bool {
@@ -396,35 +398,37 @@ public final class SuggestionGenerator {
 
     /// New-first selection with graceful fallback to category- and session-repeated
     /// songs, ported line-for-line from the web `selectNewFirst`.
-    private func selectNewFirst(categoryKey: String, pool: [Candidate], take: Int) -> [Candidate] {
+    private func selectNewFirst(categoryKey: String, pool: [Candidate], take: Int, order: [Int]? = nil) -> [Candidate] {
         guard !pool.isEmpty, take > 0 else { return [] }
         var used = categorySongHistory[categoryKey] ?? []
-        if pool.allSatisfy({ used.contains(historyId($0, categoryKey: categoryKey)) }) {
+        if !used.isEmpty, pool.allSatisfy({ used.contains(historyId($0, categoryKey: categoryKey)) }) {
             used.removeAll()
         }
 
-        var freshNew = pool.filter {
-            !sessionShownSongs.contains(historyId($0, categoryKey: categoryKey))
-                && !used.contains(historyId($0, categoryKey: categoryKey))
+        // Shuffle indices, not entire songs and score records. Keep all three shuffles in
+        // their original order, even when the first tier alone can fill the page.
+        var freshNew: [Int] = [], categoryNew: [Int] = [], oldOnes: [Int] = []
+        for offset in pool.indices {
+            let index = order?[offset] ?? offset
+            let id = historyId(pool[index], categoryKey: categoryKey)
+            if used.contains(id) { oldOnes.append(index) }
+            else if sessionShownSongs.contains(id) { categoryNew.append(index) }
+            else { freshNew.append(index) }
+        }
+        if !categoryNew.isEmpty {
+            let freshSongs = Set(freshNew.lazy.map { pool[$0].song.songId })
+            categoryNew.removeAll { freshSongs.contains(pool[$0].song.songId) }
         }
         shuffleInPlace(&freshNew)
-        let freshNewIds = Set(freshNew.map { $0.song.songId })
-
-        var categoryNew = pool.filter {
-            !used.contains(historyId($0, categoryKey: categoryKey)) && !freshNewIds.contains($0.song.songId)
-        }
         shuffleInPlace(&categoryNew)
-
-        var oldOnes = pool.filter { used.contains(historyId($0, categoryKey: categoryKey)) }
         shuffleInPlace(&oldOnes)
 
         var result: [Candidate] = []
         var chosenSongs = Set<String>()
         for tier in [freshNew, categoryNew, oldOnes] {
-            for candidate in tier {
-                guard !chosenSongs.contains(candidate.song.songId) else { continue }
-                chosenSongs.insert(candidate.song.songId)
-                result.append(candidate)
+            for index in tier {
+                guard chosenSongs.insert(pool[index].song.songId).inserted else { continue }
+                result.append(pool[index])
                 if result.count == take { break }
             }
             if result.count == take { break }
@@ -470,18 +474,18 @@ public final class SuggestionGenerator {
     }
 
     /// Every (song, chart) pair across the catalogue matching a predicate.
-    private func candidatesForSong(_ song: Song, matching predicate: (PlayerScore, Instrument) -> Bool) -> [Candidate] {
-        guard let scores = scoresIndex[song.songId] else { return [] }
-        var out: [Candidate] = []
+    private func appendCandidates(for song: Song, to out: inout [Candidate], matching predicate: (PlayerScore, Instrument) -> Bool) {
+        guard let scores = scoresIndex[song.songId] else { return }
         for instrument in Instrument.allCases {
             guard let score = scores[instrument], predicate(score, instrument) else { continue }
             out.append(Candidate(song: song, score: score, instrument: instrument))
         }
-        return out
     }
 
     private func candidates(matching predicate: (PlayerScore, Instrument) -> Bool) -> [Candidate] {
-        songs.flatMap { candidatesForSong($0, matching: predicate) }
+        var out: [Candidate] = []
+        for song in songs { appendCandidates(for: song, to: &out, matching: predicate) }
+        return out
     }
 
     private func candidates(instrument: Instrument, matching predicate: (PlayerScore) -> Bool) -> [Candidate] {
@@ -498,10 +502,10 @@ public final class SuggestionGenerator {
         key: String, title: String, description: String, type: SuggestionCategoryType,
         instrument: Instrument?, pool: [Candidate], includeInstrumentInItems: Bool
     ) -> [SuggestionCategory] {
-        var shuffled = pool
-        shuffleInPlace(&shuffled)
-        guard shouldEmit(key: key, candidateCount: freshCount(shuffled)) else { return [] }
-        let selected = selectNewFirst(categoryKey: key, pool: shuffled, take: displayCount())
+        var order = Array(pool.indices)
+        shuffleInPlace(&order)
+        guard shouldEmit(key: key, candidateCount: freshCount(pool)) else { return [] }
+        let selected = selectNewFirst(categoryKey: key, pool: pool, take: displayCount(), order: order)
         guard !selected.isEmpty else { return [] }
         return [SuggestionCategory(
             key: key, title: title, description: description, type: type, instrument: instrument,
@@ -669,7 +673,7 @@ public final class SuggestionGenerator {
 
         var poolAll: [Candidate] = []
         for song in pickedGroup {
-            poolAll += candidatesForSong(song) { score, _ in
+            appendCandidates(for: song, to: &poolAll) { score, _ in
                 (score.stars ?? 0) == 6 && score.isFullCombo != true && (score.accuracy ?? 0) >= 900_000
             }
         }

@@ -88,6 +88,9 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
 
     var ukModalScrollView: UIScrollView? { scroll }
 
+    /// Keeps an editing form's visible scroll region above the docked keyboard.
+    var scrollsAboveKeyboard: Bool { false }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
@@ -99,10 +102,12 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
         stack.spacing = Self.sectionSpacing
         view.addSubview(scroll)
         let safeArea = view.safeAreaLayoutGuide
+        let scrollBottom = scrollsAboveKeyboard ? view.keyboardLayoutGuide.topAnchor : view.bottomAnchor
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: scrollBottom),
         ])
         contentLayout = UKFormContentLayout(stack, in: scroll, bottom: 20)
         build()

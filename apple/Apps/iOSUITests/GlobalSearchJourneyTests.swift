@@ -625,6 +625,92 @@ final class GlobalSearchJourneyTests: XCTestCase {
         wait(for: [allEmpty], timeout: 15)
         XCTAssertFalse(app.buttons["Retry"].exists, "All empty state offered Retry")
     }
+
+    #if FST_UIKIT_PORT
+    /// The keyboard's native Search key dismisses editing even when the results cannot scroll.
+    @MainActor
+    func testSearchKeyDismissesForEmptyAndSingleSongResults() {
+        continueAfterFailure = false
+        assertSearchKeyDismisses()
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Exercise the same keyboard action in the actual Duo bottom field, flat and in book pose.
+    @MainActor
+    func testPhysicalDuoSearchKeyDismissesInFlatAndBookPoses() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        for angle in [CGFloat.pi, CGFloat.pi / 2] {
+            hinge.angle = angle
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) { abs(hinge.angle - angle) < 0.05 })
+            assertSearchKeyDismisses(window: CGSize(width: 951, height: 669))
+        }
+    }
+    #endif
+
+    @MainActor
+    private func assertSearchKeyDismisses(window expectedSize: CGSize? = nil) {
+        for (query, expectedCount) in [("zzzxxyy", 0), ("Fixture Pulse", 1)] {
+            let app = fixtureApp()
+            app.launchEnvironment["FST_DEBUG_TAB"] = "search"
+            app.launch()
+            defer { app.terminate() }
+            if let expectedSize {
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+                    app.windows.firstMatch.frame.size == expectedSize
+                }, "The keyboard journey must run on the physical inner display")
+            }
+
+            let scope = app.segmentedControls["fst.global-search.scope"].buttons["Songs"]
+            XCTAssertTrue(scope.waitForExistence(timeout: FestivalApp.budget(12)))
+            scope.tap()
+            XCTAssertTrue(scope.isSelected)
+            let field = app.descendants(matching: .any).matching(identifier: "fst.global-search.field").firstMatch
+            XCTAssertTrue(field.isHittable)
+            XCTAssertTrue([.textField, .searchField].contains(field.elementType))
+            field.tap()
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: FestivalApp.budget(8)))
+            field.typeText(query)
+            let results = app.buttons.matching(identifier: "fst.global-search.result.song")
+            let empty = app.descendants(matching: .any).matching(identifier: "fst.global-search.hint").firstMatch
+            func showsExpectedResult() -> Bool {
+                if expectedCount == 0 { return empty.exists && empty.label.hasPrefix("No Songs Found") && results.count == 0 }
+                return results.count == 1 && results.firstMatch.label.hasPrefix("Fixture Pulse")
+            }
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10, showsExpectedResult))
+            let searchKey = keyboard.descendants(matching: .any)
+                .matching(NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", "Search", "Search")).firstMatch
+            SongsUITestSupport.record(app, name: "global-search-\(expectedCount)-keyboard")
+            XCTAssertTrue(searchKey.waitForExistence(timeout: FestivalApp.budget(4)), keyboard.debugDescription)
+            searchKey.tap()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                !keyboard.exists && !field.hasFocus && showsExpectedResult()
+            }, "Submitting \(query) must end editing and keep its results")
+            SongsUITestSupport.record(app, name: "global-search-\(expectedCount)-submitted")
+            XCTAssertTrue(field.isHittable)
+            XCTAssertTrue(scope.isSelected)
+            XCTAssertEqual(field.value as? String, query, "Dismissal must not clear or leave Search")
+            if expectedCount == 1 {
+                XCTAssertTrue(results.firstMatch.isHittable)
+                XCTAssertGreaterThanOrEqual(results.firstMatch.frame.height, 43.5)
+            }
+            closeSearch(in: app)
+        }
+    }
+    #endif
 }
 
 private extension String {

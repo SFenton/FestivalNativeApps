@@ -14,6 +14,7 @@
 | Call a service endpoint | [platforms/service-safety.md](platforms/service-safety.md) (blocked endpoints, headers, keys) |
 | Visual check vs the web app | [skills/screenshot-compare/SKILL.md](skills/screenshot-compare/SKILL.md) |
 | Decide what tests to write now | [testing/strategy.md](testing/strategy.md) (phases) |
+| Run a physical-device scroll A/B | [testing/apple/device-perf.md](testing/apple/device-perf.md) (ProMotion gates, commands, scorer and code map) |
 | Lane ownership, integrate, simulator | [workflow/lanes.md](workflow/lanes.md) |
 | CI, App Store Connect builds/submission, release credentials | [workflow/release-machine.md](workflow/release-machine.md) |
 | Edit these docs | [workflow/docs-conventions.md](workflow/docs-conventions.md); check with `python3 .agents/_tools/check_docs.py` |
@@ -24,9 +25,9 @@
 
 | Platform / form factor | Design | Architecture & runtime | Testing |
 |---|---|---|---|
-| iPhone (iOS 26 Liquid Glass; iOS 17 classic) | [design/apple/iphone.md](design/apple/iphone.md), [liquid-glass.md](design/apple/liquid-glass.md) | [platforms/apple/architecture.md](platforms/apple/architecture.md), [build-and-run](platforms/apple/build-and-run.md), [simulators](platforms/apple/simulators.md) | [testing/apple/](testing/apple/README.md) |
-| iPhone Duo | [design/apple/duo.md](design/apple/duo.md) | [platforms/apple/duo.md](platforms/apple/duo.md) | [testing/apple/](testing/apple/README.md) |
-| iPadOS | [design/apple/ipados.md](design/apple/ipados.md) | [platforms/apple/architecture.md](platforms/apple/architecture.md) | [testing/apple/](testing/apple/README.md) |
+| iPhone (iOS 26 Liquid Glass; iOS 17 classic) | [design/apple/iphone.md](design/apple/iphone.md), [liquid-glass.md](design/apple/liquid-glass.md) | [platforms/apple/architecture.md](platforms/apple/architecture.md), [build-and-run](platforms/apple/build-and-run.md), [simulators](platforms/apple/simulators.md) | [testing/apple/](testing/apple/README.md), [device perf](testing/apple/device-perf.md) |
+| iPhone Duo | [design/apple/duo.md](design/apple/duo.md) | [platforms/apple/duo.md](platforms/apple/duo.md) | [testing/apple/](testing/apple/README.md), [device perf](testing/apple/device-perf.md) |
+| iPadOS | [design/apple/ipados.md](design/apple/ipados.md) | [platforms/apple/architecture.md](platforms/apple/architecture.md) | [testing/apple/](testing/apple/README.md), [device perf](testing/apple/device-perf.md) |
 | macOS | [design/apple/macos.md](design/apple/macos.md) | [platforms/apple/macos.md](platforms/apple/macos.md) | [testing/apple/hosted-snapshots.md](testing/apple/hosted-snapshots.md) |
 | Android (phone, foldables, tablet, tri-fold) | [design/android.md](design/android.md) | [platforms/android.md](platforms/android.md) | [testing/android.md](testing/android.md) |
 | Windows (WinUI 3) — host paused | [design/windows.md](design/windows.md) | [platforms/windows.md](platforms/windows.md) | [testing/windows.md](testing/windows.md) |

@@ -68,6 +68,9 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     private var renderedNoticePresence = false
     private var renderedAccountId: String?
     private var settingsTask: Task<Void, Never>?
+    private lazy var sessionObserver = PlayerProfileSessionObserver { [weak self] in
+        self?.sessionChanged($0)
+    }
 
     // MARK: Init
 
@@ -166,7 +169,15 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         super.viewDidLoad()
         installQuickLinks()
         render()
-        observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            self.sessionObserver.receive(PlayerProfileSessionInput(
+                fixedAccountId: self.fixedAccountId, statistics: self.statistics,
+                selectedPlayer: self.session.selectedPlayer,
+                publicationId: self.session.publicationId,
+                publicationRevision: self.session.publicationRevision
+            ))
+        }
         settingsTask = Task { @MainActor [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UKSettings.didChange) {
                 self?.settingsChanged()
@@ -198,18 +209,24 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     /// Follows the session: a new selected player (Statistics), a new publication, or a change
     /// to which links and actions the page offers.
-    private func sessionChanged() {
-        let id = accountId
-        let revision = session.publicationRevision
-        _ = session.selectedPlayer
-        _ = session.publicationId
+    ///
+    /// - Parameter input: Immutable values captured inside the observation scope. Rendering,
+    ///   bar composition and Quick Links run later, outside that scope.
+    private func sessionChanged(_ input: PlayerProfileSessionInput) {
+        let id = input.accountId
         guard isViewLoaded else { return }
         if statistics, id != renderedAccountId {
             // This tab root survives a profile switch: key its per-account state by the account.
             resetForAccountChange()
             return
         }
-        if let key = loadKey, key.publicationRevision != revision || loadedKey != key, loadedKey != nil || loadTask == nil {
+        let key = id.map {
+            LoadKey(
+                accountId: $0, retry: retryRevision,
+                publicationRevision: input.publicationRevision
+            )
+        }
+        if let key, loadedKey != key, loadedKey != nil || loadTask == nil {
             loadIfNeeded()
             return
         }
@@ -338,7 +355,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         if statistics, accountId == nil {
             ukSetPageTitle("Statistics")
         } else {
-            ukSetPageTitle(displayName, mode: .large)
+            ukSetPageTitle(displayName, mode: .large, keepsNativeModeOnOpenDuo: true)
         }
     }
 
@@ -389,8 +406,12 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         let instruments = visibleInstruments
         let tiles = instruments.map { instrumentSection(payload, instrument: $0, accountId: accountId) }
         let sectionSpacing = UKProfileMetrics.sectionSpacing
-        let grid = UKProfileColumnGrid(columns: .regularWidthPair(compactRowSpacing: sectionSpacing), spacing: sectionSpacing)
+        let grid = UKProfileColumnGrid(columns: .readablePair, spacing: sectionSpacing)
         grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
+        let histories = instruments.map { instrumentViews[$0]?.history }
+        grid.cellFits = { index, width, traits in
+            histories[index]?.fitsColumn(width: width, traits: traits) ?? true
+        }
         grid.setCells(tiles)
         let staggered = layout.widthClass == .regular ? sections + [grid] : sections + tiles
         sections.append(grid)
@@ -430,7 +451,10 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         scrollView.accessibilityIdentifier = "fst.player.available"
         setQuickLinks(anchors)
         for views in instrumentViews.values {
-            views.history?.onChange = { [weak self] in self?.recollectQuickLinks() }
+            views.history?.onChange = { [weak self, weak grid] in
+                grid?.invalidateContentFit()
+                self?.recollectQuickLinks()
+            }
         }
         if !fadeIn { scrollView.contentOffset = offset }
     }

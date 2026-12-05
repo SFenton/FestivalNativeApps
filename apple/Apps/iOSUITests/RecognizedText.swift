@@ -104,17 +104,18 @@ enum RecognizedText {
         return Reading(text: nil, lineHeight: nil)
     }
 
-    /// Every line Vision reads in the oriented app capture, with its frame in the capture's
-    /// points, for proving where unattributed audit text lies (the iPad page behind a form
-    /// sheet, `unattributed-text-behind-sheet` in `testing/apple/accessibility.md`).
+    /// Text Vision reads in the oriented capture, with its frame in capture points.
     ///
     /// - Parameters:
     ///   - screenshot: A capture of the app window or its framebuffer.
     ///   - orientation: The framebuffer's rotation, if it was not captured upright.
     ///   - region: Optional area in oriented capture points to read without surrounding content.
-    /// - Returns: The recognized lines, top to bottom; empty when the capture has no bitmap.
+    ///   - terms: Find the exact painted bounds of these substrings, even when Vision
+    ///     groups adjacent fields into one line. Nil returns whole lines.
+    /// - Returns: The recognized text and frames, top to bottom.
     static func lines(
-        in screenshot: XCUIScreenshot, orientation: CGImagePropertyOrientation = .up, region: CGRect? = nil
+        in screenshot: XCUIScreenshot, orientation: CGImagePropertyOrientation = .up,
+        region: CGRect? = nil, matching terms: [String]? = nil
     ) -> [(text: String, frame: CGRect)] {
         let capture = screenshot.image
         guard let image = capture.cgImage else { return [] }
@@ -134,16 +135,22 @@ enum RecognizedText {
         }
         guard (try? VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:]).perform([request])) != nil
         else { return [] }
-        return (request.results ?? []).compactMap { line in
-            guard let text = line.topCandidates(1).first?.string else { return nil }
-            let box = line.boundingBox
+        func paintFrame(_ box: CGRect) -> CGRect {
             let roi = request.regionOfInterest
-            let frame = CGRect(
+            return CGRect(
                 x: (roi.minX + box.minX * roi.width) * size.width,
                 y: (1 - roi.minY - box.maxY * roi.height) * size.height,
                 width: box.width * roi.width * size.width, height: box.height * roi.height * size.height
             )
-            return (text, frame)
+        }
+        return (request.results ?? []).flatMap { line -> [(text: String, frame: CGRect)] in
+            guard let candidate = line.topCandidates(1).first else { return [] }
+            guard let terms else { return [(candidate.string, paintFrame(line.boundingBox))] }
+            return terms.compactMap { term in
+                guard let range = candidate.string.range(of: term),
+                      let box = try? candidate.boundingBox(for: range)?.boundingBox else { return nil }
+                return (term, paintFrame(box))
+            }
         }.sorted { $0.frame.minY < $1.frame.minY }
     }
 

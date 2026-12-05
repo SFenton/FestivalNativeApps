@@ -462,6 +462,29 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private func assertBandSizeRailItem(in app: XCUIApplication, pager: [CGRect], context: String) throws {
         let id = "fst.band-rankings.band-type-menu"
+        let span = pager.reduce(pager[0]) { $0.union($1) }
+        // The rail's page group may compress into its native representative ("More page
+        // actions", page-tools-and-nav-chrome); a phone-sized simulated bar always does.
+        let representative = app.buttons["fst.shell.rail.page-actions"]
+        if app.descendants(matching: .any).matching(identifier: id).count == 0, representative.exists {
+            XCTAssertTrue(representative.isHittable, "More page actions is not reachable (\(context))")
+            XCTAssertFalse(span.intersects(representative.frame),
+                           "More page actions \(representative.frame) sits in the pager \(span) (\(context))")
+            representative.tap()
+            // UIKit titles the overflow's submenu with its selection, so the row may read "Duos".
+            let entry = app.buttons.matching(NSPredicate(
+                format: "label BEGINSWITH %@ OR label == %@", "Band size", "Duos"
+            )).firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: FestivalApp.budget(5)),
+                          "More page actions has no band-size menu (\(context))")
+            XCTAssertTrue("\(entry.label) \(entry.value as? String ?? "")".contains("Duos"),
+                          "band-size menu state reads '\(entry.label)' '\(entry.value ?? "")' (\(context))")
+            // Outside the menu, clear of the status bar (a status-bar tap does not dismiss).
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(entry.waitForNonExistence(timeout: FestivalApp.budget(5)),
+                          "More page actions stayed open (\(context))")
+            return
+        }
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: id).count, 1,
                        "the band-size menu is not one element (\(context))")
         let menu = app.buttons[id]
@@ -471,7 +494,6 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue("\(menu.label) \(menu.value as? String ?? "")".contains("Duos"),
                       "band-size menu state reads '\(menu.label)' '\(menu.value ?? "")' (\(context))")
         XCTAssertTrue(menu.isHittable, "the band-size menu is not reachable (\(context)): \(menu.frame)")
-        let span = pager.reduce(pager[0]) { $0.union($1) }
         XCTAssertFalse(span.intersects(menu.frame), "the band-size menu \(menu.frame) sits in the pager \(span) (\(context))")
     }
 

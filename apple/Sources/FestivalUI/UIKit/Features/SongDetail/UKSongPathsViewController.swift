@@ -39,7 +39,8 @@ private final class UKPathPane: UIView {
         if visible {
             guard spinner == nil else { return }
             let loading = UKLoadingView(
-                accessibilityLabel: "Loading \(display.label.lowercased()) path", placement: .fill, size: .medium
+                accessibilityLabel: "Loading \(display.label.lowercased()) path", placement: .fill, size: .medium,
+                usesPageRegion: false
             )
             loading.alpha = fade > 0 ? 0 : 1
             addSubview(loading)
@@ -78,8 +79,8 @@ private final class UKPathPane: UIView {
 
 // MARK: - Image viewport
 
-/// The zoomable path image: scrolls both ways once zoomed wider than the viewport, centred
-/// horizontally while it fits (`imageScroll`). Pinch changes the zoom, 1x to 3x.
+/// The zoomable path image: fills the viewport at 100% and scrolls both ways when zoomed
+/// wider. Pinch changes the zoom, 1x to 3x.
 private final class UKPathImageScrollView: UIScrollView {
     let imageView = UIImageView()
     private let image: CGImage
@@ -110,15 +111,11 @@ private final class UKPathImageScrollView: UIScrollView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
-        let fit = min(1, bounds.width / CGFloat(image.width))
-        let width = CGFloat(image.width) * fit * zoom
-        let height = CGFloat(image.height) * fit * zoom
-        let contentWidth = max(width, bounds.width)
-        let before = contentSize
-        contentSize = CGSize(width: contentWidth, height: max(height, bounds.height))
-        imageView.frame = CGRect(x: (contentWidth - width) / 2, y: 0, width: width, height: height)
+        let width = bounds.width * zoom
+        let height = width * (CGFloat(image.height) / CGFloat(image.width))
+        contentSize = CGSize(width: width, height: max(height, bounds.height))
+        imageView.frame = CGRect(x: 0, y: 0, width: width, height: height)
         if width <= bounds.width + 0.5, contentOffset.x != 0 { contentOffset.x = 0 }
-        _ = before
     }
 
     private var origin: CGFloat = 1
@@ -243,7 +240,8 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if layout != lastLayout { refresh() }
+        refreshCoveredShellLayout()
+        if layout != lastLayout { refresh() } else { publishCurrentGeometry() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -251,7 +249,11 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         refresh()
     }
 
-    @objc private func contentSizeChanged() { rebuildSelector(); rebuildPanes() }
+    @objc private func contentSizeChanged() {
+        updateTitle(for: layout, rebuild: true)
+        rebuildSelector()
+        rebuildPanes()
+    }
 
     // MARK: Request keys
 
@@ -277,7 +279,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         if modeChanged || layoutChanged {
             rebuildSelector()
         }
-        navigationItem.title = SongPathsSheet.title(for: instrument, pose: layout.pose)
+        updateTitle(for: layout)
         for display in PathDisplayMode.allCases {
             let newKey = key(for: display)
             guard requestKeys[display] != newKey else { continue }
@@ -285,6 +287,43 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             tasks[display]?.cancel()
             tasks[display] = Task { [weak self] in await self?.loadPath(display) }
         }
+        publishCurrentGeometry()
+    }
+
+    private func refreshCoveredShellLayout() {
+        guard coverage == .fullScreen, let shell = ukShell, shell.view.window == nil else { return }
+        shell.refreshLayout(initial: false)
+    }
+
+    private func publishCurrentGeometry() {
+        guard isViewLoaded, view.window != nil else { return }
+        panesHolder.layoutIfNeeded()
+        columns.setNeedsLayout()
+        columns.layoutIfNeeded()
+        selectorHolder.layoutIfNeeded()
+    }
+
+    /// Give the full-window viewer song context without changing the folded sheet's
+    /// instrument title. UIKit measures the shared title against its live bar actions.
+    private func updateTitle(for layout: DeviceLayout, rebuild: Bool = false) {
+        let pose = SongPathsPolicy.titlePose(for: layout)
+        let task = SongPathsSheet.title(for: instrument, pose: pose)
+        navigationItem.title = task
+        if #available(iOS 27.2, *) {
+            // Runtime dispatch keeps this property buildable with Xcode 27.1 SDKs.
+            navigationItem.setValue(pose == .partiallyFolded ? 1 : 0, forKey: "titleAlignment")
+        } else {
+            navigationItem.style = pose == .partiallyFolded ? .editor : .navigator
+        }
+        guard pose == .unfolded || pose == .partiallyFolded else {
+            navigationItem.titleView = nil
+            return
+        }
+        guard rebuild || navigationItem.titleView == nil else { return }
+        navigationItem.titleView = UKSongBarTitleView(
+            song: song, session: context.session, caption: UKSongBarTitleView.detailCaption(for: song),
+            captionSuffix: task, identifier: "fst.paths.title"
+        )
     }
 
     private func pane(_ display: PathDisplayMode) -> UKPathPane { display == .image ? imagePane : textPane }
@@ -310,7 +349,6 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
                 columns.leadingAnchor.constraint(equalTo: panesHolder.leadingAnchor), columns.trailingAnchor.constraint(equalTo: panesHolder.trailingAnchor),
                 columns.topAnchor.constraint(equalTo: panesHolder.topAnchor), columns.bottomAnchor.constraint(equalTo: panesHolder.bottomAnchor),
             ])
-            columns.layoutIfNeeded()
             place(imagePane, in: columns.leadingContent)
             place(textPane, in: columns.trailingContent)
         } else {
@@ -328,10 +366,6 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     }
 
     // MARK: Loading
-
-    private var systemTiming: PathSwitchTransition.Timing {
-        PathSwitchTransition.timing(for: .image, reduceMotion: UKAccessibility.reduceMotion)
-    }
 
     private func loadPath(_ display: PathDisplayMode) async {
         let instrument = instrument, difficulty = difficulty, song = song, session = context.session
@@ -443,7 +477,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         }
     }
 
-    private func container(freshness publicationId: Int?, content: UIView) -> UIView {
+    private func container(freshness publicationId: Int?, content: UIScrollView) -> UIView {
         let stack = UIStackView()
         stack.axis = .vertical
         stack.spacing = 8
@@ -451,6 +485,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             stack.addArrangedSubview(UKFreshnessDisclosureView(message: "Showing live path without publication verification", symbol: "info.circle"))
         }
         stack.addArrangedSubview(content)
+        UKNativeDragRate.bind(content, to: stack)
         return stack
     }
 

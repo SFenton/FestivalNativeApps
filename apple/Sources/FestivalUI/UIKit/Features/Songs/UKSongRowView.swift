@@ -42,17 +42,11 @@ struct UKSongRowInput {
 
 // MARK: - Title and subtitle
 
-/// The row's title and "artist · year · duration" lines: plain labels that become a
-/// marquee only when a line overflows (a marquee renders its text to an image, which a
-/// scrolling list should not pay for on every row), wrapping at accessibility sizes.
+/// The row's title and "artist · year · duration" lines: tail-truncating labels that
+/// wrap at accessibility sizes without rasterizing row text.
 final class UKSongInfoView: UIView {
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    private var titleMarquee: UKMarqueeLabel?
-    private var subtitleMarquee: UKMarqueeLabel?
-    private let syncGroup = UKMarqueeSyncGroup()
-    private var titleWidth: CGFloat = 0
-    private var subtitleWidth: CGFloat = 0
+    private let titleLabel = UKRowLabel(font: UKFont.font(.headline))
+    private let subtitleLabel = UKRowLabel(font: UKFont.font(.subheadline))
     private var wraps = false
     private var displayScale: CGFloat = 1
     private let lineSpacing: CGFloat = 4
@@ -61,8 +55,6 @@ final class UKSongInfoView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         for label in [titleLabel, subtitleLabel] {
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = BrandUIColors.textPrimary
             label.isAccessibilityElement = false
             addSubview(label)
         }
@@ -85,16 +77,8 @@ final class UKSongInfoView: UIView {
         self.displayScale = max(1, displayScale)
         titleLabel.text = title
         subtitleLabel.text = subtitle
-        titleLabel.numberOfLines = wraps ? 0 : 1
-        subtitleLabel.numberOfLines = wraps ? 0 : 1
-        titleLabel.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        subtitleLabel.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        titleWidth = wraps ? 0 : ceil((title as NSString).size(withAttributes: [.font: titleLabel.font as Any]).width)
-        subtitleWidth = wraps ? 0 : ceil((subtitle as NSString).size(withAttributes: [.font: subtitleLabel.font as Any]).width)
-        titleMarquee?.isHidden = true
-        subtitleMarquee?.isHidden = true
-        titleLabel.isHidden = false
-        subtitleLabel.isHidden = false
+        titleLabel.useWrappingForLayout(wraps)
+        subtitleLabel.useWrappingForLayout(wraps)
         setNeedsLayout()
     }
 
@@ -119,34 +103,13 @@ final class UKSongInfoView: UIView {
         let subtitleFrame = CGRect(x: 0, y: titleHeight + lineSpacing, width: width, height: subtitleHeight)
         titleLabel.frame = titleFrame
         subtitleLabel.frame = subtitleFrame
-        guard !wraps, width > 0, !UKAccessibility.reduceMotion else { return }
-        updateMarquee(&titleMarquee, label: titleLabel, natural: titleWidth, frame: titleFrame, width: width)
-        updateMarquee(&subtitleMarquee, label: subtitleLabel, natural: subtitleWidth, frame: subtitleFrame, width: width)
     }
 
-    private func updateMarquee(_ marquee: inout UKMarqueeLabel?, label: UILabel, natural: CGFloat, frame: CGRect, width: CGFloat) {
-        guard natural > width else {
-            marquee?.isHidden = true
-            label.isHidden = false
-            return
-        }
-        let view: UKMarqueeLabel
-        if let existing = marquee {
-            view = existing
-            view.text = label.text ?? ""
-            view.font = label.font
-        } else {
-            view = UKMarqueeLabel(label.text ?? "", font: label.font, color: BrandUIColors.textPrimary)
-            view.translatesAutoresizingMaskIntoConstraints = true
-            view.isAccessibilityElement = false
-            view.syncGroup = syncGroup
-            addSubview(view)
-            marquee = view
-        }
-        view.frame = frame
-        view.isHidden = false
-        label.isHidden = true
+    #if DEBUG
+    var debugLabels: [UKRowLabel] {
+        [titleLabel, subtitleLabel]
     }
+    #endif
 }
 
 // MARK: - Row view
@@ -174,6 +137,15 @@ final class UKSongRowView: UIView {
     private let statusLabel = UILabel()
     private let statusSymbol = UIImageView()
     private var dynamicViews: [UIView] = []
+    private var reusableDynamicViews: [UIView] = []
+    private var reusableGlyph: UIImageView?
+    private var reusableBag: UIImageView?
+    private var reusableLeaving: UIImageView?
+    private var reusableChevron: UIImageView?
+    private var reusableMarker: UIView?
+    private var reusableBagSlot: UIView?
+    private var reusableMeter: UKDifficultyMeterView?
+    private var rebuiltStructure = false
     private(set) var input: UKSongRowInput?
     private var plan: Plan?
     private var pieces: Pieces = Pieces()
@@ -227,6 +199,10 @@ final class UKSongRowView: UIView {
     var bagSlotFrame: CGRect? { pieces.bagSlot?.frame }
     /// The words the combined row speaks, in reading order.
     var spokenParts: [String] { pieces.parts }
+    #if DEBUG
+    /// The row's title and subtitle labels.
+    var debugInfoLabels: [UKRowLabel] { info.debugLabels }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -238,6 +214,7 @@ final class UKSongRowView: UIView {
             label.numberOfLines = 0
             label.isAccessibilityElement = false
         }
+        statusLabel.adjustsFontForContentSizeCategory = false
         statusLabel.lineBreakMode = .byWordWrapping
         statusSymbol.contentMode = .center
         statusSymbol.isAccessibilityElement = false
@@ -261,15 +238,28 @@ final class UKSongRowView: UIView {
     func configure(
         _ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil, guideExample: GuideExample? = nil
     ) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songRowConfigure)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        rebuiltStructure = false
         self.input = input
         layoutTraits = traits ?? (window == nil ? layoutTraits : traitCollection)
         plan = nil
-        dynamicViews.forEach { $0.removeFromSuperview() }
+        reusableDynamicViews = dynamicViews
         dynamicViews = []
+        defer { finishDynamicReuse() }
+        for view in [reusableGlyph, reusableBag, reusableLeaving, reusableChevron, reusableMarker, reusableBagSlot,
+                     reusableMeter] {
+            view?.isHidden = true
+        }
+        if #available(iOS 17.0, *) {
+            reusableGlyph?.removeAllSymbolEffects()
+        }
         pieces = Pieces()
         isAX = layoutTraits.preferredContentSizeCategory.isAccessibilityCategory
         let song = input.song
-        art.configure(raw: input.allowsArtwork ? song.albumArt : nil, session: input.session)
+        refreshArtwork(input: input)
         chartLabel.isHidden = true
         statusLabel.isHidden = true
         statusSymbol.isHidden = true
@@ -295,12 +285,21 @@ final class UKSongRowView: UIView {
             if let panel {
                 pieces.kind = .panel
                 pieces.panelTiles = panel.tiles
-                let view = UKSongProfilePanelView(
-                    songId: song.songId, tiles: panel.tiles, arrangement: panel.arrangement,
-                    keyboard: song.usesKeyboardIcon, highContrast: input.highContrast, traits: traits
+                let view = reuseDynamic(
+                    {
+                        UKSongProfilePanelView(
+                            songId: song.songId, tiles: panel.tiles, arrangement: panel.arrangement,
+                            keyboard: song.usesKeyboardIcon, highContrast: input.highContrast, traits: traits
+                        )
+                    },
+                    if: {
+                        $0.configure(
+                            tiles: panel.tiles, arrangement: panel.arrangement,
+                            keyboard: song.usesKeyboardIcon, highContrast: input.highContrast, traits: traits
+                        )
+                    }
                 )
                 pieces.panel = view
-                addDynamic(view)
                 if presentation.usesInstrumentChips { buildProfileContent(presentation, song: song, parts: &parts) }
                 buildTrailing(input: input, presentation: presentation, song: song, parts: &parts, includeMeter: false)
             } else if let structured = presentation.structuredFields, case let .success(fields) = structured {
@@ -312,16 +311,20 @@ final class UKSongRowView: UIView {
                     parts.append("\(chart.label) chart")
                 }
                 if let primary = fields.first {
-                    let view = UKSongMetadataFieldView(field: primary, traits: traits)
+                    let view = reuseDynamic(
+                        { UKSongMetadataFieldView(field: primary, traits: traits) },
+                        if: { $0.configure(field: primary, traits: traits) }
+                    )
                     pieces.primary = view
-                    addDynamic(view)
                     parts.append(primary.announcement)
                 }
                 if fields.count > 1 {
                     let rest = Array(fields.dropFirst())
-                    let flow = UKSongMetadataFlowView(fields: rest, traits: traits, leading: false)
+                    let flow = reuseDynamic(
+                        { UKSongMetadataFlowView(fields: rest, traits: traits, leading: false) },
+                        if: { $0.configure(fields: rest, traits: traits) }
+                    )
                     pieces.flow = flow
-                    addDynamic(flow)
                     parts.append(contentsOf: rest.map(\.announcement))
                 }
                 buildGlyphAndShop(input: input, presentation: presentation, song: song, parts: &parts)
@@ -335,6 +338,13 @@ final class UKSongRowView: UIView {
         setNeedsLayout()
     }
 
+    /// Retries the row's artwork without rebuilding its rendered hierarchy.
+    ///
+    /// - Parameter input: The row's current artwork and session inputs.
+    func refreshArtwork(input: UKSongRowInput) {
+        art.configure(raw: input.allowsArtwork ? input.song.albumArt : nil, session: input.session)
+    }
+
     private func configureGuide(_ example: GuideExample, song: Song) {
         let subtitle = [song.artist, song.year.map(String.init), song.formattedDuration]
             .compactMap { $0 }.joined(separator: " · ")
@@ -342,22 +352,77 @@ final class UKSongRowView: UIView {
         pieces.kind = isAX ? .plainAX : .plain
         switch example {
         case let .instrumentIcons(badges):
-            let chips = UKSongStatusChipsView(badges: badges, keyboard: song.usesKeyboardIcon, traits: layoutTraits)
+            let keyboard = song.usesKeyboardIcon
+            let chips = reuseDynamic(
+                { UKSongStatusChipsView(badges: badges, keyboard: keyboard, traits: layoutTraits) },
+                if: { $0.configure(badges: badges, keyboard: keyboard, traits: layoutTraits) }
+            )
             pieces.chips = chips
-            addDynamic(chips)
         case let .metadata(score, fields):
-            let primary = UKSongMetadataFieldView(field: .score(score), traits: layoutTraits)
-            let flow = UKSongMetadataFlowView(fields: fields, traits: layoutTraits, leading: false)
+            let scoreField = SongMetadataField.score(score)
+            let primary = reuseDynamic(
+                { UKSongMetadataFieldView(field: scoreField, traits: layoutTraits) },
+                if: { $0.configure(field: scoreField, traits: layoutTraits) }
+            )
+            let flow = reuseDynamic(
+                { UKSongMetadataFlowView(fields: fields, traits: layoutTraits, leading: false) },
+                if: { $0.configure(fields: fields, traits: layoutTraits) }
+            )
             pieces.primary = primary
             pieces.flow = flow
-            addDynamic(primary)
-            addDynamic(flow)
         }
     }
 
     private func addDynamic(_ view: UIView) {
+        rebuiltStructure = true
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.songRowSubviewAdd)
+        #endif
         dynamicViews.append(view)
         addSubview(view)
+    }
+
+    private func reuseDynamic<T: UIView>(
+        _ make: () -> T, if update: (T) -> Bool
+    ) -> T {
+        for (index, view) in reusableDynamicViews.enumerated() {
+            guard let compatible = view as? T, update(compatible) else { continue }
+            reusableDynamicViews.remove(at: index)
+            dynamicViews.append(compatible)
+            return compatible
+        }
+        let view = make()
+        addDynamic(view)
+        return view
+    }
+
+    private func finishDynamicReuse() {
+        var removed = false
+        reusableDynamicViews.forEach {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songRowSubviewRemove)
+            #endif
+            $0.removeFromSuperview()
+            removed = true
+        }
+        reusableDynamicViews = []
+        if rebuiltStructure || removed {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songRowLayoutBuild)
+            #endif
+        }
+    }
+
+    private func installReusable<T: UIView>(_ view: inout T?, make: () -> T) -> T {
+        if let view { return view }
+        let made = make()
+        rebuiltStructure = true
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.songRowSubviewAdd)
+        #endif
+        addSubview(made)
+        view = made
+        return made
     }
 
     // MARK: Pieces
@@ -369,9 +434,12 @@ final class UKSongRowView: UIView {
         case .pausedPlayer:
             setStatus("Player scores paused until songs update", symbol: "pause.circle", gold: true, id: "fst.songs.profile-paused-row.\(song.songId)", parts: &parts)
         case let .chips(badges):
-            let chips = UKSongStatusChipsView(badges: badges, keyboard: song.usesKeyboardIcon, traits: layoutTraits)
+            let keyboard = song.usesKeyboardIcon
+            let chips = reuseDynamic(
+                { UKSongStatusChipsView(badges: badges, keyboard: keyboard, traits: layoutTraits) },
+                if: { $0.configure(badges: badges, keyboard: keyboard, traits: layoutTraits) }
+            )
             pieces.chips = chips
-            addDynamic(chips)
             parts.append(chips.announcement)
         case let .summary(player, chart, chartAvailable, score, state):
             let line = SongProfileSummaryText.line(
@@ -386,9 +454,11 @@ final class UKSongRowView: UIView {
         case .bandPaused:
             setStatus("Band scores paused until songs update", symbol: "pause.circle", gold: true, id: "fst.songs.profile-paused-row.\(song.songId)", parts: &parts)
         case let .bandFields(fields):
-            let flow = UKSongMetadataFlowView(fields: fields, traits: layoutTraits, leading: false)
+            let flow = reuseDynamic(
+                { UKSongMetadataFlowView(fields: fields, traits: layoutTraits, leading: false) },
+                if: { $0.configure(fields: fields, traits: layoutTraits) }
+            )
             pieces.flow = flow
-            addDynamic(flow)
             parts.append(contentsOf: fields.map(\.announcement))
         }
     }
@@ -424,10 +494,12 @@ final class UKSongRowView: UIView {
     ) {
         if includeMeter, input.metadata.intensity, presentation.selectedPlayer != nil, let instrument = input.instrument,
            presentation.structuredScore == nil, let difficulty = song.difficulty?.chartedValue(for: instrument) {
-            let meter = UKDifficultyMeterView(level: difficulty, raw: true)
-            meter.translatesAutoresizingMaskIntoConstraints = true
+            let meter = installReusable(&reusableMeter) {
+                UKDifficultyMeterView(level: difficulty, raw: true)
+            }
+            meter.configure(level: difficulty, raw: true)
+            meter.isHidden = false
             pieces.meter = meter
-            addDynamic(meter)
             parts.append(DifficultyMeter.accessibilityLabel(level: difficulty, raw: true))
         }
         buildGlyphAndShop(input: input, presentation: presentation, song: song, parts: &parts)
@@ -437,35 +509,41 @@ final class UKSongRowView: UIView {
         if let warning = pieces.invalid {
             let side = UKFont.scaled(28, relativeTo: .body, traits: layoutTraits)
             let image = UIImage(systemName: InvalidScoreGlyph.symbol(for: warning))
-            let view = UIImageView(image: image)
+            let view = installReusable(&reusableGlyph) { UIImageView(image: image) }
+            view.image = image
             view.tintColor = warning.isOverThreshold ? BrandUIColors.gold : BrandUIColors.statusRed
             view.contentMode = .scaleAspectFit
             view.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            view.isHidden = false
             pieces.glyph = view
-            addDynamic(view)
             if !UKAccessibility.reduceMotion, !DebugAnimationOverride.stillBackground, #available(iOS 17.0, *) {
                 view.addSymbolEffect(.pulse, options: .repeating)
             }
         }
         guard input.inShop else { return }
-        let bag = UIImageView(image: UIImage(
+        let bagImage = UIImage(
             systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.subheadline))
-        ))
+        )
+        let bag = installReusable(&reusableBag) { UIImageView(image: bagImage) }
+        bag.image = bagImage
         bag.tintColor = BrandUIColors.textPrimary
         bag.contentMode = .scaleAspectFit
+        bag.isHidden = false
         pieces.bag = bag
-        addDynamic(bag)
         parts.append("In the Item Shop")
         switch input.shopHighlight {
         case .new:
-            let marker = UIView()
+            let marker = installReusable(&reusableMarker) { UIView() }
+            marker.isHidden = false
             pieces.marker = marker
-            addDynamic(marker)
             parts.append("Item Shop: \(ShopHighlight.new.label)")
         case .leavingTomorrow:
-            let clock = Self.leavingClock()
+            let clock = installReusable(&reusableLeaving) { Self.leavingClock() }
+            clock.image = UIImage(
+                systemName: "clock", withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.subheadline))
+            )
+            clock.isHidden = false
             pieces.leaving = clock
-            addDynamic(clock)
             parts.append("Item Shop: \(ShopHighlight.leavingTomorrow.label)")
         case nil:
             break
@@ -474,29 +552,34 @@ final class UKSongRowView: UIView {
 
     private func buildShopOffer(_ offer: SongRowShopOffer, song: Song, parts: inout [String]) {
         if offer.highlight == .leavingTomorrow {
-            let clock = Self.leavingClock()
+            let clock = installReusable(&reusableLeaving) { Self.leavingClock() }
+            clock.image = UIImage(
+                systemName: "clock", withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.subheadline))
+            )
+            clock.isHidden = false
             pieces.leaving = clock
-            addDynamic(clock)
             parts.append(ShopHighlight.leavingTomorrow.label)
         }
         if offer.highlight == .new {
-            let marker = UIView()
+            let marker = installReusable(&reusableMarker) { UIView() }
+            marker.isHidden = false
             pieces.marker = marker
-            addDynamic(marker)
             parts.append(ShopHighlight.new.label)
         }
         if offer.reservesBag {
-            let slot = UIView()
+            let slot = installReusable(&reusableBagSlot) { UIView() }
+            slot.isHidden = false
             pieces.bagSlot = slot
-            addDynamic(slot)
         }
         if offer.navigable {
-            let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
+            let chevron = installReusable(&reusableChevron) {
+                UIImageView(image: UIImage(systemName: "chevron.forward"))
+            }
             chevron.tintColor = BrandUIColors.textMuted
             chevron.contentMode = .center
             chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.footnote, weight: .semibold))
+            chevron.isHidden = false
             pieces.chevron = chevron
-            addDynamic(chevron)
         }
     }
 
@@ -907,6 +990,32 @@ final class UKSongRowView: UIView {
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory, let input {
             configure(input, width: bounds.width, traits: traitCollection)
         }
+    }
+}
+
+/// Reusable off-screen measurement for a compositional list's estimated row height.
+@MainActor
+final class UKSongRowHeightMeasurer {
+    private let row = UKSongRowView()
+
+    /// Returns the same deterministic card height that a configured cell will report.
+    ///
+    /// - Parameters:
+    ///   - input: The row's content and policy inputs.
+    ///   - width: The card's available width.
+    ///   - traits: The list's traits.
+    ///   - guideExample: Optional inert guide content.
+    ///   - shopLinkBelow: Whether the Item Shop link adds a row under the card.
+    /// - Returns: The full cell height, including a below-card Shop link.
+    func height(
+        input: UKSongRowInput, width: CGFloat, traits: UITraitCollection,
+        guideExample: UKSongRowView.GuideExample? = nil, shopLinkBelow: Bool = false
+    ) -> CGFloat {
+        var measured = input
+        measured.allowsArtwork = false
+        row.configure(measured, width: width, traits: traits, guideExample: guideExample)
+        return row.height(forWidth: width)
+            + (shopLinkBelow ? UKSongRowCell.shopLinkBelowHeight : 0)
     }
 }
 #endif

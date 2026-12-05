@@ -2,6 +2,38 @@
 import FestivalCore
 import UIKit
 
+// MARK: - Opening work
+
+/// Lets UIKit commit a frame between batches of main-thread content construction.
+/// Does not request a refresh rate or drive the scroll view.
+@MainActor
+final class UKOpeningFrame: NSObject {
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    /// Waits for the next display update or for the owning load to be cancelled.
+    func next() async {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(); return }
+                self.continuation = continuation
+                let link = CADisplayLink(target: self, selector: #selector(frameArrived(_:)))
+                self.link = link
+                link.add(to: .main, forMode: .common)
+            }
+        } onCancel: { Task { @MainActor in self.finish() } }
+    }
+
+    @objc private func frameArrived(_ sender: CADisplayLink) { finish() }
+
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 // MARK: - Fade in
 
 /// The app-wide "new content fades in as it loads" rule (``FestivalFadeIn``): opacity 0
@@ -22,7 +54,9 @@ enum UKFadeIn {
         UIViewPropertyAnimator(duration: duration, controlPoint1: CGPoint(x: 0, y: 0), controlPoint2: CGPoint(x: 0.58, y: 1))
     }
 
-    /// Fades a view in (``View/festivalFadeIn(staggerIndex:)``).
+    /// Fades a whole view in (``View/festivalFadeIn(staggerIndex:)``). UIKit
+    /// content-card surfaces are plain tint + rim views, so callers need no separate
+    /// effect/tint/rim reveal path.
     ///
     /// - Parameters:
     ///   - view: The view; set to transparent and shifted down first.
@@ -110,6 +144,8 @@ final class UKReloadGate: UIView {
     private var keyPending = false
     private var timer: Task<Void, Never>?
     private let retainsFrame: Bool
+    private let prefersDisplayRateOnReload: Bool
+    private var renderVersion: UInt = 0
     private var lastReveal: UKReloadReveal?
 
     /// Called just before the content is revealed (``FestivalReloadGate`` `onReveal`).
@@ -131,26 +167,28 @@ final class UKReloadGate: UIView {
     ///   - spinnerLabel: Spoken label of the spinner.
     ///   - spinnerIdentifier: Spinner identifier.
     ///   - retainsFrame: Keep the content laid out after its first reveal.
-    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil, retainsFrame: Bool = false) {
+    ///   - prefersDisplayRateOnReload: Let the visible arc match a scrolling result's cadence during replacement.
+    init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil,
+         retainsFrame: Bool = false, prefersDisplayRateOnReload: Bool = false) {
         transition = ReloadTransition(isLoading: isLoading)
         shownKey = key
         self.retainsFrame = retainsFrame
+        self.prefersDisplayRateOnReload = prefersDisplayRateOnReload
         spinner = UKLoadingView(accessibilityLabel: spinnerLabel, placement: .fill, identifier: spinnerIdentifier)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         contentView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentView)
         addSubview(spinner)
-        let visibleRegion = safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             contentView.leadingAnchor.constraint(equalTo: leadingAnchor),
             contentView.trailingAnchor.constraint(equalTo: trailingAnchor),
             contentView.topAnchor.constraint(equalTo: topAnchor),
             contentView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            spinner.leadingAnchor.constraint(equalTo: visibleRegion.leadingAnchor),
-            spinner.trailingAnchor.constraint(equalTo: visibleRegion.trailingAnchor),
-            spinner.topAnchor.constraint(equalTo: visibleRegion.topAnchor),
-            spinner.bottomAnchor.constraint(equalTo: visibleRegion.bottomAnchor),
+            spinner.leadingAnchor.constraint(equalTo: leadingAnchor),
+            spinner.trailingAnchor.constraint(equalTo: trailingAnchor),
+            spinner.topAnchor.constraint(equalTo: topAnchor),
+            spinner.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         spinner.isUserInteractionEnabled = !retainsFrame
         render(animation: nil)
@@ -194,11 +232,12 @@ final class UKReloadGate: UIView {
         guard next != transition else { return }
         let reveals = next.phase == .content && transition.phase != .content
         let phaseChanged = next.phase != transition.phase
+        let waitChanged = next.pendingWait != transition.pendingWait
         if reveals { onReveal?() }
         let previous = transition.phase
         transition = next
         render(animation: phaseChanged ? animation(from: previous, to: next.phase) : nil)
-        scheduleWait()
+        if waitChanged { scheduleWait() }
     }
 
     private enum FadeKind {
@@ -221,9 +260,12 @@ final class UKReloadGate: UIView {
     // MARK: Render
 
     private func render(animation: (FadeKind, TimeInterval)?) {
+        renderVersion &+= 1
+        let version = renderVersion
         let hasContent = transition.hasShownContent
         let showsResult = transition.showsContent && !keyPending
         let spinnerAlpha: CGFloat = transition.showsSpinner || keyPending ? 1 : 0
+        if prefersDisplayRateOnReload { spinner.prefersDisplayRate = hasContent && !showsResult }
         let contentAlpha: CGFloat = retainsFrame ? (hasContent ? 1 : 0) : (showsResult ? 1 : 0)
         let apply = { [self] in
             spinner.alpha = spinnerAlpha
@@ -242,7 +284,11 @@ final class UKReloadGate: UIView {
             case .content: animator = UKFadeIn.animator(duration: duration)
             }
             animator.addAnimations(apply)
-            animator.addCompletion { [weak self] _ in self?.contentView.isHidden = !(self?.retainsFrame == true ? hasContent : showsResult) }
+            animator.addCompletion { [weak self] _ in
+                // A spinner-out completion can arrive after the next render has started revealing the result.
+                guard let self, renderVersion == version else { return }
+                contentView.isHidden = !(retainsFrame ? hasContent : showsResult)
+            }
             animator.startAnimation()
         } else {
             apply()

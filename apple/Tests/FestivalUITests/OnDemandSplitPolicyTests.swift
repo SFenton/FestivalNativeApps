@@ -66,6 +66,9 @@ private func rival(_ id: String) -> AppRoute {
 }
 private func band(_ id: String) -> AppRoute { .band(bandId: id, name: nil, bandType: "Band_Duets", teamKey: id) }
 private let rankings = AppRoute.fullRankings(instrument: .lead, rankBy: "adjusted")
+private let comboRankings = AppRoute.fullComboRankings(
+    combo: RankingCombo(instruments: [.lead, .bass])!, rankBy: "adjusted"
+)
 private let bandRankings = AppRoute.bandRankings(bandType: "Band_Duets")
 private let allRivals = AppRoute.allRivals(scope: .song(instruments: ["Solo_Guitar"]))
 
@@ -102,6 +105,20 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(Page.compete.accepts(rival("r")))
     for route in [player("p"), band("b"), rankings, bandRankings, allRivals, AppRoute.rivals, .leaderboards] {
         #expect(!Page.compete.accepts(route), "\(route)")
+    }
+}
+
+/// UIKit keeps Compete while its instrument, combo and All Rivals destinations occupy
+/// the trailing stack; the native desktop retains its previous route classification.
+@Test func uikitCompeteAcceptsItsFullNavigationTrails() {
+    typealias Page = OnDemandSplitPolicy.ListPage
+    for route in [rankings, comboRankings, allRivals] {
+        #expect(Page.compete.accepts(route, renderer: .uikit), "\(route)")
+        #expect(!Page.compete.accepts(route, renderer: .desktop), "\(route)")
+        #expect(OnDemandSplitPolicy.cut(section: .compete, path: [route], renderer: .uikit)
+            == .init(list: [], detail: [route], page: .compete, renderer: .uikit))
+        #expect(OnDemandSplitPolicy.cut(section: .compete, path: [route], renderer: .desktop)?.page != .compete
+                || OnDemandSplitPolicy.cut(section: .compete, path: [route], renderer: .desktop)?.detail.isEmpty == true)
     }
 }
 
@@ -210,6 +227,23 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(OnDemandSplitPolicy.path(settingDetailTail: [], in: [], section: .leaderboards) == [])
 }
 
+/// A nested All Rivals row extends Compete's trailing stack, while a leading rival row
+/// still replaces the selected trailing root.
+@Test func competeAllRivalsKeepsItsNestedTrail() {
+    let path = [allRivals, rival("nested")]
+    #expect(OnDemandSplitPolicy.cut(section: .compete, path: path, renderer: .uikit)
+        == .init(list: [], detail: path, page: .compete, renderer: .uikit))
+    #expect(OnDemandSplitPolicy.path(
+        settingDetailTail: [rival("nested")], in: [allRivals], section: .compete, renderer: .uikit
+    ) == path)
+    #expect(OnDemandSplitPolicy.path(selecting: rival("leading"), in: path, section: .compete, renderer: .uikit)
+        == [rival("leading")])
+    #expect(OnDemandSplitPolicy.pathAfterListBack(path, section: .compete, renderer: .uikit) == [])
+    #expect(OnDemandSplitPolicy.cut(
+        section: .compete, path: [rankings, player("p")], renderer: .uikit
+    )?.cover == .overSplit)
+}
+
 /// Profiles are full pages (issue #352): opened from the list page one covers it; pushed
 /// in the trailing pane one widens the pane over it; anything else sits side by side.
 @Test func profilesCoverTheListPage() throws {
@@ -230,6 +264,27 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(cover(.songs, [detail, board]) == OnDemandSplitPolicy.Cover.none)
     #expect(cover(.songs, [detail, board, player("p")]) == .overSplit)
     #expect(cover(.rivals, [rival("r")]) == OnDemandSplitPolicy.Cover.none)
+}
+
+/// The selected account's footer covers any UIKit solo-account board split, not other Statistics routes.
+@Test func selectedBoardFooterCoversTheUIKitSplit() throws {
+    let board = try AppRoute.songLeaderboard(song("s"), .lead, 1)
+    let detail = try AppRoute.songDetail(song("s"))
+    let routes: [(FestivalSection, [AppRoute])] = [
+        (.leaderboards, [rankings, .statistics]),
+        (.compete, [rankings, .statistics]),
+        (.compete, [comboRankings, .statistics]),
+        (.songs, [detail, board, .statistics]),
+    ]
+    for (section, path) in routes {
+        #expect(OnDemandSplitPolicy.cut(section: section, path: path, renderer: .uikit)?.cover == .overSplit)
+    }
+    #expect(OnDemandSplitPolicy.cut(
+        section: .rivals, path: [rival("r"), .statistics], renderer: .uikit
+    )?.cover == OnDemandSplitPolicy.Cover.none)
+    #expect(OnDemandSplitPolicy.cut(
+        section: .leaderboards, path: [rankings, .statistics], renderer: .desktop
+    )?.cover == OnDemandSplitPolicy.Cover.none)
 }
 
 /// Back on the leading pane's page closes an open item first, keeping the list page;

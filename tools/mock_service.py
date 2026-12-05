@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import io
 import json
@@ -35,6 +36,12 @@ NOTIFICATION_HOLD_LIMIT_SECONDS = 28
 # see the reload spinner under a kept song header, and the last page fails with 500.
 SONG_LEADERBOARD_PAGING_ENTRIES = 100
 SLOW_SONG_LEADERBOARD_PAGE_SECONDS = 3
+SONG_LEADERBOARD_JUMP_PAGE_SECONDS = 8
+SONG_LEADERBOARD_JUMP_ACCOUNT = "fixture-page-jump"
+SONG_LEADERBOARD_JUMP_NAME = "Fixture Jump"
+SONG_LEADERBOARD_JUMP_RANK = 86
+SONG_LEADERBOARD_JUMP_SCORE = 91_500
+SONG_LEADERBOARD_JUMP_SEASON = 8
 # Longest `/__fixture__/hold-paths` hold (issue #430): a held Paths read is answered when
 # the test releases it or this many seconds after the hold began, so a test that dies
 # mid-hold never leaves the listener stalling path reads. 240 s covers the CI runner's
@@ -176,6 +183,8 @@ INSTRUMENTS = frozenset({
     "Solo_PeripheralCymbals", "Solo_PeripheralDrums",
 })
 BAND_TYPES = frozenset({"Band_Duets", "Band_Trios", "Band_Quad"})
+DENSE_SUGGESTIONS_ACCOUNT = "fixture-suggestions-dense"
+DENSE_SUGGESTIONS_SONG_COUNT = 108
 # `--large-rankings`: enough synthetic rows for multi-page pagers (48 pages of 25).
 LARGE_RANKINGS_ACCOUNTS = 1_200
 LARGE_RANKINGS_TEAMS = 600
@@ -217,12 +226,100 @@ def _large_catalogue_songs() -> list[dict]:
 
 LARGE_CATALOGUE_SONGS = _large_catalogue_songs()
 
+
+def _dense_suggestions_songs(distinct_artwork: bool = False) -> list[dict]:
+    """Give the large catalogue varied generated covers and staggered loopback arrivals.
+
+    Returns:
+        The large synthetic catalogue with either the original four cover motifs or
+        one generated cover per song, plus bounded query delays.
+    """
+    motifs = ("pulse", "orbit", "white", "ice")
+    return [
+        {
+            **song,
+            "albumArt": (
+                (
+                    f"/__fixture__/art/suggestion-{index + 1}.png"
+                    if distinct_artwork
+                    else f"/__fixture__/art/{motifs[index % len(motifs)]}.png"
+                ) +
+                f"?delayMs={(index % 5) * 40}"
+            ),
+        }
+        for index, song in enumerate(LARGE_CATALOGUE_SONGS)
+    ]
+
+
+def dense_suggestions_profile() -> dict:
+    """Build one selected player with a production-shaped score index for Suggestions.
+
+    Returns:
+        A compact player wire body with 432 scores across 108 synthetic songs and
+        all nine solo charts.
+    """
+    instrument_masks = (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x100)
+    scores = []
+    for song_index, song in enumerate(LARGE_CATALOGUE_SONGS):
+        for chart in range(4):
+            rank = 1 + ((song_index * 31) + chart * 47) % 480
+            full_combo = (song_index + chart) % 13 == 0
+            scores.append({
+                "si": song["songId"],
+                "ins": f"{instrument_masks[(song_index + chart * 2) % len(instrument_masks)]:02x}",
+                "sc": 100_000 if full_combo else 72_000 + ((song_index * 487) + chart * 213) % 27_900,
+                "acc": 1000 if full_combo else 880 + ((song_index * 7) + chart * 11) % 115,
+                "fc": full_combo,
+                "st": 6 if full_combo else 3 + ((song_index + chart) % 3),
+                "dif": 2 + ((song_index + chart) % 5),
+                "sn": 9 - ((song_index + chart) % 3),
+                "pct": rank / 500,
+                "rk": rank,
+                "te": 500,
+            })
+    return {
+        "accountId": DENSE_SUGGESTIONS_ACCOUNT,
+        "displayName": "Dense Suggestions Player",
+        "totalScores": len(scores),
+        "scores": scores,
+    }
+
+
 # `--long-titles`: `fixture-pulse` (scrollable Song Detail, Lead and Duos boards) with a
 # title wider than any navigation bar, so pinned-title width journeys can measure it.
 LONG_TITLE = (
     "Fixture Pulse: An Extraordinarily Long Synthetic Encore Title "
     "That Keeps Going Well Past Any Navigation Bar"
 )
+LONG_ROW_NAME = (
+    "Synthetic Player With An Extraordinarily Long Display Name "
+    "That Fills Every Available Row Column"
+)
+
+
+def _with_long_row_text(value, *, titles: bool = True):
+    """Copy a synthetic response and widen its visible row strings.
+
+    Args:
+        value: Fixture JSON object.
+        titles: Also replace title fields (catalogue, rival songs and notifications).
+
+    Returns:
+        A deep copy with synthetic long display names and optional long titles.
+    """
+    result = copy.deepcopy(value)
+    pending = [result]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if isinstance(item.get("displayName"), str):
+                item["displayName"] = LONG_ROW_NAME
+            if titles and isinstance(item.get("title"), str):
+                item["title"] = LONG_TITLE
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return result
 
 
 def _ranking_entry(rank: int, account_id: str, display_name: str) -> dict:
@@ -497,7 +594,29 @@ def _selected_song_band_entry(account_id: str | None, band_type: str) -> dict | 
     return selected
 
 
-def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) -> dict:
+def _dense_song_band_entries(band_type: str) -> list[dict]:
+    """Return one full synthetic board with a complete roster for its band size."""
+    from random import Random
+
+    size = {"Band_Duets": 2, "Band_Trios": 3, "Band_Quad": 4}[band_type]
+    instruments = sorted(INSTRUMENTS)
+    lineup = Random(31 + size)
+    rows = []
+    for rank in range(1, 26):
+        entry = _song_band_leaderboard_entry(rank, band_type)
+        key = f"fixture-dense-{size}-{rank}"
+        members = [
+            {**entry["members"][0], "accountId": f"{key}-{i}", "displayName": f"Fixture Member {rank} {i + 1}",
+             "instruments": lineup.sample(instruments, 2 if (rank + i) % 4 == 0 else 1),
+             "score": 94_500 - 350 * (rank - 1) - 100 * i}
+            for i in range(size)
+        ]
+        rows.append({**entry, "bandId": key, "teamKey": key, "members": members,
+                     "score": sum(member["score"] for member in members)})
+    return rows
+
+
+def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None, *, dense: bool = False) -> dict:
     """Song Detail's band previews for `GET /api/leaderboard/{songId}/bands/all`.
 
     `fixture-pulse` has two Duos rows; every other size and song is empty. A
@@ -508,6 +627,7 @@ def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) 
         song_id: Requested fixture song.
         top: Rows per band size (1-50).
         account_id: Optional selected player from the `accountId` query.
+        dense: Use all three populated synthetic boards for the anonymous rendering workload.
 
     Returns:
         A JSON-ready `{songId, showLeaderboardEntryTotals, bands}` object.
@@ -516,7 +636,9 @@ def _song_band_leaderboards_all(song_id: str, top: int, account_id: str | None) 
     for band_type in ("Band_Duets", "Band_Trios", "Band_Quad"):
         rows = ([_song_band_leaderboard_entry(rank, band_type) for rank in (1, 2)]
                 if song_id == "fixture-pulse" and band_type == "Band_Duets" else [])
-        selected = _selected_song_band_entry(account_id, band_type) if rows else None
+        if dense:
+            rows = _dense_song_band_entries(band_type)
+        selected = _selected_song_band_entry(account_id, band_type) if rows and not dense else None
         entries = rows[:top]
         bands.append({
             "bandType": band_type, "count": len(entries),
@@ -793,8 +915,14 @@ class FixtureServer(ThreadingHTTPServer):
         large_rankings: bool = False,
         large_catalogue: bool = False,
         long_titles: bool = False,
+        long_row_text: bool = False,
         service_info_discovery: bool = False,
+        shop_dense: bool = False,
+        dense_suggestions: bool = False,
+        distinct_suggestions_art: bool = False,
         song_leaderboard_paging: bool = False,
+        song_leaderboard_jump: bool = False,
+        dense_song_detail: bool = False,
     ) -> None:
         """Create a deterministic, bounded service fixture.
 
@@ -815,11 +943,20 @@ class FixtureServer(ThreadingHTTPServer):
             large_catalogue: Append 108 synthetic `fixture-song-{n}` songs (#, A–Z) to the
                 demo catalogue; their Lead charts serve the generic fixture leaderboard.
             long_titles: Retitle `fixture-pulse` with ``LONG_TITLE`` (wider than any bar).
+            long_row_text: Widen synthetic song, player and rival row text for truncation captures.
             service_info_discovery: Serve ``SERVICE_INFO_DISCOVERY`` (an update in the
                 registered-band discovery phase) instead of the idle Service Info body.
+            shop_dense: Add a third synthetic Shop offer for grid-density measurement.
+            dense_suggestions: Stagger four generated cover variants across the large
+                catalogue for selected-player Suggestions scroll and decode probes.
+            distinct_suggestions_art: Give every dense Suggestions song its own
+                deterministic generated PNG cache key and artwork pixels.
             song_leaderboard_paging: Give `fixture-pulse` Lead four full pages, delay every
                 page after the first by ``SLOW_SONG_LEADERBOARD_PAGE_SECONDS`` and fail the
                 last one with 500 (issue #316 paging journeys).
+            song_leaderboard_jump: A different four-page Lead board with a selected
+                player on a delayed, successful page 4 and different column widths on page 1.
+            dense_song_detail: Populate all nine charts and three band sizes on `fixture-pulse`.
         """
         if metadata_edge and (
             unpinned or rollover_on_read is not None or rollover_on_command
@@ -841,8 +978,14 @@ class FixtureServer(ThreadingHTTPServer):
         self.large_rankings = large_rankings
         self.large_catalogue = large_catalogue
         self.long_titles = long_titles
+        self.long_row_text = long_row_text
         self.service_info_discovery = service_info_discovery
+        self.shop_dense = shop_dense
+        self.dense_suggestions = dense_suggestions
+        self.distinct_suggestions_art = distinct_suggestions_art
         self.song_leaderboard_paging = song_leaderboard_paging
+        self.song_leaderboard_jump = song_leaderboard_jump
+        self.dense_song_detail = dense_song_detail
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
@@ -860,8 +1003,14 @@ class FixtureServer(ThreadingHTTPServer):
             "largeRankings": large_rankings,
             "largeCatalogue": large_catalogue,
             "longTitles": long_titles,
+            "longRowText": long_row_text,
             "serviceInfoDiscovery": service_info_discovery,
+            "shopDense": shop_dense,
+            "denseSuggestions": dense_suggestions,
+            "distinctSuggestionsArt": distinct_suggestions_art,
             "songLeaderboardPaging": song_leaderboard_paging,
+            "songLeaderboardJump": song_leaderboard_jump,
+            "denseSongDetail": dense_song_detail,
         }
         self._publication_reads = 0
         self._publication_id = 7
@@ -887,11 +1036,34 @@ class FixtureServer(ThreadingHTTPServer):
         self._shop_ready.set()
         self._empty_band_ready = threading.Event()
         self._empty_band_ready.set()
+        self.full_rankings_ready = {
+            key: threading.Event() for key in (
+                ("Solo_Guitar", 1, 25), ("Solo_Guitar", 2, 25), ("Solo_Drums", 1, 25), ("Solo_Guitar", 1, 10)
+            )
+        }
+        for ready in self.full_rankings_ready.values():
+            ready.set()
+        self.song_rivals_ready = {
+            account: threading.Event() for account in ("fixture-riv", "fixture-riv-503")
+        }
+        for ready in self.song_rivals_ready.values():
+            ready.set()
+        self.rivals_retry_reads: dict[str, int] = {}
         self._band_search_frozen = False
         self._path_hold_until = 0.0
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
         super().__init__(address, handler)
+
+    def record_rivals_retry_read(self, scope: str) -> None:
+        """Count one read in the failure fixture, independent of the hold."""
+        with self._lock:
+            self.rivals_retry_reads[scope] = self.rivals_retry_reads.get(scope, 0) + 1
+
+    def get_rivals_retry_reads(self) -> dict[str, int]:
+        """Return a coherent copy of the failure fixture's request counts."""
+        with self._lock:
+            return self.rivals_retry_reads.copy()
 
     def set_notification_phase(self, phase: str) -> None:
         """Release or hold only the synthetic notification retry account."""
@@ -1216,20 +1388,20 @@ def fixture_png(width: int, height: int, rows: list[bytes]) -> bytes:
     ) + chunk(b"IEND", b"")
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def fixture_artwork(name: str) -> bytes:
     """Generate original, deterministic PNG artwork without bundled album art.
 
     Args:
-        name: One of the three synthetic fixture artwork identifiers.
+        name: One of the synthetic fixture artwork identifiers.
 
     Returns:
-        128-by-128 RGBA PNG bytes for a branded motif or a pure-white cover.
+        128-by-128 RGBA PNG bytes for a branded motif or a light cover.
 
     Raises:
         ValueError: For names not in the fixture allowlist.
     """
-    if name not in ("pulse", "orbit", "white"):
+    if name not in ("pulse", "orbit", "white", "ice"):
         raise ValueError(f"Unknown fixture artwork: {name}")
     rows = []
     for y in range(128):
@@ -1237,11 +1409,49 @@ def fixture_artwork(name: str) -> bytes:
         for x in range(128):
             if name == "white":
                 row.extend((255, 255, 255, 255))
+            elif name == "ice":
+                row.extend((216, 240, 255, 255))
             else:
                 accent = ((x + y) // 16) % 2 if name == "pulse" else ((x - y) // 18) % 2
                 row.extend((26 + 20 * accent, 8 + (x * 55 // 127), 48 + (y * 70 // 127), 255))
         rows.append(bytes(row))
 
+    return fixture_png(128, 128, rows)
+
+
+@lru_cache(maxsize=DENSE_SUGGESTIONS_SONG_COUNT)
+def fixture_suggestions_artwork(index: int) -> bytes:
+    """Generate one distinct synthetic Suggestions cover.
+
+    Args:
+        index: One-based synthetic song cover index.
+
+    Returns:
+        A 128-by-128 RGBA PNG with stable, original geometric pixels.
+
+    Raises:
+        ValueError: For an index outside the bounded dense Suggestions catalogue.
+    """
+    if not 1 <= index <= DENSE_SUGGESTIONS_SONG_COUNT:
+        raise ValueError(f"Unknown Suggestions fixture artwork: {index}")
+    rows = []
+    for y in range(128):
+        row = bytearray(b"\x00")
+        for x in range(128):
+            ring = (x - 20 - index % 17) ** 2 + (y - 108 + index % 29) ** 2
+            stripe = ((x * (index % 11 + 2) + y * (index % 7 + 1)) // 19) % 3
+            pixel = (
+                18 + ((index * 37 + x * 2) % 112),
+                22 + ((index * 19 + y * 3 + stripe * 21) % 96),
+                38 + ((index * 53 + x + y) % 118),
+                255,
+            )
+            if 90**2 <= ring <= 96**2:
+                pixel = (244, 184 + index % 54, 74 + index % 31, 255)
+            elif stripe == 0 and (x + index) % 23 < 3:
+                pixel = (80 + index % 80, 190 + index % 44, 226 + index % 29, 255)
+            row.extend(pixel)
+        rows.append(bytes(row))
     return fixture_png(128, 128, rows)
 
 
@@ -1322,16 +1532,26 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if data:
             self.wfile.write(data)
 
-    def _art(self, name: str) -> None:
+    def _art(
+        self, name: str, delay_ms: int = 0, suggestions_index: int | None = None
+    ) -> None:
         """Serve artwork generated in memory without saving a cold-launch cache.
 
         Args:
             name: Valid fixture artwork identifier.
+            delay_ms: Bounded local-only arrival delay.
+            suggestions_index: Distinct dense-Suggestions cover number, if applicable.
 
         Returns:
             None; the PNG response is written to the local socket.
         """
-        data = fixture_artwork(name)
+        data = (
+            fixture_suggestions_artwork(suggestions_index)
+            if suggestions_index is not None
+            else fixture_artwork(name)
+        )
+        if delay_ms:
+            time.sleep(delay_ms / 1_000)
         self.send_response(200)
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(data)))
@@ -1491,6 +1711,40 @@ class FixtureHandler(BaseHTTPRequestHandler):
             else:
                 self.fixture.set_empty_band_held(phases == ["hold"])
                 self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/hold-full-rankings":
+            phases = query.get("phase", [])
+            targets = query.get("target", ["lead"])
+            keys = {"lead": ("Solo_Guitar", 1, 25), "next": ("Solo_Guitar", 2, 25),
+                    "drums": ("Solo_Drums", 1, 25), "overview": ("Solo_Guitar", 1, 10)}
+            if (set(query) - {"phase", "target"} or phases not in (["hold"], ["release"])
+                    or len(targets) != 1 or targets[0] not in keys):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                ready = self.fixture.full_rankings_ready[keys[targets[0]]]
+                if phases == ["hold"]:
+                    ready.clear()
+                else:
+                    ready.set()
+                self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/hold-song-rivals":
+            phases = query.get("phase", [])
+            targets = query.get("target", ["initial"])
+            accounts = {"initial": "fixture-riv", "retry": "fixture-riv-503"}
+            if (set(query) - {"phase", "target"} or phases not in (["hold"], ["release"])
+                    or len(targets) != 1 or targets[0] not in accounts):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                ready = self.fixture.song_rivals_ready[accounts[targets[0]]]
+                if phases == ["hold"]:
+                    ready.clear()
+                else:
+                    ready.set()
+                self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/rivals-retry-reads":
+            if query:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, self.fixture.get_rivals_retry_reads())
         elif path == "/__fixture__/band-search-freeze":
             phases = query.get("phase", [])
             if set(query) != {"phase"} or phases not in (["freeze"], ["recover"]):
@@ -1513,6 +1767,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(409, {"status": "shop_not_ready"})
         elif path == "/api/publication":
             self._json(200, self.fixture.publication())
+        elif path == "/__fixture__/shop-browser":
+            data = b"<!doctype html><html lang=en><title>Fixture Item Shop</title><h1>Fixture Item Shop</h1></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif path == "/api/features":
             self._json(200, {"appManual": False, "feedback": True})
         elif path.startswith("/api/feedback/"):
@@ -1576,6 +1837,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 if (player["displayName"].casefold().startswith(term) if len(term) <= 2
                     else term in player["displayName"].casefold())
             ]
+            if self.fixture.long_row_text:
+                matches = _with_long_row_text(matches, titles=False)
             self._json(200, {"results": matches[:limit]})
         elif path == "/api/bands/search":
             self._band_search(query)
@@ -1658,7 +1921,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         "expiresAt": "2024-02-05T00:00:00Z",
                     }],
                 })
-            elif account_id in {"fixture-player-1", "fixture-notify-aggregate"}:
+            elif account_id in {"fixture-player-1", "fixture-notify-aggregate", "fixture-notify-publication"}:
+                if account_id == "fixture-notify-publication" and self.fixture.publication_id == 7:
+                    limit = 1
                 self._json(200, {
                     "generatedAt": "2024-01-05T00:00:00Z", "expiresAfterHours": 72,
                     "sourceRunId": 1, "sourceCompletedAt": "2024-01-05T00:00:00Z",
@@ -1795,6 +2060,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 _band_ranking_entry(rank)
                 for rank in range(start + 1, min(start + page_size, total) + 1)
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "bandType": band_type, "rankBy": rank_by, "page": page,
                 "pageSize": page_size, "totalTeams": total, "entries": entries,
@@ -1961,12 +2228,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_pagination"})
                 return
             start = (page - 1) * page_size
+            entries = [
+                _combo_ranking_entry(rank, account_id, display_name)
+                for rank, (account_id, display_name) in enumerate(roster[start:start + page_size], start=start + 1)
+            ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "comboId": combo, "rankBy": rank_by, "page": page, "pageSize": page_size, "totalAccounts": total,
-                "entries": [
-                    _combo_ranking_entry(rank, account_id, display_name)
-                    for rank, (account_id, display_name) in enumerate(roster[start:start + page_size], start=start + 1)
-                ],
+                "entries": entries,
             })
         elif match := PLAYER_INSTRUMENT_RANKING.fullmatch(path):
             instrument, account_id = match.group(1), match.group(2)
@@ -2018,6 +2288,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if page < 1 or not 1 <= page_size <= 200:
                 self._json(400, {"status": "invalid_pagination"})
                 return
+            ready = self.fixture.full_rankings_ready.get((instrument, page, page_size))
+            if ready is not None and not ready.wait(timeout=25):
+                self._json(504, {"status": "fixture_full_rankings_hold_expired"})
+                return
             roster = [
                 ("fixture-player-1", "Fixture Player 1"),
                 ("fixture-player-2", "Fixture Player 2"),
@@ -2035,6 +2309,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 for rank, (account_id, display_name)
                 in enumerate(roster[start:start + page_size], start=start + 1)
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries, titles=False)
             self._json(200, {
                 "instrument": instrument, "rankBy": rank_by, "page": page,
                 "pageSize": page_size, "totalAccounts": total, "entries": entries,
@@ -2180,6 +2456,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         for i in range(2592)
                     ],
                 })
+            elif account_id == DENSE_SUGGESTIONS_ACCOUNT:
+                self._json(200, dense_suggestions_profile())
+            elif self.fixture.song_leaderboard_jump and account_id == SONG_LEADERBOARD_JUMP_ACCOUNT:
+                self._json(200, {
+                    "accountId": account_id, "displayName": SONG_LEADERBOARD_JUMP_NAME,
+                    "totalScores": 1, "scores": [{
+                        "si": "fixture-pulse", "ins": "01", "sc": SONG_LEADERBOARD_JUMP_SCORE,
+                        "acc": 980, "fc": True, "st": 5, "sn": SONG_LEADERBOARD_JUMP_SEASON,
+                        "rk": SONG_LEADERBOARD_JUMP_RANK, "te": SONG_LEADERBOARD_PAGING_ENTRIES,
+                    }],
+                })
             elif account_id in PLAYER_DEMO["profiles"]:
                 profile = PLAYER_DEMO["profiles"][account_id]
                 if (self.fixture.mismatched_shop_rollover
@@ -2206,7 +2493,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
                 "demo", "empty", "error", "shop-empty", "shop-error",
-                "shop-single", "art-error", "art-skip", "art-white"
+                "shop-single", "art-error", "art-skip", "art-white", "art-rail"
             ):
                 self._json(400, {"status": "unknown_fixture_scenario"})
                 return
@@ -2248,6 +2535,18 @@ class FixtureHandler(BaseHTTPRequestHandler):
                         SHOP_DEMO["songs"][1],
                     ],
                 }, '"fst-fixture-shop-white-v1"'
+            elif self.fixture.shop_dense and scenarios[0] == "demo":
+                shop, etag = {
+                    **SHOP_DEMO,
+                    "count": 3,
+                    "songs": [*SHOP_DEMO["songs"], {
+                        **SHOP_DEMO["songs"][0],
+                        "songId": "fixture-cadence",
+                        "title": "Fixture Cadence",
+                        "shopUrl": "https://www.fortnite.com/item-shop/jam-tracks/fixture-cadence",
+                        "isNew": False,
+                    }],
+                }, '"fst-fixture-shop-dense-v1"'
             else:
                 shop, etag = SHOP_DEMO, SHOP_ETAG
             pin = self.headers.get("X-FST-Publication-Id")
@@ -2260,14 +2559,48 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.fixture.record_shop_read()
         elif path in (
             "/__fixture__/art/pulse.png", "/__fixture__/art/orbit.png",
-            "/__fixture__/art/white.png",
+            "/__fixture__/art/white.png", "/__fixture__/art/ice.png",
         ):
-            self._art(path.split("/")[-1].removesuffix(".png"))
+            delay_values = query.get("delayMs", [])
+            if (set(query) - {"delayMs"}
+                    or len(delay_values) > 1
+                    or (delay_values and (
+                        not delay_values[0].isdigit()
+                        or not self.fixture.dense_suggestions
+                        or not 0 <= int(delay_values[0]) <= 200
+                    ))):
+                self._json(400, {"status": "invalid_fixture_art_delay"})
+                return
+            self._art(
+                path.split("/")[-1].removesuffix(".png"),
+                int(delay_values[0]) if delay_values else 0,
+            )
+        elif match := re.fullmatch(r"/__fixture__/art/suggestion-(\d+)\.png", path):
+            suggestions_index = int(match.group(1))
+            delay_values = query.get("delayMs", [])
+            if (
+                not self.fixture.dense_suggestions
+                or not self.fixture.distinct_suggestions_art
+                or not 1 <= suggestions_index <= DENSE_SUGGESTIONS_SONG_COUNT
+                or set(query) - {"delayMs"}
+                or len(delay_values) > 1
+                or (delay_values and (
+                    not delay_values[0].isdigit()
+                    or not 0 <= int(delay_values[0]) <= 200
+                ))
+            ):
+                self._json(400, {"status": "invalid_distinct_suggestions_art"})
+                return
+            self._art(
+                "",
+                int(delay_values[0]) if delay_values else 0,
+                suggestions_index=suggestions_index,
+            )
         elif path == "/api/songs":
             scenarios = query.get("scenario", ["demo"])
             if len(scenarios) != 1 or scenarios[0] not in (
                 "demo", "empty", "error", "shop-empty", "shop-error",
-                "shop-single", "art-error", "art-skip", "art-white"
+                "shop-single", "art-error", "art-skip", "art-white", "art-rail"
             ):
                 self._json(400, {"status": "unknown_fixture_scenario"})
                 return
@@ -2319,6 +2652,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     ],
                 }
                 etag = '"fst-fixture-art-skip-v1"'
+            elif scenarios[0] == "art-rail":
+                songs = {
+                    **DEMO_SONGS,
+                    "songs": [
+                        {**song, "albumArt": f"/__fixture__/art/{art}.png"}
+                        for song, art in zip(DEMO_SONGS["songs"], ("white", "ice"))
+                    ],
+                }
+                etag = '"fst-fixture-art-rail-v1"'
             elif scenarios[0] == "art-white":
                 songs = {
                     **DEMO_SONGS,
@@ -2332,10 +2674,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 }
                 etag = '"fst-fixture-art-white-v1"'
             elif self.fixture.large_catalogue:
-                rows = DEMO_SONGS["songs"] + LARGE_CATALOGUE_SONGS
+                catalogue = (
+                    _dense_suggestions_songs(self.fixture.distinct_suggestions_art)
+                    if self.fixture.dense_suggestions else LARGE_CATALOGUE_SONGS
+                )
+                rows = DEMO_SONGS["songs"] + catalogue
                 songs = {**DEMO_SONGS, "count": len(rows), "songs": rows}
-                etag = '"fst-fixture-large-catalogue-v1"'
-            elif self.fixture.long_titles:
+                etag = (
+                    (
+                        '"fst-fixture-dense-suggestions-distinct-art-v1"'
+                        if self.fixture.distinct_suggestions_art
+                        else '"fst-fixture-dense-suggestions-v1"'
+                    )
+                    if self.fixture.dense_suggestions
+                    else '"fst-fixture-large-catalogue-v1"'
+                )
+            elif self.fixture.long_titles or self.fixture.long_row_text:
                 rows = [
                     {**song, "title": LONG_TITLE} if song["songId"] == "fixture-pulse" else song
                     for song in DEMO_SONGS["songs"]
@@ -2344,6 +2698,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 etag = '"fst-fixture-long-titles-v1"'
             else:
                 songs, etag = DEMO_SONGS, SONGS_ETAG
+            if self.fixture.dense_song_detail and any(s["songId"] == "fixture-pulse" for s in songs["songs"]):
+                songs = {**songs, "songs": [
+                    {**s, "difficulty": {**s["difficulty"], "proGuitar": 4, "proBass": 3,
+                                         "proVocals": 2, "proDrums": 3, "proCymbals": 4}}
+                    if s["songId"] == "fixture-pulse" else s for s in songs["songs"]
+                ]}
+                etag = etag.removesuffix('"') + '-dense-detail"'
             pin = self.headers.get("X-FST-Publication-Id")
             if pin is not None and pin != str(self.fixture.publication_id):
                 self._json(409, {"status": "publication_changed"})
@@ -2407,7 +2768,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_query"})
                 return
             self._json(200, _song_band_leaderboards_all(
-                match.group(1), top, account_ids[0] if account_ids else None
+                match.group(1), top, account_ids[0] if account_ids else None,
+                dense=self.fixture.dense_song_detail and match.group(1) == "fixture-pulse",
             ))
         elif match := SONG_BAND_LEADERBOARD.fullmatch(path):
             song_id, band_type = match.groups()
@@ -2424,7 +2786,10 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if not 1 <= top <= 100 or offset < 0 or len(account_ids) > 1:
                 self._json(400, {"status": "invalid_pagination"})
                 return
-            if song_id == "fixture-pulse" and band_type == "Band_Duets":
+            dense = self.fixture.dense_song_detail and song_id == "fixture-pulse"
+            if dense:
+                all_entries = _dense_song_band_entries(band_type)
+            elif song_id == "fixture-pulse" and band_type == "Band_Duets":
                 # Ranks 1-29; rank 29 (page 2) is `fixture-player-1`'s band, the row
                 # Song Detail appends to its Duos preview, so its jump lands on a real
                 # row and the pinned footer can jump or open (#307). `--large-rankings`
@@ -2442,7 +2807,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
             # `selectedPlayerEntry` (the service's pure-read
             # `GetSongBandLeaderboardEntryForAccount`), pinned as the page footer.
             selected = (_selected_song_band_entry(account_ids[0] if account_ids else None, band_type)
-                        if all_entries else None)
+                        if all_entries and not dense else None)
             total = len(all_entries)
 
             entries = all_entries[offset:offset + top]
@@ -2494,16 +2859,20 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     "entries": entries,
                 })
                 return
-            paging = (self.fixture.song_leaderboard_paging
-                      and song_id == "fixture-pulse" and instrument == "Solo_Guitar")
-            if paging and offset > 0:
+            demo_lead = song_id == "fixture-pulse" and instrument == "Solo_Guitar"
+            paging = demo_lead and self.fixture.song_leaderboard_paging
+            jumping = demo_lead and self.fixture.song_leaderboard_jump
+            if jumping and offset == 75:
+                time.sleep(SONG_LEADERBOARD_JUMP_PAGE_SECONDS)
+            elif paging and offset > 0:
                 time.sleep(SLOW_SONG_LEADERBOARD_PAGE_SECONDS)
                 if offset >= SONG_LEADERBOARD_PAGING_ENTRIES - top:
                     self._json(500, {"status": "fixture_page_failed"})
                     return
-            last_rank = SONG_LEADERBOARD_PAGING_ENTRIES if paging else 26
+            last_rank = SONG_LEADERBOARD_PAGING_ENTRIES if paging or jumping else 26
+            dense = self.fixture.dense_song_detail and song_id == "fixture-pulse"
             ranks = (range(offset + 1, min(offset + top, last_rank) + 1)
-                     if instrument == "Solo_Guitar" else ())
+                     if dense or instrument == "Solo_Guitar" else ())
             entries = [
                 {
                     "accountId": f"fixture-player-{rank}",
@@ -2517,6 +2886,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 }
                 for rank in ranks
             ]
+            if self.fixture.long_row_text:
+                entries = _with_long_row_text(entries)
+            if jumping:
+                for entry in entries:
+                    entry["score"] += 100
+                    if entry["rank"] == SONG_LEADERBOARD_JUMP_RANK:
+                        entry.update(
+                            accountId=SONG_LEADERBOARD_JUMP_ACCOUNT, displayName=SONG_LEADERBOARD_JUMP_NAME,
+                            score=SONG_LEADERBOARD_JUMP_SCORE, accuracy=980_000,
+                            season=SONG_LEADERBOARD_JUMP_SEASON,
+                        )
             if (self.fixture.mismatched_shop_rollover
                     and self.fixture.publication_id == 8
                     and song_id == "fixture-pulse"
@@ -2524,9 +2904,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 for entry in entries:
                     if entry["rank"] == 2:
                         entry["score"] = ROLLOVER_PLAYER_2_LEAD_SCORE
-            total = (SONG_LEADERBOARD_PAGING_ENTRIES if paging
-                     else 26 if instrument == "Solo_Guitar" else 0)
-            if song_id == "fixture-pulse" and instrument == "Solo_Drums":
+            total = last_rank if dense or instrument == "Solo_Guitar" else 0
+            if not dense and song_id == "fixture-pulse" and instrument == "Solo_Drums":
                 total = 1
                 if offset == 0:
                     entries = [{
@@ -2569,12 +2948,19 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _rival_detail_body(token, rival_id, scenario))
+            body = _rival_detail_body(token, rival_id, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := RIVALS_LIST.fullmatch(path):
             account_id, token = match.groups()
             if query:
                 self._json(400, {"status": "invalid_rivals_query"})
                 return
+            if account_id == "fixture-riv-503":
+                self.fixture.record_rivals_retry_read(f"song:{token}")
+            if token == "Solo_Guitar" and (ready := self.fixture.song_rivals_ready.get(account_id)):
+                if not ready.wait(timeout=25):
+                    self._json(504, {"status": "fixture_song_rivals_hold_expired"})
+                    return
             scenario = _rivals_scenario(account_id)
             if token == "all" and scenario == "frozen":
                 self._json(200, _frozen_rivals_all(account_id))
@@ -2587,7 +2973,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _rivals_list_body(token, scenario))
+            body = _rivals_list_body(token, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := LEADERBOARD_RIVALS_DETAIL.fullmatch(path):
             account_id, instrument, rival_id = match.groups()
             rank_bys = query.get("rankBy", ["totalscore"])
@@ -2605,16 +2992,16 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(
-                200,
-                _leaderboard_rival_detail_body(instrument, rank_bys[0], rival_id, scenario),
-            )
+            body = _leaderboard_rival_detail_body(instrument, rank_bys[0], rival_id, scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         elif match := LEADERBOARD_RIVALS_LIST.fullmatch(path):
             account_id, instrument = match.groups()
             rank_bys = query.get("rankBy", ["totalscore"])
             if set(query) - {"rankBy"} or len(rank_bys) != 1:
                 self._json(400, {"status": "invalid_rivals_query"})
                 return
+            if account_id == "fixture-riv-503":
+                self.fixture.record_rivals_retry_read(f"leaderboard:{instrument}:{rank_bys[0]}")
             scenario = _rivals_scenario(account_id)
             if scenario == "unavailable":
                 self.send_response(503)
@@ -2624,7 +3011,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            self._json(200, _leaderboard_rivals_body(instrument, rank_bys[0], scenario))
+            body = _leaderboard_rivals_body(instrument, rank_bys[0], scenario)
+            self._json(200, _with_long_row_text(body) if self.fixture.long_row_text else body)
         else:
             self._json(404, {"status": "not_found"})
 
@@ -2728,6 +3116,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             for band in BAND_SEARCH_CANDIDATES
             if any(member_term in member["displayName"].casefold() for member in band["members"])
         ][:int(sizes[0])]
+        if self.fixture.long_row_text:
+            results = _with_long_row_text(results, titles=False)
         self._json(200, {
             "query": terms[0], "normalizedQuery": term, "bandType": None, "comboId": None,
             "rankBy": "adjusted", "page": 1, "pageSize": int(sizes[0]),
@@ -2811,22 +3201,51 @@ def main() -> None:
         help="append 108 synthetic songs (#, A-Z) for scrolling/section-index captures",
     )
     parser.add_argument(
+        "--dense-suggestions", action="store_true",
+        help="with --large-catalogue, select 108 scored songs, four cover motifs, and 0-160 ms loopback art arrivals",
+    )
+    parser.add_argument(
+        "--distinct-suggestions-art", action="store_true",
+        help="with --dense-suggestions, serve 108 distinct generated per-song PNG cache keys",
+    )
+    parser.add_argument(
         "--long-titles", action="store_true",
         help="retitle fixture-pulse wider than any bar for pinned-title width journeys",
+    )
+    parser.add_argument(
+        "--long-row-text", action="store_true",
+        help="widen synthetic song, player and rival rows for native truncation captures",
     )
     parser.add_argument(
         "--service-info-discovery", action="store_true",
         help="serve an updating Service Info body in the registered-band discovery phase",
     )
     parser.add_argument(
+        "--shop-dense", action="store_true",
+        help="add a third Shop offer for physical grid-density measurement",
+    )
+    board_modes = parser.add_mutually_exclusive_group()
+    board_modes.add_argument(
+        "--dense-song-detail", action="store_true",
+        help="fixture-pulse: nine solo top tens, three band top tens with complete rosters, and their full boards",
+    )
+    board_modes.add_argument(
         "--song-leaderboard-paging", action="store_true",
         help="fixture-pulse Lead: four pages, later pages slow, the last one fails (500)",
+    )
+    board_modes.add_argument(
+        "--song-leaderboard-jump", action="store_true",
+        help="fixture-pulse Lead: a delayed successful page 4 holds the fixture-page-jump account",
     )
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("port must be between 0 (OS-assigned) and 65535")
     if args.rollover_on_read is not None and args.rollover_on_read < 2:
         parser.error("rollover-on-read must be at least 2")
+    if args.dense_suggestions and not args.large_catalogue:
+        parser.error("dense Suggestions requires --large-catalogue")
+    if args.distinct_suggestions_art and not args.dense_suggestions:
+        parser.error("distinct Suggestions art requires --dense-suggestions")
     one_shot_count = sum((
         args.stop_after_first_songs, args.stop_after_first_score,
         args.stop_after_first_shop,
@@ -2857,8 +3276,14 @@ def main() -> None:
         large_rankings=args.large_rankings,
         large_catalogue=args.large_catalogue,
         long_titles=args.long_titles,
+        long_row_text=args.long_row_text,
         service_info_discovery=args.service_info_discovery,
+        shop_dense=args.shop_dense,
+        dense_suggestions=args.dense_suggestions,
+        distinct_suggestions_art=args.distinct_suggestions_art,
         song_leaderboard_paging=args.song_leaderboard_paging,
+        song_leaderboard_jump=args.song_leaderboard_jump,
+        dense_song_detail=args.dense_song_detail,
     ) as server:
         print(f"Local test fixture service on 127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

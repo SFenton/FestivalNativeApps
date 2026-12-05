@@ -35,7 +35,7 @@ apple/Sources/FestivalUI/
                   FestivalSession.swift                             → Lane P (Profile); others add FestivalSession+<Feature>.swift
   Design/         GlassSurface, SectionHeader, InstrumentIcon       → orchestrator (Lane A may add new files)
   Background/     everything                                        → Lane B (Background)
-  Common/         status views, ComingSoonView                      → Lane A
+  Common/         status views                                      → Lane A
   Features/Songs, SongDetail, Shop                                  → Lane S (Songs)
   Features/Profile                                                  → Lane P (Profile)
   Features/Leaderboards, SongLeaderboard                            → Lane L (Leaderboards)
@@ -59,6 +59,16 @@ tools/**                      → orchestrator
 ---
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
+
+- **iPhone ProMotion 120 Hz:** `UKNativeDragRate` and `UKIdentityReuse` now provide the shared scroll owners for the 12 measured pages; gates, reproducible commands and the retained device result live in the [device perf runbook](.agents/testing/apple/device-perf.md).
+
+- **Suggestions continuity:** compact filtered batches and fast continuation keep rendered identity stable without changing filter eligibility; durable rules are in [Suggestions on iOS](.agents/pages/suggestions/ios.md).
+
+- **Duo fold/split continuity:** `UKScrollReflowCoordinator` preserves the named reading position across supported pose changes; the shared rule is [reflow motion](.agents/patterns/reflow-motion.md).
+
+- **D07 Profile:** use matched physical Duo Release traces to show fewer scroll hitches with equivalent content, gestures, card layout and reachability; hinge-motion evidence alone does not close the item.
+
+- **D18 Instrument Rankings:** compare matching physical Duo Release traces through both Leaderboards and Compete entrances, preserving selection, pagination and accessibility order; also bind the Drawer/First Run to the shared drag-rate owner when their scrollers are ready, and treat Song Leaderboard masked-late frames as report-only until a measured follow-up.
 
 - **UIKit Licenses (local lane):** The empty-dependency note remeasures when its pane narrows. In the actual Duo book pose, it now draws all four lines instead of clipping the last two. The Settings typography spacing still differs from SwiftUI.
 

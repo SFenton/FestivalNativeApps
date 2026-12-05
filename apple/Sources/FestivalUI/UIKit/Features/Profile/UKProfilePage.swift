@@ -13,7 +13,7 @@ import UIKit
 /// A section that depends on its width conforms to ``UKWidthDependent``; the page passes the
 /// column width to every section before Auto Layout sizes it and again when width or pose changes.
 @MainActor
-class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKPageToolsProviding {
+class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKPageToolsProviding, UKScrollReflowSource {
     /// The screen's context.
     let context: UKContext
     /// The scrolling surface.
@@ -26,7 +26,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     private(set) var quickLinkViews: [(section: QuickLinkSection, view: UIView)] = []
     /// Window layout and observation helpers.
     let observations = UKObservationBag()
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var stateView: UIView?
     private var centreOffset: NSLayoutConstraint?
     private var widthConstraint: NSLayoutConstraint?
@@ -64,7 +64,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: scrollView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -96,6 +96,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
             _ = context.shell?.layout
             view.setNeedsLayout()
         }
+        ukRegisterScrollReflow(scrollView, source: self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -115,10 +116,10 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        pageTopScrollEdge?.layout()
         updateMargins()
         columnDidLayout()
         quickLinks?.scrollViewDidScroll()
+        scrollView.ukScrollReflowLayoutDidFinish()
     }
 
     private func columnDidLayout() {
@@ -232,6 +233,23 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         quickLinks?.scrollViewDidScroll()
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        UKScrollReflowStack.position(
+            in: scrollView,
+            sections: column.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "profile-section:\($0.offset)", $0.element)
+            }
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
     // MARK: Page tools

@@ -12,7 +12,8 @@ import UIKit
 /// and dismisses the sheet. Rows are decorated like the SwiftUI rows: media rail, marquee
 /// title, bold-run message, colour-coded flag chips and the unread dot / chevron column.
 @MainActor
-final class UKNotificationsViewController: UIViewController, UICollectionViewDelegate, UKModalScrollProviding {
+final class UKNotificationsViewController:
+    UIViewController, UICollectionViewDelegate, UKModalScrollProviding, UKScrollReflowSource {
     private enum Section: Hashable { case new, older, allRead }
 
     private let session: FestivalSession
@@ -28,10 +29,13 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
+    private var reuseIdentifiers = UKIdentityReusePool<String>(
+        identifierPrefix: "UKNotificationCell", capacity: 60
+    )
     private var startsAtCoverPinLine = false
+    private var needsVisibleEntrance = false
 
     var ukModalScrollView: UIScrollView? { collection }
-    var ukModalRampOverride: CGFloat? { 0 }
 
     /// Creates the page.
     ///
@@ -81,7 +85,10 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             return NSCollectionLayoutSection.list(using: list, layoutEnvironment: environment)
         }
         collection = UKNotificationsCollectionView(frame: .zero, collectionViewLayout: layout)
-        collection.didLayOutRows = { [weak self] in self?.updatePinnedRows() }
+        collection.didLayOutRows = { [weak self] in
+            self?.collection.ukScrollReflowLayoutDidFinish()
+            self?.updatePinnedRows()
+        }
         if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = true }
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
@@ -90,18 +97,24 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.accessibilityIdentifier = "fst.notifications.list"
         view.addSubview(collection)
+        ukRegisterScrollReflow(collection, source: self)
         NSLayoutConstraint.activate([
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor), collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collection.topAnchor.constraint(equalTo: view.topAnchor), collection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        let cell = UICollectionView.CellRegistration<UKNotificationCell, String> { [unowned self] cell, _, id in
-            guard let notification = notificationsByID[id] else { return }
+        reuseIdentifiers.allIdentifiers.forEach {
+            collection.register(UKNotificationCell.self, forCellWithReuseIdentifier: $0)
+        }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [unowned self] collection, indexPath, id in
+            let identifier = reuseIdentifiers.identifier(for: id)
+            let cell = collection.dequeueReusableCell(
+                withReuseIdentifier: identifier, for: indexPath
+            ) as! UKNotificationCell
+            guard let notification = notificationsByID[id] else { return cell }
             cell.configure(notification: notification, isUnread: unread.contains(id), session: session) { [weak self] in
                 Task { await self?.open(notification) }
             }
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { collection, indexPath, id in
-            collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
+            return cell
         }
         let header = UICollectionView.SupplementaryRegistration<UKNotificationHeader>(elementKind: UICollectionView.elementKindSectionHeader) {
             [unowned self] view, _, indexPath in
@@ -123,6 +136,49 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         Task { await center.refresh(session: session) }
     }
 
+    /// Captures the leading visible notification for a fold reflow.
+    ///
+    /// - Parameter scrollView: The registered Notifications collection.
+    /// - Returns: A stable notification anchor and its viewport offset.
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let id = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return ("notification:\(id)", frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    /// Resolves a previously captured notification after reflow.
+    ///
+    /// - Parameters:
+    ///   - anchor: The captured notification.
+    ///   - scrollView: The registered Notifications collection.
+    /// - Returns: The current content frame, or `nil` after the row was removed.
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView,
+              let id = dataSource.snapshot().itemIdentifiers.first(where: {
+                  anchor.identifier == "notification:\($0)"
+              }),
+              let indexPath = dataSource.indexPath(for: id) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
+    }
+
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         let layout = ukWindowLayout
@@ -130,6 +186,14 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
         if startsAtCoverPinLine != startsAtPinLine {
             startsAtCoverPinLine = startsAtPinLine
             collection.collectionViewLayout.invalidateLayout()
+        }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if needsVisibleEntrance {
+            needsVisibleEntrance = false
+            if !collection.isHidden { fadeInRows() }
         }
     }
 
@@ -208,12 +272,14 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             snapshot.appendSections([section])
             snapshot.appendItems(older, toSection: section)
         }
-        let first = dataSource.snapshot().itemIdentifiers.isEmpty
+        snapshot.itemIdentifiers.forEach { _ = reuseIdentifiers.identifier(for: $0) }
+        let existing = Set(dataSource.snapshot().itemIdentifiers)
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
         dataSource.apply(snapshot, animatingDifferences: false)
-        var reconfigure = snapshot
-        reconfigure.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource.apply(reconfigure, animatingDifferences: false)
-        if first { fadeInRows() }
+        if existing.isEmpty {
+            if view.window == nil { needsVisibleEntrance = true }
+            else { fadeInRows() }
+        }
     }
 
     private func updatePinnedRows() {
@@ -229,9 +295,13 @@ final class UKNotificationsViewController: UIViewController, UICollectionViewDel
             header.setLift(lift)
             if frame.minY - lift <= pinLine + 1 { edge = max(edge, frame.maxY - lift) }
         }
+        let fade = PinnedHeaderEdgeFade.height(
+            hardEdge: UKAccessibility.hardEdge(collection.traitCollection)
+        )
+        let fadeDepth = PinnedHeaderEdgeFade.depth(scrollOffset: pinLine, fade: fade)
         for case let row as UKNotificationCell in collection.visibleCells {
             let frame = row.convert(row.bounds, to: collection)
-            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, scrollOffset: pinLine)
+            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth)
         }
     }
 
@@ -330,7 +400,7 @@ final class UKNotificationHeader: UICollectionReusableView {
 /// with bold runs, flag chips, and the trailing unread dot / chevron column. The row reads as
 /// one element, "title. message", followed by the flag labels.
 @MainActor
-final class UKNotificationCell: UKSelfSizingCell {
+final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private enum Layout {
         static let horizontalInset: CGFloat = 16
         static let verticalInset: CGFloat = 21 // SwiftUI row padding (6) plus the plain List's inset (15).
@@ -340,10 +410,17 @@ final class UKNotificationCell: UKSelfSizingCell {
         static let unreadDiameter: CGFloat = 9 + 2 // Include the outward half of the 2 pt stroke.
     }
 
+    struct BindingKey: Equatable {
+        let notification: AppNotification
+        let isUnread: Bool
+        let session: ObjectIdentifier
+        let traits: UKRenderedTraitInputs
+    }
+
     /// Web `UNREAD_DOT_COLOR` (#FACC15).
     static let unreadDot = UIColor(red: 250 / 255, green: 204 / 255, blue: 21 / 255, alpha: 1)
     private let rail = UIView()
-    private let title = UKMarqueeLabel("", font: UKFont.font(.headline, weight: nil), color: BrandUIColors.textPrimary)
+    private let title = UKRowLabel("", font: UKFont.font(.headline, weight: nil))
     private let message = UKLabel(style: .subheadline)
     private let flags = UKNotificationFlagsView()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
@@ -355,6 +432,17 @@ final class UKNotificationCell: UKSelfSizingCell {
     private let proxy = UKRowAccessibilityView()
     private var proxyLabel = ""
     private var proxyID = ""
+    private var railMedia: NotificationMedia?
+    private var railSession: ObjectIdentifier?
+    var ukLastBindingKey: BindingKey?
+    private var boundSession: FestivalSession?
+
+    #if DEBUG
+    private(set) var debugFullConfigureCount = 0
+    private(set) var debugRailReplacementCount = 0
+    var debugRailContent: UIView? { railContent }
+    var debugUnreadDotIsHidden: Bool { dot.isHidden }
+    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -402,6 +490,10 @@ final class UKNotificationCell: UKSelfSizingCell {
         contentView.addSubview(proxy)
         // The row reads as the one proxy button; its title, message and chips are not separate stops.
         accessibilityElements = [proxy]
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (cell: UKNotificationCell, _) in
+            cell.rebindForTraitChange()
+        }
     }
 
     override func layoutSubviews() {
@@ -435,15 +527,26 @@ final class UKNotificationCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        railContent?.removeFromSuperview()
-        railContent = nil
-        edgeFade.updateRow(top: 0, edge: nil, scrollOffset: 0)
+        edgeFade.updateRow(top: 0, edge: nil, depth: 0)
         hiddenInCut = false
         proxy.onActivate = nil
+        layoutProxy()
     }
 
     /// Binds a notification.
     func configure(notification: AppNotification, isUnread: Bool, session: FestivalSession, open: @escaping () -> Void) {
+        let key = BindingKey(
+            notification: notification,
+            isUnread: isUnread,
+            session: ObjectIdentifier(session),
+            traits: UKRenderedTraitInputs(traitCollection)
+        )
+        proxy.onActivate = open
+        boundSession = session
+        guard ukBindingDidChange(key) else { return }
+        #if DEBUG
+        debugFullConfigureCount += 1
+        #endif
         title.text = notification.title
         message.attributedText = Self.message(notification.messageParts, traits: message.traitCollection)
         flags.configure(notification: notification)
@@ -453,13 +556,22 @@ final class UKNotificationCell: UKSelfSizingCell {
         setRail(notification.media, session: session)
         proxyLabel = NotificationRow.accessibilityLabel(notification)
         proxyID = "fst.notifications.row.\(notification.id)"
-        proxy.onActivate = open
         setNeedsLayout()
     }
 
+    private func rebindForTraitChange() {
+        guard let bindingKey = ukLastBindingKey, let boundSession, let open = proxy.onActivate else { return }
+        configure(
+            notification: bindingKey.notification,
+            isUnread: bindingKey.isUnread,
+            session: boundSession,
+            open: open
+        )
+    }
+
     /// Fades the row beneath the heading and skips wholly covered stops.
-    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, scrollOffset: CGFloat) {
-        edgeFade.updateRow(top: frame.minY, edge: edge, scrollOffset: scrollOffset)
+    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        edgeFade.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
         let hidden = PinnedHeaderEdgeFade.hiddenInCut(
             rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
         )
@@ -469,12 +581,19 @@ final class UKNotificationCell: UKSelfSizingCell {
         }
     }
 
+    #if DEBUG
+    /// Number of Core Animation writes issued by the row fade.
+    var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    #endif
+
     private func layoutProxy() {
         proxy.set(identifier: proxyID, label: proxyLabel, traits: .button,
                   frame: contentView.bounds, exposed: !hiddenInCut)
     }
 
     private func setRail(_ media: NotificationMedia, session: FestivalSession) {
+        let sessionID = ObjectIdentifier(session)
+        guard railMedia != media || railSession != sessionID else { return }
         railContent?.removeFromSuperview()
         let content: UIView
         switch media {
@@ -502,6 +621,11 @@ final class UKNotificationCell: UKSelfSizingCell {
             rail.heightAnchor.constraint(greaterThanOrEqualTo: content.heightAnchor),
         ])
         railContent = content
+        railMedia = media
+        railSession = sessionID
+        #if DEBUG
+        debugRailReplacementCount += 1
+        #endif
     }
 
     private static func iconGrid(_ instruments: [Instrument]) -> UIView {
@@ -571,12 +695,18 @@ final class UKNotificationFlagsView: UIStackView {
     }
     private var flows: [UKChipFlowView] = []
     private var iconWidth: [ObjectIdentifier: CGFloat] = [:]
+    private var groups: [NotificationFlagGroup] = []
+    private var kinds: [NotificationFlagKind] = []
+    private var measuredSize: UIContentSizeCategory?
 
     init() {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 4
         translatesAutoresizingMaskIntoConstraints = false
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKNotificationFlagsView, _) in
+            if view.measuredSize != nil { view.rebuildFlags() }
+        }
     }
 
     @available(*, unavailable)
@@ -588,11 +718,21 @@ final class UKNotificationFlagsView: UIStackView {
 
     /// Binds a notification's flags.
     func configure(notification: AppNotification) {
+        let nextKinds = notification.flagGroups.isEmpty ? notification.flags : []
+        guard measuredSize != traitCollection.preferredContentSizeCategory
+                || groups != notification.flagGroups || kinds != nextKinds else { return }
+        groups = notification.flagGroups
+        kinds = nextKinds
+        rebuildFlags()
+    }
+
+    private func rebuildFlags() {
+        measuredSize = traitCollection.preferredContentSizeCategory
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         flows = []
         iconWidth = [:]
-        if !notification.flagGroups.isEmpty {
-            for group in notification.flagGroups {
+        if !groups.isEmpty {
+            for group in groups {
                 let icon = UKInstrumentIconView(group.instrument, size: 20, hidesFromAccessibility: true)
                 icon.setContentHuggingPriority(.required, for: .horizontal)
                 let flow = UKChipFlowView(kinds: group.flags)
@@ -604,8 +744,8 @@ final class UKNotificationFlagsView: UIStackView {
                 addArrangedSubview(line)
                 flows.append(flow)
             }
-        } else if !notification.flags.isEmpty {
-            let flow = UKChipFlowView(kinds: notification.flags)
+        } else if !kinds.isEmpty {
+            let flow = UKChipFlowView(kinds: kinds)
             addArrangedSubview(flow)
             flows.append(flow)
         }

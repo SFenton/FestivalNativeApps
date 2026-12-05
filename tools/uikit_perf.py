@@ -176,7 +176,8 @@ def run_paths(out: Path, round_number: int, app: str, name: str) -> tuple[Path, 
 
 
 def launch_env(surface: Surface, result: Path, settle: float, base_url: str | None, seconds: float = 8.0,
-               speed: float = 900.0) -> dict[str, str]:
+               speed: float = 900.0, layer_census: bool = False,
+               extra: dict[str, str] | None = None) -> dict[str, str]:
     """The ``SIMCTL_CHILD_`` environment of one measured launch.
 
     Args:
@@ -186,6 +187,8 @@ def launch_env(surface: Surface, result: Path, settle: float, base_url: str | No
         base_url: Fixture service origin, or None for the public service.
         seconds: Length of each idle and scroll run.
         speed: Scroll speed in points per second.
+        layer_census: Whether to request an end-of-window Debug layer census.
+        extra: Opt-in Debug probe keys, applied after the surface environment.
 
     Returns:
         Environment entries for ``simctl launch``.
@@ -198,6 +201,10 @@ def launch_env(surface: Surface, result: Path, settle: float, base_url: str | No
         "FST_PERF_AUTORUN": f"{settle:g}", "FST_PERF_FILE": str(result), "FST_PERF_NAME": surface.name,
         "FST_PERF_SECONDS": f"{seconds:g}", "FST_PERF_SPEED": f"{speed:g}",
     })
+    if layer_census:
+        env["FST_PERF_LAYER_CENSUS"] = "1"
+    if extra:
+        env.update(extra)
     return {f"SIMCTL_CHILD_{k}": v for k, v in env.items()}
 
 
@@ -259,16 +266,29 @@ def reference_apple_dir(worktree: Path) -> Path:
     return worktree / "apple"
 
 
-def fixture_args(large: bool = True) -> list[str]:
+def fixture_args(
+    large: bool = True, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+) -> list[str]:
     """Arguments of the fixture service.
 
     Args:
         large: Pad the Songs catalogue (108 more songs) and the rankings so the lists are long.
+        dense_suggestions: Vary and stagger the large catalogue's artwork for Suggestions.
+        distinct_suggestions_art: Give every dense Suggestions song a unique PNG.
 
     Returns:
         ``mock_service.py`` arguments (an OS-assigned port).
     """
-    return ["--port", "0", *(["--large-catalogue", "--large-rankings"] if large else [])]
+    args = ["--port", "0", *(["--large-catalogue", "--large-rankings"] if large else [])]
+    if dense_suggestions:
+        if not large:
+            raise ValueError("--dense-suggestions requires a large fixture")
+        args.append("--dense-suggestions")
+    elif distinct_suggestions_art:
+        raise ValueError("--distinct-suggestions-art requires a dense Suggestions fixture")
+    if distinct_suggestions_art:
+        args.append("--distinct-suggestions-art")
+    return args
 
 
 def parse_fixture_port(line: str) -> int | None:
@@ -310,11 +330,15 @@ def build_apps(apps: list[str], swiftui_apple: Path | None) -> int:
 
 
 @contextmanager
-def fixture_service(enabled: bool):
+def fixture_service(
+    enabled: bool, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+):
     """Run the fixture service for a block.
 
     Args:
         enabled: False yields None (the public service is used).
+        dense_suggestions: Stagger generated Suggestions artwork arrivals.
+        distinct_suggestions_art: Serve 108 generated per-song cover images.
 
     Yields:
         The service origin (``http://127.0.0.1:<port>``) or None.
@@ -322,7 +346,13 @@ def fixture_service(enabled: bool):
     if not enabled:
         yield None
         return
-    process = subprocess.Popen([sys.executable, str(TOOLS_DIR / "mock_service.py"), *fixture_args()],
+    process = subprocess.Popen([
+        sys.executable, str(TOOLS_DIR / "mock_service.py"),
+        *fixture_args(
+            dense_suggestions=dense_suggestions,
+            distinct_suggestions_art=distinct_suggestions_art,
+        ),
+    ],
                                stdout=subprocess.PIPE, text=True)
     try:
         port = parse_fixture_port(process.stdout.readline())
@@ -341,7 +371,8 @@ def simctl(*args: str, env: dict[str, str] | None = None, check: bool = True) ->
 
 
 def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, out: Path, settle: float,
-            base_url: str | None, seconds: float) -> bool:
+            base_url: str | None, seconds: float, speed: float, layer_census: bool,
+            extra_env: dict[str, str]) -> bool:
     """One measured run: fresh install, sampler, launch, wait for the app's last line.
 
     Args:
@@ -353,6 +384,9 @@ def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, o
         settle: Settle seconds.
         base_url: Fixture origin or None.
         seconds: Seconds per idle or scroll run.
+        speed: Committed points per second requested by the display-link driver.
+        layer_census: Whether each completed window reports its layer tree.
+        extra_env: Debug-only perf switches added to the launch environment.
 
     Returns:
         Whether the app finished its run in time.
@@ -367,7 +401,8 @@ def run_one(udid: str, app: AppUnderTest, surface: Surface, round_number: int, o
                                 "--executable", app.executable, "--out", str(samples)])
     ok = False
     try:
-        env = {**ios_sim._env(), **launch_env(surface, result, settle, base_url, seconds)}
+        env = {**ios_sim._env(), **launch_env(surface, result, settle, base_url, seconds,
+                                               speed=speed, layer_census=layer_census, extra=extra_env)}
         simctl("launch", udid, app.bundle_id, env=env)
         deadline = time.time() + run_budget(surface, settle, seconds)
         while time.time() < deadline:
@@ -397,13 +432,28 @@ def run_all(args: argparse.Namespace, surfaces: list[Surface], out: Path) -> int
     udid = ios_sim.resolve_device(FAMILIES[args.family])
     apps = [a.strip() for a in args.apps.split(",") if a.strip()]
     failures = 0
-    with ios_sim.sim_lock(udid, f"uikit perf {args.family}"), fixture_service(not args.live) as base_url:
+    extra_env = {}
+    if args.cold_scroll:
+        extra_env["FST_PERF_COLD_SCROLL"] = "1"
+    if args.reverse_every:
+        extra_env["FST_PERF_REVERSE_EVERY"] = f"{args.reverse_every:g}"
+    if args.suggestions_interrupt:
+        extra_env["FST_PERF_SUGGESTIONS_INTERRUPT"] = args.suggestions_interrupt
+    if args.probe_continuation:
+        extra_env["FST_PERF_PROBE_CONTINUATION"] = "1"
+    if args.uikit_costs:
+        extra_env["FST_PERF_UIKIT_COSTS"] = "1"
+    with ios_sim.sim_lock(udid, f"uikit perf {args.family}"), fixture_service(
+        not args.live, dense_suggestions=args.dense_suggestions,
+        distinct_suggestions_art=args.distinct_suggestions_art,
+    ) as base_url:
         ios_sim.boot_exclusive(udid)
         simctl("bootstatus", udid, "-b")
         for round_number in range(1, args.rounds + 1):
             for surface in surfaces:
                 for key in app_order(round_number, apps):
-                    if not run_one(udid, APPS[key], surface, round_number, out, args.settle, base_url, args.seconds):
+                    if not run_one(udid, APPS[key], surface, round_number, out, args.settle, base_url,
+                                   args.seconds, args.speed, args.layer_census, extra_env):
                         failures += 1
     return 1 if failures else 0
 
@@ -430,14 +480,43 @@ def main(argv: list[str] | None = None) -> int:
                         help="results folder name under apple/build/perf")
     parser.add_argument("--settle", type=float, default=DEFAULT_SETTLE, help="seconds before each measurement")
     parser.add_argument("--seconds", type=float, default=8.0, help="seconds per idle and scroll run")
+    parser.add_argument("--speed", type=float, default=900.0, help="programmatic scroll speed in points/second")
+    parser.add_argument("--cold-scroll", action="store_true",
+                        help="start the first scroll immediately when content first appears")
+    parser.add_argument("--probe-continuation", action="store_true",
+                        help="exercise Suggestions continuation callbacks during programmatic scrolling")
+    parser.add_argument("--uikit-costs", action="store_true",
+                        help="include opt-in UIKit construction and layout counters")
     parser.add_argument("--no-build", action="store_true", help="measure the existing optimized builds")
+    parser.add_argument("--layer-census", action="store_true",
+                        help="append Debug layer-tree counts to each idle and scroll window")
     parser.add_argument("--live", action="store_true", help="keyless public service instead of the fixture service")
+    parser.add_argument(
+        "--dense-suggestions", action="store_true",
+        help="stagger four generated cover motifs for a production-density Suggestions scroll",
+    )
+    parser.add_argument(
+        "--distinct-suggestions-art", action="store_true",
+        help="use 108 distinct generated PNG cache keys for Suggestions",
+    )
+    parser.add_argument("--reverse-every", type=float, default=0.0,
+                        help="reverse the programmatic scroll every N seconds")
+    parser.add_argument(
+        "--suggestions-interrupt", choices=("filter", "leave"),
+        help="interrupt the first continuation warmup with a live page change",
+    )
     parser.add_argument("--report", type=Path, help="only print the report of this results folder")
     args = parser.parse_args(argv)
     import uikit_perf_report  # sibling tool
 
     if args.report:
         return uikit_perf_report.main([str(args.report)])
+    if args.dense_suggestions and args.live:
+        parser.error("--dense-suggestions requires the loopback fixture service")
+    if args.distinct_suggestions_art and not args.dense_suggestions:
+        parser.error("--distinct-suggestions-art requires --dense-suggestions")
+    if args.reverse_every < 0:
+        parser.error("--reverse-every must be nonnegative")
     only = [n.strip() for n in args.only.split(",")] if args.only else None
     surfaces = parse_surfaces(args.surfaces.read_text(), only)
     if not surfaces:

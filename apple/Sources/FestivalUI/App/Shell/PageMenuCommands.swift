@@ -45,9 +45,11 @@ struct SongMenuCommands: Equatable {
     var songId: String
     var paths: (@MainActor () -> Void)?
     var shopURL: URL?
+    var openShop: (@MainActor () -> Void)?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.songId == rhs.songId && (lhs.paths == nil) == (rhs.paths == nil) && lhs.shopURL == rhs.shopURL
+            && (lhs.openShop == nil) == (rhs.openShop == nil)
     }
 }
 

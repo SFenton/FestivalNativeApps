@@ -64,16 +64,16 @@ final class BandsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "band-song-opened-song-detail")
     }
 
-    /// The pushed page's scrim darkens both edges without taking focus or member taps.
+    /// The pushed page's native header preserves member order and actions.
     @MainActor
-    func testBandDetailScrimExtendsUnderBothEdges() throws {
+    func testNativeBandDetailHeaderKeepsMembersReachable() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires a phone or the Duo cover")
         continueAfterFailure = false
         let app = openBandDetail(contentSize: .large, flatBackdrop: true)
         defer { app.terminate() }
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height > window.width, "Requires a portrait phone viewport")
-        try SongsUITestSupport.assertPageScrim(in: app, window: window)
+        SongsUITestSupport.record(app, name: "band-detail-native-header")
 
         let members = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.band.member."))
         XCTAssertEqual(members.allElementsBoundByIndex.map(\.label), [
@@ -154,6 +154,29 @@ final class BandsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
+    /// Band Detail uses the same measured plot as Player Profile and keeps its named axes.
+    @MainActor
+    func testBandRankHistoryKeepsDatesAndAxesReadable() throws {
+        continueAfterFailure = false
+        let app = openBandDetail()
+        defer { app.terminate() }
+        let section = app.descendants(matching: .any)["fst.band.history-section"]
+        let chart = section.descendants(matching: .any)["fst.band.rank-history.chart"]
+        for _ in 0..<8 {
+            if chart.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(chart.isHittable)
+        XCTAssertEqual(chart.label, "Band rank history chart")
+        let value = try XCTUnwrap(chart.value as? String)
+        XCTAssertTrue(value.contains("total score"))
+        let axes = section.staticTexts.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Total Score scale,") })
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Rank scale,") })
+        XCTAssertTrue(axes.contains { $0.hasPrefix("Dates,") })
+        SongsUITestSupport.record(app, name: "band-rank-history-measured")
+    }
+
     /// The empty history note keeps the content row's minimum before padding and can grow at AX5.
     @MainActor
     func testEmptyBandRankHistoryKeepsItsPaddedNote() throws {
@@ -712,7 +735,7 @@ final class BandsJourneyTests: XCTestCase {
     ///   - experimentalRanks: Settings › Experimental Ranks.
     ///   - teamKey: The fixture team to open; rank 1 has history and songs.
     ///   - lessTransparency: Settings › Less Transparency.
-    ///   - flatBackdrop: Use a neutral surface to measure the scrim independently of the art.
+    ///   - flatBackdrop: Use a neutral surface for the header capture.
     /// - Returns: The app on Band Detail with its members loaded.
     @MainActor
     private func openBandDetail(

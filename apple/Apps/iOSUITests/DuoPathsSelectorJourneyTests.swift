@@ -11,7 +11,7 @@ import XCTest
 ///   Instrument and View menus show only their icon, Difficulty fills the rest of the row,
 ///   and the title stays "Paths". At accessibility text sizes the stacked menus name
 ///   their values again.
-/// - The unfolded Duo keeps icon + name selectors and the plain title.
+/// - The unfolded Duo keeps icon + name selectors and gives the viewer the shared song heading.
 ///
 /// VoiceOver reads "Instrument, <name>" and "View, <mode>" everywhere.
 ///
@@ -40,7 +40,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
 
     /// Folded: icon-only selector, "Paths · Lead" → "Paths · Bass" on a switch, the
     /// accessible "Instrument, <name>" kept. Unfolding restores the named selector and the
-    /// plain title; folding again brings the variant back.
+    /// shared song heading; folding again brings the compact title back.
     @MainActor
     func testFoldedSelectorShowsIconOnlyAndTitleNamesInstrument() throws {
         continueAfterFailure = false
@@ -79,8 +79,8 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
 
         for window in ["unfolded-landscape", "unfolded-portrait"] {
             DuoWindowSwitch.post(window)
-            XCTAssertTrue(title("Paths", in: app).waitForExistence(timeout: 10),
-                          "\(window) kept a named title: \(titles(in: app))")
+            XCTAssertTrue(menu("fst.paths.title", in: app).waitForExistence(timeout: 10),
+                          "\(window) did not install the shared song heading: \(titles(in: app))")
             XCTAssertFalse(title("Paths · Bass", in: app).exists)
             assertAccessible("Bass", instrument)
             let named = try contentWidth(of: instrument, name: "\(window)-bass")
@@ -142,6 +142,7 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10), "Side by Side shows no table")
         XCTAssertLessThan(image.frame.midX, text.frame.midX, "Image is not before the table")
         XCTAssertEqual(view.value as? String, "Side by Side")
+        assertPaneWidths(image, text, book: false, phase: "flat")
 
         // Book pose: Side by Side is the only mode, so the View menu goes, and the panes
         // sit on either side of the fold (`DebugDuoWindow.book` runs it down the middle of
@@ -154,18 +155,19 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         let viewport = menu("fst.paths.image-viewport", in: app)
         XCTAssertTrue(viewport.waitForExistence(timeout: 10), "Book pose shows no image")
         XCTAssertTrue(text.waitForExistence(timeout: 10), "Book pose shows no table")
-        let settled = NSPredicate { _, _ in
-            viewport.frame.maxX <= hinge && text.frame.minX >= hinge
-        }
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 10)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "paths-book-pose"
         shot.lifetime = .keepAlways
         add(shot)
-        XCTAssertLessThanOrEqual(viewport.frame.maxX, hinge,
-                                 "Image (\(viewport.frame)) crosses the hinge at x=\(hinge)")
-        XCTAssertGreaterThanOrEqual(text.frame.minX, hinge,
-                                    "Table (\(text.frame)) crosses the hinge at x=\(hinge)")
+        XCTAssertLessThanOrEqual(
+            viewport.frame.maxX, hinge,
+            "Image (\(viewport.frame)) crosses the hinge at x=\(hinge)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            text.frame.minX, hinge,
+            "Table (\(text.frame)) crosses the hinge at x=\(hinge)"
+        )
+        assertPaneWidths(viewport, text, book: true, phase: "book")
 
         // Closed onto the outer display: the viewer stays open; Side by Side doesn't fit,
         // so the View menu returns showing the Settings default (Image).
@@ -182,6 +184,17 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
     /// flat to book to cover and back, restoring the selected Side by Side mode.
     @MainActor
     func testPathsFollowsPhysicalHingeWithoutReopening() throws {
+        try verifyPhysicalPathsTitle(size: .large)
+    }
+
+    /// The measured title slot still paints the task caption at the largest text size.
+    @MainActor
+    func testPathsPhysicalHingeKeepsTheTaskTitleAtAX5() throws {
+        try verifyPhysicalPathsTitle(size: .accessibilityExtraExtraExtraLarge)
+    }
+
+    @MainActor
+    private func verifyPhysicalPathsTitle(size: UIContentSizeCategory) throws {
         continueAfterFailure = false
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
@@ -200,7 +213,10 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
         ])
-        app.launchArguments += ["-fst.settings.pathDefaultView", "image"]
+        app.launchArguments += [
+            "-fst.settings.pathDefaultView", "image",
+            "-UIPreferredContentSizeCategoryName", size.rawValue,
+        ]
         defer {
             app.terminate()
             hinge.angle = initialAngle
@@ -218,15 +234,19 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         _ = openPaths(in: app)
         let view = menu("fst.paths.display", in: app)
         let close = app.buttons["fst.paths.close"]
-        let image = menu("fst.paths.image", in: app)
+        let image = app.images["fst.paths.image"]
         let viewport = menu("fst.paths.image-viewport", in: app)
         let text = menu("fst.paths.text.Solo_Guitar.expert", in: app)
         choose("Side by Side", in: view, app: app)
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertEqual(view.value as? String, "Side by Side")
+        XCTAssertEqual(image.label, "Lead Expert CHOpt path")
         XCTAssertLessThan(image.frame.midX, text.frame.midX)
-        assertEqualFlatSelectorWidths(in: app)
+        assertPathsImageFits(image, in: viewport, phase: "flat")
+        assertPaneWidths(viewport, text, book: false, phase: "flat")
+        if size == .large { assertEqualFlatSelectorWidths(in: app) }
+        assertSongPathsTitle(in: app, phase: "flat")
         try recordPhysicalPaths("flat", in: app, angle: hinge.angle)
 
         hinge.angle = .pi / 2
@@ -238,6 +258,11 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertLessThanOrEqual(viewport.frame.maxX, window.frame.midX + 1)
         XCTAssertGreaterThanOrEqual(text.frame.minX, window.frame.midX - 1)
+        assertPathsImageFits(image, in: viewport, phase: "book")
+        assertPaneWidths(viewport, text, book: true, phase: "book")
+        assertSongPathsTitle(in: app, phase: "book")
+        XCTAssertLessThan(menu("fst.paths.title", in: app).frame.maxX, window.frame.midX,
+                          "The shared song heading must stay on the leading side of the book hinge")
 
         hinge.angle = 0
         waitForDisplay(cover, hinge: hinge, angle: 0, window: window)
@@ -246,6 +271,9 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Folding dismissed the viewer")
         XCTAssertFalse(text.exists)
+        XCTAssertTrue(title("Paths · Lead", in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(menu("fst.paths.title", in: app).exists, "The cover keeps its compact task title")
+        assertPathsImageFits(image, in: viewport, phase: "cover")
         try recordPhysicalPaths("cover", in: app, angle: hinge.angle)
 
         hinge.angle = .pi
@@ -255,8 +283,35 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertTrue(image.waitForExistence(timeout: 10))
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         XCTAssertTrue(close.isHittable, "Unfolding dismissed the viewer")
-        assertEqualFlatSelectorWidths(in: app)
+        assertPathsImageFits(image, in: viewport, phase: "flat return")
+        assertPaneWidths(viewport, text, book: false, phase: "flat return")
+        if size == .large { assertEqualFlatSelectorWidths(in: app) }
+        assertSongPathsTitle(in: app, phase: "flat return")
         try recordPhysicalPaths("flat-return", in: app, angle: hinge.angle)
+    }
+
+    /// The shared title is one spoken heading and both its lines are actually painted.
+    @MainActor
+    private func assertSongPathsTitle(in app: XCUIApplication, phase: String) {
+        let headings = app.descendants(matching: .any).matching(identifier: "fst.paths.title")
+        let heading = headings.firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10), "Missing Paths heading in \(phase)")
+        XCTAssertEqual(headings.count, 1)
+        XCTAssertEqual(heading.label, "Fixture Pulse, Synthetic Quartet · 2026 · Paths")
+        let paint = RecognizedText.lines(in: heading.screenshot()).map(\.text).joined(separator: " ")
+        XCTAssertTrue(RecognizedText.showsWhole("Fixture Pulse", in: paint), "\(phase): \(paint)")
+        XCTAssertTrue(RecognizedText.showsWhole("Synthetic Quartet 2026 Paths", in: paint), "\(phase): \(paint)")
+        XCTAssertTrue(app.buttons["fst.paths.close"].isHittable, "The expanded title must not displace Close")
+    }
+
+    /// A fitted image occupies its live pane width, even when the fixture PNG is narrower.
+    @MainActor
+    private func assertPathsImageFits(_ image: XCUIElement, in viewport: XCUIElement, phase: String) {
+        let imageFrame = image.frame
+        let paneFrame = viewport.frame
+        XCTAssertGreaterThan(paneFrame.width, 256, "The \(phase) pane must exceed the fixture's 256 px width")
+        XCTAssertEqual(imageFrame.minX, paneFrame.minX, accuracy: 1, "Leading gap at 100% in \(phase)")
+        XCTAssertEqual(imageFrame.maxX, paneFrame.maxX, accuracy: 1, "Trailing gap at 100% in \(phase)")
     }
 
     /// Each named selector gets an equal, reachable third of the flat inner row.
@@ -306,6 +361,26 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         add(tree)
     }
     #endif
+
+    /// The pane widths change with the current shell publication, not the next pose.
+    @MainActor
+    private func assertPaneWidths(
+        _ image: XCUIElement, _ text: XCUIElement, book: Bool, phase: String
+    ) {
+        let imageWidth = image.frame.width
+        let textWidth = text.frame.width
+        if book {
+            XCTAssertGreaterThan(
+                abs(imageWidth - textWidth), 20,
+                "\(phase) pane widths still use the flat equal split: \(image.frame), \(text.frame)"
+            )
+        } else {
+            XCTAssertEqual(
+                imageWidth, textWidth, accuracy: 1,
+                "\(phase) pane widths retain the previous book split: \(image.frame), \(text.frame)"
+            )
+        }
+    }
 
     /// An ordinary iPhone in portrait (owner, issue #612; web mobile Paths modal): the
     /// Instrument and View menus show only their icon, at least 44 pt square, Difficulty

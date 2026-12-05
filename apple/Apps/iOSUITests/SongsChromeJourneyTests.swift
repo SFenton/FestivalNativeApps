@@ -236,8 +236,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
             assertSearchFieldContract(opaqueField)
             let opaque = try fieldPixels(opaqueApp, opaqueField, "Filter Songs, \(name)")
-            // BrandTokens.cardBackground is sRGB 11, 18, 32.
-            XCTAssertLessThan(opaque.interiorDistance, 12, "\(name): Filter Songs is not the opaque card capsule (Δ \(opaque.interiorDistance))")
+            XCTAssertGreaterThanOrEqual(opaque.cardFill, 0.9,
+                                        "\(name): Filter Songs card background covered \(opaque.cardFill) of the capsule interior")
             try assertSearchFieldTarget(opaqueApp, opaqueField)
         }
     }
@@ -263,8 +263,9 @@ final class SongsChromeJourneyTests: XCTestCase {
 
     /// HIG Buttons: "the hit region is at least 44x44 pt". The backing capsule takes no
     /// touches, so taps 21 pt from the field's centre, at the edges of its 44 pt target,
-    /// must still focus the system field, and XCUITest's hit-region audit must report
-    /// nothing for it. Each tap ends the search with the system's end-search button.
+    /// must still focus the field, and XCUITest's hit-region audit must report nothing
+    /// for it. A managed drawer field ends with its navigation-bar button; the Duo
+    /// bottom field ends with its native Search key.
     ///
     /// - Parameters:
     ///   - app: Foreground app on the Songs root with the field at rest (not focused).
@@ -290,22 +291,60 @@ final class SongsChromeJourneyTests: XCTestCase {
                 "Filter Songs \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt from its centre",
                 line: line
             )
-            // iOS 26+ ends search with a close button trailing the field (older: "Cancel").
             let active = field.frame
-            let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
-            let end = barButtons.first {
-                $0.isHittable && $0.frame.minX >= active.maxX - 1
-                    && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
+            let fieldInNavigationBar = app.navigationBars.firstMatch
+                .descendants(matching: .searchField).matching(identifier: field.identifier)
+                .firstMatch.exists
+            if fieldInNavigationBar {
+                // The system drawer owns Cancel (or iOS 26's close button) beside its field.
+                let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
+                let end = barButtons.first {
+                    $0.isHittable && $0.frame.minX >= active.maxX - 1
+                        && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
+                }
+                let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
+                try XCTUnwrap(
+                    end,
+                    "No end-search button beside Filter Songs \(active): \(labels)",
+                    line: line
+                ).tap()
+            } else {
+                // The Duo bottom field is app-owned: end editing with its native Search key.
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertTrue(
+                    keyboard.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no keyboard", line: line
+                )
+                let searchKey = keyboard.descendants(matching: .any).matching(
+                    NSPredicate(format: "label ==[c] 'Search'")
+                ).firstMatch
+                XCTAssertTrue(
+                    searchKey.waitForExistence(timeout: FestivalApp.budget(3)),
+                    "The bottom Filter Songs field has no Search key", line: line
+                )
+                searchKey.tap()
             }
-            let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
-            try XCTUnwrap(end, "No end-search button beside Filter Songs \(active): \(labels)", line: line).tap()
             XCTAssertEqual(
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unfocused, object: field)],
                                timeout: FestivalApp.budget(3)),
-                .completed, "Filter Songs kept focus after Cancel", line: line
+                .completed, "Filter Songs kept focus after Search or Cancel", line: line
             )
-            RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
-            XCTAssertEqual(field.frame.minY, frame.minY, accuracy: 1, "Filter Songs moved after Cancel", line: line)
+            let anchorReturned = NSPredicate { _, _ in
+                abs(field.frame.minY - frame.minY) <= 1
+            }
+            XCTAssertEqual(
+                XCTWaiter.wait(
+                    for: [XCTNSPredicateExpectation(predicate: anchorReturned, object: nil)],
+                    timeout: FestivalApp.budget(5)
+                ),
+                .completed,
+                "Filter Songs did not return to its native anchor \(frame): \(field.frame)",
+                line: line
+            )
+            XCTAssertEqual(
+                field.frame.minY, frame.minY, accuracy: 1,
+                "Filter Songs moved after Search or Cancel", line: line
+            )
         }
     }
 
@@ -313,12 +352,11 @@ final class SongsChromeJourneyTests: XCTestCase {
     ///
     /// - Returns: `rim`, the brightest luminance just inside the capsule's top edge minus
     ///   the mean luminance across its middle (over 60–90% of its width, clear of the
-    ///   prompt), and `interiorDistance`, the largest channel distance of that middle from
-    ///   `cardBackground`.
+    ///   prompt), and `cardFill`, the fraction of the central band matching `cardBackground`.
     @MainActor
     private func fieldPixels(
         _ app: XCUIApplication, _ field: XCUIElement, _ name: String
-    ) throws -> (rim: Double, interiorDistance: Double) {
+    ) throws -> (rim: Double, cardFill: Double) {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
@@ -344,11 +382,12 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        let distance = xs.map { x -> Double in
-            let (r, g, b) = rgb(x, middle)
-            return max(abs(r - 11), abs(g - 18), abs(b - 32))
-        }.max() ?? .infinity
-        return (rimPeak - middleMean, distance)
+        // Exclude the rounded ends and rim; coverage lets the prompt paint over the opaque fill.
+        let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
+        let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
+            max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12
+        }, "No interior sample for \(name): \(frame)")
+        return (rimPeak - middleMean, cardFill)
     }
 
     /// The A–Z rail is centred between the navigation bar and the tab bar, stays put when
@@ -750,10 +789,26 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         let identifier = try XCTUnwrap(candidate, "\(label): no song row clear of the fade")
         let row = app.buttons[identifier]
-        let clear = try PinnedRowProbe(row: row, in: app, visibleBottom: chromeTop)
+        #if FST_UIKIT_PORT
+        let peerPolicy = PinnedRowProbe.PeerPolicy.songsRow
+        #else
+        let peerPolicy = PinnedRowProbe.PeerPolicy.none
+        #endif
+        let clear = try PinnedRowProbe(
+            row: row, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
+        )
         XCTAssertFalse(clear.label.isEmpty, "\(label): \(identifier) unnamed")
         XCTAssertGreaterThanOrEqual(clear.frame.height, 44, "\(label): \(identifier) is \(clear.frame.height) pt")
         XCTAssertTrue(clear.strays.isEmpty, "\(label): clear row exposes \(clear.strays)")
+        #if FST_UIKIT_PORT
+        let rowPrefix = "fst.songs.row."
+        let songID = String(identifier.dropFirst(rowPrefix.count))
+        XCTAssertFalse(songID.isEmpty, "\(label): \(identifier) has no song id")
+        XCTAssertTrue(
+            clear.peers.contains { $0.identifier == "fst.songs.instrument-status.\(songID)" },
+            "\(label): selected-player row lost its instrument-status peer: \(clear.peers)"
+        )
+        #endif
 
         // XCUITest frames only the title's glyphs; the bar's band reaches its padding
         // above and below them (`SongsScrollChrome.barTitleTopPadding` 8 pt and
@@ -768,7 +823,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         for (state, offset) in [("in the band", PinnedRowProbe.fade / 4), ("cut", -PinnedRowProbe.fade / 4)] {
             move(row) { bar.frame.maxY + offset }
             let barFrame = bar.frame
-            let masked = try PinnedRowProbe(row: row, in: app, visibleBottom: chromeTop)
+            let masked = try PinnedRowProbe(
+                row: row, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
+            )
             XCTContext.runActivity(named: "\(label) \(state): bar \(barFrame), row \(masked.frame)") { _ in }
             XCTAssertLessThan(masked.frame.minY, barFrame.maxY + PinnedRowProbe.fade / 2, "\(label) \(state): row not under the fade")
             XCTAssertGreaterThan(masked.frame.maxY, barFrame.maxY + 8, "\(label) \(state): row hidden under the bar")
@@ -776,6 +833,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(masked.frame.height, clear.frame.height, accuracy: 0.5, "\(label) \(state): mask cut the row's frame")
             XCTAssertEqual(masked.frame.width, clear.frame.width, accuracy: 0.5, "\(label) \(state): mask cut the row's frame")
             XCTAssertEqual(masked.descendants, clear.descendants, "\(label) \(state): mask changed the row's descendants")
+            XCTAssertEqual(masked.peers, clear.peers, "\(label) \(state): mask changed the row's accessibility peers")
             XCTAssertTrue(masked.strays.isEmpty, "\(label) \(state): masked row exposes \(masked.strays)")
             XCTContext.runActivity(named: "Row containers clear \(clear.containers), \(state) \(masked.containers)") { _ in }
             XCTAssertEqual(masked.containers, clear.containers, "\(label) \(state): mask added containers to the row")
@@ -849,7 +907,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         // so the hosted `composedSongsWhollyUnderTheBarAreNoStop` proves the cut row is
         // no stop; here the row partly under the bar stays one named, ≥ 44 pt button read
         // after the bar.
-        let next = try PinnedRowProbe(row: reference, in: app, visibleBottom: chromeTop)
+        let next = try PinnedRowProbe(
+            row: reference, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
+        )
         XCTAssertFalse(next.label.isEmpty, "\(label): the row below is unnamed")
         XCTAssertGreaterThanOrEqual(next.frame.height, 44, "\(label): the row below is \(next.frame.height) pt")
         XCTAssertTrue(next.strays.isEmpty, "\(label): the row below exposes \(next.strays)")
@@ -1250,15 +1310,29 @@ final class SongsChromeJourneyTests: XCTestCase {
     private func renderedContrast(
         of frame: CGRect, in image: CGImage, window: CGRect
     ) throws -> (ratio: Double, brightPixels: Int) {
+        let measured = try SongsUITestSupport.measuredTextContrast(
+            in: renderedPixels(of: frame, in: image, window: window)
+        )
+        return (measured.ratio, measured.brightPixels)
+    }
+
+    /// Crops a window-relative screenshot using the actual framebuffer scale.
+    ///
+    /// - Parameters:
+    ///   - frame: The rendered region in points.
+    ///   - image: The native app screenshot.
+    ///   - window: The app window's frame.
+    /// - Returns: The region's RGBA pixels.
+    /// - Throws: A frame outside the screenshot or a missing bitmap context.
+    @MainActor
+    private func renderedPixels(of frame: CGRect, in image: CGImage, window: CGRect) throws -> [UInt8] {
         let scaleX = Double(image.width) / window.width
         let scaleY = Double(image.height) / window.height
         let crop = CGRect(
             x: (frame.minX - window.minX) * scaleX, y: (frame.minY - window.minY) * scaleY,
             width: frame.width * scaleX, height: frame.height * scaleY
         ).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let pixels = try SongsUITestSupport.bitmapPixels(XCTUnwrap(image.cropping(to: crop)))
-        let measured = try SongsUITestSupport.measuredTextContrast(in: pixels)
-        return (measured.ratio, measured.brightPixels)
+        return try SongsUITestSupport.bitmapPixels(XCTUnwrap(image.cropping(to: crop)))
     }
 
     /// Issue #9: a far A–Z rail jump (# → P) showed Q's songs, or P's songs under a "Q"
@@ -1272,11 +1346,12 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// title where it is. The row fade ends at that first row (unit-tested in
     /// `SongsScrollChromeTests`).
     ///
-    /// Needs the large fixture like the tests above (skips otherwise). With a profile,
-    /// as reported: the page tools remain in the navigation bar during the first jump.
+    /// Also reselect a section after scrolling within it. Needs the large fixture.
     @MainActor
     func testRailFarJumpLandsOnTheLetterAndNamesIt() throws {
         continueAfterFailure = false
+        let restoreHinge = try setPhysicalCoverIfRequested()
+        defer { restoreHinge?() }
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
         let app = FestivalApp.makeApp([
@@ -1284,7 +1359,9 @@ final class SongsChromeJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
             "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_FLAT_BACKDROP": "1",
         ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
         XCTAssertTrue(app.buttons["fst.songs.sort"].waitForExistence(timeout: 15))
         let rail = app.descendants(matching: .any)
@@ -1294,6 +1371,16 @@ final class SongsChromeJourneyTests: XCTestCase {
         else {
             throw XCTSkip("Catalogue lacks the A–Z sections; use mock_service.py --large-catalogue.")
         }
+        #if FST_UIKIT_PORT
+        let indexSelection = app.descendants(matching: .any)
+            .matching(identifier: "fst.songs.section-index.adjustable").firstMatch
+        XCTAssertTrue(
+            indexSelection.waitForExistence(timeout: FestivalApp.budget(3)),
+            "UIKit's rail did not expose its adjustable stop"
+        )
+        #else
+        let indexSelection = rail
+        #endif
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         let sectionBar = app.staticTexts["fst.songs.section-bar"]
         func title(_ letter: String) -> XCUIElement {
@@ -1301,8 +1388,11 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         func top() -> CGFloat { app.navigationBars.firstMatch.frame.maxY }
         func list() -> XCUIElement { app.descendants(matching: .any)["fst.songs.list"] }
-        // iOS 26: the title row lands flush with the bar (`SongsScrollChrome.landingOffset`)
-        // and its text is 8 pt inside the row (`inlineTitleTopPadding`).
+        #if FST_UIKIT_PORT
+        let textInset: CGFloat = 0
+        let sectionBarShown = true
+        #else
+        // The legacy overlay exposes the text 8 pt inside the landed title row.
         let textInset: CGFloat
         let sectionBarShown: Bool
         if #available(iOS 26.0, *) {
@@ -1310,86 +1400,200 @@ final class SongsChromeJourneyTests: XCTestCase {
         } else {
             (textInset, sectionBarShown) = (0, false)
         }
+        #endif
         func line() -> CGFloat { top() + textInset }
+        let foldedDuo: Bool
+        #if FST_UIKIT_PORT
+        foldedDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+            && app.windows.firstMatch.frame.width < 600
+        #else
+        foldedDuo = false
+        #endif
+        if restoreHinge != nil {
+            XCTAssertTrue(foldedDuo, "The physical cover did not light")
+            XCTAssertEqual(app.windows.firstMatch.frame.width, 466, accuracy: 1)
+            XCTAssertEqual(app.windows.firstMatch.frame.height, 678, accuracy: 1)
+        }
+        func collapsedLine() -> CGFloat { app.navigationBars.firstMatch.frame.minY }
         func tap(_ letter: String) {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
         }
-        func waitUntil(_ what: String, _ condition: @escaping () -> Bool) {
+        func firstRow(below top: CGFloat) throws -> XCUIElementSnapshot? {
+            let rows = try FestivalApp.snapshotNodes(in: list()) {
+                $0.identifier.hasPrefix("fst.songs.row.")
+                    && $0.frame.minY >= top - 1
+            }
+            return rows.min { $0.frame.minY < $1.frame.minY }
+        }
+        func waitUntil(_ what: @autoclosure () -> String, _ condition: @escaping () -> Bool) {
             let settled = XCTNSPredicateExpectation(
                 predicate: NSPredicate { _, _ in condition() }, object: nil
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, what)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, what())
         }
-        func assertLanded(on letter: String) {
+        func assertLanded(on letter: String) throws -> XCUIElementSnapshot {
+            #if FST_UIKIT_PORT
+            let target = sectionBar
+            #else
             let target = title(letter)
-            waitUntil("\(letter) title not on the line: \(target.frame), line \(line())") {
-                target.exists && abs(target.frame.minY - line()) <= 3
+            #endif
+            waitUntil("\(letter) title did not land on the pin line \(line())") {
+                target.exists && target.label == letter && (
+                    abs(target.frame.minY - line()) <= 3
+                        || (foldedDuo && abs(target.frame.minY - collapsedLine()) <= 1)
+                )
             }
-            // The section's first row follows the title at once: no dead space.
-            func rowFrames(_ node: XCUIElementSnapshot) -> [CGRect] {
-                (node.identifier.hasPrefix("fst.songs.row.") ? [node.frame] : [])
-                    + node.children.flatMap(rowFrames)
-            }
-            let list = app.descendants(matching: .any)["fst.songs.list"]
             let titleBottom = target.frame.maxY
-            let firstRow = ((try? list.snapshot()).map(rowFrames) ?? [])
-                .filter { $0.minY >= titleBottom - 1 }.min { $0.minY < $1.minY }
+            let first = try XCTUnwrap(firstRow(below: titleBottom), "No row below \(letter)")
+            XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertLessThanOrEqual(
-                (firstRow?.minY ?? .infinity) - titleBottom, 8,
-                "\(letter) first row not right below its title: \(String(describing: firstRow))"
+                first.frame.minY - titleBottom, 8, "\(letter) first row not right below its title: \(first.frame)"
             )
-            waitUntil("Section bar reads \(sectionBar.label), not \(letter)") {
-                sectionBar.exists && sectionBar.label == target.label
-            }
+            #if FST_UIKIT_PORT
+            XCTAssertFalse(title(letter).exists, "UIKit exposes one pinned heading, not a second in-list title")
+            #else
             if sectionBarShown {
+                waitUntil("Section bar did not name \(letter)") { sectionBar.exists && sectionBar.label == letter }
                 // The bar's title sits exactly on the landed title: it has nowhere to slide.
                 XCTAssertEqual(
                     sectionBar.frame.minY, target.frame.minY, accuracy: 1,
                     "\(letter) bar title \(sectionBar.frame) off its row \(target.frame)"
                 )
             }
-            XCTAssertEqual(rail.value as? String, letter, "Rail selection")
+            #endif
+            XCTAssertEqual(indexSelection.value as? String, letter, "Rail selection")
+            return first
         }
 
         tap("#")
         tap("P")
-        assertLanded(on: "P")
+        let landedFirst = try assertLanded(on: "P")
         if sectionBarShown {
-            // A small scroll after the jump leaves the bar's title pinned (issue #298).
-            // P's row leaves the accessibility tree once under the bar: read it first.
-            let (pinned, name) = (sectionBar.frame.minY, title("P").label)
+            func capturePin(_ phase: String) throws -> CGImage {
+                let screenshot = app.screenshot()
+                let shot = XCTAttachment(screenshot: screenshot)
+                shot.name = "Songs P \(phase)"
+                shot.lifetime = .keepAlways
+                add(shot)
+                return try XCTUnwrap(screenshot.image.cgImage)
+            }
+            func headingStrip() -> CGRect {
+                // At Large, the single leading glyph fits in this strip. Most of the
+                // full-width heading is blank, so its 99th percentile misses the text.
+                var frame = sectionBar.frame
+                frame.size.width = min(56, frame.width)
+                return frame
+            }
+            let window = app.windows.firstMatch.frame
+            let landed = try capturePin("landed")
+            let landedPaint = try renderedContrast(of: headingStrip(), in: landed, window: window)
+            // A short forward drag minimizes the cover's title without uncovering the prior section.
+            let landedLine = sectionBar.frame.minY
             let start = list().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)))
-            XCTAssertEqual(sectionBar.label, name, "Small scroll left P")
-            XCTAssertEqual(sectionBar.frame.minY, pinned, accuracy: 1, "Bar title moved")
+            start.press(
+                forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)),
+                withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+            )
+            waitUntil("P did not follow the live navigation edge: section \(sectionBar.frame), "
+                      + "navigation \(app.navigationBars.firstMatch.frame), list \(list().frame)") {
+                sectionBar.exists && sectionBar.label == "P"
+                    && abs(sectionBar.frame.minY - (foldedDuo ? collapsedLine() : line())) <= 1
+            }
+            let dragged = try capturePin("dragged")
+            let strip = headingStrip()
+            let paint = try SongsUITestSupport.measuredTextContrast(
+                in: renderedPixels(of: strip, in: dragged, window: window)
+            )
+            XCTAssertGreaterThanOrEqual(paint.ratio, 4.5, "P heading is not readable: \(paint)")
+            XCTAssertGreaterThanOrEqual(paint.brightPixels, max(20, landedPaint.brightPixels * 9 / 10),
+                                        "P heading lost glyph paint: \(landedPaint) → \(paint)")
+            if foldedDuo {
+                XCTAssertFalse(title("O").exists, "The outgoing heading survived the collapse")
+                XCTAssertGreaterThanOrEqual(paint.text, 0.9, "Collapsed P is not opaque white: \(paint)")
+                let above = CGRect(x: strip.minX, y: window.minY, width: strip.width, height: strip.minY - window.minY)
+                let pixels = try renderedPixels(of: above, in: dragged, window: window)
+                XCTAssertFalse(stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0 + 1] > 90 },
+                               "A foreground glyph painted above the collapsed P heading")
+            }
+            XCTAssertLessThanOrEqual(sectionBar.frame.minY, landedLine + 1,
+                                     "P did not remain at or below its landed line")
+            let afterDrag = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY), "No P row below the dragged bar")
+            XCTAssertTrue(afterDrag.label.hasPrefix("P"), "Small scroll crossed out of P: \(afterDrag.label)")
+            XCTAssertEqual(indexSelection.value as? String, "P", "Small scroll changed the rail selection")
+
+            #if FST_UIKIT_PORT
+            // P remains pinned across a full row, but selecting P again must return to its
+            // nominal first row. A pinned supplementary frame makes this a no-op.
+            var moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
+            for _ in 0..<4 where moved == landedFirst.identifier {
+                start.press(
+                    forDuration: 0.05,
+                    thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                    withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+                )
+                moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
+                XCTAssertEqual(sectionBar.label, "P", "The same-section test crossed into another letter")
+            }
+            XCTAssertNotEqual(moved, landedFirst.identifier, "The scroll did not move within P")
+            tap("P")
+            waitUntil("P reselect did not restore its first row") {
+                sectionBar.exists && sectionBar.label == "P"
+                    && (try? firstRow(below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
+            }
+            _ = try assertLanded(on: "P")
+            if foldedDuo {
+                start.press(
+                    forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 140)),
+                    withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+                )
+                waitUntil("Reverse drag did not hand the pinned heading back to O") {
+                    sectionBar.exists && sectionBar.label == "O"
+                }
+            }
+            #endif
         }
         tap("V")
-        assertLanded(on: "V")
+        _ = try assertLanded(on: "V")
         tap("A")
-        assertLanded(on: "A")
+        let firstA = try assertLanded(on: "A")
         // Scroll away from A by hand, then pick A again.
         app.swipeUp()
         waitUntil("Manual scroll did not leave A") {
+            #if FST_UIKIT_PORT
+            !sectionBar.exists || sectionBar.label != "A"
+                || (try? firstRow(below: sectionBar.frame.maxY))?.identifier != firstA.identifier
+            #else
             !title("A").exists || abs(title("A").frame.minY - line()) > 3
+            #endif
         }
         tap("A")
-        assertLanded(on: "A")
+        XCTAssertEqual(try assertLanded(on: "A").identifier, firstA.identifier)
         tap("P")
-        assertLanded(on: "P")
+        _ = try assertLanded(on: "P")
         // Z's few songs cannot lift its title to the top: the bar names Y, still at the top.
         tap("Z")
-        let z = title("Z")
+        func endHeading() -> XCUIElement {
+            #if FST_UIKIT_PORT
+            if sectionBar.exists, sectionBar.label == "Z" { return sectionBar }
+            #endif
+            return title("Z")
+        }
         // Issue #288: the bar draws a title over its own row until it pins, so the row is
         // not hit-testable there; check that it is in view below the bar instead.
         waitUntil("Did not reach the end for Z") {
-            z.exists && z.frame.minY >= top() - 1
+            let z = endHeading()
+            return z.exists && z.frame.minY >= (foldedDuo ? collapsedLine() : top()) - 1
                 && z.frame.maxY <= app.windows.firstMatch.frame.maxY
         }
-        if abs(z.frame.minY - line()) <= 3 {
-            waitUntil("Section bar reads \(sectionBar.label), not Z") { sectionBar.label == "Z" }
-        } else {
-            waitUntil("Section bar reads \(sectionBar.label), not Y") { sectionBar.label == "Y" }
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(indexSelection.value as? String, "Z", "The clamped end jump did not remain selected")
+        #endif
+        #if !FST_UIKIT_PORT
+        if sectionBarShown {
+            let expected = abs(endHeading().frame.minY - line()) <= 3 ? "Z" : "Y"
+            waitUntil("Section bar did not name \(expected)") { sectionBar.exists && sectionBar.label == expected }
         }
+        #endif
     }
 
     /// Issue #288 accessibility (#452), at the largest text size: while the next section's
@@ -1514,15 +1718,42 @@ final class SongsChromeJourneyTests: XCTestCase {
     @MainActor
     func testSectionJumpIsAccessibleAtLargestTextDuoFolded() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
-        try assertSectionJumpAccessibleAtLargestText(duoWindow: "folded")
+        let restoreHinge = try setPhysicalCoverIfRequested()
+        defer { restoreHinge?() }
+        try assertSectionJumpAccessibleAtLargestText(
+            duoWindow: restoreHinge == nil ? "folded" : nil, physicalCover: restoreHinge != nil
+        )
+    }
+
+    /// On an opted-in Duo runner, select the actual cover and restore its original pose afterward.
+    @MainActor
+    private func setPhysicalCoverIfRequested() throws -> (() -> Void)? {
+        guard ProcessInfo.processInfo.environment["FST_DUO_SONGS_HINGE_TEST"] == "1" else { return nil }
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        if #available(iOS 27.3, *) {
+            let device = XCUIDevice.shared
+            let hinge = try XCTUnwrap(device.hinge, "This journey requires the physical Duo simulator")
+            let angle = hinge.angle
+            let orientation = device.orientation
+            hinge.angle = 0
+            device.orientation = .portrait
+            return {
+                device.orientation = orientation
+                hinge.angle = angle
+            }
+        }
+        #endif
+        throw XCTSkip("Changing the actual Duo cover requires the iOS 27.3 hinge runtime")
     }
 
     /// Launch Songs at AX5, jump with the A–Z index and check each landing.
     ///
-    /// - Parameter duoWindow: `DebugDuoWindow` to simulate, or nil for the device itself.
+    /// - Parameters:
+    ///   - duoWindow: `DebugDuoWindow` to simulate, or nil for the device itself.
+    ///   - physicalCover: Whether this run requires the Duo's lit cover window.
     /// - Throws: A skip without iOS 26's section bar or the large fixture; audit failures.
     @MainActor
-    private func assertSectionJumpAccessibleAtLargestText(duoWindow: String?) throws {
+    private func assertSectionJumpAccessibleAtLargestText(duoWindow: String?, physicalCover: Bool = false) throws {
         continueAfterFailure = false
         guard #available(iOS 26.0, *) else { throw XCTSkip("The section bar is iOS 26+.") }
         XCUIDevice.shared.orientation = .portrait
@@ -1549,6 +1780,10 @@ final class SongsChromeJourneyTests: XCTestCase {
         else {
             throw XCTSkip("Catalogue lacks the A–Z sections; use mock_service.py --large-catalogue.")
         }
+        if physicalCover {
+            XCTAssertEqual(app.windows.firstMatch.frame.width, 466, accuracy: 1)
+            XCTAssertEqual(app.windows.firstMatch.frame.height, 678, accuracy: 1)
+        }
         if let duoWindow {
             let readout = app.staticTexts["fst.shell.debug.duo-window"]
             let reached = XCTNSPredicateExpectation(
@@ -1557,8 +1792,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [reached], timeout: FestivalApp.budget(10)), .completed,
                            "The app never simulated \(duoWindow)")
         }
-        // The index: one named, adjustable element whose value is the current letter (the
-        // UIKit rail's adjustable stop inside it, as `UKSongsJourneyTests` reads it).
+        // The index has one named adjustable stop in UIKit and is itself adjustable in SwiftUI.
         let named = app.descendants(matching: .any)["fst.songs.section-index.adjustable"]
         let adjustable = named.exists ? named : rail
         XCTAssertEqual(adjustable.label, "Jump to section")
@@ -1581,42 +1815,94 @@ final class SongsChromeJourneyTests: XCTestCase {
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: FestivalApp.budget(8)), .completed, what())
         }
-        func jump(to letter: String) throws {
+        func firstRow(below top: CGFloat) throws -> XCUIElementSnapshot? {
+            let rows = try FestivalApp.snapshotNodes(in: list) {
+                $0.identifier.hasPrefix("fst.songs.row.")
+                    && $0.frame.minY >= top - 1
+            }
+            return rows.min { $0.frame.minY < $1.frame.minY }
+        }
+        // The pinned header reports its title text, 8 pt (`UKSongsSectionHeaderView.topPadding`)
+        // below the pin line.
+        #if FST_UIKIT_PORT
+        let headingInset: CGFloat = 8
+        #else
+        let headingInset: CGFloat = 0
+        #endif
+        func atNavigationEdge(_ target: XCUIElement) -> Bool {
+            let bar = app.navigationBars.firstMatch
+            return !bar.exists || abs(target.frame.minY - headingInset - bar.frame.maxY) <= 1
+                || (physicalCover && abs(target.frame.minY - headingInset - bar.frame.minY) <= 1)
+        }
+        func jump(to letter: String) throws -> XCUIElementSnapshot {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
+            #if FST_UIKIT_PORT
+            let target = sectionBar
+            waitUntil("Did not pin \(letter) on the drawn navigation edge") {
+                target.exists && target.label == letter && atNavigationEdge(target)
+            }
+            XCTAssertFalse(title(letter).exists, "The pinned supplementary is the only \(letter) heading")
+            #else
             let target = title(letter)
             waitUntil("Did not land on \(letter): bar \(sectionBar.label) \(sectionBar.frame), title \(target.frame)") {
                 sectionBar.exists && sectionBar.label == letter && target.exists
                     && abs(target.frame.minY - sectionBar.frame.minY) <= 1
             }
+            #endif
             // Grown with the text, below the top chrome (the #286 symptom), and read once.
             XCTAssertGreaterThanOrEqual(sectionBar.frame.height, 40, "\(letter) bar not grown: \(sectionBar.frame)")
             XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
             let navigation = app.navigationBars.firstMatch
-            if navigation.exists {
+            if navigation.exists, !physicalCover {
                 XCTAssertGreaterThanOrEqual(target.frame.minY, navigation.frame.maxY - 1,
                                             "\(letter) title under the navigation bar: \(target.frame) \(navigation.frame)")
             }
             XCTAssertEqual(target.label, letter)
             // Its first row follows at once, named, full size and in view.
             let titleBottom = target.frame.maxY
+            let first = try XCTUnwrap(firstRow(below: titleBottom), "No row below \(letter)")
             let window = app.windows.firstMatch.frame
-            let rows = try FestivalApp.snapshotNodes(in: list) {
-                $0.identifier.hasPrefix("fst.songs.row.") && $0.frame.minY >= titleBottom - 1
-            }
-            let first = try XCTUnwrap(rows.min { $0.frame.minY < $1.frame.minY }, "\(letter): no row below its title")
             XCTAssertLessThanOrEqual(first.frame.minY - titleBottom, 8, "\(letter) first row \(first.frame) far from its title")
             XCTAssertTrue(first.label.hasPrefix(letter), "\(letter) first row is '\(first.label)'")
             XCTAssertGreaterThanOrEqual(first.frame.height, 44, "\(letter) first row \(first.frame)")
             XCTAssertTrue(window.intersects(first.frame), "\(letter) first row off screen: \(first.frame)")
+            let image = try XCTUnwrap(app.screenshot().image.cgImage)
+            let paint = try renderedContrast(of: target.frame, in: image, window: window)
+            XCTAssertGreaterThanOrEqual(
+                paint.ratio, 4.5, "\(letter) heading is not fully painted: \(paint)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                paint.brightPixels, 20, "\(letter) heading has no complete glyph paint: \(paint)"
+            )
             waitUntil("Index value \(String(describing: adjustable.value)), not \(letter)") {
                 adjustable.value as? String == letter
             }
+            return first
         }
 
         let mid = try XCTUnwrap(shown("MNOPQRST"), "The index shows none of M–T")
-        try jump(to: mid)
-        try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
-        try jump(to: try XCTUnwrap(shown("UVW"), "The index shows none of U–W"))
+        let landedFirst = try jump(to: mid)
+        #if FST_UIKIT_PORT
+        var moved = landedFirst.identifier
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
+        for _ in 0..<4 where moved == landedFirst.identifier {
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -90)),
+                withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.2)
+            )
+            moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
+            XCTAssertEqual(sectionBar.label, mid, "The AX5 same-section test crossed into another letter")
+        }
+        XCTAssertNotEqual(moved, landedFirst.identifier, "The AX5 scroll did not move within \(mid)")
+        rail.staticTexts.matching(NSPredicate(format: "label == %@", mid)).firstMatch.tap()
+        waitUntil("AX5 \(mid) reselect did not restore its first row") {
+            sectionBar.exists && sectionBar.label == mid
+                && (try? firstRow(below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
+        }
+        #endif
+        _ = try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
+        _ = try jump(to: try XCTUnwrap(shown("UVW"), "The index shows none of U–W"))
         SongsUITestSupport.record(app, name: "songs-section-jump-ax5\(duoWindow.map { "-duo-\($0)" } ?? "")")
 
         // The system audit on the landed section titles, the bar and the rows (the rail's
@@ -1736,16 +2022,23 @@ final class SongsChromeJourneyTests: XCTestCase {
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": base,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_TAB": "songs",
         ])
         let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", ax5.rawValue]
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", ax5.rawValue,
+            "-fst.songs.sortMode", "title",
+            "-fst.songs.sortAscending", "YES",
+        ]
         app.launch()
         let list = app.descendants(matching: .any)["fst.songs.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         let rail = app.descendants(matching: .any)
             .matching(identifier: "fst.songs.section-index").firstMatch
         let firstTitle = app.staticTexts["fst.songs.section.0"]
-        guard firstTitle.waitForExistence(timeout: 5), rail.exists else {
+        guard firstTitle.waitForExistence(timeout: 5),
+              rail.waitForExistence(timeout: FestivalApp.budget(5)) else {
             throw XCTSkip("Catalogue lacks sections; use mock_service.py --large-catalogue.")
         }
         let titleLabel = firstTitle.label
@@ -1775,10 +2068,11 @@ final class SongsChromeJourneyTests: XCTestCase {
 
         // Clear of the surrounding chrome.
         let navigation = app.navigationBars.firstMatch.frame
-        let tabBar = app.tabBars.firstMatch.frame
         let window = app.windows.firstMatch.frame
+        let tabBar = app.tabBars.firstMatch
+        let bottomChrome = tabBar.exists ? tabBar.frame.minY : window.maxY
         XCTAssertGreaterThanOrEqual(bar.minY, navigation.maxY - 1, "Under the navigation bar: \(bar) \(navigation)")
-        XCTAssertLessThanOrEqual(bar.maxY, tabBar.minY, "Under the tab bar: \(bar) \(tabBar)")
+        XCTAssertLessThanOrEqual(bar.maxY, bottomChrome, "Under the bottom chrome: \(bar) \(bottomChrome)")
         XCTAssertTrue(window.contains(bar), "Off screen: \(bar)")
         XCTAssertFalse(bar.intersects(rail.frame), "Under the A–Z rail: \(bar) \(rail.frame)")
 
@@ -1980,13 +2274,31 @@ final class SongsChromeJourneyTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(bar.exists, "A section title is pinned at the top")
+        #if !FST_UIKIT_PORT
         // The title text's distance below its row's top, which rests on the pin line.
         let textInset = first.frame.minY - pinLine()
+        #endif
         let firstLabel = first.label
         var pinnedSamples = 0
         func check(_ step: String) {
             Thread.sleep(forTimeInterval: 1)
             let line = pinLine()
+            #if FST_UIKIT_PORT
+            let pinned = bar.exists
+            let heading = pinned ? bar : first
+            XCTAssertTrue(heading.exists, "\(step): no first section heading")
+            XCTAssertEqual(heading.label, firstLabel)
+            XCTAssertNotEqual(try isHeading(heading), false, "\(step): the section title lost its heading role")
+            XCTAssertGreaterThanOrEqual(heading.frame.minY, line - 1.5, "\(step): title under navigation")
+            if pinned {
+                pinnedSamples += 1
+                XCTAssertFalse(first.exists, "\(step): duplicate in-list copy")
+                XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
+                // The pinned header reports its title text, 8 pt (`UKSongsSectionHeaderView.topPadding`)
+                // below the pin line.
+                XCTAssertEqual(heading.frame.minY - 8, line, accuracy: 1.5, "\(step): title missed the pin line")
+            }
+            #else
             let row = first.frame.minY
             let expected = max(row, line + textInset)
             let barTop: CGFloat? = bar.exists ? bar.frame.minY : nil
@@ -2012,6 +2324,7 @@ final class SongsChromeJourneyTests: XCTestCase {
                 XCTAssertEqual(bar.label, firstLabel, "\(step): the bar names another section")
                 XCTAssertGreaterThanOrEqual(bar.frame.minY, line, "\(step): the bar is under the navigation bar")
             }
+            #endif
         }
 
         // Down from the top: ending inside the collapse, at its end and just past it.
@@ -2209,6 +2522,14 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// - Parameter legacyScrollGeometry: Force the iOS 17 scroll-reading path.
     @MainActor
     private func assertProgrammaticParkSettles(legacyScrollGeometry: Bool) throws {
+        // No iPhone pose keeps a collapsing Songs large title any more: the phone's own pose
+        // draws a leading inline title (R28, #632) and the Duo vertical bar one persistent
+        // compact title (R14, D03/D21), so section-jump-landing R9 never moves the list there.
+        // `LargeTitleRestTests` keep the decision covered.
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom == .phone,
+            "No iPhone pose has a collapsing Songs large title (R14 D21, R28)"
+        )
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
         let log = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -2227,24 +2548,9 @@ final class SongsChromeJourneyTests: XCTestCase {
             "FST_DEBUG_SONGS_PARK_TOP": "15@\(trigger.path)",
         ]
         if legacyScrollGeometry { environment["FST_DEBUG_LEGACY_SCROLL_GEOMETRY"] = "1" }
-        // The large title lives where page tools do not float (standard placement): on an
-        // iPhone, the simulated folded window (#632, #678).
-        let simulatesFolded = UIDevice.current.userInterfaceIdiom == .phone
-        if simulatesFolded {
-            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
-            environment["FST_DEBUG_DUO_WINDOW"] = "folded"
-        }
         let app = FestivalApp.makeApp(environment)
         app.launch()
         defer { app.terminate() }
-        if simulatesFolded {
-            let readout = app.staticTexts["fst.shell.debug.duo-window"]
-            let folded = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "label BEGINSWITH %@", "folded "), object: readout
-            )
-            XCTAssertEqual(XCTWaiter().wait(for: [folded], timeout: FestivalApp.budget(10)), .completed,
-                           "The app never simulated the folded window")
-        }
         XCTAssertTrue(app.buttons["fst.songs.sort"].waitForExistence(timeout: FestivalApp.budget(15)))
         // The Sort button shows before the catalogue loads: wait for a row before judging
         // the catalogue's length by the A–Z rail.
@@ -2389,6 +2695,25 @@ private struct ScrollAwayAuditPage {
 /// the Notifications sheet's pinned "New" title (`NotificationsAccessibilityJourneyTests`,
 /// #469).
 struct PinnedRowProbe {
+    /// Which sibling accessibility elements are intentionally owned by the row's view.
+    enum PeerPolicy {
+        /// The caller uses only descendants and independently supplied chrome IDs.
+        case none
+        /// UIKit Songs exposes its combined proxy beside same-song test-addressable proxies.
+        case songsRow
+    }
+
+    /// The semantic identity of an intentional proxy beside the row proxy.
+    struct Peer: Equatable, CustomStringConvertible {
+        let elementType: String
+        let identifier: String
+        let label: String
+
+        var description: String {
+            "\(elementType) '\(identifier)' '\(label)'"
+        }
+    }
+
     /// The pinned title's full fade depth (`ScrollEdgeFade.topDistance`).
     static let fade: CGFloat = 40
 
@@ -2398,9 +2723,11 @@ struct PinnedRowProbe {
     let frame: CGRect
     /// Each descendant of the row button, as type and label, in tree order.
     let descendants: [String]
+    /// Intentional sibling proxies owned by this row, in tree order.
+    let peers: [Peer]
     /// Labelled, identified or typed elements inside the row's frame that are neither the
-    /// row, its descendants, its containers nor known independent chrome: what a card
-    /// rim or mask exposing itself to VoiceOver would add.
+    /// row, its descendants, its intentional sibling proxies, its containers nor known
+    /// independent chrome: what a card rim or mask exposing itself to VoiceOver would add.
     let strays: [String]
     /// Unlabelled `.other` containers drawn over most of the row (UIKit-backed
     /// backgrounds such as the material's effect view), which VoiceOver does not read; a
@@ -2415,11 +2742,13 @@ struct PinnedRowProbe {
     ///   - visibleBottom: Where page chrome (the tab bar and its accessory) starts over a
     ///     row taller than the space above it (AX5): strays below it are the chrome's.
     ///   - separateChrome: Identifiers of independently verified chrome that can overlap the row.
+    ///   - peerPolicy: Intentional row-owned sibling proxies to recognise. The default
+    ///     retains strict descendant-only behavior for every other consumer.
     /// - Throws: A snapshot failure or a row missing from it.
     @MainActor
     init(
         row: XCUIElement, in app: XCUIApplication, visibleBottom: CGFloat = .infinity,
-        separateChrome: Set<String> = []
+        separateChrome: Set<String> = [], peerPolicy: PeerPolicy = .none
     ) throws {
         let identifier = row.identifier
         var flat: [XCUIElementSnapshot] = []
@@ -2447,19 +2776,34 @@ struct PinnedRowProbe {
             height: max(0, min(inside.maxY, visibleBottom) - inside.minY)
         )
         let rail = flat.firstIndex { $0.identifier == "fst.songs.section-index" }.map { $0..<ends[$0] } ?? 0..<0
-        // The UIKit Songs row exposes its parts (`fst.songs.<part>.<song>`) as the row
-        // cell's sibling elements while VoiceOver is off (`UKSongRowCell`); they are the
-        // row's own parts, not a rim or mask.
-        let songID = identifier.hasPrefix("fst.songs.row.") ? String(identifier.dropFirst("fst.songs.row.".count)) : nil
-        let isOwnPart = { (element: XCUIElementSnapshot) in
-            songID.map { element.identifier.hasPrefix("fst.songs.") && element.identifier.hasSuffix(".\($0)") } ?? false
-        }
         let overlapping = flat.indices.filter { other in
             let element = flat[other]
             let isContainer = other < index && ends[other] > index
-            return !own.contains(other) && !isContainer && !rail.contains(other) && !isOwnPart(element)
+            return !own.contains(other) && !isContainer && !rail.contains(other)
                 && !separateChrome.contains(element.identifier)
                 && element.elementType != .cell && !element.frame.isEmpty && inside.contains(element.frame)
+        }
+        func parent(of child: Int) -> Int? {
+            (0..<child).reversed().first { ends[$0] > child }
+        }
+        let rowParent = parent(of: index)
+        let peerIndices = overlapping.filter { other in
+            guard let rowParent, let peerParent = parent(of: other), rowParent == peerParent else {
+                return false
+            }
+            switch peerPolicy {
+            case .none:
+                return false
+            case .songsRow:
+                return Self.isSongsPeer(flat[other], for: identifier)
+            }
+        }
+        let peerSet = Set(peerIndices)
+        peers = peerIndices.map {
+            Peer(
+                elementType: String(flat[$0].elementType.rawValue),
+                identifier: flat[$0].identifier, label: flat[$0].label
+            )
         }
         func describe(_ element: XCUIElementSnapshot) -> String {
             "\(element.elementType.rawValue) '\(element.identifier)' '\(element.label)' \(element.frame)"
@@ -2467,7 +2811,8 @@ struct PinnedRowProbe {
         let isStructural = { (element: XCUIElementSnapshot) in
             element.elementType == .other && element.label.isEmpty && element.identifier.isEmpty
         }
-        strays = overlapping.map { flat[$0] }.filter { !isStructural($0) && shown.contains($0.frame) }.map(describe)
+        strays = overlapping.filter { !peerSet.contains($0) }.map { flat[$0] }
+            .filter { !isStructural($0) && shown.contains($0.frame) }.map(describe)
         // At least half the row each way: a rim or mask view spans the card, while the
         // scroll indicator shown after a drag (3 pt wide) only overlaps the row's edge.
         let isRowSized = { (element: XCUIElementSnapshot) in
@@ -2477,5 +2822,38 @@ struct PinnedRowProbe {
         containers = overlapping.map { flat[$0] }.filter { isStructural($0) && isRowSized($0) }.map {
             "\($0.elementType.rawValue) " + String(format: "%.1f × %.1f", $0.frame.width, $0.frame.height)
         }
+    }
+
+    /// Whether UIKit Songs intentionally exposes this same-song proxy beside its row button.
+    ///
+    /// - Parameters:
+    ///   - peer: A sibling node inside the row's frame.
+    ///   - rowIdentifier: The row proxy's `fst.songs.row.<song ID>` identifier.
+    /// - Returns: `true` only for identifiers emitted by `UKSongRowCell.rebuildAccessibility`.
+    private static func isSongsPeer(_ peer: XCUIElementSnapshot, for rowIdentifier: String) -> Bool {
+        let rowPrefix = "fst.songs.row."
+        guard rowIdentifier.hasPrefix(rowPrefix) else { return false }
+        let songID = String(rowIdentifier.dropFirst(rowPrefix.count))
+        guard !songID.isEmpty else { return false }
+
+        let identifier = peer.identifier
+        if [
+            "fst.songs.instrument-status.\(songID)",
+            "fst.songs.profile-paused-row.\(songID)",
+            "fst.songs.profile-summary.\(songID)",
+            "fst.songs.band-summary.\(songID)",
+            "fst.songs.shop-bag.\(songID)",
+            "fst.songs.shop-badge.\(songID)",
+            "fst.songs.invalid-score.\(songID)",
+            "fst.songs.difficulty-meter",
+        ].contains(identifier) {
+            return true
+        }
+        if identifier.hasPrefix("fst.songs.metadata."),
+           identifier.hasSuffix(".\(songID)") {
+            return true
+        }
+        let panelPrefix = "fst.songs.profile-panel.\(songID)."
+        return identifier.hasPrefix(panelPrefix) && identifier.count > panelPrefix.count
     }
 }

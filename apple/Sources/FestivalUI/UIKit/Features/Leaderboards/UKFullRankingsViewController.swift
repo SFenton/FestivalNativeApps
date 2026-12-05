@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
 import UIKit
@@ -42,13 +43,15 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private lazy var background = UKBackgroundRegistration(session: session, mode: .carousel)
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
-    private var titleSlot: UKPinnedTitleSlot!
+    private var titleSlot: UKPinnedTitleSlot?
     private var titleView: UIView?
     private var titleKey: String?
+    private var pageTopScrollEdge: UKScrollEdge?
     private var lastSelectedID: String??
     private var lastFitKey = ""
     private var selectedRowHeight: CGFloat = 0
     private var pager: UKRankingsPagerView?
+    private var coveredPosition: (key: RequestKey, viewport: CGSize, offset: CGPoint)?
 
     /// Creates the screen for an instrument's board.
     ///
@@ -88,7 +91,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         focusPending = focusSelected
         boardView = UKBoardView(
             gateKey: RequestKey(instrument: instrument, rankBy: .totalscore, page: 1), isLoading: true,
-            spinnerLabel: "Loading rankings", spinnerIdentifier: nil, retainsFrame: false, shell: context.shell
+            spinnerLabel: "Loading rankings", spinnerIdentifier: "fst.full-rankings.loading",
+            retainsFrame: false, shell: context.shell
         )
         super.init(nibName: nil, bundle: nil)
         gateKeyInitialize()
@@ -112,6 +116,9 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var scope: RankingScope { combo.map(RankingScope.combo) ?? .instrument(instrument) }
     private var pageTitle: String { combo.map(FullRankingsScreen.title(for:)) ?? FullRankingsScreen.title(for: instrument) }
     private var requestKey: RequestKey { RequestKey(instrument: instrument, rankBy: rankBy, page: page) }
+    private var usesInstrumentTitle: Bool {
+        InstrumentPageTitleToolbarItem.pinsTitle(in: ukWindowLayout.sectionChrome)
+    }
 
     private var visibleInstruments: [Instrument] {
         let shown = UKSettings.visibleInstruments()
@@ -131,6 +138,17 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         return selected.caseInsensitiveCompare(accountId) == .orderedSame
     }
 
+    /// Opens a player without letting the folded board lose its on-screen position.
+    private func openProfile(_ route: AppRoute) {
+        guard let navigator = context.navigator else { return }
+        if ukWindowLayout.pose == .folded {
+            let list = boardView.collectionView
+            coveredPosition = (requestKey, list.bounds.size, list.contentOffset)
+            list.ukScrollReflowIntentDidChange()
+        }
+        navigator.push(route)
+    }
+
     // MARK: Lifecycle
 
     override func loadView() { view = boardView }
@@ -140,13 +158,23 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         view.backgroundColor = .clear
         ukInstallAccountItems()
         ukSetPageTitle(pageTitle, mode: .inline)
-        titleSlot = UKPinnedTitleSlot(item: navigationItem)
+        setContentScrollView(boardView.collectionView, for: .top)
+        ukRegisterScrollReflow(boardView.collectionView, source: boardView)
+        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
+        boardView.collectionView.accessibilityIdentifier = "fst.full-rankings.rows"
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_DEBUG_RANKINGS_VIEWPORT"] == "1" {
+            installLoadingViewportProbe()
+        }
+        #endif
+        updatePinnedTitle()
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)
         }
         boardView.onScroll = { [weak self] scroll in self?.scrolled(scroll) }
         boardView.onLayout = { [weak self] in self?.layoutChanged() }
+        boardView.fadeContentOnReveal()
         boardView.rowsInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: UKLeaderboardMetrics.rowGap, trailing: 16)
         boardView.headInsets = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 0, trailing: 16)
         boardView.tailInsets = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: UKLeaderboardMetrics.rowGap, trailing: 16)
@@ -168,10 +196,43 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         background.viewWillAppear()
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard let position = coveredPosition else { return }
+        coveredPosition = nil
+        guard ukWindowLayout.pose == .folded, position.key == requestKey else { return }
+        let list = boardView.collectionView
+        boardView.layoutIfNeeded()
+        guard position.viewport == list.bounds.size else { return }
+        // The native rail's top inset can adjust the hidden scroll view by one bar height.
+        // Put the same rows back in place before the incoming page is drawn.
+        list.setContentOffset(position.offset, animated: false)
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         background.viewDidDisappear()
     }
+
+    #if DEBUG
+    /// Reports the usable pane independently of the spinner that it contains.
+    private func installLoadingViewportProbe() {
+        let probe = UIView()
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityLabel = "Full Rankings loading viewport"
+        probe.accessibilityIdentifier = "fst.full-rankings.debug.loading-viewport"
+        boardView.gate.addSubview(probe)
+        let usable = boardView.gate.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: usable.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: usable.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: usable.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: usable.bottomAnchor),
+        ])
+    }
+    #endif
 
     // MARK: Page tools
 
@@ -280,8 +341,9 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         loadTask?.cancel()
         let requested = requestKey
         state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
         render()
+        boardView.reserveChromeForLoading()
+        boardView.gate.update(key: requested, isLoading: true)
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -394,14 +456,27 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     // MARK: Render
 
     private func layoutChanged() {
-        let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        let key = "\(Int(boardView.bounds.width))|\(boardView.columns)|\(traitCollection.preferredContentSizeCategory.rawValue)|\(usesInstrumentTitle)"
         guard key != lastFitKey else { return }
         lastFitKey = key
-        if boardView.bounds.width > 0 { render() }
+        guard boardView.bounds.width > 0 else { return }
+        if case let .loaded(payload) = state {
+            let columns = fittedColumns()
+            if boardView.rebindFittedRows(makeRows(payload, columns: columns)) {
+                let footer = (shownEntries != nil && showsFooter(spotlightPlacement(entries: shownEntries ?? [])))
+                    ? makeFooter(columns: columns) : nil
+                let pinned = footer.map { pins($0) } ?? true
+                if pinned || footer == nil {
+                    applyChrome(footer: pinned ? footer : nil)
+                    return
+                }
+            }
+        }
+        render()
     }
 
     private func scrolled(_ scroll: UIScrollView) {
-        guard case .loaded = state, let frame = boardView.headFrame("title") else { return }
+        guard usesInstrumentTitle, case .loaded = state, let frame = boardView.headFrame("title") else { return }
         let maxY = frame.maxY - (scroll.contentOffset.y + scroll.adjustedContentInset.top)
         let hidden = SongDetailPinnedTitlePolicy.isHeroHidden(titleMaxY: maxY)
         if hidden != titleHidden {
@@ -411,15 +486,37 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     }
 
     private func updatePinnedTitle() {
-        guard InstrumentPageTitleToolbarItem.pinsTitle(in: ukWindowLayout.sectionChrome) else { return }
+        guard usesInstrumentTitle else {
+            if titleSlot != nil {
+                titleSlot = nil
+                titleKey = nil
+                titleHidden = false
+                navigationItem.titleView = nil
+            }
+            return
+        }
+        let slot: UKPinnedTitleSlot
+        if let titleSlot {
+            slot = titleSlot
+        } else {
+            slot = UKPinnedTitleSlot(item: navigationItem)
+            titleSlot = slot
+        }
         let key = "\(combo == nil ? instrument.rawValue : "combo")|\(pageTitle)"
         if key != titleKey {
             titleKey = key
-            titleSlot.setTitle(UKInstrumentPageTitleView(
+            slot.setTitle(UKInstrumentPageTitleView(
                 instrument: combo == nil ? instrument : nil, title: pageTitle, style: .pinned, identifier: "fst.full-rankings.pinned-title"
             ))
         }
-        titleSlot.setShown(showsPinnedTitle, animated: true)
+        slot.setShown(showsPinnedTitle, animated: true)
+    }
+
+    /// Prove the visible board has bound real entries even when its count header has scrolled offscreen.
+    func ukDisplaysRankedRows(in scroll: UIScrollView) -> Bool {
+        guard scroll === boardView.collectionView, case .loaded = state,
+              shownEntries?.isEmpty == false, !boardView.rowIDs.isEmpty else { return false }
+        return !boardView.collectionView.visibleCells.isEmpty
     }
 
     private func render() {
@@ -427,7 +524,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         ukSetPageTitle(pageTitle, mode: .inline)
         updatePinnedTitle()
         let columns = fittedColumns()
-        let metric = rankBy
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
         var tails: [(id: String, view: UIView)] = []
@@ -439,14 +535,20 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             statusView = UKServiceStatusView(issue, title: "Rankings unavailable") { [weak self] in self?.startLoad() }
         case let .loaded(payload):
             let entries = payload.rankings.entries
-            if titleView == nil || titleKey2 != "\(scope.id)|\(pageTitle)" {
-                titleKey2 = "\(scope.id)|\(pageTitle)"
-                titleView = UKInstrumentPageTitleView(
-                    instruments: scope.instruments, title: pageTitle, style: .header, identifier: "fst.full-rankings.title"
-                )
+            if usesInstrumentTitle || combo != nil {
+                let titleKey = "\(scope.id)|\(pageTitle)|\(usesInstrumentTitle)"
+                if titleView == nil || titleKey2 != titleKey {
+                    titleKey2 = titleKey
+                    titleView = ukPadded(UKInstrumentPageTitleView(
+                        instruments: scope.instruments, title: pageTitle, style: usesInstrumentTitle ? .header : .artwork,
+                        identifier: "fst.full-rankings.title"
+                    ), UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))
+                }
+            } else {
+                titleView = nil
             }
             if let titleView {
-                heads.append(("title", ukPadded(titleView, UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))))
+                heads.append(("title", titleView))
             }
             if let board {
                 let count = UKRankingsCountHeader(
@@ -458,16 +560,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 let empty = UKEmptyStateView("No ranked players yet", placement: .inline, identifier: "fst.full-rankings.empty")
                 heads.append(("empty", ukPadded(empty, UIEdgeInsets(top: 0, left: 0, bottom: UKLeaderboardMetrics.rowGap, right: 0))))
             }
-            for entry in entries {
-                let model = UKRankingRowModels.account(
-                    entry: entry, metric: metric, isSelected: isSelectedAccount(entry.accountId), columns: columns
-                )
-                let route = AccountRankingRow.route(entry)
-                rows.append((entry.id, UKRankingRowModels.row(
-                    model, selectedBand: isSelectedAccount(entry.accountId),
-                    onTap: entry.hasAccount ? { [weak self] in self?.context.navigator?.push(route) } : nil
-                )))
-            }
+            rows = makeRows(payload, columns: columns)
         }
         // Footer and pager.
         let placement = shownEntries.flatMap { spotlightPlacement(entries: $0) }
@@ -477,6 +570,22 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails)
         applyStatus(statusView)
         applyChrome(footer: pinned ? footer : nil)
+    }
+
+    private func makeRows(
+        _ payload: RankingsPayload, columns: LeaderboardRowColumns?
+    ) -> [(id: String, row: UKLeaderboardRow)] {
+        payload.rankings.entries.map { entry in
+            let selected = isSelectedAccount(entry.accountId)
+            let model = UKRankingRowModels.account(
+                entry: entry, metric: rankBy, isSelected: selected, columns: columns
+            )
+            let route = AccountRankingRow.route(entry)
+            return (entry.id, UKRankingRowModels.row(
+                model, selectedBand: selected,
+                onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
+            ))
+        }
     }
 
     private var titleKey2: String?
@@ -540,7 +649,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                     row: row, containerIdentifier: "fst.full-rankings.spotlight-footer", buttonIdentifier: "fst.full-rankings.spotlight-open",
                     label: action.footerLabel(for: .player, rank: rank)
                 )
-                footer.onTap = { [weak self] in self?.context.navigator?.push(.statistics) }
+                footer.onTap = { [weak self] in self?.openProfile(.statistics) }
             case let .jump(destination):
                 footer.setButton(
                     row: row, containerIdentifier: "fst.full-rankings.spotlight-footer", buttonIdentifier: "fst.full-rankings.spotlight-jump",

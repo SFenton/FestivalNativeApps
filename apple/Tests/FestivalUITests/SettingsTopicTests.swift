@@ -10,6 +10,7 @@ import FestivalAppSupport
 /// Order and CHOpt Paths), in the single page's order.
 @Test func settingsTopicsCoverTheOwnersList() {
     #expect(SettingsTopic.allCases == [
+        .appSettings, .scoreAndPath, .leaderboard,
         .songRowOrder, .paths, .accessibility, .itemShop, .instruments, .metadata,
         .version, .serviceInfo, .firstRun, .privacyPolicy,
     ])

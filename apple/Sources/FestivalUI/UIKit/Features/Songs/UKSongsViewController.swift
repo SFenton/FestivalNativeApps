@@ -23,7 +23,7 @@ enum UKSongsItem: Hashable {
 /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
 /// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
 /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
-final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding {
+final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKScrollReflowSource {
     // MARK: State
 
     let context: UKContext
@@ -81,40 +81,45 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var disclosures: [SongsDisclosure] = []
     var songsById: [String: Song] = [:]
     var songsByIdPayload: Int?
-    var observedCatalogue = 0
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
-    var lastLayoutKey: [String] = []
     var tools: [UKPageTool] = []
     var toolsToken: [String] = []
+    struct GridFit: Equatable {
+        let columns: Int
+        let band: HingeBand?
+        let width: CGFloat
+        let index: Bool
+        let grouped: Bool
+        let coverNotices: Bool
+        let noticeInsets: NSDirectionalEdgeInsets
+    }
+    var lastGridFit: GridFit?
 
     // MARK: Views
 
     let listContainer = UIView()
-    let bottomContainer = UIView()
     var lastPlacement: SongsFilterFieldPlacement?
     var quickLinksKey: [String] = []
     var teleporting = false
     var debugPushed = false
     var debugParked = false
-    /// The section bar's bottom in content coordinates while rows under it are hidden.
-    var cutRowsBottom: CGFloat?
-    /// Moves the list for the large-title rest check and the Debug park (issue #560).
-    let titleNudger = ListScrollNudger()
+    /// The pinned-heading fade most recently applied to visible and newly reused rows.
+    var sectionFadeEdge: CGFloat?
+    var sectionFadeVisibleTop: CGFloat = 0
+    var sectionFadeDepth: CGFloat = 0
     /// Finishes a large title's part-way collapse once the list rests (issue #560).
     lazy var titleRest = LargeTitleRestWatch(
-        isInteracting: { [weak self] in self?.titleNudger.isInteracting ?? false },
+        isInteracting: { [weak self] in self?.indexScrollChrome.listNudger.isInteracting ?? false },
         settle: { [weak self] target in
-            if self?.titleNudger.settleLargeTitle(at: target) == true {
+            if self?.indexScrollChrome.listNudger.settleLargeTitle(at: target) == true {
                 MainThreadStallMonitor.count("songs.largeTitle.settle")
             }
         }
     )
-    lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    lazy var collectionView = UKScrollReflowCollectionView(frame: .zero, collectionViewLayout: makeLayout())
     var dataSource: UICollectionViewDiffableDataSource<UKSongsSectionID, UKSongsItem>!
-    let sectionBar = UKSongsSectionBar()
-    let barBlocker = UIView()
     let indexView = UKSongSectionIndexView()
     let indexScrollChrome = SongsScrollChrome()
     var gate: UKReloadGate!
@@ -123,23 +128,34 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var navigationBannerTrailing: NSLayoutConstraint?
     var statusView: UIView?
     weak var statusFieldLimit: NSLayoutConstraint?
-    private var pageTopScrollEdge: UKPageTopScrollEdge?
-    var edgeFade: UKPinnedHeaderEdgeFade?
-    var bottomFade: UKBottomChromeFade?
+    private var pageTopScrollEdge: UKScrollEdge?
+    var bottomEdge: UKScrollEdge?
     var bottomField: UKBottomSearchField?
+    var bottomFilterActions: UKSongsFilterActions?
     let searchController = UISearchController(searchResultsController: nil)
+    let rowHeightMeasurer = UKSongRowHeightMeasurer()
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
     var searchDrawerAccessibility: UKAccessibilityObserver?
+    var scrollChromeAccessibility: UKAccessibilityObserver?
+    var scrollChromeUsesHardEdge = false
     lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     let observations = UKObservationBag()
+    private var listObservation: UKObservation?
     var quickLinks: UKQuickLinks?
     let quickLinksController = QuickLinksController()
     var tasks: [Task<Void, Never>] = []
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
+    let artworkPrefetchOwner = UUID()
+    var artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: [])
+    var artworkLookaheadHandles: [Int: ArtworkPrefetchHandle] = [:]
+    var artworkScrollDirection = SongsArtworkDirection.forward
+    var lastArtworkScrollOffset: CGFloat?
     var jumpGeneration = 0
+    var sectionLandingAnchor: (headerTop: CGFloat, inset: CGFloat)?
     nonisolated(unsafe) var defaultsObserver: NSObjectProtocol?
     nonisolated(unsafe) var presetObserver: NSObjectProtocol?
+    nonisolated(unsafe) var artworkPolicyObservers: [NSObjectProtocol] = []
 
     // MARK: Init
 
@@ -159,6 +175,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     deinit {
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let presetObserver { NotificationCenter.default.removeObserver(presetObserver) }
+        artworkPolicyObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: Lifecycle
@@ -185,32 +202,36 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         gate.contentView.addSubview(listContainer)
         listContainer.frame = gate.contentView.bounds
         listContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        listContainer.addSubview(bottomContainer)
-        bottomContainer.frame = listContainer.bounds
-        bottomContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        bottomContainer.addSubview(collectionView)
-        collectionView.frame = bottomContainer.bounds
+        listContainer.addSubview(collectionView)
+        collectionView.frame = listContainer.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        edgeFade = UKPinnedHeaderEdgeFade(maskedView: listContainer)
         for proxy in [refreshAnchor, refreshMarker] {
             proxy.isUserInteractionEnabled = false
             proxy.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
             view.addSubview(proxy)
         }
-        view.addSubview(barBlocker)
-        view.addSubview(sectionBar)
         view.addSubview(indexView)
-        pageTopScrollEdge = UKPageTopScrollEdge(scrollView: collectionView, in: view)
+        pageTopScrollEdge = UKScrollEdge(scrollView: collectionView)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
+        refreshScrollChromePolicy()
+        scrollChromeAccessibility = UKAccessibilityObserver { [weak self] in
+            self?.refreshScrollChromePolicy()
+        }
+        #if DEBUG
+        installSongsReflowTraceIfEnabled()
+        #endif
         observeEverything()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        observeVisibleList()
+        publicationMayHaveChanged()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
         background.viewWillAppear()
         quickLinks?.didAppear()
+        artworkPolicyMayHaveChanged()
         restartTasks()
         installFilterPlacement()
         #if DEBUG
@@ -222,8 +243,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
+        listObservation?.cancel()
+        listObservation = nil
         UKRefreshCommands.shared.unregister(self)
         quickLinks?.willDisappear()
+        cancelSongArtworkPrefetches()
         cancelTasks()
     }
 
@@ -235,9 +259,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutNavigationNotice(in: ukWindowLayout)
-        pageTopScrollEdge?.layout()
-        edgeFade?.layout()
-        bottomFade?.layout()
         layoutChrome()
         if scrollChromeNeedsTextSizeUpdate {
             scrollChromeNeedsTextSizeUpdate = false
@@ -247,12 +268,21 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let widthChanged = width != lastLayoutWidth
         let band = profilePanelFoldBand
         let bandChanged = band != lastProfilePanelFoldBand
+        let gridBand = songGridFoldBand
+        let gridBandChanged = gridBand != lastSongGridFoldBand
         let noticeReserve = noticeFoldReserve
         let noticeWidthChanged = noticeReserve != lastNoticeFoldReserve
         lastLayoutWidth = width
         lastProfilePanelFoldBand = band
+        lastSongGridFoldBand = gridBand
         lastNoticeFoldReserve = noticeReserve
-        if widthChanged || noticeWidthChanged { collectionView.collectionViewLayout.invalidateLayout() }
+        let layoutChanged = widthChanged || noticeWidthChanged || gridBandChanged
+        if layoutChanged { sectionLandingAnchor = nil }
+        if presented.isList, refreshSongLayout(animated: layoutChanged) {
+            if layoutChanged { reconfigureRows() }
+        } else if widthChanged || noticeWidthChanged {
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         if (widthChanged || bandChanged) && (session.selectedPlayer != nil || session.selectedBand != nil) {
             reconfigureRows()
         }
@@ -260,18 +290,29 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     private var lastLayoutWidth: CGFloat = 0
     private var lastProfilePanelFoldBand: HingeBand?
+    private var lastSongGridFoldBand: HingeBand?
     private var lastNoticeFoldReserve: CGFloat = 0
-    /// A text-size change is waiting for the next layout to refresh the section bar.
     private var scrollChromeNeedsTextSizeUpdate = false
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            collectionView.collectionViewLayout.invalidateLayout()
             reconfigureRows()
-            // The section bar's height and landed title follow the relaid list (#711).
             scrollChromeNeedsTextSizeUpdate = true
             view.setNeedsLayout()
+            // Wait one turn so the headers' and rows' `UKFontRefresh` handlers apply the
+            // new fonts before the layout re-measures them; once per text-size change.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.collectionView.collectionViewLayout.invalidateLayout()
+                self.collectionView.layoutIfNeeded()
+                self.updateScrollChrome()
+                // Duo bottom actions drop their labels at accessibility sizes.
+                if self.lastPlacement == .bottom { self.updateTools(pipeline: self.makePipeline()) }
+            }
+        }
+        if previous?.accessibilityContrast != traitCollection.accessibilityContrast {
+            refreshScrollChromePolicy()
         }
     }
 
@@ -281,14 +322,14 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
-        // A vertical list: no horizontal indicator to flash or expose to VoiceOver over a row (#710).
         collectionView.showsHorizontalScrollIndicator = false
-        titleNudger.scrollView = collectionView
+        indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
         collectionView.keyboardDismissMode = .onDrag
         collectionView.refreshControl = nil
         setContentScrollView(collectionView)
+        ukRegisterScrollReflow(collectionView, source: self)
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
@@ -297,32 +338,46 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
         }, for: .valueChanged)
         collectionView.refreshControl = refresh
-        barBlocker.isHidden = true
-        barBlocker.isAccessibilityElement = false
     }
 
     // MARK: Observation
 
-    private func observeEverything() {
-        observations.observe { [weak self] in self?.installFilterPlacement() }
-        // Rebuilds the list whenever anything it read changes: the session's catalogue,
-        // Shop, selected profile, score index or window layout.
-        observations.observe { [weak self] in
+    /// Re-read all dependencies when this tab or navigation page returns. A covered page
+    /// need not sort the catalogue or apply diffable snapshots for intermediate generations.
+    private func observeVisibleList() {
+        listObservation = UKObservation { [weak self] in
             guard let self else { return }
             // Diffable cell configuration can read the band state after observation has ended.
             _ = self.session.bandLoadState
             _ = self.context.shell?.layout
             self.recompute()
         }
+    }
+
+    private func observeEverything() {
+        observations.observe { [weak self] in self?.installFilterPlacement() }
         observations.observe { [weak self] in
             guard let self else { return }
             let key = [self.session.publicationRevision, self.session.selectionRevision]
             if key != self.lastTaskKey {
+                self.cancelSongArtworkPrefetches()
                 self.lastTaskKey = key
                 self.restartTasks()
             }
             self.publicationMayHaveChanged()
         }
+        observations.observe { [weak self] in
+            self?.artworkPolicyMayHaveChanged()
+        }
+        artworkPolicyObservers = UKThumbnailArtworkPolicy.notifications
+            .filter { $0 != UKSettings.didChange }
+            .map { name in
+                NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.artworkPolicyMayHaveChanged() }
+                }
+            }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsMayHaveChanged() } }
@@ -348,6 +403,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     private func settingsMayHaveChanged() {
+        artworkPolicyMayHaveChanged()
+        refreshScrollChromePolicy()
         let loaded = SongsSettings.load()
         let order = UKSettings.songRowMetadataOrder()
         let orderChanged = order != metadataOrder
@@ -461,7 +518,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     /// new catalogue is read and the rebuilt list fades in (issue #304).
     private func publicationMayHaveChanged() {
         let revision = session.publicationRevision
-        guard revision != shownRevision, !refreshing else { return }
+        guard isVisible, revision != shownRevision, !refreshing else { return }
         refreshing = true
         hasRefreshed = true
         recompute()

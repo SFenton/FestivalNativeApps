@@ -38,19 +38,65 @@ public enum ScrollCostAutorun {
     private static func run(_ config: PerfConfig, probe: FirstContentProbe) async {
         let output = PerfOutput(path: config.file)
         output.reset()
-        try? await Task.sleep(for: .seconds(config.settle))
-        probe.stop()
-        output.write(name: config.name, kind: "launch", summary: launchSummary(probe))
-        if config.navRoutes.isEmpty {
-            let driver = ScrollCostDriver(config: config)
-            for (kind, scrolling) in [("idle", false), ("scroll", true), ("scroll", true)] {
-                let summary = await driver.run(scrolling: scrolling)
-                output.write(name: config.name, kind: kind, summary: summary ?? "no scroll view: " + ScrollCostDriver.describeScrollViews())
+        if config.coldScroll {
+            let deadline = ContinuousClock.now + .seconds(max(config.settle, 12))
+            while probe.contentMs == nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(16))
             }
         } else {
+            try? await Task.sleep(for: .seconds(config.settle))
+        }
+        probe.stop()
+        output.write(name: config.name, kind: "launch", summary: appendingUIKitCosts(to: launchSummary(probe)))
+        if config.navRoutes.isEmpty {
+            let driver = ScrollCostDriver(config: config)
+            let windows = config.coldScroll
+                ? [("scroll", true), ("scroll", true)]
+                : [("idle", false), ("scroll", true), ("scroll", true)]
+            for (kind, scrolling) in windows {
+                UIKitLayoutCostProbe.reset()
+                let summary = await driver.run(scrolling: scrolling)
+                output.write(
+                    name: config.name, kind: kind,
+                    summary: appendingWindowDetails(to: summary ?? driver.noScrollSummary(), config: config)
+                )
+            }
+        } else {
+            UIKitLayoutCostProbe.reset()
             await NavigationCostRunner.run(config, output: output)
+            let costs = UIKitLayoutCostProbe.summary
+            if !costs.isEmpty { output.write(name: config.name, kind: "uikit-cost", summary: costs) }
         }
         output.finish()
+    }
+
+    private static func appendingUIKitCosts(to summary: String) -> String {
+        let costs = UIKitLayoutCostProbe.summary
+        return costs.isEmpty ? summary : summary + " " + costs
+    }
+
+    /// Adds Debug-only opt-in details after a completed idle or scroll window.
+    private static func appendingWindowDetails(to summary: String, config: PerfConfig) -> String {
+        var result = appendingUIKitCosts(to: summary)
+        if config.layerCensus {
+            if let window = ScrollCostDriver.keyWindow() {
+                result += " " + LayerTreeCensus.summary(root: window.layer)
+                result += " " + PaintCensus.summary(root: window.layer)
+                if let path = ProcessInfo.processInfo.environment["FST_PERF_PAINT_DUMP"], !path.isEmpty {
+                    let report = PaintCensus.effectReport(root: window.layer).joined(separator: "\n") + "\n--\n"
+                    if let handle = FileHandle(forWritingAtPath: path) {
+                        handle.seekToEndOfFile()
+                        handle.write(Data(report.utf8))
+                        try? handle.close()
+                    } else {
+                        try? report.write(toFile: path, atomically: true, encoding: .utf8)
+                    }
+                }
+            } else {
+                result += " layer_census_error=no_key_window"
+            }
+        }
+        return result
     }
 
     /// The cold launch as one line: when the process reached `startIfRequested`, when content first appeared, and what the

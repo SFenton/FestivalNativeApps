@@ -499,23 +499,6 @@ extension EnvironmentValues {
 
 // MARK: - Host (root)
 
-extension View {
-    /// Host the floating page tools on the iPhone root `TabView` (issues #92, #632).
-    ///
-    /// A window with a horizontal tab bar publishes a ``PageToolsRegistry``: pages hand it their tools, and each tab's
-    /// ``FloatingPageToolsInset`` draws the front page's tools as individual floating
-    /// Liquid Glass buttons above the tab bar. Elsewhere it publishes nothing, so pages
-    /// keep their navigation-bar items. The host presents a ``PageToolMenu``'s choices.
-    ///
-    /// - Parameter covered: The tools hide (Search is open, or Notifications, Profile or
-    ///   another root sheet covers the page).
-    /// - Returns: The tab view hosting the registry.
-    func festivalFloatingPageTools(covered: Bool) -> some View {
-        modifier(FloatingPageToolsHost(covered: covered))
-    }
-}
-
-/// Implementation of ``SwiftUICore/View/festivalFloatingPageTools(covered:)``.
 struct FloatingPageToolsHost: ViewModifier {
     let covered: Bool
 

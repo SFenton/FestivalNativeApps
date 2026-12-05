@@ -90,6 +90,18 @@ struct ArtworkTile: View {
         _loadedRaw = State(initialValue: cached != nil ? raw : nil)
     }
 
+    /// Symbol for a cover that failed to load. The former name, `photo.bad`, is not an SF
+    /// Symbol, so a failed tile drew nothing; fall back to the plain photo glyph on a
+    /// system without the badge variant.
+    static let failureSymbol: String = {
+        let preferred = "photo.badge.exclamationmark"
+        #if os(iOS)
+        return UIImage(systemName: preferred) != nil ? preferred : "photo"
+        #else
+        return NSImage(systemSymbolName: preferred, accessibilityDescription: nil) != nil ? preferred : "photo"
+        #endif
+    }()
+
     /// Longest decoded edge for a tile: three pixels per point covers every display scale.
     ///
     /// - Parameter size: Logical tile edge in points.
@@ -133,7 +145,7 @@ struct ArtworkTile: View {
                     .resizable()
                     .scaledToFill()
             } else if failure != nil {
-                Image(systemName: "photo.bad")
+                Image(systemName: Self.failureSymbol)
             } else if raw?.isEmpty != false {
                 Image(systemName: "music.note")
             } else {

@@ -1,7 +1,15 @@
 #if os(iOS)
+import Accessibility
 import FestivalCore
 import FestivalDesign
 import UIKit
+
+/// A score preview's inner rows. The heading and the sized outer card remain in the page
+/// even when UIKit need not draw the rows far outside a compact viewport.
+@MainActor
+protocol UKSongPreviewCard: UIView {
+    var currentBody: UIView? { get }
+}
 
 // MARK: - Song Detail
 
@@ -13,7 +21,8 @@ import UIKit
 ///
 /// Page tools are Item Shop, Paths and Quick Links (all after the first load); the song's
 /// cover is the shared backdrop while the page is on screen (``UKBackgroundRegistration``).
-final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKPageMenuProviding {
+final class UKSongDetailViewController:
+    UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKPageMenuProviding, UKScrollReflowSource {
     private let song: Song
     private let context: UKContext
     private var session: FestivalSession { context.session }
@@ -24,12 +33,15 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private var historyEntries: [ScoreHistoryEntry] = []
     private var historyInstrument: Instrument?
     private var loadedGate: GateKey?
+    private var requestedGate: GateKey?
     private var bandPreviews: SongBandPreviewState = .loading
     private var bandKey: BandKey?
     private var shopRefreshFailure: String?
     private var heroTitleBottom: CGFloat = 0
     private var heroTitleHidden = false
     private var gateTask: Task<Void, Never>?
+    private var firstMount: Task<Void, Never>?
+    private var hasDensePreviews = false
     private var shopTask: Task<Void, Never>?
     private var shopTaskKey: ShopTaskKey?
     private var visibleInstruments: Set<Instrument>
@@ -65,9 +77,14 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private var historyView: UKSongScoreHistoryView?
     private var cardViews: [Instrument: UKSongScorePreviewView] = [:]
     private var bandViews: [BandType: UKSongBandPreviewView] = [:]
-    private var cardGrid: UKSongDetailCardGridView?
-    private var bandGrid: UKSongDetailCardGridView?
+    private var cardGrid: UKProfileColumnGrid?
+    private var bandGrid: UKProfileColumnGrid?
+    private var previewFrames: [(CGRect, any UKSongPreviewCard)] = []
+    private var limitsPreviewDrawing = false
+    nonisolated(unsafe) private var accessibilityObserver: NSObjectProtocol?
     private var barTitleView: UKSongBarTitleView?
+    private var pageTopScrollEdge: UKScrollEdge?
+    private var needsInitialOffset = true
 
     // Seams
     private lazy var background = UKBackgroundRegistration(session: session, mode: .song(song.albumArt))
@@ -94,8 +111,10 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
 
     deinit {
         gateTask?.cancel()
+        firstMount?.cancel()
         shopTask?.cancel()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        if let accessibilityObserver { NotificationCenter.default.removeObserver(accessibilityObserver) }
     }
 
     // MARK: State derived
@@ -133,9 +152,18 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        UKSongBarTitleView.configureNavigationItem(navigationItem, keepsVisible: true)
         configureScroll()
         configureLoading()
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            accessibilityObserver = NotificationCenter.default.addObserver(
+                forName: AccessibilitySettings.applicationAccessibilityEnabledDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.locatePreviewBodies() } }
+        }
+        #endif
+        #if DEBUG
+        configureSafeAreaProbe()
+        #endif
         observations.observe { [weak self] in self?.sessionChanged() }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
@@ -148,22 +176,33 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         background.viewWillAppear()
-        ukSetPageTitle(song.title, mode: .inline)
+        ukSetPageTitle(song.title, mode: .inline, keepsNavigationBarVisible: true)
         applyBarTitle(animated: false)
         ukInstallAccountItems()
         quickLinks.didAppear()
+        if !ready, loadedGate == gateKey, firstMount == nil { prepareFirstContent(for: gateKey) }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        firstMount?.cancel()
+        firstMount = nil
         background.viewDidDisappear()
         quickLinks.willDisappear()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let cardGrid, cardGrid.bounds.width > 0 { cardGrid.prepare(width: cardGrid.bounds.width) }
+        if let bandGrid, bandGrid.bounds.width > 0 { bandGrid.prepare(width: bandGrid.bounds.width) }
+        locatePreviewBodies()
+        if needsInitialOffset, !scrollView.ukScrollReflowIsActive,
+           UKPageScrollViewport.placeAtInitialTop(scrollView) {
+            needsInitialOffset = false
+        }
         measureHeroTitle()
         quickLinks.scrollViewDidScroll()
+        scrollView.ukScrollReflowLayoutDidFinish()
     }
 
     private func configureScroll() {
@@ -171,6 +210,7 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         scrollView.delegate = self
         scrollView.alwaysBounceVertical = true
         scrollView.contentInsetAdjustmentBehavior = .automatic
+        scrollView.accessibilityIdentifier = "fst.song-detail.scroll"
         view.addSubview(scrollView)
         contentStack.axis = .vertical
         contentStack.spacing = 20
@@ -188,14 +228,17 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
         ])
+        setContentScrollView(scrollView)
+        ukRegisterScrollReflow(scrollView, source: self)
         scrollView.isHidden = true
     }
 
     private func configureLoading() {
-        let loading = UKLoadingView(accessibilityLabel: "Loading \(song.title)", placement: .fill)
+        let loading = UKLoadingView(
+            accessibilityLabel: "Loading \(song.title)", placement: .fill, identifier: "fst.song-detail.loading"
+        )
         loading.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
         loading.translatesAutoresizingMaskIntoConstraints = false
-        loading.accessibilityIdentifier = "fst.song-detail.loading"
         view.addSubview(loading)
         NSLayoutConstraint.activate([
             loading.leadingAnchor.constraint(equalTo: view.leadingAnchor), loading.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -205,6 +248,40 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     }
 
     private var loadingFill: UKLoadingView?
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        UKScrollReflowStack.position(
+            in: scrollView,
+            sections: contentStack.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "song-detail-section:\($0.offset)", $0.element)
+            }
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
+    }
+
+    #if DEBUG
+    /// Installs an opt-in, non-interactive accessibility measurement surface on the
+    /// controller's actual safe-area guide. UI tests use it to read held-load geometry
+    /// without inferring it from a later scroller or from the loader's placement policy.
+    private func configureSafeAreaProbe() {
+        guard ProcessInfo.processInfo.environment["FST_DEBUG_SONG_DETAIL_SAFE_AREA"] == "1" else { return }
+        let probe = UKSongDetailSafeAreaProbe()
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(probe)
+        let safeArea = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: safeArea.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
+        ])
+    }
+    #endif
 
     // MARK: Observation
 
@@ -229,6 +306,10 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         if visible != visibleInstruments {
             visibleInstruments = visible
             if ready { rebuildContent() }
+            else {
+                loadedGate = nil
+                requestedGate = nil
+            }
         }
         gateChanged()
         shopTaskMaybeChanged()
@@ -245,7 +326,10 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         if tools.shop, let offer = shopOffer {
             let key = "\(offer.shopUrl.absoluteString)|\(shopTone.map { "\($0)" } ?? "")|\(floating)|\(chrome.isVerticalBar)"
             if cachedShop?.key != key {
-                cachedShop = (key, UKSongDetailShopAction.tool(offer: offer, tone: shopTone, chrome: chrome, floating: floating))
+                let tool = UKSongDetailShopAction.tool(tone: shopTone, chrome: chrome, floating: floating) { [weak self] in
+                    self?.presentShop()
+                }
+                cachedShop = (key, tool)
             }
             if let tool = cachedShop?.tool { result.append(tool) }
         }
@@ -273,8 +357,13 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     func populatePageMenu(_ state: inout PageToolMenuState) {
         var commands = SongMenuCommands(songId: song.songId)
         if tools.paths { commands.paths = { [weak self] in self?.presentPaths() } }
-        if tools.shop { commands.shopURL = shopOffer?.shopUrl }
+        if tools.shop, shopOffer != nil { commands.openShop = { [weak self] in self?.presentShop() } }
         state.song = commands
+    }
+
+    private func presentShop() {
+        guard tools.shop, let offer = shopOffer else { return }
+        UKOfficialShopBrowser.present(offer.shopUrl, from: self)
     }
 
     private func presentPaths() {
@@ -294,8 +383,15 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private func gateChanged() {
         guard isViewLoaded else { return }
         let key = gateKey
-        guard loadedGate != key else { return }
+        guard requestedGate != key else { return }
+        requestedGate = key
+        firstMount?.cancel()
+        firstMount = nil
         gateTask?.cancel()
+        if loadedGate == key {
+            if !ready { prepareFirstContent(for: key) }
+            return
+        }
         gateTask = Task { [weak self] in await self?.loadGate(key) }
     }
 
@@ -308,7 +404,8 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             async let bands: Void = loadBandsIfNeeded()
             await loadHistory()
             await bands
-            if !Task.isCancelled { loadedGate = key }
+            guard !Task.isCancelled, key == gateKey else { return }
+            loadedGate = key
             applyHistory()
             return
         }
@@ -321,11 +418,20 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         await history
         await bands
         await shop
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, key == gateKey else { return }
         previewPreloads = previews
         loadedGate = key
-        ready = true
-        showContent()
+        let scoreCount = previews.values.reduce(0) { count, state in
+            if case let .loaded(payload) = state { return count + payload.leaderboard.entries.count }
+            return count
+        }
+        let bandCount: Int
+        if case let .loaded(response) = bandPreviews {
+            bandCount = response.bands.reduce(0) { $0 + $1.entries.count }
+        } else { bandCount = 0 }
+        let viewport = scrollView.bounds.height
+        hasDensePreviews = viewport > 0 && CGFloat(scoreCount + bandCount) * UKLeaderboardRowMetrics.minHeight > 2 * viewport
+        prepareFirstContent(for: key)
     }
 
     private func loadBandsIfNeeded() async {
@@ -393,17 +499,62 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
 
     // MARK: Content
 
-    private func showContent() {
+    private enum Preview {
+        case chart(Instrument), band(BandType)
+    }
+
+    /// Spreads first-load card construction and layout across display updates behind the
+    /// existing spinner. No preview issues a speculative request as part of this layout.
+    private func prepareFirstContent(for key: GateKey) {
+        firstMount?.cancel()
+        firstMount = nil
+        guard hasDensePreviews, viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              !UKAccessibility.reduceMotion, !UIAccessibility.isVoiceOverRunning else {
+            ready = true
+            showContent(prepared: false)
+            return
+        }
+        scrollView.isHidden = false
+        scrollView.alpha = 0
+        scrollView.isUserInteractionEnabled = false
+        scrollView.accessibilityElementsHidden = true
+        let mounts = rebuildContent(covered: true)
+        firstMount = Task { @MainActor [weak self] in
+            let frame = UKOpeningFrame()
+            for (slot, preview) in mounts {
+                await frame.next()
+                guard !Task.isCancelled, let self, self.loadedGate == key, self.gateKey == key else { return }
+                slot.ukPin(self.makePreview(preview))
+                self.view.layoutIfNeeded()
+            }
+            guard !Task.isCancelled, let self, self.loadedGate == key, self.gateKey == key else { return }
+            self.firstMount = nil
+            self.ready = true
+            self.showContent(prepared: true)
+        }
+    }
+
+    private func showContent(prepared: Bool) {
         loadingFill?.removeFromSuperview()
         loadingFill = nil
         scrollView.isHidden = false
-        rebuildContent()
+        scrollView.alpha = 1
+        scrollView.isUserInteractionEnabled = true
+        scrollView.accessibilityElementsHidden = false
+        pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
+        if prepared {
+            applyHistory()
+            refreshShopError()
+            fadeContent()
+        } else { rebuildContent() }
         shopTaskKey = ShopTaskKey(publicationRevision: session.publicationRevision, hidden: hideShop, contentShown: true)
         ukPageToolsDidChange()
         refreshQuickLinks()
     }
 
-    private func rebuildContent() {
+    @discardableResult
+    private func rebuildContent(covered: Bool = false) -> [(UIView, Preview)] {
+        previewFrames.removeAll()
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         cardViews = [:]
         bandViews = [:]
@@ -417,16 +568,33 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         historyHolder.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(historyHolder)
         applyHistory()
-        let layout: () -> DeviceLayout = { [weak self] in self?.ukLayout ?? .standardPhone }
-        let cards = previewInstruments.map { instrument -> UIView in
+        var mounts: [(UIView, Preview)] = []
+        func place(_ preview: Preview) -> UIView {
+            guard covered else { return makePreview(preview) }
+            let slot = UIView()
+            mounts.append((slot, preview))
+            return slot
+        }
+        let cards = previewInstruments.map { place(.chart($0)) }
+        let grid = makePreviewGrid(cards)
+        cardGrid = grid
+        contentStack.addArrangedSubview(grid)
+        let bands = BandType.allCases.map { place(.band($0)) }
+        let bandGrid = makePreviewGrid(bands)
+        self.bandGrid = bandGrid
+        contentStack.addArrangedSubview(bandGrid)
+        if !covered { fadeContent() }
+        view.setNeedsLayout()
+        return mounts
+    }
+
+    private func makePreview(_ preview: Preview) -> UIView {
+        switch preview {
+        case let .chart(instrument):
             let card = UKSongScorePreviewView(song: song, instrument: instrument, context: context, preloaded: previewPreloads[instrument])
             cardViews[instrument] = card
             return card
-        }
-        let grid = UKSongDetailCardGridView(cards: cards, layoutProvider: layout)
-        cardGrid = grid
-        contentStack.addArrangedSubview(grid)
-        let bands = BandType.allCases.map { bandType -> UIView in
+        case let .band(bandType):
             let view = UKSongBandPreviewView(song: song, bandType: bandType, state: bandPreviews, context: context) { [weak self] in
                 guard let self else { return }
                 Task { await self.reloadBands() }
@@ -434,16 +602,32 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
             bandViews[bandType] = view
             return view
         }
-        let bandGrid = UKSongDetailCardGridView(cards: bands, layoutProvider: layout)
-        self.bandGrid = bandGrid
-        contentStack.addArrangedSubview(bandGrid)
-        if fadesEnabled {
-            UKFadeIn.fadeIn(hero, staggerIndex: 0)
-            UKFadeIn.fadeIn(intensity, staggerIndex: 1)
-            for (index, card) in cards.enumerated() { UKFadeIn.fadeIn(card, staggerIndex: index + 3) }
-            for (index, view) in bands.enumerated() { UKFadeIn.fadeIn(view, staggerIndex: cards.count + index + 3) }
+    }
+
+    private func fadeContent() {
+        guard fadesEnabled else { return }
+        if let hero { UKFadeIn.fadeIn(hero, staggerIndex: 0) }
+        if let intensity { UKFadeIn.fadeIn(intensity, staggerIndex: 1) }
+        let cards: [UIView] = previewInstruments.compactMap { cardViews[$0] as UIView? }
+            + BandType.allCases.compactMap { bandViews[$0] as UIView? }
+        for (index, card) in cards.enumerated() {
+            UKFadeIn.fadeIn(card, staggerIndex: index + 3)
         }
-        view.setNeedsLayout()
+    }
+
+    /// Reuses the measured UIKit grid for both preview groups; each card remains
+    /// one accessibility container, read in catalogue order.
+    private func makePreviewGrid(_ cards: [UIView]) -> UKProfileColumnGrid {
+        let grid = UKProfileColumnGrid(
+            columns: .adaptive(minimum: SongDetailCardColumns.minimumWidth),
+            spacing: SongDetailCardColumns.spacing, rowSpacing: SongDetailCardColumns.rowSpacing
+        )
+        grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+        let width = contentStack.layoutMarginsGuide.layoutFrame.width
+        if width > 0 { grid.prepare(width: width) }
+        grid.setCells(cards)
+        grid.accessibilityElements = cards
+        return grid
     }
 
     // MARK: Hero
@@ -499,7 +683,10 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     private func applyBarTitle(animated: Bool) {
         let next: UIView
         if heroTitleHidden {
-            let title = UKSongBarTitleView(song: song, session: session, identifier: "fst.song-detail.pinned-title")
+            let title = UKSongBarTitleView(
+                song: song, session: session, caption: UKSongBarTitleView.detailCaption(for: song),
+                identifier: "fst.song-detail.pinned-title"
+            )
             barTitleView = title
             next = title
         } else {
@@ -516,8 +703,40 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if limitsPreviewDrawing { updatePreviewPaint() }
         updateHeroHidden()
         quickLinks.scrollViewDidScroll()
+    }
+
+    /// Cache frames after layout, never during a scroll. Keep the entire tree available on
+    /// older systems and whenever an assistive technology or an accessibility text size is active.
+    private func locatePreviewBodies() {
+        let limited: Bool
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            limited = hasDensePreviews && !AccessibilitySettings.isApplicationAccessibilityEnabled
+                && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+                && traitCollection.horizontalSizeClass == .compact && view.window != nil
+        } else { limited = false }
+        #else
+        limited = false
+        #endif
+        guard limited || limitsPreviewDrawing else { return }
+        limitsPreviewDrawing = limited
+        let cards: [any UKSongPreviewCard] = cardViews.values.map { $0 as any UKSongPreviewCard }
+            + bandViews.values.map { $0 as any UKSongPreviewCard }
+        previewFrames = cards.map { ($0.convert($0.bounds, to: scrollView), $0) }
+        updatePreviewPaint()
+        if !limited { previewFrames.removeAll() }
+    }
+
+    private func updatePreviewPaint() {
+        let viewport = scrollView.bounds
+        let lead = viewport.insetBy(dx: 0, dy: -viewport.height / 2)
+        for (frame, card) in previewFrames {
+            let hidden = limitsPreviewDrawing && !viewport.isEmpty && !frame.isEmpty && !lead.intersects(frame)
+            if let body = card.currentBody, body.isHidden != hidden { body.isHidden = hidden }
+        }
     }
 
     // MARK: Shop error
@@ -646,4 +865,31 @@ final class UKSongDetailViewController: UIViewController, UKPageToolsProviding, 
         }
     }
 }
+
+#if DEBUG
+/// A clear, inert element whose frame and accessibility frame follow the Song Detail
+/// controller's `safeAreaLayoutGuide`; absent unless a Debug journey opts in.
+private final class UKSongDetailSafeAreaProbe: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.song-detail.debug.safe-area"
+        accessibilityLabel = "Song Detail safe area"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let measured = window.map { convert(bounds, to: $0) } ?? bounds
+        accessibilityValue = [
+            "x=\(measured.minX)", "y=\(measured.minY)",
+            "width=\(measured.width)", "height=\(measured.height)",
+        ].joined(separator: ";")
+    }
+}
+#endif
 #endif

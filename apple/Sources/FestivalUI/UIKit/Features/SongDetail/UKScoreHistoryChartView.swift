@@ -236,8 +236,6 @@ final class UKScoreHistoryChartView: UIView {
     private var selectedIndex: Int?
     private let points: [UKScoreHistoryPlotView.Point]
     private let top: Double
-    private var axisElements: [UIAccessibilityElement] = []
-
     /// Creates the chart.
     ///
     /// - Parameters:
@@ -397,8 +395,20 @@ final class UKScoreHistoryChartView: UIView {
         score.alignment = .center
         items.append(score)
         let row = UIStackView(arrangedSubviews: items)
-        row.spacing = 16
-        row.alignment = .center
+        func fit(_ row: UIStackView) {
+            let stacked = row.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            for case let item as UIStackView in row.arrangedSubviews {
+                if let label = item.arrangedSubviews.last as? UILabel {
+                    label.numberOfLines = stacked ? 0 : 1
+                    label.lineBreakMode = stacked ? .byWordWrapping : .byTruncatingTail
+                }
+            }
+            row.axis = stacked ? .vertical : .horizontal
+            row.spacing = stacked ? 6 : 16
+            row.alignment = stacked ? .fill : .center
+        }
+        fit(row)
+        row.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (row: UIStackView, _) in fit(row) }
         row.translatesAutoresizingMaskIntoConstraints = false
         let holder = UIView()
         holder.addSubview(row)

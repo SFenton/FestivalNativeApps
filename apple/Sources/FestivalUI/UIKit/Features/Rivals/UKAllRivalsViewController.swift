@@ -132,7 +132,14 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
                 direction: row.direction, identifier: "fst.all-rivals.row.\(row.accountId)"
             )
             let route = AppRoute.rivalDetail(rivalId: row.accountId, name: row.displayName, scope: scope)
-            view.onSelect = { [weak navigator = context.navigator] in navigator?.selectDetail(route) }
+            view.onSelect = { [weak self, weak navigator = context.navigator] in
+                guard let self else { return }
+                if self.ukSplitPane == .trailing {
+                    navigator?.push(route)
+                } else {
+                    navigator?.selectDetail(route)
+                }
+            }
             return view
         })
         let padded = group.ukPadded()

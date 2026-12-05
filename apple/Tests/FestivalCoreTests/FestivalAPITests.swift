@@ -843,7 +843,7 @@ func cancelledLateNetworkErrorNeverReturnsVerifiedOrUnverifiedCache(
             fixtureScenario: .error
         )
     }
-    for scenario in [FixtureScenario.artError, .artSkip, .artWhite] {
+    for scenario in [FixtureScenario.artError, .artSkip, .artWhite, .artRail] {
         let scenarioTransport = FixtureTransport([
             HTTPResult(status: 200, data: publicationJSON),
             reply(200, #"{"count":0,"songs":[]}"#, headers: ["X-FST-Publication-Id": "7"]),

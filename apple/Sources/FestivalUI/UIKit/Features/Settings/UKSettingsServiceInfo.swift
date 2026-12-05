@@ -114,7 +114,6 @@ final class UKSettingsServiceInfoSection: UIView {
         model = SettingsServiceInfoModel()
         card = UKSettingsSection(ServiceInfoText.title, subtitle: ServiceInfoText.hint, titled: titled)
         let value = UIStackView(arrangedSubviews: [stateLabel, spinner])
-        stateLabel.setContentHuggingPriority(.required, for: .horizontal)
         value.axis = .horizontal
         value.spacing = 8
         value.alignment = .center

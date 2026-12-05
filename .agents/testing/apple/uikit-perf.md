@@ -11,11 +11,79 @@ Per surface, per round, per app (the app order alternates each round so neither 
 1. **Fresh install** (`simctl uninstall` then `install`), so no cache, stored profile or setting is carried over.
 2. **Launch** with `SIMCTL_CHILD_` environment that opens the surface (`FST_DEBUG_TAB`, `FST_DEBUG_ROUTE`, `FST_DEBUG_PROFILE`, `FST_DEBUG_SONG` … from `tools/uikit-perf-surfaces.txt`), points the app at the fixture service (`FST_API_BASE_URL`, `tools/mock_service.py --large-catalogue --large-rankings`, started and stopped by the tool) and asks the app to measure itself (`FST_PERF_AUTORUN=<settle s>`).
 3. **In-app autorun** ([`Diagnostics/ScrollCostAutorun.swift`](../../../apple/Sources/FestivalUI/Diagnostics/ScrollCostAutorun.swift)): after the settle time it writes the *launch* line, then **8 s idle** and **two 8 s scrolls at 900 pt/s**. The scroll is a `CADisplayLink` setting the front scroll view's content offset each frame (`ScrollCostDriver`, up and down, back to the resting top inset every pass so a large title collapses and expands), so no XCUITest swipe or accessibility snapshot is in the number. The code finds the scroll view in the key window and needs no SwiftUI view or UIKit controller, so the same code measures both apps; `FestivalMobileApp.init` starts it for the SwiftUI app and `UKApp.didFinishLaunching` for the port.
+
+For a cold/flick continuation probe, `--cold-scroll` waits for first visible content and starts the first scroll without an idle window; `--speed` sets committed travel and `--probe-continuation` admits the same `remainingHeight` callbacks as a native touch gesture. Keep a warmed reverse pass separate. These modes exercise work; they are not substitutes for native touch/deceleration evidence.
 4. **Probes** over each run: `FramePacer` (display-link frames per second, dropped frames, hitch ms per second, `phys_footprint` now and peak) and `MainThreadCostMeter` (main-thread CPU, process CPU, run-loop turns over 4/8/16 ms, worst and p95 turn; `ProcessCPU` reads `proc_pid_rusage`).
-5. **Host sampler** (`tools/perf_sampler.py`, 4 Hz): the Mac GPU's utilisation (IOAccelerator; the simulator renders on the Mac GPU, so this is its only GPU signal), the simulator render server's (`backboardd`) cumulative CPU, and the app process's CPU and RSS. The report matches the samples to each run's `t0`/`t1` wall-clock window.
+5. **Host sampler** (`tools/perf_sampler.py`, 4 Hz): the simulator's own cumulative GPU time (the Mac keeps a GPU-time total per process in `ioreg -c AGXDeviceUserClient`; each simulator draws through its own `SimRenderServer` and `SimMetalHost` processes, matched to the simulator by start time), the whole Mac GPU's utilisation (IOAccelerator), the simulator render server's (`backboardd`) cumulative CPU, and the app process's CPU and RSS. The report matches the samples to each run's `t0`/`t1` wall-clock window.
 6. **Navigation scenarios** (`[nav]` section, `FST_PERF_NAV=<route tokens separated by ;>`): instead of scrolling, the app pushes the route and pops it `FST_PERF_NAV_CYCLES` (default 6) times through hooks each root registers (`PerfNavigationHooks`: the SwiftUI root's `paths`, the port's `UKNavigating`), watching the front `UINavigationController` (a `NavigationStack` is one) with the same rule in both apps.
 
+- **Layer census:** `FST_PERF_LAYER_CENSUS=1` or `uikit_perf.py --layer-census` walks the key window's layer tree once at the end of the idle window and once at the end of each scroll window. It is Debug-only and compiled out of Release; the off path does no traversal. The numeric `FSTPERF` fields are `layers_total`, `layers_visible`, `layers_masked`, `masked_area_pt2`, `layers_rasterized`, `layers_group_opacity`, `layers_shadow_no_path`, `layers_animating`, `rim_masks` and `rim_masked_area_pt2`. Masks count as layer-tree nodes; masked area is the masked layer's local bounds in points squared. The rim fields isolate the `UKRimView` subtree so a card-rim mask change is measurable without changing the rim. `uikit_perf_report.py` carries every field into the scroll table.
+- **Paint census:** the same switch appends `paint_*` fields from `PaintCensus`: blended and opaque on-screen area by kind (`effect`, `artwork`, `card`, `rim`, `text`, `image`, `other`) in hundredths of the window's area, views hosting a system effect and their area, layers that re-sample what is behind them (`paint_backdrop_*`, class name contains `Backdrop`), filtered layers and rounded clips of several sublayers. `FST_PERF_PAINT_DUMP=<path>` also appends one line per system-effect layer (class, on-screen frame, share of the window, owning views) at each census. A simulator cannot report GPU load; this reports the fill work that causes it, so rank suspects with it and confirm on a device. It reads the model tree: transforms other than translation are ignored and a layer under an opaque sibling still counts. Measured 2026-11-27 on the iPad and Duo simulators: every page carries 4.0 screens of blended artwork backdrop (two slots, each an image and a 70% black dim layer), 0.6–0.9 screens of card fill and the same again in masked rim, and while scrolling 0.6–1.2 screens under live-sampled system effects.
+
 Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Release` with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG`. The current checkout builds UIKit; the `--swiftui-reference` checkout must have a clean `apple/` tree at `e9d633cd302dbd8bec32f3fd2f13f56b51907f5d`. Each build has its own probe DerivedData; the two apps have the same bundle ID and install sequentially. Without a reference the tool measures UIKit only. A true Release build ignores `FST_DEBUG_*`/`FST_PERF_*`; never ship a probe.
+
+### Suggestions continuation stress
+
+- For a physical network-overlap run, use an isolated optimized app, synthetic scores and a device-loopback HTTP server. Exercise the normal anonymous WebSocket receive → `/api/publication` recheck path; distinguish an unchanged generation from one that reloads the score index, catalogue and rivals. Do not select a production account or use production as a stress server.
+- Verify response completions fall **inside** each Mach-timed motion window. Record counts and bytes by resource family, frontmost controller, visible covers, range, travel and phase-local p99. Keep an idle socket control, first traversal, warmed reversal and ordinary 900 pt/s scroll separate from a 2,500 pt/s stress run. Use the actual Suggestions tab as well as a pushed route where relevant. A connection existing at launch, or a request that completed before the motion, is not overlap evidence.
+- Use a separate Time Profiler run to distinguish UI-thread generation, off-main work and collection-cell realization. Elapsed time across an `await` is not main-thread CPU time. A passing standard-speed pair does not qualify fast scrolling, a native finger gesture or a live profile.
+- For native continuation tests, record the category count in the installed snapshot when each boundary is claimed, and actual contact, release, travel and settlement. Multiple advancing model generations requested from a single unchanged rendered batch are a failure even if frame p99 passes. Compare visible rows, not all accessibility elements mounted in the first compact batch.
+- Select `Suggestions` with `--dense-suggestions`. The fixture uses `fixture-suggestions-dense` (432 scores across 108 generated catalogue songs), varied loopback PNG covers and staggered 0–160 ms arrivals. Run the cold first pass, sustained/continued paging, and reverse pass with the same simulator geometry, profile and artwork bytes.
+- Preserve the original arm's four motifs × five delays (20 cache keys) as a control. Add `--distinct-suggestions-art` for the production-shaped 108-key arm; each URL has an independently generated, decodable PNG. `--reverse-every 1.2` forces matched cold reversals while art and an appended page can still be in flight.
+- `--suggestions-interrupt filter` applies one live instrument-filter update 32 ms after the first continuation warmup; `--suggestions-interrupt leave` pushes Statistics at the same point. Read `suggestions_warmup_cancellations` and post-interruption card builds, not the destination page's latency, to verify no old work restarts.
+- Use `--uikit-costs` only to attribute generation, list snapshot application, card-tree construction and per-scroll visible scans. Validate final CPU/GPU numbers in a no-census/no-counter repeat; the opt-in counters add Debug overhead.
+- On a simulator, guest `Time Profiler --device <UDID> --all-processes` may export only a schema if ktrace cannot start, and host attach cannot find the simulator app PID. Record the attempt; use `sample` for app stacks and the probe's thread CPU counters, not a fabricated app Time Profiler result. Host `xctrace --template "Time Profiler" --attach <SimRenderServer PID>` is valid for simulator-render-service CPU attribution. `Metal System Trace`/Core Animation host attachments may fail to finalize or yield no exportable template on this runtime; do not call `iokit_user_client_trap`, host-wide GPU %, elapsed render duration or `sim_gpu_s` per-phone GPU milliseconds. Report `SimRenderServer`/`SimMetalHost` GPU-time deltas only as aggregate simulator-host render work.
+
+### Named-scroll diagnostics (D07/D18 ad hoc use)
+
+- Set a scratch app's bundle identifier on the **app target**, not as a global `xcodebuild PRODUCT_BUNDLE_IDENTIFIER=…` override. The latter also renames SwiftPM resource bundles: UIKit can return `nil` for instrument and star images even though `Assets.car` contains them. Verify distinct bundle identifiers **and a non-nil on-device image lookup** before attributing scroll work. Missing glyphs alter the rendered workload and can add repeated filesystem lookups.
+- `FST_PERF_SCROLL_ID=<accessibilityIdentifier>` is an opt-in measurement constraint. The probe selects only a visible `UIScrollView` with that exact identifier; a missing, hidden/ineligible or duplicate identity produces `no scroll view` diagnostics and never falls back to another pane. With no value, the legacy largest-visible heuristic and `FirstContentProbe` remain unchanged.
+- Scroll rows include the selected `target_id`, window-relative `target_x`/`target_y`/`target_w`/`target_h`, `range_x`/`range_y`, and `no_op`. `travelled` sums committed `contentOffset` changes rather than requested deltas, so a clipped or blocked move is a no-op instead of a false baseline.
+- The identifiers and numeric geometry are the complete probe payload. Do not add labels, route content, profile data or service responses to the diagnostics.
+- D07/D18 entries are deliberately ad hoc. Do not add them to `tools/uikit-perf-surfaces.txt` or the default matrix. Keep the fixture service; never add `--live` to this recipe.
+
+Create a temporary surface file with both Full Rankings entrances and the one fixture Profile page:
+
+```text
+# /tmp/fst-d07-d18-surfaces.txt
+[surfaces]
+D18 Full Rankings from Leaderboards|FST_DEBUG_TAB=leaderboards FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
+D18 Full Rankings from Compete|FST_DEBUG_TAB=compete FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=fullRankings:Solo_Guitar FST_PERF_SCROLL_ID=fst.full-rankings.rows
+D07 Selected Profile fixture|FST_DEBUG_TAB=songs FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=statistics FST_PERF_SCROLL_ID=fst.player.available
+```
+
+Run the optimized UIKit build only, against the loopback fixture service on one Duo pose/host:
+
+```bash
+python3 tools/uikit_perf.py \
+  --surfaces /tmp/fst-d07-d18-surfaces.txt \
+  --family duo --apps uikit --rounds 3 \
+  --label d07-d18-baseline
+```
+
+Use the same file, pose, fixture set and command for the fixed checkout. Compare scroll-minus-idle `main p95 ms`, `turns >8 ms`, `main CPU ms`, process CPU and render-server CPU. Before interpreting hitches, require both raw scroll rows to report the expected `target_id`, nonzero `travelled`, `no_op=0`, matching geometry and equivalent range; `n=0`, a wrong target, an ambiguous target or `no_op=1` invalidates that sample. The separate D07/D18 baseline runner owns pairing and evidence; this probe prerequisite does not replace or rerun it.
+
+If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMeasureDuoProfileOrRankingsScroll` uses XCTest to set and restore the real hinge. Build the UIKit test app with optimization (`SWIFT_OPTIMIZATION_LEVEL=-O`) and Debug hooks, then run under the simulator lock. Supply `TEST_RUNNER_FST_FIXTURE_URL` (loopback), `TEST_RUNNER_FST_DUO_SCROLL_SURFACE` (`profile`, `leaderboards` or `compete`) and `TEST_RUNNER_FST_DUO_SCROLL_FILE` (a writable absolute host path). This variant records the app's TSV without a host GPU sample; neither variant substitutes for physical Release traces.
+
+### Physical-device 120 Hz A/B
+
+Use the [device perf runbook](device-perf.md) for the physical ProMotion gates, in-app driver commands, A/B rules, accepted candidates and code map. Simulator autoruns below remain attribution and UI-cost probes; they do not qualify physical display cadence.
+
+### Attributing work to code
+
+- **CPU:** run an optimized build with debug symbols. Attach Time Profiler to the **app PID**, not the Simulator window or every host process. Mark the navigation, reveal and scroll intervals with Points of Interest. Keep the linked binary and matching-UUID dSYM. Use the trace table of contents to verify the target and available schemas before exporting:
+
+  ```sh
+  xcrun xctrace export --input "$trace" --toc
+  xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="time-profile"]' --output cpu.xml
+  xcrun xctrace export --input "$trace" --xpath '/trace-toc/run/data/table[@schema="os-signpost" and @target-pid="SINGLE"]' --output phases.xml
+  ```
+
+- Rank **self CPU** from the running sample's leaf and **inclusive CPU** from stacks containing the function. Run `python3 tools/apple_perf.py profile-window cpu.xml --pid PID --start-ns BEGIN --end-ns END --main-only`, using trace-relative signpost times from the same run. The command sums sample weights, counts a recursive symbol once per stack for inclusive totals and excludes other processes, threads and phases. Omit `--main-only` for all app threads. Inclusive totals overlap; neither time nor sample count is an invocation count. The older `--top` report counts *samples* and its app-only mode attributes a sample to the first app frame, not necessarily the leaf.
+- **Frequency:** count actual operations (e.g. a snapshot applied, cell configured, or bitmap drawn) and record one aggregate per action. Distinguish calls attempted from work performed after a no-op guard. Divide by opens, committed scroll distance, or number of cells as appropriate. An interval around a function measures elapsed time, including callees and waits, not its self CPU. Validate an instrumented baseline against a low-overhead run; a signpost on every display callback can change the workload.
+- **Collection-cell identity ([list-cell-reuse](../../patterns/list-cell-reuse.md)):** small finite lists with expensive heterogeneous rows use `UKIdentityReusePool` to assign a bounded stable identifier; Notifications retains P4's 60 registered slots, final-slot overflow and direct self-sizing path. Large lists keep structural identifiers and adopt `UKBindingKeyed` so an equal render key skips only expensive content work. The action, accessibility proxy and retryable artwork state still refresh. Suggestions' existing per-identity card path uses the shared `UKIdentityLRU` with a 384-entry cap (above its 282 current non-rival category slots) and protects visible/near-visible cards; Board head views get identity host slots, while rows stay structural. Tests cover pool cap/reset/overflow, same-key artwork/actions/accessibility and overflow collisions.
+- For a simulator that won't export a usable Time Profiler table, a short, separate `sample APP_PID 10 1 -file stacks.txt` capture can identify callers. Use the PID returned by launching the fixture app on the owned simulator; verify the sample header names that executable and simulator container. The sampler includes waiting threads. Use it for call paths, not CPU percentages or invocation counts. For exact inclusive CPU in synchronous main-thread scopes, difference `CLOCK_THREAD_CPUTIME_ID` at entry and exit; do not span an `await`. Report each scope separately, including counts and cost per call.
+- **GPU/compositor:** UIKit classes submit layers, not individually labeled GPU command buffers. Correlate app phases with Core Animation commits, render-server frame lifetimes, presentation intervals and hitch types; change one layer effect at a time in diagnostic builds. GPU/Metal counters, where supported for the target, describe GPU work, not “GPU milliseconds in this Swift function.” Host GPU utilization in a simulator is shared with the Mac; neither it nor elapsed render duration is per-component GPU time.
 
 ### Definitions
 
@@ -26,7 +94,7 @@ Measure with **optimized code**: `uikit_perf.py` builds `FestivalMobile` as `Rel
 | **push / pop first** | Milliseconds from the call to the first display frame on which the stack has changed and the new top page's view is in the window |
 | **push / pop settled** | Milliseconds until the stack's transition coordinator is gone (animation finished) |
 | **cold first** | The first cycle's first-frame time; the percentiles use the remaining cycles |
-| **main p95 / turns >8 ms** | A run-loop turn is one wake-to-sleep of the main run loop; over 8 ms of main-thread CPU in a turn is a missed 120 Hz frame whatever the display link says |
+| **main p95 / turns >8 ms** | A run-loop turn is one wake-to-sleep of the main run loop; over 8 ms of main-thread CPU in a turn flags a risk to the 120 Hz budget, not proof of a missed presentation |
 
 ## Surfaces
 
@@ -42,6 +110,11 @@ python3 tools/uikit_perf.py --swiftui-reference "$SWIFTUI_CHECKOUT" --family duo
 
 # A subset, one app, without rebuilding
 python3 tools/uikit_perf.py --family iphone --only "Songs (long list),Settings" --apps uikit --rounds 1 --no-build
+python3 tools/uikit_perf.py --family duo --only Suggestions --apps uikit --rounds 3 --dense-suggestions \
+  --cold-scroll --probe-continuation --uikit-costs --speed 2500 --seconds 10 --label suggestions-stress
+python3 tools/uikit_perf.py --family duo --only Suggestions --apps uikit --rounds 3 --dense-suggestions \
+  --distinct-suggestions-art --cold-scroll --probe-continuation --reverse-every 1.2 \
+  --uikit-costs --speed 2500 --seconds 10 --label suggestions-distinct-art
 
 # Re-print the tables of a finished run
 python3 tools/uikit_perf.py --report apple/build/perf/<label>
@@ -50,23 +123,35 @@ python3 tools/uikit_perf_report.py apple/build/perf/<label> --csv apple/build/pe
 
 Results: `apple/build/perf/<label>/` (`r<round>-<app>-<surface>.tsv` from the app, `….samples.tsv` from the sampler, `report.md`). Do not run it while other simulator work is active on the Mac: GPU and CPU numbers share the host. The `duo` family needs the iPhone Duo simulator in the pose you want measured (`tools/ios_sim.py pose`).
 
+The automated Profile scroll doesn't press the chart's arrows. For a separate Debug
+measurement, run `UKProfileJourneyTests/testMeasureRankHistoryArrowDraws` with
+`TEST_RUNNER_FST_FIXTURE_URL` pointing to the loopback service and
+`TEST_RUNNER_FST_PERF_PROFILE_PAGER_FILE` set to an absolute output-file path.
+It samples five native Back/Forward pairs in each mode (one entry and one page)
+after revealing the chart. Turn off system Reduce Motion for this selector.
+It measures the button handler to the first changed and first fully settled
+plot draw, not XCTest overhead or physical display scanout.
+
 ## Reading the tables
 
 Medians over rounds (`n` = runs behind the cell; a scroll cell has two runs per round).
 
-- **Scroll and idle:** `fps`/`dropped frames`/`hitch ms/s` are the display link (the simulator's 60 Hz); `main p95 ms`, `turns >8 ms`, `main CPU ms` and `process CPU ms` are the stable signals (CPU instructions do not move with other work on the Mac). Subtract the **idle** row from the **scroll** row of the same app for the cost of scrolling. `render server CPU ms` is `backboardd` compositing the layer tree; `Mac GPU %` is the host GPU during the window; `memory MB`/`peak MB` are `phys_footprint`.
+- **Scroll and idle:** `fps`/`dropped frames`/`hitch ms/s` are the display link (the simulator's 60 Hz); `main p95 ms`, `turns >8 ms`, `main CPU ms` and `process CPU ms` are the stable signals (CPU instructions do not move with other work on the Mac). Subtract the **idle** row from the **scroll** row of the same app for the cost of scrolling. `render server CPU ms` is `backboardd` compositing the layer tree; `sim GPU ms/s` is the GPU time this simulator's render processes used per second of the window (1,000 would be the whole Mac GPU) and `sim GPU ms/frame` the same per display-link frame; `Mac GPU %` is the whole host GPU during the window, other apps included; `memory MB`/`peak MB` are `phys_footprint`.
 - **Cold launch:** `first content ms` (lower is better) with the CPU, instructions and memory the process had used at the end of the settle time.
 - **Navigation:** first-frame and settled percentiles in ms, and the main thread's turn costs while pushing/popping.
 
-`render server CPU ms` comes from `ps` TIME deltas of `backboardd` (coarse, often 0 for an idle run) and `Mac GPU %` is blank when `ioreg` returned no reading in the window; compare scroll minus idle over several rounds, not single cells. A difference smaller than the spread between rounds is noise; rerun with more rounds before reading it. The simulator's frame rate says little; trust CPU, turns over 8 ms, render-server CPU and memory first.
+- **Compare rendering cost both at idle and under matched scroll.** Report total `sim GPU ms/s` in each phase before subtracting idle. Stopping artwork can save work in both phases while making *scroll minus idle* larger. `backboardd` CPU and the model tree's blended area are not GPU time; a cheaper layer tree can use less GPU without changing display-link FPS. For effects toggled by periodically walking the tree, use the same binary and a no-change walk as the control. Use frame lifetimes on a physical device for presentation timing.
+- **Count live blurs with a layer census.** Attach `lldb` to the simulator app and walk the window's layer tree, counting `UICABackdropLayer` (one per `UIVisualEffectView` blur, each with its own corner mask) and `CABackdropLayer` (system Liquid Glass chrome). Folded Duo cover, 2026-11-25: Full Rankings 17 + 10 of 610 layers (12 are the visible board rows), the selected profile 26 + 7 of 1,040, Songs 9 + 13 of 445. Treat the census as fill-work attribution and confirm cadence on a physical device.
+
+`render server CPU ms` comes from `ps` TIME deltas of `backboardd`; `Mac GPU %` is a host-wide gauge. Prefer `sim GPU ms/s` for relative comparisons, but verify the target UDID's render-process cohort is unambiguous (the sampler matches start times), the cumulative counter does not reset, and valid samples bracket the measurement window. Report windows with missing endpoints rather than treating a clamped endpoint as fully observed. Compare several launches, with the same target, viewport, range and scroll speed. GPU ms per display-link callback is amortized work, not GPU frame latency, panel FPS, power or utilization on a phone.
 
 ## Pure-logic tests
 
-`apple/Tests/FestivalUITests/PerfProbeTests.swift` (report math, percentiles, `HitchTally`, config parsing, result lines) and `tools/tests/test_uikit_perf.py` (surfaces file, run plan, launch environment, sampler and report parsing, table rendering).
+`apple/Tests/FestivalUITests/PerfProbeTests.swift` (report math, percentiles, `HitchTally`, config parsing, result lines and the synthetic Debug layer-tree census) and `tools/tests/test_uikit_perf.py` (surfaces file, run plan, launch environment, sampler and report parsing, table rendering).
 
 ## Last measured
 
-| Date | Family | Scope | Result |
-|---|---|---|---|
-| 2026-10-31 | iPhone (FST iOS 26.5 iPhone 17 Pro) | Smoke: Songs (long list) and Settings, 1 round, fixtures, optimized probe builds. UIKit pages are still placeholders (no scroll view, first content -1); the idle rows and launch CPU/memory are the empty shell's | Pipeline proven end to end. SwiftUI Songs scroll: 52 fps, 59 dropped frames, main p95 21 ms, 170 turns over 8 ms, 4.3 s main CPU per 16 s of scrolling, first content 2.8 s; SwiftUI Settings scroll: main p95 2.1 ms, 0 turns over 8 ms; SwiftUI idle main CPU 100-106 ms vs UIKit shell 50-60 ms |
-| 2026-10-31 | iPhone | Smoke navigation: push Leaderboards from Songs, 6 cycles, 1 round | Both apps push and pop through the shared hooks. First frame p50: SwiftUI 203 ms push / 234 ms pop, UIKit 22 / 24 ms (the port's page is still a placeholder); settled 684 vs 500 ms |
+| Date | Family | Result |
+|---|---|---|
+| 2026-10-31 | iPhone simulator | The optimized SwiftUI/UIKit autorun and navigation pipelines completed end to end. The original UIKit shell was intentionally a placeholder, so its launch rows were a shell floor, not app parity. |
+| 2026-11-26 | Duo simulator and physical device | Blur-off content cards were the strongest render-cost lever; mask-free rim experiments did not qualify, and the simulator's 60 Hz cap cannot prove retail cadence. Physical evidence ranks render cost and row-entry work but did not close D07 or D18. |

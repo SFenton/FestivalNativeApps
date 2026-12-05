@@ -10,18 +10,17 @@ import XCTest
 /// is the on-device evidence, flat in landscape, in book pose and flat in portrait, at
 /// the default and the largest accessibility text size (AX5):
 ///
-/// - one search field named "Filter Songs" that spans its column: across the middle of
-///   the window when flat, wholly on the right page when a fold is reported and that
-///   page is at least `BottomSearchFieldPlacement.minimumPageWidth` wide (full width
-///   otherwise, as on the folded CI window);
+/// - one search field named "Filter Songs" in its column: across the window when flat,
+///   with its standalone actions after it; on the leading page in book pose when
+///   `BottomSearchFieldPlacement.bookActionSplit` fits both, or in the full row or
+///   trailing page when that split does not fit;
 /// - its touch target is the whole capsule: taps 21 pt above and below the text line's
 ///   centre and on the magnifier focus it (the text line itself is ~22 pt, taller at AX5);
 /// - typed text adds "Clear Search", a 44 × 44 pt button read right after the field,
 ///   which empties it;
 /// - the system audit (hit region, description, Dynamic Type, clipping) reports nothing
 ///   on the field or Clear Search;
-/// - flat in portrait, where page tools float above the tab bar (issue #633), the field
-///   stacks above the 44 pt floating Sort and Filter buttons instead of covering them.
+/// - Sort and Filter follow the field as standalone 44 pt controls (page-tools R31/D22).
 ///
 /// HIG Accessibility: iOS default control size 44×44 pt; "Provide VoiceOver descriptions
 /// for all interface elements". HIG Designing for iPhone Duo: "use reserved-region APIs to
@@ -38,6 +37,8 @@ import XCTest
 final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
     private static let field = "fst.songs.filter-field"
     private static let clear = "fst.songs.filter-clear"
+    private static let sort = "fst.songs.sort"
+    private static let filterAction = "fst.songs.filter"
     /// The simulated inner-display poses, flat landscape first (the launch window).
     private static let poses = ["unfolded-landscape", "book", "unfolded-portrait"]
     /// `UIContentSizeCategory.accessibilityExtraExtraExtraLarge`.
@@ -49,6 +50,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
     private static let margin: CGFloat = 16
     private static let minimumPageWidth: CGFloat = 200
     private static let foldHalfWidth: CGFloat = 12
+    private static let actionGap: CGFloat = 8
     /// Offsets from the text line's centre at the edges of a 44 pt target, and onto the
     /// magnifier (the text starts 8 pt after the glyph), as `SongsChromeJourneyTests`'
     /// drawer near misses.
@@ -111,6 +113,69 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Keep typing into the same focused filter as its native row contracts and expands.
+    @MainActor
+    func testRealInnerFoldKeepsEditingFilterSongs() throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["FST_DUO_SONGS_HINGE_TEST"] == "1"
+            && (env["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"), "Requires the dedicated Duo hinge")
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Requires XCUIHinge") }
+        let url = try XCTUnwrap(URL(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(url.scheme == "http" && url.host == "127.0.0.1" && url.port != nil, "Requires loopback fixtures")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let orientation = device.orientation, originalAngle = hinge.angle
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": url.absoluteString, "FST_DEBUG_TAB": "songs", "FST_UI_TEST_CLEAR_PROFILE": "1",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        defer { app.terminate(); device.orientation = orientation; hinge.angle = originalAngle }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let field = app.searchFields[Self.field], clear = app.buttons[Self.clear]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        field.tap()
+        field.typeText("Fi")
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        let keyboard = app.keyboards.firstMatch
+        let flat = field.frame
+
+        for (angle, insertion, expected) in [(CGFloat.pi / 2, "xt", "Fixt"), (.pi, "ure", "Fixture")] {
+            hinge.angle = angle
+            let book = angle < .pi
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+                abs(hinge.angle - angle) < 0.02 && (book
+                    ? clear.frame.maxX < window.frame.midX && field.frame.width < flat.width - 30
+                    : abs(field.frame.width - flat.width) <= 1)
+            }, "The editor did not reach its \(book ? "book" : "flat") span: \(field.frame)")
+            XCTAssertTrue(keyboard.exists, "The fold dismissed the keyboard")
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
+            XCTAssertEqual(field.label, "Filter Songs")
+            XCTAssertEqual(clear.label, "Clear Search")
+            let reachable = FeedbackJourney.waitUntil(timeout: 5) { clear.isHittable }
+            if !reachable { attach(app, name: "editing-clear-\(book ? "book" : "flat")") }
+            XCTAssertTrue(reachable, "Clear \(clear.frame) is not reachable above the keyboard \(keyboard.frame)")
+            XCTAssertGreaterThanOrEqual(clear.frame.height, Self.minimumTarget)
+            XCTAssertGreaterThanOrEqual(clear.frame.width, Self.minimumTarget)
+            let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
+            XCTAssertEqual(order.map(\.identifier), [Self.field, Self.clear])
+            // Address the app, not the field: this cannot refocus an editor lost during the fold.
+            app.typeText(insertion)
+            XCTAssertEqual(field.value as? String, expected)
+        }
+        let target = clear.frame
+        clear.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let cleared = FeedbackJourney.waitUntil(timeout: 5) { !clear.exists }
+        if !cleared { attach(app, name: "clear-after-typing-across-hinge") }
+        XCTAssertTrue(cleared, "Tapping Clear at \(target) left '\(field.value ?? "")' in \(field.frame)")
+    }
+    #endif
+
     // MARK: - Launch
 
     /// Launch Songs in the simulated flat inner landscape against the fixture, with no
@@ -142,33 +207,6 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Assertions
 
-    /// Inner portrait has a horizontal tab bar, so Songs' tools float above it (issue
-    /// #633): the field stacks above the floating Sort and Filter buttons instead of
-    /// covering them, and each stays a 44 × 44 pt target.
-    ///
-    /// - Parameters:
-    ///   - app: The running app.
-    ///   - field: The Filter Songs field (its text line, inside the capsule).
-    ///   - label: Pose and text-size label for messages.
-    @MainActor
-    private func assertClearsFloatingTools(_ app: XCUIApplication, _ field: XCUIElement, label: String) {
-        let tools = ["fst.songs.sort", "fst.songs.filter"].map {
-            app.descendants(matching: .any).matching(identifier: $0).firstMatch
-        }
-        for tool in tools {
-            XCTAssertTrue(tool.waitForExistence(timeout: FestivalApp.budget(10)), "\(label): no floating \(tool)")
-        }
-        let stacked = NSPredicate { _, _ in tools.allSatisfy { field.frame.maxY <= $0.frame.minY } }
-        let settled = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stacked, object: nil)],
-                                     timeout: FestivalApp.budget(5))
-        XCTAssertEqual(settled, .completed,
-                       "\(label): field \(field.frame) covers the floating tools \(tools.map(\.frame))")
-        for tool in tools {
-            XCTAssertGreaterThanOrEqual(tool.frame.width, Self.minimumTarget, "\(label): \(tool.identifier) \(tool.frame)")
-            XCTAssertGreaterThanOrEqual(tool.frame.height, Self.minimumTarget, "\(label): \(tool.identifier) \(tool.frame)")
-        }
-    }
-
     /// Switch to `pose`, then require the field's name, role, column and target; type to
     /// bring Clear Search and require its name, order and target; audit both; clear.
     ///
@@ -195,21 +233,41 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertEqual(fold != nil, pose == "book", "\(label): fold reported only in book pose: \(readout ?? "no readout")")
         let window = app.windows.firstMatch.frame
         let element = field(in: app)
-        XCTAssertTrue(FestivalApp.waitForElement(Self.field, in: app, timeout: FestivalApp.budget(10)), "\(label): field missing")
+        let sort = app.buttons[Self.sort]
+        let filter = app.buttons[Self.filterAction]
+        XCTAssertTrue(
+            FestivalApp.waitForElement(Self.field, in: app, timeout: FestivalApp.budget(10)),
+            "\(label): field missing"
+        )
 
-        // The field settles in its column: across the middle when flat; in book pose on
-        // the page past the fold, unless that page is narrower than
-        // `BottomSearchFieldPlacement.minimumPageWidth` (the folded CI window simulates
-        // the fold at its free span's middle, leaving ~190 pt), when it keeps the full
-        // width. The row ends a margin past the field, so the page is its trailing edge
-        // less the fold's and a margin.
+        // Flat poses keep the one field/action row. Book pose splits the field onto the
+        // leading pane and the actions onto the trailing pane when both fit; a narrow
+        // page keeps the full-width row. The helper still recognises the older
+        // trailing-page placement when a measured page cannot split.
         func onRightPage(_ frame: CGRect) -> Bool {
             guard let fold else { return false }
             return frame.maxX - (CGFloat(fold) + Self.foldHalfWidth) - Self.margin >= Self.minimumPageWidth
         }
         let placed = NSPredicate { _, _ in
             let frame = element.frame
-            if let fold, onRightPage(frame) { return frame.minX > CGFloat(fold) + 12 }
+            let sharesActionRow = sort.exists && filter.exists
+                && sort.frame.minX >= frame.maxX - 0.5
+                && filter.frame.minX >= sort.frame.maxX - 0.5
+            if fold == nil {
+                return sharesActionRow && frame.minX < window.midX - 40 && filter.frame.maxX > window.midX + 40
+            }
+            if let fold {
+                let split = sharesActionRow
+                    && frame.maxX < CGFloat(fold) - Self.foldHalfWidth
+                    && sort.frame.minX > CGFloat(fold) + Self.foldHalfWidth
+                    && filter.frame.minX > CGFloat(fold) + Self.foldHalfWidth
+                if split { return true }
+                if sharesActionRow, frame.minX < CGFloat(fold) - Self.foldHalfWidth,
+                   frame.maxX > CGFloat(fold) + Self.foldHalfWidth {
+                    return true
+                }
+                if onRightPage(frame) { return frame.minX > CGFloat(fold) + 12 }
+            }
             return frame.minX < window.midX - 40 && frame.maxX > window.midX + 40
         }
         let settled = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)],
@@ -229,7 +287,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.maxY, window.maxY, "\(label): field \(frame) leaves the window")
         if let fold, onRightPage(frame) { XCTAssertGreaterThan(frame.minX, CGFloat(fold) + 12, "\(label): field \(frame) crosses the fold") }
 
-        if pose == "unfolded-portrait" { assertClearsFloatingTools(app, element, label: label) }
+        assertStandaloneActions(app, field: element, label: label)
 
         try assertCapsuleTarget(app, element, label: label)
 
@@ -245,7 +303,13 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         // whole capsule as the field's frame.
         XCTAssertGreaterThan(clear.frame.midX, element.frame.midX, "\(label): Clear Search \(clear.frame) is not trailing the field \(element.frame)")
         XCTAssertLessThanOrEqual(clear.frame.maxX, window.maxX, "\(label): Clear Search \(clear.frame) leaves the window")
-        if let fold { XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold") }
+        if let fold {
+            if element.frame.maxX < CGFloat(fold) - Self.foldHalfWidth {
+                XCTAssertLessThan(clear.frame.maxX, CGFloat(fold) - Self.foldHalfWidth, "\(label): Clear Search \(clear.frame) crosses the fold")
+            } else {
+                XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold")
+            }
+        }
         let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
             .map(\.identifier)
         XCTAssertEqual(order, [Self.field, Self.clear], "\(label): reading order \(order)")
@@ -263,6 +327,38 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertNotEqual(element.value as? String, "zq", "\(label): the field kept its text")
         element.typeText("\n")
         return frame.height
+    }
+
+    /// Sort and Filter are independent glass controls after the native field, with no
+    /// joined edges and a selected semantic that does not depend on their blue fill.
+    @MainActor
+    private func assertStandaloneActions(
+        _ app: XCUIApplication, field: XCUIElement, label: String
+    ) {
+        let buttons = [app.buttons[Self.sort], app.buttons[Self.filterAction]]
+        for button in buttons {
+            XCTAssertTrue(button.waitForExistence(timeout: FestivalApp.budget(10)),
+                          "\(label): missing \(button.identifier)")
+            XCTAssertTrue(button.isHittable, "\(label): \(button.identifier) is not tappable")
+            XCTAssertGreaterThanOrEqual(button.frame.width, Self.minimumTarget)
+            XCTAssertGreaterThanOrEqual(button.frame.height, Self.minimumTarget)
+            XCTAssertFalse(button.isSelected, "\(label): \(button.identifier) started active")
+            XCTAssertFalse(((button.value as? String) ?? "").isEmpty,
+                           "\(label): \(button.identifier) lost its spoken value")
+            XCTAssertFalse(
+                button.frame.insetBy(dx: 0.5, dy: 0.5)
+                    .intersects(field.frame.insetBy(dx: 0.5, dy: 0.5)),
+                "\(label): \(button.identifier) touches the field"
+            )
+            XCTAssertGreaterThanOrEqual(
+                button.frame.minX - field.frame.maxX + 0.5, Self.actionGap,
+                "\(label): \(button.identifier) has no gap after the field"
+            )
+        }
+        XCTAssertGreaterThanOrEqual(
+            buttons[1].frame.minX - buttons[0].frame.maxX + 0.5, Self.actionGap,
+            "\(label): Sort and Filter are joined"
+        )
     }
 
     /// HIG Buttons: "the hit region is at least 44x44 pt". The text line is shorter than
@@ -329,7 +425,8 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         var issues: [String] = []
         try SongsUITestSupport.performAuditRetryingTimeout(app, types, name: name, reset: { issues = [] }) { issue in
             guard let element = issue.element,
-                  [Self.field, Self.clear].contains(element.identifier) || element.elementType == .searchField
+                  [Self.field, Self.clear, Self.sort, Self.filterAction].contains(element.identifier)
+                    || element.elementType == .searchField
             else { return true }
             if issue.auditType == .textClipped, element.identifier == Self.field,
                issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {

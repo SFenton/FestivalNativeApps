@@ -6,15 +6,27 @@ import UIKit
 // MARK: - Layout and data source
 
 extension UKSongsViewController {
+    private var usesDuoInnerDisplay: Bool {
+        ukLayout.pose == .unfolded || ukLayout.pose == .partiallyFolded
+    }
+
+    /// Two ordinary cards in an unfolded iPhone Duo landscape row, even with a selected
+    /// profile. Other surfaces retain the shared profile-panel grid policy.
+    var usesDuoLandscapeGrid: Bool {
+        usesDuoInnerDisplay && ukLayout.orientation == .landscape
+    }
+
     /// Cards per list row: two side by side in a landscape regular window, else one.
     var songColumns: Int {
-        SongProfilePanelPolicy.gridColumns(
+        if usesDuoLandscapeGrid { return SongGridPolicy.columns(layout: ukLayout) }
+        return SongProfilePanelPolicy.gridColumns(
             layout: ukLayout, hasSelectedProfile: session.selectedPlayer != nil || session.selectedBand != nil
         )
     }
 
-    /// Rows may split into song | profile score cards: regular width and height.
+    /// Split profile panels need a regular window and are not used on the Duo inner display.
     var allowsProfilePanel: Bool {
+        guard !usesDuoInnerDisplay else { return false }
         let layout = ukLayout
         return layout.widthClass == .regular && layout.heightClass == .regular
     }
@@ -31,6 +43,9 @@ extension UKSongsViewController {
         NSDirectionalEdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16 + scrubberExtraInset)
     }
 
+    /// The gap between a section's native header and its first row.
+    var songSectionTopInset: CGFloat { songRowInsets.top }
+
     /// Horizontal bounds of the song section inside the collection's safe area and row margins.
     private var songRowFrame: CGRect {
         let insets = songRowInsets
@@ -39,6 +54,15 @@ extension UKSongsViewController {
             top: 0, left: rtl ? insets.trailing : insets.leading,
             bottom: 0, right: rtl ? insets.leading : insets.trailing
         ))
+    }
+
+    /// The active book-pose band, expressed across the list row margins and scrubber reserve.
+    var songGridFoldBand: HingeBand? {
+        guard songColumns == 2, usesDuoLandscapeGrid else { return nil }
+        return UKHinge.band(
+            in: collectionView, layout: ukLayout, gutter: SongGridPolicy.spacing,
+            contentFrame: songRowFrame
+        )
     }
 
     /// A selected profile uses one full-width row; measure the band inside its card padding.
@@ -76,14 +100,27 @@ extension UKSongsViewController {
             return section
         }
         let columns = max(1, songColumns)
-        let item = NSCollectionLayoutItem(
-            layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(72))
-        )
-        let group = NSCollectionLayoutGroup.horizontal(
-            layoutSize: NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(72)),
-            repeatingSubitem: item, count: columns
-        )
-        group.interItemSpacing = .fixed(SongGridPolicy.spacing)
+        let estimatedHeight = estimatedSongRowHeight(section: index, columns: columns)
+        let rowHeight = NSCollectionLayoutDimension.estimated(estimatedHeight)
+        let groupSize = NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: rowHeight)
+        let group: NSCollectionLayoutGroup
+        if columns == 2, let band = songGridFoldBand {
+            let items = [band.leadingWidth, band.trailingWidth].map {
+                NSCollectionLayoutItem(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .absolute($0), heightDimension: rowHeight)
+                )
+            }
+            group = .horizontal(layoutSize: groupSize, subitems: items)
+            group.interItemSpacing = .fixed(band.gap)
+        } else {
+            let item = NSCollectionLayoutItem(
+                layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: rowHeight
+                )
+            )
+            group = .horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(SongGridPolicy.spacing)
+        }
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = 4
         section.contentInsets = songRowInsets
@@ -92,15 +129,42 @@ extension UKSongsViewController {
                 layoutSize: NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(32)),
                 elementKind: UKSongsSectionHeaderView.kind, alignment: .top
             )
+            pinSongsSectionHeader(header)
             section.boundarySupplementaryItems = [header]
             section.supplementariesFollowContentInsets = false
         }
         return section
     }
 
+    private func estimatedSongRowHeight(section: Int, columns: Int) -> CGFloat {
+        guard case let .loaded(payload) = state,
+              let snapshot = dataSource?.snapshot(),
+              snapshot.sectionIdentifiers.indices.contains(section) else { return 72 }
+        let sectionID = snapshot.sectionIdentifiers[section]
+        let ids = snapshot.itemIdentifiers(inSection: sectionID).compactMap { item -> String? in
+            if case let .song(id) = item { return id }
+            return nil
+        }
+        guard !ids.isEmpty else { return 72 }
+        let rowContext = makeRowContext(pipeline: makePipeline(), payload: payload)
+        var height: CGFloat = 0
+        for (offset, id) in ids.prefix(min(columns, ids.count)).enumerated() {
+            guard let song = songsById[id] else { continue }
+            var input = rowInput(for: song, context: rowContext)
+            input.profilePanelFoldBand = profilePanelFoldBand
+            let width = cellWidth(at: IndexPath(item: offset, section: section))
+            guard width > 0 else { continue }
+            height = max(
+                height,
+                rowHeightMeasurer.height(input: input, width: width, traits: collectionView.traitCollection)
+            )
+        }
+        return height > 0 ? height : 72
+    }
+
     func configureDataSource() {
-        let songRegistration = UICollectionView.CellRegistration<UKSongRowCell, String> { [weak self] cell, _, id in
-            self?.configure(cell, songId: id)
+        let songRegistration = UICollectionView.CellRegistration<UKSongRowCell, String> { [weak self] cell, indexPath, id in
+            self?.configure(cell, songId: id, at: indexPath)
         }
         let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, Int> { [weak self] cell, _, index in
             guard let self, self.disclosures.indices.contains(index) else { return }
@@ -207,18 +271,21 @@ extension UKSongsViewController {
         return input
     }
 
-    private func cellWidth() -> CGFloat {
+    private func cellWidth(at indexPath: IndexPath) -> CGFloat {
         let columns = CGFloat(max(1, songColumns))
         let content = songRowFrame.width
+        if let band = songGridFoldBand, columns == 2 {
+            return indexPath.item.isMultiple(of: 2) ? band.leadingWidth : band.trailingWidth
+        }
         return (content - (columns - 1) * SongGridPolicy.spacing) / columns
     }
 
-    func configure(_ cell: UKSongRowCell, songId: String) {
+    func configure(_ cell: UKSongRowCell, songId: String, at indexPath: IndexPath) {
         guard case let .loaded(payload) = state, let song = songsById[songId] else { return }
         let row = makeRowContext(pipeline: makePipeline(), payload: payload)
         var input = rowInput(for: song, context: row)
         input.profilePanelFoldBand = profilePanelFoldBand
-        cell.configure(input, width: cellWidth(), traits: collectionView.traitCollection)
+        cell.configure(input, width: cellWidth(at: indexPath), traits: collectionView.traitCollection)
         cell.onOpen = { [weak self] in self?.open(song) }
         cell.onInvalidScore = { [weak self] warning in self?.explain(warning) }
     }
@@ -246,7 +313,7 @@ extension UKSongsViewController {
 
     /// Decides what the page shows from the session, settings and search, and applies it.
     func recompute() {
-        guard isViewLoaded, dataSource != nil else { return }
+        guard isVisible, isViewLoaded, dataSource != nil else { return }
         let pipeline = makePipeline()
         var next = Presented.loading
         var newDisclosures: [SongsDisclosure] = []
@@ -314,12 +381,10 @@ extension UKSongsViewController {
             collectionView.isHidden = false
             applySnapshot(pipeline: pipeline)
         default:
+            cancelSongArtworkPrefetches()
             collectionView.isHidden = true
             installStatusView()
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
             indexView.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
             quickLinks = nil
             quickLinksController.discover([])
             lastSnapshotKey = []
@@ -346,22 +411,17 @@ extension UKSongsViewController {
             snapshot.appendItems(visibleSongs.map { .song($0.songId) }, toSection: .group("all"))
         }
         let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
-        let columns = songColumns
-        let layoutKey = ["\(columns)", "\(showsIndex)", "\(scrubberExtraInset)", "\(groups != nil)", "\(usesCoverNoticeRows)", "\(noticeRowInsets)"]
+        let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
-        if key != lastSnapshotKey || layoutKey != lastLayoutKey {
+        if key != lastSnapshotKey || layoutChanged {
+            if key != lastSnapshotKey {
+                collectionView.ukScrollReflowIntentDidChange()
+                cancelSongArtworkPrefetches()
+                rebuildSongArtworkLookahead(from: snapshot)
+            }
+            sectionLandingAnchor = nil
             let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
-            let layoutChanged = layoutKey != lastLayoutKey
-            if layoutChanged {
-                lastLayoutKey = layoutKey
-                for case let header as UKSongsSectionHeaderView in collectionView.visibleSupplementaryViews(
-                    ofKind: UKSongsSectionHeaderView.kind
-                ) {
-                    header.trailingReserve = scrubberExtraInset
-                }
-                collectionView.collectionViewLayout.invalidateLayout()
-            }
             // A filter can change both membership and the content of surviving cells.
             let existing = Set(dataSource.snapshot().itemIdentifiers)
             snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
@@ -377,9 +437,83 @@ extension UKSongsViewController {
         lastReorderKey = reorderKey
         configureQuickLinksAndIndex(pipeline: pipeline)
         collectionView.layoutIfNeeded()
+        lookAheadSongArtworkForVisibleWindow()
         sectionBarNeedsUpdate()
         if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
     }
+
+    /// A hinge-only width change keeps the installed collection layout and its
+    /// measured vertical metrics. Other layout changes retain native transitions.
+    @discardableResult
+    func refreshSongLayout(animated: Bool) -> Bool {
+        let fit = GridFit(columns: songColumns, band: songGridFoldBand, width: songRowFrame.width,
+                          index: showsIndex, grouped: groups != nil, coverNotices: usesCoverNoticeRows,
+                          noticeInsets: noticeRowInsets)
+        let previous = lastGridFit
+        guard fit != previous else { return false }
+        let hadLayout = previous != nil
+        lastGridFit = fit
+        for case let header as UKSongsSectionHeaderView in collectionView.visibleSupplementaryViews(
+            ofKind: UKSongsSectionHeaderView.kind
+        ) {
+            header.trailingReserve = scrubberExtraInset
+        }
+        let animates = hadLayout && animated && !UKAccessibility.reduceMotion
+            && !UIAccessibility.isReduceMotionEnabled
+        if let previous, usesDuoLandscapeGrid, fit.columns == 2, previous.columns == fit.columns,
+           previous.index == fit.index, previous.grouped == fit.grouped, previous.band != fit.band {
+            #if DEBUG
+            let trace = songsReflowTrace
+            let generation: Int? = if animates, let leading = songCell(songId: "fixture-orbit"),
+                                      let trailing = songCell(songId: "fixture-pulse") {
+                trace?.begin(leading: leading, trailing: trailing)
+            } else { nil }
+            #endif
+            collectionView.refitHorizontalColumns(animated: animates)
+            #if DEBUG
+            if let generation { trace?.finish(generation: generation, completed: true) }
+            #endif
+            return true
+        }
+        #if DEBUG
+        if animates,
+           let trace = songsReflowTrace,
+           let leading = songCell(songId: "fixture-orbit"),
+           let trailing = songCell(songId: "fixture-pulse"),
+           let generation = trace.begin(leading: leading, trailing: trailing) {
+            collectionView.setCollectionViewLayout(makeLayout(), animated: true) { [weak trace] completed in
+                trace?.finish(generation: generation, completed: completed)
+            }
+            return true
+        }
+        #endif
+        collectionView.setCollectionViewLayout(makeLayout(), animated: animates)
+        return true
+    }
+
+    #if DEBUG
+    /// Installs the one-element compositor probe only for its explicit Debug launch opt-in.
+    func installSongsReflowTraceIfEnabled() {
+        guard songsReflowTrace == nil,
+              let trace = UKSongsReflowTraceView.makeIfEnabled() else { return }
+        view.addSubview(trace)
+    }
+
+    private var songsReflowTrace: UKSongsReflowTraceView? {
+        view.subviews.compactMap { $0 as? UKSongsReflowTraceView }.first
+    }
+
+    private func songCell(songId: String) -> UKSongRowCell? {
+        for cell in collectionView.visibleCells {
+            guard let row = cell as? UKSongRowCell,
+                  let indexPath = collectionView.indexPath(for: row),
+                  case let .song(itemSongID)? = dataSource.itemIdentifier(for: indexPath),
+                  itemSongID == songId else { continue }
+            return row
+        }
+        return nil
+    }
+    #endif
 
     /// Re-binds the visible rows after the session or settings changed under them.
     func reconfigureRows() {
@@ -393,7 +527,45 @@ extension UKSongsViewController {
 
     func scrollToTop() {
         let top = -collectionView.adjustedContentInset.top
+        collectionView.ukScrollReflowIntentDidChange()
+        artworkScrollDirection = .forward
+        lastArtworkScrollOffset = top
         UIView.performWithoutAnimation { collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false) }
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, let dataSource else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return (item.ukScrollReflowIdentifier, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  $0.ukScrollReflowIdentifier == anchor.identifier
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     // MARK: Delegate
@@ -410,6 +582,115 @@ extension UKSongsViewController {
     }
 
     func collectionView(
+        _ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+    ) {
+        applyRowSectionFade(to: cell)
+        lookAheadSongArtwork(after: indexPath)
+    }
+
+    private func rebuildSongArtworkLookahead(
+        from snapshot: NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem>
+    ) {
+        var entries: [SongsArtworkLookaheadIndex.Entry] = []
+        for (section, identifier) in snapshot.sectionIdentifiers.enumerated() {
+            for (item, song) in snapshot.itemIdentifiers(inSection: identifier).enumerated() {
+                guard case let .song(id) = song else { continue }
+                entries.append(.init(
+                    indexPath: IndexPath(item: item, section: section),
+                    artwork: songsById[id]?.albumArt
+                ))
+            }
+        }
+        artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: entries)
+        lastArtworkScrollOffset = collectionView.contentOffset.y
+    }
+
+    private func lookAheadSongArtwork(after indexPath: IndexPath) {
+        guard isVisible, let anchor = artworkLookaheadIndex.position(for: indexPath) else {
+            return
+        }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songsArtworkLookahead)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
+        let visibleSongCount = collectionView.indexPathsForVisibleItems.reduce(into: 0) {
+            count, path in
+            if artworkLookaheadIndex.position(for: path) != nil { count += 1 }
+        }
+        let plan = SongsArtworkLookaheadPlan.make(
+            anchor: anchor,
+            visibleItemCount: visibleSongCount,
+            direction: artworkScrollDirection,
+            itemCount: artworkLookaheadIndex.count,
+            active: Set(artworkLookaheadHandles.keys),
+            policy: policy
+        )
+        for position in plan.cancel {
+            if let handle = artworkLookaheadHandles.removeValue(forKey: position) {
+                session.cancelArtworkPrefetch(handle)
+            }
+        }
+        guard policy.mayLoad else { return }
+        let edge = ArtworkTile.decodedEdge(for: 44)
+        for position in plan.desired {
+            guard artworkLookaheadHandles[position] == nil,
+                  let raw = artworkLookaheadIndex.artwork(at: position), !raw.isEmpty else {
+                continue
+            }
+            guard session.cachedArtwork(raw: raw, maxPixels: edge) == nil else { continue }
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.artworkPrefetchAsked)
+            #endif
+            guard let handle = session.prefetchArtwork(
+                    raw: raw, maxPixels: edge, policy: policy, owner: artworkPrefetchOwner
+                  ) else { continue }
+            artworkLookaheadHandles[position] = handle
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.artworkPrefetchStarted)
+            #endif
+        }
+    }
+
+    private func lookAheadSongArtworkForVisibleWindow() {
+        let positions = collectionView.indexPathsForVisibleItems.compactMap {
+            artworkLookaheadIndex.position(for: $0)
+        }
+        guard let anchor = artworkScrollDirection == .forward
+            ? positions.max() : positions.min() else { return }
+        if let indexPath = collectionView.indexPathsForVisibleItems.first(where: {
+            artworkLookaheadIndex.position(for: $0) == anchor
+        }) {
+            lookAheadSongArtwork(after: indexPath)
+        }
+    }
+
+    /// Stop this page's queued or active prefetches after its window or contents change.
+    func cancelSongArtworkPrefetches() {
+        let reset = SongsArtworkLookaheadPlan.snapshotChange(
+            active: Set(artworkLookaheadHandles.keys)
+        )
+        for position in reset.cancel {
+            if let handle = artworkLookaheadHandles.removeValue(forKey: position) {
+                session.cancelArtworkPrefetch(handle)
+            }
+        }
+        session.cancelArtworkPrefetches(owner: artworkPrefetchOwner)
+        artworkLookaheadHandles.removeAll()
+    }
+
+    /// Re-evaluate collection prefetch against the shared artwork visibility policy.
+    func artworkPolicyMayHaveChanged() {
+        let policy = UKThumbnailArtworkPolicy.current(visible: isVisible)
+        if policy.mayLoad {
+            lookAheadSongArtworkForVisibleWindow()
+        } else {
+            cancelSongArtworkPrefetches()
+        }
+    }
+
+    func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard case let .song(id)? = dataSource.itemIdentifier(for: indexPath),
@@ -418,19 +699,27 @@ extension UKSongsViewController {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let next = scrollView.contentOffset.y
+        if let previous = lastArtworkScrollOffset,
+           let direction = SongsArtworkDirection.changed(from: previous, to: next) {
+            if direction != artworkScrollDirection {
+                cancelSongArtworkPrefetches()
+                artworkScrollDirection = direction
+            }
+        }
+        lastArtworkScrollOffset = next
         updateScrollChrome()
     }
 
-    /// The section bar hangs from the adjusted top inset, which the large title changes
-    /// without a view layout when a programmatic jump collapses it (#710).
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        jumpGeneration &+= 1
+    }
+
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         layoutChrome()
         updateScrollChrome()
     }
 
-    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        hideIfCut(cell)
-    }
 }
 
 extension UKSongsViewController.Presented {
@@ -438,5 +727,164 @@ extension UKSongsViewController.Presented {
         if case .list = self { true } else { false }
     }
 }
+
+extension UKSongsItem {
+    var ukScrollReflowIdentifier: String {
+        switch self {
+        case let .notice(index, token): "notice:\(index):\(token)"
+        case let .song(identifier): "song:\(identifier)"
+        }
+    }
+}
+
+#if DEBUG
+/// Bounded Debug evidence for the real composited Songs cells during an animated list reflow.
+@MainActor
+private final class UKSongsReflowTraceView: UIView {
+    static func makeIfEnabled() -> UKSongsReflowTraceView? {
+        ProcessInfo.processInfo.environment["FST_DEBUG_SONGS_REFLOW_TRACE"] == "1"
+            ? UKSongsReflowTraceView()
+            : nil
+    }
+
+    private struct Frames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct Sample {
+        let elapsed: CFTimeInterval
+        let frames: Frames
+    }
+
+    private let ticker = FrameTicker()
+    private weak var leadingLayer: CALayer?
+    private weak var trailingLayer: CALayer?
+    private weak var tracedWindow: UIWindow?
+    private var activeGeneration: Int?
+    private var generation = 0
+    private var startedAt: CFTimeInterval = 0
+    private var target: Frames?
+    private var samples: [Sample] = []
+    private let maximumSamples = 120
+    private let maximumDuration: CFTimeInterval = 2
+
+    private init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        alpha = 0.02
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.debug.songs-reflow-trace"
+        accessibilityLabel = "Songs reflow trace"
+        accessibilityValue = value(state: "idle")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Starts one trace immediately before the canonical collection layout animation.
+    ///
+    /// - Parameters:
+    ///   - leading: The existing Fixture Orbit cell.
+    ///   - trailing: The existing Fixture Pulse cell.
+    func begin(leading: UKSongRowCell, trailing: UKSongRowCell) -> Int? {
+        guard let window = leading.window, trailing.window === window,
+              leading.layer.presentation() != nil, trailing.layer.presentation() != nil else { return nil }
+        ticker.stop()
+        generation += 1
+        activeGeneration = generation
+        leadingLayer = leading.layer
+        trailingLayer = trailing.layer
+        tracedWindow = window
+        startedAt = CACurrentMediaTime()
+        target = nil
+        samples = []
+        record(CACurrentMediaTime())
+        accessibilityValue = value(state: "running")
+        let generation = generation
+        ticker.start { [weak self] timestamp in self?.tick(timestamp, generation: generation) }
+        return generation
+    }
+
+    /// Records the model destination, then lets the next presented frame prove it settled.
+    func finish(generation: Int, completed: Bool) {
+        guard activeGeneration == generation else { return }
+        guard completed, let target = modelFrames() else {
+            end(state: "interrupted")
+            return
+        }
+        self.target = target
+        tick(CACurrentMediaTime(), generation: generation)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, activeGeneration != nil { end(state: "interrupted") }
+    }
+
+    private func end(state: String) {
+        ticker.stop()
+        activeGeneration = nil
+        accessibilityValue = value(state: state)
+    }
+
+    private func tick(_ timestamp: CFTimeInterval, generation: Int) {
+        guard activeGeneration == generation else { return }
+        record(timestamp)
+        if let target, samples.last?.frames == target {
+            end(state: "settled")
+        } else if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
+            end(state: "timed-out")
+        }
+    }
+
+    private func record(_ timestamp: CFTimeInterval) {
+        guard let frames = presentedFrames() else { return }
+        guard frames != samples.last?.frames else { return }
+        samples.append(Sample(elapsed: max(0, timestamp - startedAt), frames: frames))
+    }
+
+    private func presentedFrames() -> Frames? {
+        guard let leading = leadingLayer?.presentation(),
+              let trailing = trailingLayer?.presentation(),
+              let window = tracedWindow?.layer.presentation() else { return nil }
+        return convertedFrames(leading: leading, trailing: trailing, window: window)
+    }
+
+    private func modelFrames() -> Frames? {
+        guard let leadingLayer, let trailingLayer, let window = tracedWindow?.layer else { return nil }
+        return convertedFrames(leading: leadingLayer, trailing: trailingLayer, window: window)
+    }
+
+    private func convertedFrames(leading: CALayer, trailing: CALayer, window: CALayer) -> Frames {
+        Frames(leading: leading.convert(leading.bounds, to: window),
+               trailing: trailing.convert(trailing.bounds, to: window))
+    }
+
+    private func value(state: String) -> String {
+        let targetValue = target.map(encode) ?? "none"
+        let sampleValue = samples.map {
+            "\(Int(($0.elapsed * 1_000).rounded()))@\(encode($0.frames))"
+        }.joined(separator: "|")
+        return [
+            "format=songs-reflow-presentation-v1",
+            "generation=\(generation)",
+            "state=\(state)",
+            "target=\(targetValue)",
+            "samples=\(sampleValue)",
+        ].joined(separator: ";")
+    }
+
+    private func encode(_ frames: Frames) -> String {
+        "\(encode(frames.leading))/\(encode(frames.trailing))"
+    }
+
+    private func encode(_ frame: CGRect) -> String {
+        [frame.minX, frame.minY, frame.width, frame.height]
+            .map { String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0)) }
+            .joined(separator: ",")
+    }
+}
+#endif
 
 #endif

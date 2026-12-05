@@ -19,8 +19,8 @@ final class UKSongProfilePanelView: UIView {
         let label: UILabel?
     }
 
-    private let tiles: [SongProfilePanelTile]
-    private let arrangement: SongProfilePanelPolicy.Arrangement
+    private var tiles: [SongProfilePanelTile]
+    private var arrangement: SongProfilePanelPolicy.Arrangement
     private var cards: [Card] = []
     /// Card stops use the same plan as the paint, even before the panel's own layout pass.
     var cardFrames: [CGRect] {
@@ -91,6 +91,60 @@ final class UKSongProfilePanelView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Reuses every card and pill when the next row keeps the panel's arrangement.
+    ///
+    /// - Parameters:
+    ///   - tiles: The next row's card values.
+    ///   - arrangement: Column plan for the next row.
+    ///   - keyboard: This song's Lead/Pro Lead icon variant.
+    ///   - highContrast: Whether card borders are visible.
+    ///   - traits: The row's current Dynamic Type and scale.
+    /// - Returns: Whether the existing panel can represent all cards in place.
+    @discardableResult
+    func configure(
+        tiles: [SongProfilePanelTile], arrangement: SongProfilePanelPolicy.Arrangement,
+        keyboard: Bool, highContrast: Bool, traits: UITraitCollection
+    ) -> Bool {
+        guard arrangement == self.arrangement, cards.count == tiles.count,
+              zip(self.tiles, tiles).allSatisfy({ $0.subject == $1.subject }) else { return false }
+        let updatedFields = tiles.map {
+            arrangement.dropsStars ? $0.fields.filter { $0.id != .stars } : $0.fields
+        }
+        guard zip(cards, updatedFields).allSatisfy({ card, fields in
+            if fields.isEmpty { return card.flow == nil && card.label != nil }
+            return card.flow?.canRepresent(fields: fields, traits: traits) == true
+        }) else { return false }
+        self.tiles = tiles
+        self.arrangement = arrangement
+        for (cardIndex, tile) in tiles.enumerated() {
+            let card = cards[cardIndex]
+            card.container.layer.borderWidth = highContrast ? 1 : 0
+            card.container.layer.borderColor = highContrast ? BrandUIColors.textPrimary.cgColor : nil
+            let fields = updatedFields[cardIndex]
+            if fields.isEmpty {
+                card.label?.text = tile.label
+            } else {
+                card.flow?.configure(fields: fields, traits: traits)
+            }
+            if let image = card.icon as? UIImageView {
+                switch tile.subject {
+                case let .chart(chart):
+                    image.image = UKInstrumentIconView.image(
+                        for: chart, keyboard: keyboard && (chart == .lead || chart == .proLead)
+                    )
+                case let .band(type, _):
+                    image.image = UIImage(
+                        systemName: type.symbolName,
+                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+                    )
+                }
+            }
+        }
+        plan = nil
+        setNeedsLayout()
+        return true
+    }
 
     /// The panel's height at `width`.
     func height(forWidth width: CGFloat) -> CGFloat { layoutPlan(width: width).height }

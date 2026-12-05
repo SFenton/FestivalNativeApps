@@ -50,8 +50,6 @@ public struct LeaderboardRowColumns: Sendable, Equatable {
 
     // MARK: - Breakpoints
 
-    /// Web `NARROW_BREAKPOINT` / `ACCURACY_BREAKPOINT` (420).
-    public static let narrowBreakpoint: Double = 420
     /// Web `MEDIUM_BREAKPOINT` / `SEASON_BREAKPOINT` (520), shared with ``ScoreRowSeasonPolicy``.
     public static let mediumBreakpoint: Double = ScoreRowSeasonPolicy.breakpoint
     /// Web `MOBILE_BREAKPOINT` (768), from which the song leaderboard shows stars.
@@ -112,6 +110,41 @@ public struct LeaderboardRowColumns: Sendable, Equatable {
     public var scoreCharacters: Int { max(scoreLabel?.count ?? 0, 1) }
 
     // MARK: - Fitting
+
+    /// Numeric widths shared by the rows and pinned score of a paginated Solo chart.
+    /// Keep space for the reported final rank and the widest numbers already seen, without
+    /// fetching other pages. Recreate this value when the underlying chart results change.
+    public struct PagedSongScoreWidths: Sendable {
+        private var lastRank = 0
+        private var highestScore = -1
+
+        public init() {}
+
+        /// Includes a newly committed page's numeric widths.
+        ///
+        /// - Parameters:
+        ///   - entries: The page's score entries.
+        ///   - totalEntries: The reported number of entries on the chart.
+        public mutating func include(_ entries: [LeaderboardEntry], totalEntries: Int) {
+            lastRank = max(lastRank, totalEntries)
+            for entry in entries {
+                lastRank = max(lastRank, entry.rank)
+                highestScore = max(highestScore, entry.score)
+            }
+        }
+
+        /// Fits the current viewport using the same numeric widths for both list and footer.
+        ///
+        /// - Parameters:
+        ///   - width: The measured width for one column of the board.
+        ///   - selected: The pinned player's score, which may not be in a loaded page.
+        public func fit(width: Double, selected: LeaderboardEntry) -> LeaderboardRowColumns {
+            LeaderboardRowColumns.fit(
+                .songLeaderboard, width: width,
+                ranks: [lastRank, selected.rank], scores: [highestScore, selected.score]
+            )
+        }
+    }
 
     /// Fit one section's columns.
     ///

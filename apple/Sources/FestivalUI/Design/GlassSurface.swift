@@ -220,36 +220,6 @@ public extension View {
     }
 }
 
-// MARK: - Grouping
-
-/// Groups adjacent glass surfaces so iOS 26 can blend and morph them together.
-///
-/// Material cards (``View/festivalCard(cornerRadius:)``) never merge; do not wrap them.
-///
-/// On earlier systems this is a plain container.
-public struct FestivalGlassGroup<Content: View>: View {
-    private let spacing: CGFloat?
-    private let content: Content
-
-    /// Create a group of related glass surfaces.
-    ///
-    /// - Parameters:
-    ///   - spacing: Distance at which neighbouring glass shapes start to merge.
-    ///   - content: Glass-decorated children.
-    public init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
-        self.spacing = spacing
-        self.content = content()
-    }
-
-    public var body: some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - System search field backing
 
 /// What a system search field in the navigation-bar drawer draws behind its glyph and

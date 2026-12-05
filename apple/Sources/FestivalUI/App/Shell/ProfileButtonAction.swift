@@ -29,8 +29,7 @@ enum ProfileButtonAction: Equatable {
     ///   - topRoute: The page on top of the selected section's stack, if any.
     /// - Returns: ``chooseProfile`` without a selection; otherwise a transition that
     ///   selects the Statistics section where it is visible, or pushes Statistics on the
-    ///   current stack (as the drawer does when Statistics is not a tab), unless the
-    ///   selected player's own page is already frontmost.
+    ///   current stack unless the selected player's own page is already frontmost.
     static func resolve(
         selectedPlayer: SelectedPlayerIdentity?,
         statisticsVisible: Bool,

@@ -3,6 +3,50 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+/// When Songs may prefetch row thumbnails: the backdrop's visibility and data policy
+/// (``ArtworkPlaybackPolicy``), without its transparency rule.
+///
+/// Prefetch is speculative, so it stops for an inactive scene, a covered page or Low Data
+/// Mode. A row's own tile is content and keeps loading its cover when the row appears;
+/// a row thumbnail is opaque, so Reduce Transparency does not apply to it.
+@MainActor
+enum UKThumbnailArtworkPolicy {
+    /// Inputs that must re-evaluate pending prefetches.
+    static let notifications: [Notification.Name] = [
+        UKSettings.didChange,
+        UIScene.didActivateNotification,
+        UIScene.willDeactivateNotification,
+        UIScene.didEnterBackgroundNotification,
+        UIScene.willEnterForegroundNotification,
+    ]
+
+    /// Combine page visibility and system resource state with ``ArtworkPlaybackPolicy``.
+    ///
+    /// - Parameters:
+    ///   - visible: Whether the owning page is visible enough to schedule decoration.
+    ///   - artCount: Number of covers represented by this request.
+    /// - Returns: The policy whose `mayLoad` gates prefetch.
+    static func current(visible: Bool, artCount: Int = 1) -> ArtworkPlaybackPolicy {
+        ArtworkPlaybackPolicy.resolve(
+            sceneActive: UIApplication.shared.connectedScenes.contains {
+                $0.activationState == .foregroundActive
+            },
+            visible: visible && !FestivalSheetCoverage.shared.isCovered,
+            pathKnown: ArtworkNetworkStatus.shared.pathKnown,
+            pathSatisfied: ArtworkNetworkStatus.shared.pathSatisfied,
+            reduceMotion: UKSettings.bool("fst.accessibility.reduceMotion", default: false)
+                || UIAccessibility.isReduceMotionEnabled,
+            disableAnimation: UKSettings.bool(
+                "fst.accessibility.disableAnimatedArtwork", default: false
+            ),
+            reduceTransparency: false,
+            saveData: ArtworkNetworkStatus.shared.isConstrained,
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            artCount: artCount
+        )
+    }
+}
+
 // MARK: - Artwork tile
 
 /// One album-art thumbnail backed by the shared bounded caches: the UIKit counterpart of
@@ -16,7 +60,7 @@ import UIKit
 final class UKArtworkTileView: UIView {
     private let imageView = UIImageView()
     private let placeholder = UIImageView()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let loadingArc = UKArcView(size: .small, frameSized: true)
     private let size: CGFloat
     private var raw: String?
     private var loadedRaw: String?
@@ -38,13 +82,16 @@ final class UKArtworkTileView: UIView {
         imageView.clipsToBounds = true
         placeholder.tintColor = BrandUIColors.textPrimary
         placeholder.contentMode = .center
-        spinner.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
-        for view in [imageView, placeholder, spinner] {
+        for view in [imageView, placeholder] {
             view.frame = bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.isHidden = true
             addSubview(view)
         }
+        loadingArc.isHidden = true
+        loadingArc.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        loadingArc.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        addSubview(loadingArc)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: size), heightAnchor.constraint(equalToConstant: size),
@@ -93,7 +140,7 @@ final class UKArtworkTileView: UIView {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.show(placeholder: "photo.bad")
+                self?.show(placeholder: ArtworkTile.failureSymbol)
             }
         }
     }
@@ -102,8 +149,7 @@ final class UKArtworkTileView: UIView {
         imageView.image = UIImage(cgImage: image)
         imageView.isHidden = false
         placeholder.isHidden = true
-        spinner.stopAnimating()
-        spinner.isHidden = true
+        loadingArc.isHidden = true
     }
 
     private func show(placeholder symbol: String) {
@@ -111,16 +157,17 @@ final class UKArtworkTileView: UIView {
         imageView.isHidden = true
         placeholder.image = UIImage(systemName: symbol)
         placeholder.isHidden = false
-        spinner.stopAnimating()
-        spinner.isHidden = true
+        loadingArc.isHidden = true
     }
 
     private func showLoading() {
         imageView.image = nil
         imageView.isHidden = true
         placeholder.isHidden = true
-        spinner.isHidden = false
-        spinner.startAnimating()
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.artworkSpinnerStart)
+        #endif
+        loadingArc.isHidden = false
     }
 }
 #endif

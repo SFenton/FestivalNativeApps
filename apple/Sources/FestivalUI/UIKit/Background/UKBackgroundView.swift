@@ -75,6 +75,8 @@ final class UKBackgroundView: UIView {
     /// - Parameter root: The window root's view.
     func install(in root: UIView) {
         frame = root.bounds
+        root.backgroundColor = nil
+        root.isOpaque = false
         root.insertSubview(self, at: 0)
         if let probe {
             probe.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -128,7 +130,6 @@ final class UKBackgroundView: UIView {
             showOnly(color: UIColor(white: 0.5 * (1 - dimming), alpha: 1))
             return
         }
-        backgroundColor = BrandUIColors.appBackground
         let showsArt = BackdropPresentation.showsArt(
             appLessTransparency: UKSettings.bool("fst.accessibility.lessTransparency", default: false),
             systemReduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
@@ -136,25 +137,7 @@ final class UKBackgroundView: UIView {
         )
         let animate = window != nil
         let lightness = 1 - dimming
-
-        // Carousel slots (a slot without an image has no view, as in SwiftUI).
-        var liveSlots: Set<Int> = []
-        if showsArt {
-            for layer in carousel.layers {
-                guard let image = layer.image else { continue }
-                liveSlots.insert(layer.id)
-                let view = slotViews[layer.id] ?? makeSlot(layer.id)
-                view.layer.zPosition = layer.id == carousel.active ? 1 : 0
-                view.apply(
-                    image: image, layer: layer, isActive: layer.id == carousel.active,
-                    lightness: lightness, animate: animate
-                )
-            }
-        }
-        for id in slotViews.keys where !liveSlots.contains(id) {
-            slotViews[id]?.removeFromSuperview()
-            slotViews[id] = nil
-        }
+        let now = Date()
 
         // Song covers: the exiting one beneath the entering one.
         let covers = showsArt ? CoverLayer.layers(overlay: overlay, exiting: exiting) : []
@@ -168,6 +151,37 @@ final class UKBackgroundView: UIView {
             coverViews[id]?.removeFromSuperview()
             coverViews[id] = nil
         }
+
+        let covered = covers.contains {
+            $0.blocksCarousel(at: now)
+                && coverViews[$0.id]?.hasOpaqueContents == true
+        }
+
+        // Carousel slots (a slot without an image has no view, as in SwiftUI).
+        var liveSlots: Set<Int> = []
+        if showsArt {
+            let activeLayer = carousel.layers[carousel.active]
+            for layer in carousel.layers {
+                guard let image = layer.image else { continue }
+                liveSlots.insert(layer.id)
+                let isActive = layer.id == carousel.active
+                let view = slotViews[layer.id] ?? makeSlot(layer.id)
+                view.layer.zPosition = isActive ? 1 : 0
+                view.apply(
+                    image: image, layer: layer, isActive: isActive,
+                    lightness: lightness, animate: animate,
+                    painted: CarouselSlotPlan.shouldPaint(
+                        layer, isActive: isActive, activeLayer: activeLayer,
+                        coveredByOpaqueLayer: covered, now: now
+                    )
+                )
+            }
+        }
+        for id in slotViews.keys where !liveSlots.contains(id) {
+            slotViews[id]?.removeFromSuperview()
+            slotViews[id] = nil
+        }
+        refreshBacking(carousel: carousel, covers: covers, now: now, animate: animate)
     }
 
     /// Debug override: nothing but one flat colour.
@@ -182,16 +196,63 @@ final class UKBackgroundView: UIView {
     private func makeSlot(_ id: Int) -> CarouselSlotView {
         let view = CarouselSlotView(frame: bounds)
         view.isUserInteractionEnabled = false
+        view.onArtworkReady = { [weak self] in self?.apply() }
+        view.onFadeFinished = { [weak self] in self?.carouselFadeFinished(id) }
         addSubview(view)
         slotViews[id] = view
         return view
     }
 
+    /// Stop the covered slot at the render server's exact crossfade endpoint.
+    ///
+    /// - Parameter id: Slot whose fade animation just reached opacity one.
+    private func carouselFadeFinished(_ id: Int) {
+        let state = session.backgroundCoordinator.carousel.state
+        guard state.active == id,
+              slotViews[id]?.hasOpaqueArtwork == true else { return }
+        for (slotID, view) in slotViews where slotID != id {
+            view.isHidden = true
+        }
+        backgroundColor = nil
+    }
+
     private func makeCover(_ id: UUID) -> UKCoverLayerView {
         let view = UKCoverLayerView(frame: bounds)
+        view.onArtworkReady = { [weak self] in self?.apply() }
+        view.onFadeFinished = { [weak self] in self?.apply() }
         addSubview(view)
         coverViews[id] = view
         return view
+    }
+
+    /// Paint the brand fallback only when no opaque, full-screen artwork covers it.
+    ///
+    /// The root view is clear and this view owns the one fallback fill, so an
+    /// already opaque artwork bitmap does not pay for either backing underneath.
+    ///
+    /// - Parameters:
+    ///   - carousel: Current shared slot state.
+    ///   - covers: Ordered focused-cover layers.
+    ///   - now: Shared-clock planning instant.
+    ///   - animate: Whether the window is allowed to play animations.
+    private func refreshBacking(
+        carousel: ArtworkBackdropState, covers: [CoverLayer], now: Date, animate: Bool
+    ) {
+        let opaqueSlot = carousel.layers.contains {
+            guard let view = slotViews[$0.id], !view.isHidden, view.hasOpaqueArtwork else {
+                return false
+            }
+            let plan = CarouselSlotPlan(
+                layer: $0, isActive: $0.id == carousel.active,
+                animate: animate, now: now
+            )
+            return plan.opacity >= 0.999
+        }
+        let opaqueCover = covers.contains {
+            $0.blocksCarousel(at: now)
+                && coverViews[$0.id]?.hasOpaqueContents == true
+        }
+        backgroundColor = opaqueSlot || opaqueCover ? nil : BrandUIColors.appBackground
     }
 
     // MARK: Debug probe
@@ -249,9 +310,16 @@ private final class UKBackgroundProbeView: UIView {
 /// Only opacity animates, so a fade is composited without layout or app work per frame.
 final class UKCoverLayerView: UIView {
     private let imageLayer = CALayer()
-    private let dimLayer = CALayer()
     private var syncedKey: SyncKey?
-    private var shownImage: CGImage?
+    private var artworkID: ObjectIdentifier?
+    private var appliedLightness: Double?
+    private var artworkTask: Task<Void, Never>?
+    private var fadeCompletion: ArtworkFadeCompletion?
+
+    /// Called when an opaque bitmap becomes ready.
+    var onArtworkReady: (() -> Void)?
+    /// Called when the shared-clock fade reaches its endpoint.
+    var onFadeFinished: (() -> Void)?
 
     /// Inputs that require re-synchronising with the shared clock.
     private struct SyncKey: Equatable {
@@ -265,20 +333,21 @@ final class UKCoverLayerView: UIView {
         isAccessibilityElement = false
         clipsToBounds = true
         imageLayer.contentsGravity = .resizeAspectFill
-        dimLayer.backgroundColor = UIColor.black.cgColor
         layer.addSublayer(imageLayer)
-        layer.addSublayer(dimLayer)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        artworkTask?.cancel()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.frame = bounds
-        dimLayer.frame = bounds
         CATransaction.commit()
     }
 
@@ -292,18 +361,20 @@ final class UKCoverLayerView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let image = cover.overlay.image {
-            backgroundColor = nil
-            if shownImage !== image {
-                shownImage = image
-                imageLayer.contents = image
+            imageLayer.backgroundColor = nil
+            if imageLayer.contents == nil { imageLayer.isOpaque = false }
+            if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
+                artworkID = ObjectIdentifier(image)
+                appliedLightness = lightness
+                prepareArtwork(image, lightness: lightness)
             }
-            imageLayer.isHidden = false
-            dimLayer.isHidden = false
-            dimLayer.opacity = Float(max(0, min(1, 1 - lightness)))
         } else {
-            backgroundColor = BrandUIColors.appBackground
-            imageLayer.isHidden = true
-            dimLayer.isHidden = true
+            artworkTask?.cancel()
+            artworkID = nil
+            appliedLightness = nil
+            imageLayer.contents = nil
+            imageLayer.backgroundColor = BrandUIColors.appBackground.cgColor
+            imageLayer.isOpaque = true
         }
         CATransaction.commit()
         let key = SyncKey(exitStart: cover.exit?.start, animate: animate)
@@ -318,10 +389,11 @@ final class UKCoverLayerView: UIView {
         let current = Float(cover.opacity(at: now))
         let left = cover.remaining(at: now)
         let target = Float(cover.target)
-        layer.removeAnimation(forKey: "fade")
+        imageLayer.removeAnimation(forKey: "fade")
+        fadeCompletion = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.opacity = animate || left <= 0 ? target : current
+        imageLayer.opacity = animate || left <= 0 ? target : current
         CATransaction.commit()
         guard animate, left > 0 else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
@@ -330,7 +402,61 @@ final class UKCoverLayerView: UIView {
         fade.duration = left
         // CSS `ease`, the web's default `transition` timing.
         fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
-        layer.add(fade, forKey: "fade")
+        let completion = ArtworkFadeCompletion { [weak self] in
+            self?.onFadeFinished?()
+        }
+        fadeCompletion = completion
+        fade.delegate = completion
+        imageLayer.add(fade, forKey: "fade")
+    }
+
+    /// Whether the layer has an opaque bitmap or opaque brand fallback.
+    var hasOpaqueContents: Bool {
+        imageLayer.contents != nil
+            || imageLayer.backgroundColor?.alpha == 1
+    }
+
+    /// Render the source off the main thread and keep the previous bitmap until it
+    /// completes, including an Increase Contrast update.
+    ///
+    /// - Parameters:
+    ///   - source: Decoded song cover.
+    ///   - lightness: Remaining brightness after dimming.
+    private func prepareArtwork(_ source: CGImage, lightness: Double) {
+        artworkTask?.cancel()
+        let id = ObjectIdentifier(source)
+        let background = BrandUIColors.appBackground.cgColor
+        if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
+            // Synchronous: the host is still applying and reads the result itself.
+            installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
+            return
+        }
+        artworkTask = Task(priority: .userInitiated) { [weak self] in
+            guard let dimmed = await DimmedArtwork.preparedImage(
+                source, lightness: lightness, background: background
+            ) else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.installArtwork(dimmed, sourceID: id, lightness: lightness)
+        }
+    }
+
+    /// Swap one completed opaque result into the only painting child layer.
+    ///
+    /// - Parameters:
+    ///   - image: Opaque pre-dimmed bitmap.
+    ///   - sourceID: Source identity requested by `prepareArtwork`.
+    ///   - lightness: Requested brightness.
+    ///   - notify: Whether to tell the host; false when it is the caller.
+    private func installArtwork(
+        _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
+    ) {
+        guard artworkID == sourceID, appliedLightness == lightness else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        imageLayer.isOpaque = true
+        CATransaction.commit()
+        if notify { onArtworkReady?() }
     }
 }
 #endif

@@ -6,6 +6,63 @@ import FentonAppleCore
 import FentonUIKit
 import UIKit
 
+// MARK: - Rail transition
+
+/// The native rail owner's lifetime and outgoing opacity for one split shape.
+struct UKSplitRailTransition: Equatable {
+    /// Which retained navigation item owns the system rail through the move.
+    enum Owner: Equatable {
+        case leading
+        case trailing
+        case automatic
+    }
+
+    /// The stable navigation item that stages the final rail plan.
+    let owner: Owner
+    /// Keep the current trailing navigation item attached through settlement.
+    let retainsOutgoingOwner: Bool
+    /// The trailing navigation layer's final opacity.
+    let trailingAlpha: CGFloat
+
+    /// Resolves the canonical split ownership transition.
+    ///
+    /// - Parameters:
+    ///   - animated: Whether the shape change animates.
+    ///   - hadTrailingPane: Whether the old shape installed a trailing owner.
+    ///   - hasTrailingPane: Whether the destination shape keeps a trailing owner.
+    ///   - currentOwner: The owner of an in-flight transition, or automatic.
+    /// - Returns: Whether to retain the outgoing owner and its target opacity.
+    static func resolve(
+        animated: Bool, hadTrailingPane: Bool, hasTrailingPane: Bool,
+        currentOwner: Owner = .automatic
+    ) -> UKSplitRailTransition {
+        let owner: Owner
+        if animated, currentOwner != .automatic {
+            owner = currentOwner
+        } else if animated, !hadTrailingPane, hasTrailingPane {
+            owner = .leading
+        } else if animated, hadTrailingPane, !hasTrailingPane {
+            owner = .trailing
+        } else {
+            owner = .automatic
+        }
+        return UKSplitRailTransition(
+            owner: owner,
+            retainsOutgoingOwner: animated && hadTrailingPane && !hasTrailingPane,
+            trailingAlpha: hasTrailingPane ? 1 : 0
+        )
+    }
+}
+
+/// The leading navigation item's state displaced only while it owns the opening rail.
+@MainActor
+private struct UKNavigationBackSnapshot {
+    let controller: UIViewController
+    let leftBarButtonItem: UIBarButtonItem?
+    let hidesBackButton: Bool
+    let supplementsBack: Bool
+}
+
 // MARK: - Host
 
 /// What a section stack asks of the shell that owns it.
@@ -17,6 +74,8 @@ protocol UKSectionStackHost: AnyObject {
     func stackMakeScreen(_ route: AppRoute, section: FestivalSection) -> UIViewController
     /// A page is about to show in one of the stack's navigation controllers.
     func stackWillShow(_ controller: UIViewController, in stack: UKSectionStack, navigation: UINavigationController)
+    /// Installs the current stack's native item groups without publishing a navigation change.
+    func refreshChrome(for stack: UKSectionStack)
     /// The stack's path changed through a system gesture, Back button or split reshape.
     func stackDidChangePath(_ stack: UKSectionStack)
 }
@@ -39,6 +98,10 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     let section: FestivalSection
     /// The leading (or only) navigation controller.
     let leading: UINavigationController = FentonNavigationController()
+    /// The trailing controller allocated on the first real split. It survives one
+    /// in-flight transition so rapid reversal keeps its route and native item owner,
+    /// then releases with the detail at settlement.
+    private var trailingNavigation: UINavigationController?
     /// The trailing pane's navigation controller while the split shows it.
     var trailing: UINavigationController? { trailingController as? UINavigationController }
     /// The shell.
@@ -52,6 +115,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var placeholder: UIViewController?
     private var applyingPath = false
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var animatingPaneChange = false
+    private var transitionRailOwner: UKSplitRailTransition.Owner = .automatic
+    private var paneAnimationGeneration = 0
+    private var transitionBackSnapshot: UKNavigationBackSnapshot?
+    #if DEBUG
+    private var paneAnimationTrace: UKSplitAnimationTraceView?
+    #endif
     /// Called when the trailing pane opens or closes (Escape and the menu bar's Close).
     var onSplitOpenChanged: ((Bool) -> Void)?
     private var reportedOpen = false
@@ -87,6 +157,16 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         navigation.isNavigationBarHidden = false
     }
 
+    /// Allocates the trailing stack only when a real split will show content.
+    private func makeTrailingNavigation() -> UINavigationController {
+        if let trailingNavigation { return trailingNavigation }
+        let navigation = FentonNavigationController()
+        configure(navigation)
+        navigation.view.accessibilityIdentifier = "fst.split.trailing"
+        trailingNavigation = navigation
+        return navigation
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         band.accessibilityIdentifier = "fst.split.divider"
@@ -99,6 +179,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSectionStack, _) in
             self.view.setNeedsLayout()
         }
+        #if DEBUG
+        if let trace = UKSplitAnimationTraceView.makeIfEnabled() {
+            paneAnimationTrace = trace
+            trace.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            view.addSubview(trace)
+        }
+        #endif
     }
 
     // MARK: Path
@@ -108,7 +195,8 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     /// The routes on the stack, leading pane first.
     var path: [AppRoute] {
-        leading.viewControllers.dropFirst().compactMap(\.ukRoute) + (trailing?.viewControllers.compactMap(\.ukRoute) ?? [])
+        let detail = geometry == nil ? [] : trailing?.viewControllers.compactMap(\.ukRoute) ?? []
+        return leading.viewControllers.dropFirst().compactMap(\.ukRoute) + detail
     }
 
     /// The page on top of the stack, if any.
@@ -185,8 +273,63 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Whether the trailing pane shows an open item.
     var isDetailOpen: Bool { openDetailRoute != nil }
 
-    /// The leading pane owns window-level controls until a profile covers it.
-    var showsAccountInTrailingPane: Bool { cut?.cover == .overSplit }
+    /// The one native navigation item that can own the system display-edge rail.
+    var chromeOwner: UIViewController? {
+        if transitionRailOwner == .leading { return leading.topViewController }
+        if transitionRailOwner == .trailing, let page = trailingNavigation?.topViewController { return page }
+        if geometry != nil, let page = trailing?.topViewController { return page }
+        return leading.topViewController
+    }
+
+    /// The visible pages whose contextual tools belong in the shared page-action group.
+    var chromePages: [UIViewController] {
+        if transitionRailOwner == .trailing && geometry == nil {
+            return leading.topViewController.map { [$0] } ?? []
+        }
+        if cut?.cover == .overSplit {
+            return trailing?.topViewController.map { [$0] } ?? []
+        }
+        var pages = leading.topViewController.map { [$0] } ?? []
+        if geometry != nil, let page = trailing?.topViewController { pages.append(page) }
+        return pages
+    }
+
+    /// Every currently owned navigation item, including the outgoing split owner while
+    /// the close transition keeps it on screen.
+    var chromeManagedPages: [UIViewController] {
+        let candidates = [leading.topViewController, trailing?.topViewController].compactMap { $0 }
+        return candidates.reduce(into: []) { pages, page in
+            if !pages.contains(where: { $0 === page }) { pages.append(page) }
+        }
+    }
+
+    /// The page that owns window-level drawer and notification policy in the current shape.
+    var chromeWindowPage: UIViewController? {
+        if transitionRailOwner != .automatic { return leading.topViewController }
+        return cut?.cover == .overSplit ? trailing?.topViewController : leading.topViewController
+    }
+
+    /// Whether the root section's drawer, rather than a pushed page's Back, belongs on
+    /// the shared chrome.
+    var chromeShowsDrawer: Bool {
+        transitionRailOwner == .automatic && !isDetailOpen
+            && cut?.cover != .overSplit && chromeWindowPage === root
+    }
+
+    /// Both side-by-side panes can contribute items to the shared header.
+    var showsSideBySidePages: Bool {
+        geometry != nil && trailing != nil && cut?.cover != .overSplit
+    }
+
+    /// Whether a controller belongs to either retained navigation stack, including a
+    /// closed trailing pane awaiting reuse.
+    func owns(_ controller: UIViewController) -> Bool {
+        leading.viewControllers.contains(where: { $0 === controller })
+            || trailingNavigation?.viewControllers.contains(where: { $0 === controller }) == true
+    }
+
+    /// Whether an actual split has allocated and retained a trailing navigation resource.
+    var hasTrailingNavigationResource: Bool { trailingNavigation != nil }
 
     // MARK: Shape
 
@@ -214,7 +357,8 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         applyingPath = true
         defer { applyingPath = false }
         let target = newPath ?? path
-        var pool = Array(leading.viewControllers.dropFirst()) + (trailing?.viewControllers.filter { $0.ukRoute != nil } ?? [])
+        var pool = Array(leading.viewControllers.dropFirst())
+            + (trailingNavigation?.viewControllers.filter { $0.ukRoute != nil } ?? [])
         func screen(_ route: AppRoute) -> UIViewController {
             if let index = pool.firstIndex(where: { $0.ukRoute == route }) { return pool.remove(at: index) }
             let made = host.stackMakeScreen(route, section: section)
@@ -226,6 +370,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         let content = OnDemandSplitPolicy.trailingContent(cut: candidate, allowsSplit: split)
         let hadTrailingPane = trailing != nil
         let wasCovered = cut?.cover == .overSplit
+        let previousGeometry = geometry
         let leadingRoutes: [AppRoute]
         let trailingRoutes: [AppRoute]
         if split, let candidate {
@@ -239,13 +384,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         let leadingScreens = leadingRoutes.map(screen)
         let trailingScreens = trailingRoutes.map(screen)
         let rootScreen = leading.viewControllers.first
-        let oldTrailing = trailing
+        let oldTrailing = trailingNavigation
         let targetLeading = [rootScreen].compactMap { $0 } + leadingScreens
-        if oldTrailing?.viewControllers.contains(where: { targetLeading.contains($0) }) == true {
+        if let oldTrailing, oldTrailing.viewControllers.contains(where: { targetLeading.contains($0) }) {
             for page in targetLeading where page.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.split.close" {
                 page.navigationItem.leftBarButtonItem = nil
             }
-            oldTrailing?.setViewControllers([], animated: false)
+            oldTrailing.setViewControllers([], animated: false)
         }
         cut = split ? candidate : nil
         geometry = split ? windowShape : nil
@@ -256,11 +401,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         }
         var pane: UINavigationController?
         if split, content != .none {
-            let navigation = oldTrailing ?? FentonNavigationController()
-            if oldTrailing == nil {
-                configure(navigation)
-                navigation.view.accessibilityIdentifier = "fst.split.trailing"
-            }
+            let navigation = oldTrailing ?? makeTrailingNavigation()
             var screens = trailingScreens
             switch content {
             case let .placeholder(info):
@@ -273,16 +414,39 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             let previous = navigation.viewControllers
             if previous != screens {
                 let keepDetailRoot = previous.first?.ukRoute != nil && previous.first === screens.first
-                navigation.setViewControllers(screens, animated: animated && keepDetailRoot && previous.count != screens.count)
+                navigation.setViewControllers(
+                    screens,
+                    animated: hadTrailingPane && animated && keepDetailRoot && previous.count != screens.count
+                )
             }
             pane = navigation
         } else {
             placeholder = nil
         }
-        setTrailingController(pane)
+        let railTransition = UKSplitRailTransition.resolve(
+            animated: animated, hadTrailingPane: hadTrailingPane, hasTrailingPane: pane != nil,
+            currentOwner: transitionRailOwner
+        )
+        transitionRailOwner = railTransition.owner
+        if !railTransition.retainsOutgoingOwner { setTrailingController(pane) }
         if let page = leading.topViewController { installLeadingChrome(on: page, navigation: leading) }
-        if let pane, let page = pane.topViewController { installTrailingChrome(on: page, navigation: pane) }
-        applyFrames(animated: animated && (hadTrailingPane != (pane != nil) || wasCovered != (cut?.cover == .overSplit)))
+        if transitionRailOwner == .leading, let page = leading.topViewController {
+            installTransitionBack(on: page)
+        } else if let pane, let page = pane.topViewController {
+            installTrailingChrome(on: page, navigation: pane)
+        }
+        applyFrames(
+            animated: animated && (
+                hadTrailingPane != (pane != nil)
+                || wasCovered != (cut?.cover == .overSplit)
+                || previousGeometry != geometry
+            ),
+            enteringPane: !hadTrailingPane && pane != nil,
+            stagesOwnership: railTransition.owner != .automatic,
+            detachesPaneWhenSettled: railTransition.retainsOutgoingOwner,
+            trailingAlpha: railTransition.trailingAlpha,
+            outgoingGeometry: railTransition.retainsOutgoingOwner ? previousGeometry : nil
+        )
         let open = isDetailOpen
         if open != reportedOpen {
             reportedOpen = open
@@ -311,7 +475,18 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         paneFocusAnchor.schedule(request, attempt: 0)
     }
 
-    private func applyFrames(animated: Bool) {
+    private func applyFrames(
+        animated: Bool, enteringPane: Bool = false, stagesOwnership: Bool = false,
+        detachesPaneWhenSettled: Bool = false,
+        trailingAlpha: CGFloat = 1,
+        outgoingGeometry: OnDemandSplitPolicy.Geometry? = nil
+    ) {
+        if !animated {
+            paneAnimationGeneration += 1
+            animatingPaneChange = false
+            leading.view.layer.removeAllAnimations()
+            trailing?.view.layer.removeAllAnimations()
+        }
         let panes = geometry.map {
             FentonSplitGeometry(leadingWidth: $0.leadingWidth, bandWidth: $0.dividerWidth,
                                 trailingWidth: $0.trailingWidth, isHinge: $0.isHinge)
@@ -323,12 +498,61 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             if close?.tintColor != tint { close?.tintColor = tint }
         }
         let drawsLine = geometry.map { OnDemandSplitPolicy.drawsDividerLine($0, increasedContrast: contrast) } ?? false
-        let animate: ((@escaping () -> Void) -> Void)? = animated ? { apply in self.animatePaneChange(apply) } : nil
+        if enteringPane, trailing?.view.alpha != 0 { trailing?.view.alpha = 0 }
+        if animated, detachesPaneWhenSettled, let outgoingGeometry {
+            let outgoing = FentonSplitGeometry(
+                leadingWidth: outgoingGeometry.leadingWidth,
+                bandWidth: outgoingGeometry.dividerWidth,
+                trailingWidth: outgoingGeometry.trailingWidth,
+                isHinge: outgoingGeometry.isHinge
+            )
+            layoutPanes(
+                geometry: outgoing, coversLeading: false,
+                dividerColor: nil, animate: nil
+            )
+            leading.view.layoutIfNeeded()
+            trailing?.view.layoutIfNeeded()
+            let trailingFrame = trailing?.view.frame ?? .zero
+            let trailingDestination = CGRect(
+                x: rightToLeft ? -trailingFrame.width : view.bounds.maxX,
+                y: trailingFrame.minY, width: trailingFrame.width, height: trailingFrame.height
+            )
+            animatePaneChange(
+                stagesOwnership: stagesOwnership,
+                detachesPaneWhenSettled: true
+            ) {
+                self.leading.view.frame = self.view.bounds
+                self.trailing?.view.frame = trailingDestination
+                self.trailing?.view.alpha = trailingAlpha
+                self.applyPageSafeAreas()
+                self.leading.view.layoutIfNeeded()
+                self.trailing?.view.layoutIfNeeded()
+            }
+            return
+        }
+        let animate: ((@escaping () -> Void) -> Void)? = animated ? { apply in
+            self.animatePaneChange(
+                stagesOwnership: stagesOwnership,
+                detachesPaneWhenSettled: detachesPaneWhenSettled
+            ) {
+                apply()
+                self.trailing?.view.alpha = trailingAlpha
+                self.applyPageSafeAreas()
+                self.leading.view.layoutIfNeeded()
+                self.trailing?.view.layoutIfNeeded()
+            }
+        } : nil
         layoutPanes(
             geometry: panes, coversLeading: cut?.cover == .overSplit,
             dividerColor: drawsLine ? UIColor.white.withAlphaComponent(0.16) : nil,
             animate: animate
         )
+        if !animated {
+            trailing?.view.alpha = trailingAlpha
+            if stagesOwnership {
+                finishSplitTransition(detachesPaneWhenSettled: detachesPaneWhenSettled)
+            }
+        }
         placeBand(panes)
     }
 
@@ -347,22 +571,72 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         band.isHidden = false
     }
 
-    private func animatePaneChange(_ apply: @escaping () -> Void) {
+    private func animatePaneChange(
+        stagesOwnership: Bool,
+        detachesPaneWhenSettled: Bool,
+        _ apply: @escaping () -> Void
+    ) {
+        paneAnimationGeneration += 1
+        let generation = paneAnimationGeneration
         let reduce = UIAccessibility.isReduceMotionEnabled || UKSettings.bool("fst.accessibility.reduceMotion", default: false)
         if reduce {
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseInOut], animations: apply)
-        } else {
-            UIView.animate(
-                withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0,
-                options: [], animations: apply
+            animatingPaneChange = false
+            apply()
+            if stagesOwnership {
+                finishSplitTransition(detachesPaneWhenSettled: detachesPaneWhenSettled)
+            }
+            return
+        }
+        #if DEBUG
+        if let trailingLayer = trailing?.view.layer {
+            paneAnimationTrace?.begin(
+                generation: generation,
+                leading: leading.view.layer,
+                trailing: trailingLayer
             )
         }
+        #endif
+        animatingPaneChange = true
+        UIView.animate(
+            withDuration: 0.3, delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: {
+                if stagesOwnership, self.host.stackLayout.sectionChrome.isVerticalBar {
+                    self.host.refreshChrome(for: self)
+                }
+                apply()
+            }
+        ) { [weak self] _ in
+            guard let self, self.paneAnimationGeneration == generation else { return }
+            #if DEBUG
+            self.paneAnimationTrace?.finish(generation: generation)
+            #endif
+            self.animatingPaneChange = false
+            if stagesOwnership {
+                self.finishSplitTransition(detachesPaneWhenSettled: detachesPaneWhenSettled)
+            }
+            self.applyPageSafeAreas()
+            self.view.setNeedsLayout()
+        }
+    }
+
+    /// Hands an already-final rail plan from the transition owner to the destination
+    /// navigation controller without changing any item membership in the visible frame.
+    private func finishSplitTransition(detachesPaneWhenSettled: Bool) {
+        transitionRailOwner = .automatic
+        if !detachesPaneWhenSettled,
+           let trailingNavigation, let page = trailingNavigation.topViewController {
+            installTrailingChrome(on: page, navigation: trailingNavigation)
+        }
+        restoreTransitionBack()
+        if detachesPaneWhenSettled { releaseTrailingNavigation() }
+        host.stackDidChangePath(self)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !applyWindowShape() { applyFrames(animated: false) }
-        applyPageSafeAreas()
+        if !applyWindowShape(), !animatingPaneChange { applyFrames(animated: false) }
+        if !animatingPaneChange { applyPageSafeAreas() }
     }
 
     /// Removes the window rail inset that UIKit passes to pages at the divider.
@@ -391,8 +665,11 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Re-evaluates the shape after the shell published a new layout.
     func layoutDidChange() {
         let floats = ukShell?.floatsPageTools == true
-        leading.topViewController?.ukRefreshPageTitlePlacement(floatsPageTools: floats)
-        trailing?.topViewController?.ukRefreshPageTitlePlacement(floatsPageTools: floats)
+        for page in [leading.topViewController, trailing?.topViewController].compactMap({ $0 }) {
+            page.ukRefreshPageTitlePlacement(floatsPageTools: floats)
+            // Book and flat poses can have identical page bounds.
+            page.viewIfLoaded?.setNeedsLayout()
+        }
         view.setNeedsLayout()
     }
 
@@ -412,19 +689,19 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             return false
         }
         appliedWindowState = next
-        guard appliedWindowGeometry != shape else { return false }
+        let previous = appliedWindowGeometry
+        guard previous != shape else { return false }
         appliedWindowGeometry = shape
-        if let geometry, let shape, geometry.isHinge != shape.isHinge, let trailing, cut?.cover != .overSplit {
-            // The hinge's UIKit transaction can animate pane bounds after AX has published the new frame.
-            UIView.performWithoutAnimation {
-                reshape(animated: false)
-                applyPageSafeAreas()
-                leading.view.layoutIfNeeded()
-                trailing.view.layoutIfNeeded()
-            }
-        } else {
-            reshape(animated: false)
+        let pose = host.stackLayout.pose
+        if previous != nil, let shape, transitionRailOwner == .automatic,
+           pose == .unfolded || pose == .partiallyFolded {
+            // Both widths admit the same route cut. A moving crease resizes the
+            // mounted panes; it does not select a route or change the Back owner.
+            if geometry != nil { geometry = shape }
+            applyFrames(animated: trailing != nil && cut?.cover != .overSplit)
+            return true
         }
+        reshape(animated: previous != nil && shape != nil && cut?.cover != .overSplit)
         return true
     }
 
@@ -435,7 +712,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     ) {
         viewController.ukRefreshPageTitlePlacement(floatsPageTools: ukShell?.floatsPageTools == true)
         host.stackWillShow(viewController, in: self, navigation: navigationController)
-        if navigationController === trailing { installTrailingChrome(on: viewController, navigation: navigationController) }
+        if navigationController === trailing, transitionRailOwner != .leading {
+            installTrailingChrome(on: viewController, navigation: navigationController)
+        }
         if navigationController === leading { installLeadingChrome(on: viewController, navigation: navigationController) }
     }
 
@@ -455,17 +734,63 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         host.stackDidChangePath(self)
     }
 
-    /// The split's Close button on the open item's root.
+    /// The split's Back button on the open item's root.
     private func installTrailingChrome(on controller: UIViewController, navigation: UINavigationController) {
         guard controller === navigation.viewControllers.first, controller.ukRoute != nil else { return }
         guard controller.navigationItem.leftBarButtonItem?.accessibilityIdentifier != "fst.split.close" else { return }
-        let close = UIBarButtonItem(image: UIImage(systemName: "xmark"), style: .plain, target: self, action: #selector(closePressed))
-        close.accessibilityLabel = "Close"
-        close.accessibilityIdentifier = "fst.split.close"
-        close.title = "Close"
-        close.largeContentSizeImage = nil
-        controller.navigationItem.leftBarButtonItem = close
+        installSplitBack(on: controller)
+    }
+
+    /// Gives the leading navigation item the same final split Back while it stages an
+    /// opening rail update. The route itself remains on the incoming detail controller.
+    private func installTransitionBack(on controller: UIViewController) {
+        let item = controller.navigationItem
+        guard item.leftBarButtonItem?.accessibilityIdentifier != "fst.split.list-back" else { return }
+        if transitionBackSnapshot == nil {
+            transitionBackSnapshot = UKNavigationBackSnapshot(
+                controller: controller,
+                leftBarButtonItem: item.leftBarButtonItem,
+                hidesBackButton: item.hidesBackButton,
+                supplementsBack: item.leftItemsSupplementBackButton
+            )
+        }
+        installSplitBack(on: controller)
         controller.navigationItem.leftItemsSupplementBackButton = false
+    }
+
+    /// Installs the canonical native split-close control on one navigation item.
+    private func installSplitBack(on controller: UIViewController) {
+        let image = UIImage(systemName: "chevron.backward")
+        let action = UIAction(title: "Back", image: image) { [weak self] _ in self?.closePressed() }
+        let back = UIBarButtonItem(image: image, primaryAction: action)
+        back.menuRepresentation = action
+        back.accessibilityLabel = "Back"
+        back.accessibilityIdentifier = "fst.split.close"
+        back.largeContentSizeImage = nil
+        controller.navigationItem.leftBarButtonItem = back
+        controller.navigationItem.leftItemsSupplementBackButton = false
+    }
+
+    /// Restores the leading page's own native or custom Back after the opening owner
+    /// hands off, including when Back interrupts the opening move.
+    private func restoreTransitionBack() {
+        guard let snapshot = transitionBackSnapshot else { return }
+        transitionBackSnapshot = nil
+        let item = snapshot.controller.navigationItem
+        item.leftBarButtonItem = snapshot.leftBarButtonItem
+        item.hidesBackButton = snapshot.hidesBackButton
+        item.leftItemsSupplementBackButton = snapshot.supplementsBack
+    }
+
+    /// Releases all detail and observer resources once the outgoing pane has settled.
+    private func releaseTrailingNavigation() {
+        guard let navigation = trailingNavigation else { return }
+        setTrailingController(nil)
+        navigation.delegate = nil
+        navigation.setViewControllers([], animated: false)
+        placeholder = nil
+        trailingNavigation = nil
+        layoutPanes(geometry: nil, coversLeading: false, dividerColor: nil)
     }
 
     /// Back on the leading pane's list page closes the open item first (issue #347).
@@ -493,6 +818,351 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         if let next = OnDemandSplitPolicy.pathAfterListBack(path, section: section) { reshape(path: next, animated: true) }
     }
 }
+
+// MARK: - Hosted lifecycle harness
+
+#if DEBUG
+/// Drives real ``UKSectionStack`` and ``UKRootChrome`` ownership in the hosted
+/// iOS unit-test target without exposing package-private route types to that target.
+@MainActor
+final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions {
+    /// One ordinary phone or regular split configuration.
+    enum Scenario {
+        case unfoldedRoot
+        case unfoldedPushedList
+        case ordinaryPhone
+    }
+
+    let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+    let chromeInAccountPill = false
+    private let scenario: Scenario
+    private(set) var chromeLayout: DeviceLayout
+    let root = UIViewController()
+    private weak var installedChromeOwner: UIViewController?
+    private weak var observedDetailController: UIViewController?
+    private(set) var stack: UKSectionStack!
+    private(set) var animatedPageGroups: [[String]] = []
+    private(set) var pathNotifications = 0
+
+    /// Creates a hosted section stack for one navigation lifecycle.
+    ///
+    /// - Parameter scenario: The native route shape the hosted test exercises.
+    init(_ scenario: Scenario) {
+        self.scenario = scenario
+        switch scenario {
+        case .unfoldedRoot, .unfoldedPushedList:
+            chromeLayout = DeviceLayout.resolve(LayoutSignals(
+                uikitSize: CGSize(width: 951, height: 669),
+                widthClass: .regular, heightClass: .regular,
+                safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+                verticalBarIsLeading: false, hinge: .fullyOpen,
+                occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+            ))
+        case .ordinaryPhone:
+            chromeLayout = .standardPhone
+        }
+        stack = UKSectionStack(
+            section: scenario == .unfoldedRoot ? .leaderboards : .compete,
+            root: root, host: self
+        )
+    }
+
+    var stackLayout: DeviceLayout { chromeLayout }
+
+    func stackMakeScreen(_ route: AppRoute, section: FestivalSection) -> UIViewController {
+        let controller = UIViewController()
+        controller.ukRoute = route
+        return controller
+    }
+
+    func stackWillShow(
+        _ controller: UIViewController, in stack: UKSectionStack,
+        navigation: UINavigationController
+    ) {}
+
+    func stackDidChangePath(_ stack: UKSectionStack) {
+        pathNotifications += 1
+        refreshChrome(for: stack)
+    }
+
+    func refreshChrome(for stack: UKSectionStack) {
+        guard let owner = stack.chromeOwner else { return }
+        if owner === stack.trailing?.topViewController { observedDetailController = owner }
+        if installedChromeOwner !== owner {
+            if let installedChromeOwner { UKRootChrome.clear(on: installedChromeOwner) }
+            for page in stack.chromeManagedPages where page !== owner { UKRootChrome.clear(on: page) }
+        }
+        var toolIDs = ["fst.quick-links.open"]
+        if stack.isDetailOpen { toolIDs.insert("fst.rival-detail.view-profile", at: 0) }
+        let items = toolIDs.map { id in
+            let item = UIBarButtonItem(title: id, style: .plain, target: nil, action: nil)
+            item.accessibilityIdentifier = id
+            return item
+        }
+        UKRootChrome.install(
+            on: owner, actions: self, drawer: stack.chromeShowsDrawer,
+            pageItems: items, forwardsPageItems: stack.showsSideBySidePages,
+            showsNotifications: true
+        )
+        if UIView.inheritedAnimationDuration > 0, let group = owner.navigationItem.trailingItemGroups.last {
+            animatedPageGroups.append(group.barButtonItems.compactMap(\.accessibilityIdentifier))
+        }
+        installedChromeOwner = owner
+    }
+
+    func chromeOpenDrawer() {}
+    func chromeOpenNotifications() {}
+    func chromePressProfile() {}
+
+    /// Mounts the stack at a native iOS size and installs its initial chrome.
+    func mount(size: CGSize) -> UIWindow {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: .zero)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = stack
+        window.makeKeyAndVisible()
+        stack.view.setNeedsLayout()
+        window.layoutIfNeeded()
+        stackDidChangePath(stack)
+        return window
+    }
+
+    /// Removes the hosted stack from the window.
+    func unmount(_ window: UIWindow) {
+        window.rootViewController = nil
+        window.isHidden = true
+    }
+
+    /// Opens Full Rankings from the root Leaderboards list.
+    func openRootDetail() {
+        stack.push(.fullRankings(instrument: .lead, rankBy: "totalscore"))
+    }
+
+    /// Publishes an inner-display fold while keeping the same hosted window and path.
+    func moveInnerFold(toBook: Bool) {
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: stack.view.bounds.size, widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+            verticalBarIsLeading: false, hinge: toBook ? .partiallyOpen : .fullyOpen,
+            occlusions: [], divisions: toBook ? [CGRect(x: 455, y: 0, width: 41, height: 669)] : [],
+            hinges: [], usesSidebarShell: false
+        ))
+        stack.layoutDidChange()
+        stack.view.layoutIfNeeded()
+    }
+
+    var trailingPaneWidth: CGFloat? { stack.geometry?.trailingWidth }
+
+    /// Pushes the ordinary Rivals list page without opening a split item.
+    func pushList() {
+        stack.push(.rivals)
+    }
+
+    /// Opens Rival Detail beside the pushed Rivals list.
+    func openListDetail() {
+        stack.push(.rivalDetail(rivalId: "echo", name: "Echo", scope: nil))
+    }
+
+    /// Closes the currently open detail, including an interrupted opening.
+    @discardableResult
+    func closeDetail() -> Bool {
+        stack.closeDetail()
+    }
+
+    /// Pops the ordinary phone path.
+    func pop() { stack.pop() }
+
+    var hasTrailingNavigationResource: Bool { stack.hasTrailingNavigationResource }
+    var hasTrailingPane: Bool { stack.trailing != nil }
+    var railOwnerIsRoot: Bool { stack.chromeOwner === root }
+    var railOwnerIsDetail: Bool { stack.chromeOwner === stack.trailing?.topViewController }
+    var leadingPageDiffersFromRoot: Bool { stack.leading.topViewController !== root }
+    var leadingTransitionIsActive: Bool { stack.leading.transitionCoordinator != nil }
+    var detailDiffersFromList: Bool { stack.trailing?.topViewController !== stack.leading.topViewController }
+    var outgoingPaneHasValidSize: Bool {
+        guard let trailing = stack.trailing else { return false }
+        return trailing.view.frame.width >= 360 && trailing.view.frame.height > 0
+    }
+    var ownsRootWithoutAllocation: Bool { stack.owns(root) }
+    var splitBackItemCount: Int {
+        [stack.leading.topViewController, stack.trailing?.topViewController]
+            .compactMap { $0 }
+            .filter {
+                $0.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.split.close"
+            }.count
+    }
+    var listBackItemCount: Int {
+        [stack.leading.topViewController, stack.trailing?.topViewController]
+            .compactMap { $0 }
+            .filter {
+                $0.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.split.list-back"
+            }.count
+    }
+    var detailControllerWasReleased: Bool { observedDetailController == nil }
+    var rootBackIdentifier: String? { root.navigationItem.leftBarButtonItem?.accessibilityIdentifier }
+    var rootHidesBack: Bool { root.navigationItem.hidesBackButton }
+    var listBackIdentifier: String? {
+        stack.leading.topViewController?.navigationItem.leftBarButtonItem?.accessibilityIdentifier
+    }
+    var listHidesBack: Bool { stack.leading.topViewController?.navigationItem.hidesBackButton == true }
+    var detailBackIdentifier: String? {
+        stack.trailing?.topViewController?.navigationItem.leftBarButtonItem?.accessibilityIdentifier
+    }
+}
+#endif
+
+// MARK: - Debug pane presentation trace
+
+#if DEBUG
+/// One-pixel, opt-in Debug probe for ``UKSectionStack``'s real pane presentation
+/// (`FST_DEBUG_SPLIT_ANIMATION_TRACE=1`). It records only compositor presentation
+/// frames and stops at the animation completion or a bounded timeout.
+@MainActor
+private final class UKSplitAnimationTraceView: UIView {
+    /// Creates the trace element only when the Debug launch explicitly asks for it.
+    static func makeIfEnabled() -> UKSplitAnimationTraceView? {
+        ProcessInfo.processInfo.environment["FST_DEBUG_SPLIT_ANIMATION_TRACE"] == "1"
+            ? UKSplitAnimationTraceView()
+            : nil
+    }
+
+    private struct Frames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct Sample {
+        let elapsed: CFTimeInterval
+        let frames: Frames
+        let trailingOpacity: Float
+    }
+
+    private let ticker = FrameTicker()
+    private weak var leadingLayer: CALayer?
+    private weak var trailingLayer: CALayer?
+    private var activeGeneration: Int?
+    private var generation = 0
+    private var startedAt: CFTimeInterval = 0
+    private var finishing = false
+    private var samples: [Sample] = []
+    private var target: Frames?
+    private var targetTrailingOpacity: Float?
+    private let maximumSamples = 120
+    private let maximumDuration: CFTimeInterval = 2
+
+    private init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        alpha = 0.02
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fst.debug.split-animation-trace"
+        accessibilityLabel = "Split animation trace"
+        accessibilityValue = value(state: "idle", target: nil, samples: [])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Starts a bounded trace before the canonical pane animation sets its model frames.
+    ///
+    /// - Parameters:
+    ///   - generation: The pane animation generation this trace belongs to.
+    ///   - leading: The real leading navigation controller's layer.
+    ///   - trailing: The real trailing navigation controller's layer.
+    func begin(generation: Int, leading: CALayer, trailing: CALayer) {
+        ticker.stop()
+        activeGeneration = generation
+        self.generation = generation
+        leadingLayer = leading
+        trailingLayer = trailing
+        target = nil
+        targetTrailingOpacity = nil
+        samples = []
+        startedAt = CACurrentMediaTime()
+        finishing = false
+        accessibilityValue = value(state: "running", target: nil, samples: [])
+        record(CACurrentMediaTime())
+        ticker.start { [weak self] timestamp in self?.tick(timestamp, generation: generation) }
+    }
+
+    /// Records the canonical animation's model destination after its animation block runs.
+    ///
+    /// - Parameter generation: The pane animation generation this destination belongs to.
+    func finish(generation: Int) {
+        guard activeGeneration == generation, let leadingLayer, let trailingLayer else { return }
+        target = Frames(leading: leadingLayer.frame, trailing: trailingLayer.frame)
+        targetTrailingOpacity = trailingLayer.opacity
+        record(CACurrentMediaTime())
+        finishing = true
+        publishIfSettled()
+    }
+
+    private func tick(_ timestamp: CFTimeInterval, generation: Int) {
+        guard activeGeneration == generation else { return }
+        record(timestamp)
+        if publishIfSettled() { return }
+        if timestamp - startedAt >= maximumDuration || samples.count >= maximumSamples {
+            ticker.stop()
+            activeGeneration = nil
+            accessibilityValue = value(state: "timed-out", target: target, samples: samples)
+        }
+    }
+
+    private func record(_ timestamp: CFTimeInterval) {
+        guard let leading = leadingLayer?.presentation()?.frame,
+              let trailing = trailingLayer?.presentation()?.frame else { return }
+        let frames = Frames(leading: leading, trailing: trailing)
+        let opacity = trailingLayer?.presentation()?.opacity ?? trailingLayer?.opacity ?? 1
+        guard frames != samples.last?.frames || opacity != samples.last?.trailingOpacity else { return }
+        samples.append(Sample(
+            elapsed: max(0, timestamp - startedAt), frames: frames, trailingOpacity: opacity
+        ))
+    }
+
+    @discardableResult
+    private func publishIfSettled() -> Bool {
+        guard finishing, samples.last?.frames == target,
+              samples.last?.trailingOpacity == targetTrailingOpacity else { return false }
+        ticker.stop()
+        activeGeneration = nil
+        accessibilityValue = value(state: "settled", target: target, samples: samples)
+        return true
+    }
+
+    private func value(state: String, target: Frames?, samples: [Sample]) -> String {
+        let targetValue = target.map(encode) ?? "none"
+        let sampleValue = samples.map {
+            "\(Int(($0.elapsed * 1_000).rounded()))@\(encode($0.frames))"
+        }.joined(separator: "|")
+        let opacitySampleValue = samples.map {
+            "\(Int(($0.elapsed * 1_000).rounded()))@\(String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0.trailingOpacity)))"
+        }.joined(separator: "|")
+        let targetOpacityValue = targetTrailingOpacity.map {
+            String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0))
+        } ?? "none"
+        return [
+            "format=split-presentation-v2",
+            "generation=\(generation)",
+            "state=\(state)",
+            "target=\(targetValue)",
+            "target-trailing-opacity=\(targetOpacityValue)",
+            "samples=\(sampleValue)",
+            "trailing-opacity-samples=\(opacitySampleValue)",
+        ].joined(separator: ";")
+    }
+
+    private func encode(_ frames: Frames) -> String {
+        "\(encode(frames.leading))/\(encode(frames.trailing))"
+    }
+
+    private func encode(_ frame: CGRect) -> String {
+        [frame.minX, frame.minY, frame.width, frame.height]
+            .map { String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), Double($0)) }
+            .joined(separator: ",")
+    }
+}
+#endif
 
 // MARK: - Placeholder
 

@@ -12,6 +12,7 @@ import XCTest
 /// only page) and checks the footer is one named 44 pt button on screen whose text grew,
 /// VoiceOver reads the rows (the player's own among them) before it and it before the
 /// pager, the system audit passes, and activating it opens the player's statistics.
+/// Native Back returns to the same footer and pager position.
 ///
 /// Runs against `tools/mock_service.py` on `:8765` (the `apple-ci` simulator steps'
 /// `--large-catalogue` fixture); set `FST_FULL_RANKINGS_FOOTER_FIXTURE_URL` (as
@@ -32,7 +33,7 @@ final class FullRankingsFooterJourneyTests: XCTestCase {
     /// At AX5 on the player's own page the footer is pinned, or follows the rows when it is
     /// too tall to pin (R12); either way it is named, full size, on screen above the pager
     /// and in reading order between the rows and the pager; the audit passes; it opens
-    /// Statistics.
+    /// Statistics. Back returns to the same place on the board.
     @MainActor
     func testFooterOnThePlayersPageIsAccessibleAtLargestText() throws {
         continueAfterFailure = false
@@ -94,11 +95,26 @@ final class FullRankingsFooterJourneyTests: XCTestCase {
             return !(identifier.hasPrefix("fst.full-rankings.") || identifier.hasPrefix(Self.rowPrefix))
         }
 
+        SongsUITestSupport.waitUntilFrameSettles(footer)
+        let footerFrame = footer.frame
+        let profile = app.descendants(matching: .any)["fst.player.available"]
         footer.tap()
         XCTAssertTrue(
-            app.descendants(matching: .any)["fst.player.available"].waitForExistence(timeout: FestivalApp.budget(20)),
+            profile.waitForExistence(timeout: FestivalApp.budget(20)),
             "Open your statistics did not open the player's statistics"
         )
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: FestivalApp.budget(5)) && back.isHittable)
+        back.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            !profile.exists && footer.isHittable
+        }, "Native Back restores the board and its selected player's footer")
+        SongsUITestSupport.waitUntilFrameSettles(footer)
+        XCTAssertEqual(footer.label, Self.openLabel)
+        XCTAssertEqual(info.value as? String, "1 of 1")
+        XCTAssertEqual(footer.frame.minX, footerFrame.minX, accuracy: 1)
+        XCTAssertEqual(footer.frame.minY, footerFrame.minY, accuracy: 1)
     }
 
     // MARK: - Assertions

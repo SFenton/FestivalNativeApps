@@ -121,10 +121,23 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The same viewed player covers the rankings while the Duo folds and rotates.
-    /// Instrument sections stack on the cover, pair flat and clear the hinge in book
+    /// Instrument sections stack in portrait, pair flat in landscape and clear the hinge in book
     /// pose. Back restores the original book split; Close clears only the board selection.
     @MainActor
     func testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation() throws {
+        try assertDuoProfileReflow(reduceMotion: false)
+    }
+
+    /// The same hinge and Back journey with animation disabled still preserves the content.
+    @MainActor
+    func testDuoProfileKeepsCoveredRankingsUnderReduceMotion() throws {
+        try assertDuoProfileReflow(reduceMotion: true)
+    }
+
+    /// Runs the physical pose and accessibility checks in the requested motion mode.
+    /// - Parameter reduceMotion: Whether to start with in-app Reduce Motion enabled.
+    @MainActor
+    private func assertDuoProfileReflow(reduceMotion: Bool) throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
             && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
@@ -144,7 +157,10 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "leaderboards",
         ])
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+            "-fst.accessibility.reduceMotion", reduceMotion ? "YES" : "NO",
+        ]
         defer {
             app.terminate()
             device.orientation = originalOrientation
@@ -171,7 +187,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
         selection.tap()
-        let close = app.buttons[SplitBandUITestSupport.closeID]
+        let rootBack = app.buttons[SplitBandUITestSupport.rootBackID]
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
         let bookPane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
         XCTAssertGreaterThan(bookPane.minX, window.frame.midX)
@@ -211,7 +227,7 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
                 let second = bass.firstMatch.frame
                 instrumentFrames = "Lead \(first), Bass \(second)"
                 guard first.width > 0, second.width > 0 else { return false }
-                if angle == 0 {
+                if size.width < size.height {
                     return abs(first.minX - second.minX) <= 1 && abs(first.width - second.width) <= 1
                         && first.width > size.width * 0.65 && second.minY > first.maxY
                 }
@@ -273,7 +289,9 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
             tree.lifetime = .keepAlways
             add(tree)
             XCTAssertFalse(behind.contains { $0.hittable }, "\(phase): rankings can be tapped through the profile")
-            XCTAssertFalse(close.exists && close.isHittable, "\(phase): a pushed profile has Back, not Close")
+            XCTAssertFalse(
+                rootBack.exists && rootBack.isHittable, "\(phase): a pushed profile has native depth Back"
+            )
             if size == landscape {
                 XCTAssertTrue(pane?.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) == true,
                               "\(phase): the profile must cover the split")
@@ -290,6 +308,10 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         checkProfile("inner-portrait", angle: .pi, size: CGSize(width: 669, height: 951))
         device.orientation = .portrait
         checkProfile("inner-landscape-flat", angle: .pi, size: landscape)
+        hinge.angle = .pi / 2
+        checkProfile("book-after-flat", angle: .pi / 2, size: landscape)
+        hinge.angle = .pi
+        checkProfile("flat-after-book", angle: .pi, size: landscape)
         hinge.angle = .pi / 2
         checkProfile("book-return", angle: .pi / 2, size: landscape)
 
@@ -309,9 +331,9 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         XCTAssertEqual(restoredRow.label, originalRowLabel)
         XCTAssertEqual(restoredRow.frame.minX, originalRowFrame.minX, accuracy: 1)
         XCTAssertEqual(restoredRow.frame.minY, originalRowFrame.minY, accuracy: 1)
-        XCTAssertTrue(close.isHittable)
-        XCTAssertEqual(close.label, "Close")
-        close.tap()
+        XCTAssertTrue(rootBack.isHittable)
+        XCTAssertEqual(rootBack.label, "Back")
+        rootBack.tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
     }
@@ -331,12 +353,20 @@ final class PlayerProfileLinksJourneyTests: XCTestCase {
         tapTile("fst.player.stat.Solo_Drums.songs-played", in: app)
         XCTAssertTrue(element("fst.songs.row.fixture-pulse", in: app).waitForExistence(timeout: 15))
         XCTAssertFalse(element("fst.songs.row.fixture-orbit", in: app).exists, "Drums filter kept an unplayed song")
+        #if FST_UIKIT_PORT
+        let selected = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@",
+            "fst.shell.profile", "Fixture Player 2"
+        )).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 10), "The viewed player was not selected before filtering")
+        #else
         app.buttons["fst.shell.drawer.open"].tap()
         XCTAssertTrue(
             app.buttons["fst.shell.drawer.statistics"].waitForExistence(timeout: 10),
             "The viewed player was not selected before filtering"
         )
         app.buttons["fst.shell.drawer.close"].tap()
+        #endif
     }
 
     // MARK: Selected player: every link

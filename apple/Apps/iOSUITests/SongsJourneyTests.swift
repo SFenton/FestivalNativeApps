@@ -131,6 +131,7 @@ final class SongsJourneyTests: XCTestCase {
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let score = app.switches["fst.settings.metadata.score"]
+        ShellUITestSupport.openSettingsTopic("metadata", showing: score, in: app)
         SongsUITestSupport.reveal(score, in: app, scrollingUp: true)
         XCTAssertTrue(score.isEnabled)
         let originalScore = try XCTUnwrap(score.value as? String)
@@ -140,10 +141,12 @@ final class SongsJourneyTests: XCTestCase {
         let originalPercentage = try XCTUnwrap(percentage.value as? String)
         SongsUITestSupport.setSwitch(percentage, to: "1")
         let lead = app.switches["fst.settings.instrument.Solo_Guitar"]
+        ShellUITestSupport.openSettingsTopic("instruments", showing: lead, in: app)
         SongsUITestSupport.reveal(lead, in: app, scrollingUp: false)
         let originalLead = try XCTUnwrap(lead.value as? String)
         SongsUITestSupport.setSwitch(lead, to: "1")
         let filtering = app.switches["Filter Invalid Scores"]
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: filtering, in: app)
         SongsUITestSupport.reveal(filtering, in: app, scrollingUp: false)
         let originalFilter = try XCTUnwrap(filtering.value as? String)
         SongsUITestSupport.setSwitch(filtering, to: "0")
@@ -155,6 +158,7 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "songs-player-score-and-percentage-enabled")
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("metadata", showing: score, in: app)
         SongsUITestSupport.reveal(score, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(score, to: "0")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -163,6 +167,7 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "songs-profile-score-hidden-percentage-retained")
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("metadata", showing: score, in: app)
         SongsUITestSupport.reveal(score, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(score, to: "1")
         SongsUITestSupport.reveal(percentage, in: app, scrollingUp: true)
@@ -172,8 +177,10 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertFalse(row.label.contains("Accuracy 97.9 percent"))
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("metadata", showing: percentage, in: app)
         SongsUITestSupport.reveal(percentage, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(percentage, to: "1")
+        ShellUITestSupport.openSettingsTopic("instruments", showing: lead, in: app)
         SongsUITestSupport.reveal(lead, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(lead, to: "0")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -186,6 +193,7 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "songs-hidden-lead-reveals-bass-status")
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("instruments", showing: lead, in: app)
         SongsUITestSupport.reveal(lead, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(lead, to: "1")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -670,6 +678,7 @@ final class SongsJourneyTests: XCTestCase {
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let invalid = app.switches["fst.settings.filter-invalid-scores"]
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: invalid, in: app)
         SongsUITestSupport.reveal(invalid, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(invalid, to: "1")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -725,6 +734,7 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertFalse(orbit.exists)
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let drumsVisibility = app.switches["fst.settings.instrument.Solo_Drums"]
+        ShellUITestSupport.openSettingsTopic("instruments", showing: drumsVisibility, in: app)
         SongsUITestSupport.reveal(drumsVisibility, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(drumsVisibility, to: "0")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -778,6 +788,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originallyHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -862,6 +873,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originallyHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -996,6 +1008,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         SongsUITestSupport.rootControl("Settings", app: app).tap()
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originallyHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -1206,6 +1219,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         selectSection("Settings", in: app)
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originallyHidden = try XCTUnwrap(hidden.value as? String)
         SongsUITestSupport.setSwitch(hidden, to: "0")
@@ -1627,12 +1641,15 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.rootControl("Settings", app: app).tap()
 
         let filter = app.switches["Filter Invalid Scores"]
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: filter, in: app)
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         SongsUITestSupport.setSwitch(filter, to: "1")
         let motion = app.switches["fst.settings.reduce-motion"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         SongsUITestSupport.reveal(motion, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(motion, to: "1")
 
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         let publication = app.buttons["Check Publication"]
         SongsUITestSupport.reveal(publication, in: app, scrollingUp: true)
         publication.tap()
@@ -1648,9 +1665,11 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertNotNil(confirmation, "Reset confirmation was not presented")
         confirmation?.tap()
 
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: filter, in: app)
         SongsUITestSupport.reveal(filter, in: app, scrollingUp: false)
         XCTAssertEqual(filter.value as? String, "0")
         XCTAssertFalse(app.sliders["fst.settings.leeway"].exists)
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: motion, in: app)
         SongsUITestSupport.reveal(motion, in: app, scrollingUp: true)
         XCTAssertEqual(motion.value as? String, "0")
         SongsUITestSupport.rootControl("Songs", app: app).tap()
@@ -1922,6 +1941,7 @@ final class SongsJourneyTests: XCTestCase {
         }
         selectSection("Settings", in: app)
         let hidden = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
         let highlights = app.switches["fst.settings.shop-highlights"]
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         let originallyHidden = try XCTUnwrap(hidden.value as? String)
@@ -1929,6 +1949,7 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.reveal(highlights, in: app, scrollingUp: true)
         let originalHighlights = try XCTUnwrap(highlights.value as? String)
         SongsUITestSupport.setSwitch(highlights, to: "1")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         selectSection("Songs", in: app)
         let orbit = app.buttons["fst.songs.row.fixture-orbit"]
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
@@ -2050,6 +2071,7 @@ final class SongsJourneyTests: XCTestCase {
 
         selectSection("Settings", in: app)
         let icons = app.switches["fst.settings.show-instrument-icons"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
         SongsUITestSupport.reveal(icons, in: app, scrollingUp: false)
         XCTAssertEqual(icons.value as? String, "1")
         SongsUITestSupport.setSwitch(icons, to: "0")
@@ -2098,6 +2120,7 @@ final class SongsJourneyTests: XCTestCase {
         selectSection("Settings", in: app)
         SongsUITestSupport.reveal(icons, in: app, scrollingUp: false)
         SongsUITestSupport.setSwitch(icons, to: "1")
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: highlights, in: app)
         SongsUITestSupport.reveal(highlights, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(highlights, to: originalHighlights)
         SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)

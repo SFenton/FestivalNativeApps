@@ -13,6 +13,7 @@ public enum UKApp {
         // Settings lane: the Notifications and What's New sheets, first-run carousels, launch What's New.
         UKSettingsRegistration.install()
         #if DEBUG
+        UKAccessibilityTestBridge.startIfRequested()
         MainThreadStallMonitor.startIfRequested()
         ScrollFlingStressRunner.startIfRequested()
         ScrollCostAutorun.startIfRequested()
@@ -34,6 +35,9 @@ public enum UKApp {
         }
         #endif
         let root = UKRootViewController(windowRoute: UKWindows.route(from: userActivity))
+        #if FST_PERF_TOUCH_DRIVER
+        UKPerfTouchDriver.startIfRequested(on: root)
+        #endif
         #if DEBUG
         PerfNavigationHooks.register(push: { [weak root] in root?.push($0) }, pop: { [weak root] in root?.pop() })
         // Song Detail lane: `FST_UIKIT_DEBUG_SONGDETAIL=<songId>` pushes a song's page.

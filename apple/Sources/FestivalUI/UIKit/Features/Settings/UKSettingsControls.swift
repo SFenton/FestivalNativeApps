@@ -14,6 +14,7 @@ final class UKSettingsValueRow: UIView {
     private let titleLabel: UKLabel
     private let detailLabel: UKLabel?
     private let valueView: UIView
+    private let valueWidth: NSLayoutConstraint
     private var inlineConstraints: [NSLayoutConstraint] = []
     private var stackedConstraints: [NSLayoutConstraint] = []
     private var inline = true
@@ -30,11 +31,11 @@ final class UKSettingsValueRow: UIView {
         titleLabel = UKLabel(title, style: .body, weight: .semibold)
         detailLabel = detail.map { UKLabel($0, style: .subheadline) }
         valueView = value
+        valueWidth = value.widthAnchor.constraint(equalToConstant: 0)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         value.translatesAutoresizingMaskIntoConstraints = false
-        value.setContentHuggingPriority(.required, for: .horizontal)
-        value.setContentCompressionResistancePriority(.required, for: .horizontal)
+        valueWidth.priority = UILayoutPriority(999)
         for view in [titleLabel, detailLabel, value].compactMap({ $0 }) { addSubview(view) }
         let spacing = SettingsValueRowLayout.stackSpacing
         let gap = SettingsValueRowLayout.inlineGap
@@ -127,17 +128,44 @@ final class UKSettingsValueRow: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
-        let titleWidth = titleLabel.attributedText.map { $0.size().width }
-            ?? ((titleLabel.text ?? "") as NSString).size(withAttributes: [.font: titleLabel.font as Any]).width
-        let valueWidth = valueView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-        let fits = SettingsValueRowLayout.fitsInline(titleWidth: ceil(titleWidth), valueWidth: valueWidth, available: bounds.width)
-        guard fits != inline else { return }
-        inline = fits
-        NSLayoutConstraint.deactivate(fits ? stackedConstraints : inlineConstraints)
-        NSLayoutConstraint.activate(fits ? inlineConstraints : stackedConstraints)
+        let naturalValueWidth = ceil(naturalWidth(of: valueView))
+        let fits = SettingsValueRowLayout.fitsInline(
+            titleWidth: ceil(naturalWidth(of: titleLabel)), valueWidth: naturalValueWidth, available: bounds.width
+        )
+        let width = min(naturalValueWidth, bounds.width)
+        guard !valueWidth.isActive || valueWidth.constant != width || fits != inline else { return }
+        valueWidth.constant = width
+        valueWidth.isActive = true
+        if fits != inline {
+            inline = fits
+            valueLabel?.textAlignment = fits ? .right : .natural
+            NSLayoutConstraint.deactivate(fits ? stackedConstraints : inlineConstraints)
+            NSLayoutConstraint.activate(fits ? inlineConstraints : stackedConstraints)
+        }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
         superview?.setNeedsLayout()
+    }
+
+    /// Measures the unwrapped value before Auto Layout can compress a multiline label in its stack.
+    private func naturalWidth(of view: UIView) -> CGFloat {
+        if let label = view as? UILabel {
+            if let attributed = label.attributedText, attributed.length > 0,
+               attributed.attribute(.font, at: 0, effectiveRange: nil) != nil {
+                return attributed.size().width
+            }
+            return ((label.text ?? "") as NSString).size(withAttributes: [.font: label.font as Any]).width
+        }
+        if let stack = view as? UIStackView, stack.axis == .horizontal {
+            let children = stack.arrangedSubviews.filter { !$0.isHidden }
+            let spacing = children.dropLast().reduce(CGFloat.zero) { sum, child in
+                let custom = stack.customSpacing(after: child)
+                return sum + (custom == UIStackView.spacingUseDefault ? stack.spacing : custom)
+            }
+            let margins = stack.isLayoutMarginsRelativeArrangement ? stack.directionalLayoutMargins : .zero
+            return children.map { naturalWidth(of: $0) }.reduce(0, +) + spacing + margins.leading + margins.trailing
+        }
+        return view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
     }
 }
 

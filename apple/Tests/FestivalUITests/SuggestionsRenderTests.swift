@@ -302,4 +302,271 @@ private func suggestionsScreenImage(
     _ = try nativeHostedPNG(image, filename: "suggestions-settled.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
     #expect(image.width > 0 && image.height > 0)
 }
+
+// MARK: - Initial mix loading
+
+/// Holds only Suggestions' optional rivals annotation while the first generator builds.
+private actor HeldSuggestionsRivalsTransport: HTTPTransport {
+    private var heldRivals: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    /// Serve one coherent selected-player fixture and suspend `/rivals/all`.
+    ///
+    /// - Parameter request: One keyless public read from Suggestions.
+    /// - Returns: A publication-pinned profile/catalogue or the held rivals response.
+    /// - Throws: Unsafe or unrelated requests.
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "X-API-Key") == nil,
+              request.allHTTPHeaderFields?.keys.contains(where: {
+                  $0.lowercased().hasPrefix("x-fst-selected-")
+              }) != true else {
+            throw FestivalAPIError.invalidResponse
+        }
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/player/fixture-player-1":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player",
+                 "totalScores":1,"scores":[{"si":"fixture-pulse","ins":"01",
+                 "sc":99900,"acc":979,"fc":false,"st":5,"sn":9,"pct":0.1,"rk":1,"te":10}]}
+                """.utf8),
+                headers: ["X-FST-Publication-Id": "7"]
+            )
+        case "/api/songs":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {"count":1,"currentSeason":9,"songs":[{"songId":"fixture-pulse",
+                 "title":"Fixture Pulse","artist":"Fixture",
+                 "difficulty":{"guitar":3},"maxScores":{"Solo_Guitar":100000}}]}
+                """.utf8),
+                headers: ["X-FST-Publication-Id": "7"]
+            )
+        case "/api/player/fixture-player-1/rivals/all":
+            return try await withCheckedThrowingContinuation { continuation in
+                heldRivals = continuation
+                waiting?.resume()
+                waiting = nil
+            }
+        default:
+            throw FestivalAPIError.invalidResource
+        }
+    }
+
+    /// Wait until the optional rivals request is actually suspended.
+    func waitForHeldRivals() async {
+        if heldRivals != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    /// Complete the optional annotation read as an ordinary no-rivals result.
+    func releaseRivals() {
+        heldRivals?.resume(returning: HTTPResult(status: 404, data: Data()))
+        heldRivals = nil
+    }
+}
+
+/// A menu remix during the first optional annotation read must not orphan that build.
+@MainActor
+@Test func remixDuringInitialRivalsReadKeepsTheFirstSuggestionsMix() async throws {
+    let transport = HeldSuggestionsRivalsTransport()
+    let client = try FestivalAPI(transport: transport)
+    let identity = try JSONDecoder().decode(
+        SelectedPlayerIdentity.self,
+        from: Data("""
+        {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player"}
+        """.utf8)
+    )
+    let session = FestivalSession(factory: { client }, debugSelectedPlayer: identity)
+    let model = SuggestionsViewModel(filter: .defaults())
+
+    let firstLoad = Task { await model.ensureLoaded(session: session) }
+    await transport.waitForHeldRivals()
+    let buildingGeneration = model.mixGeneration
+
+    model.startNewMix()
+    await model.ensureLoaded(session: session)
+    #expect(model.mixGeneration == buildingGeneration)
+
+    await transport.releaseRivals()
+    await firstLoad.value
+    #expect(model.loadState == .loaded)
+
+    model.startNewMix()
+    #expect(model.mixGeneration == buildingGeneration + 1)
+}
+
+// MARK: - Local pagination
+
+@MainActor
+@Test func playerDeselectionDuringSuggestionsPreparationDiscardsTheOldMix() async throws {
+    let transport = HeldSuggestionsRivalsTransport()
+    let client = try FestivalAPI(transport: transport)
+    let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
+    {"accountId":"fixture-player-1","displayName":"Fixture Suggestions Player"}
+    """.utf8))
+    let session = FestivalSession(factory: { client }, debugSelectedPlayer: player)
+    let model = SuggestionsViewModel(filter: .defaults())
+    let load = Task { await model.ensureLoaded(session: session) }
+    await transport.waitForHeldRivals()
+    session.deselectPlayer()
+    await transport.releaseRivals()
+    await load.value
+    #expect(model.loadState == .idle)
+    #expect(model.categories.isEmpty && !model.isLoadingMore)
+}
+
+@Test func delayedSuggestionPageDoesNotConsumeTheNewSeededMix() async throws {
+    let songs = try (1...40).map { i in
+        try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"fixture-\(i)","title":"Fixture \(i)","artist":"Artist \(i % 4)","year":2001,"difficulty":{"guitar":3,"bass":2}}
+        """.utf8))
+    }
+    let source = SuggestionPageSource(season: 9, generation: 1)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+    let first = try #require(await source.next(2, generation: 1))
+    #expect(!first.isEmpty && first == reference.getNext(2))
+    reference.resetForEndless()
+    #expect(await source.next(2, generation: 2) == reference.getNext(2))
+    #expect(await source.next(2, generation: 1) == nil)
+    let following = try #require(await source.next(2, generation: 2))
+    #expect(!following.isEmpty && following == reference.getNext(2))
+}
+
+@MainActor
+@Suite(.serialized)
+struct SuggestionsPaginationPolicyTests {
+    /// Slow and fast touch scrolls share one bounded viewport lead on phones, iPad and Duo.
+    @Test func continuationLeadIsBounded() {
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 200) == 240)
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 400) == 300)
+        #expect(SuggestionsPaginationPolicy.viewportLead(for: 1_200) == 600)
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 301, viewportHeight: 400))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 300, viewportHeight: 400))
+    }
+
+    /// Native prefetch reaches the same three-card boundary as the old `willDisplay` rule.
+    @Test func prefetchHonoursBatchBoundary() {
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 6, itemCount: 10))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 7, itemCount: 10))
+        #expect(SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 0, itemCount: 1))
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: 0, itemCount: 0))
+    }
+
+    /// Repeated scroll/prefetch callbacks do not duplicate a batch. A new batch, filter or
+    /// mix gets a fresh request; no provider observation alone changes the token.
+    @Test func continuationClaimsRejectDuplicatesAndStaleGenerations() {
+        let filter = SuggestionFilterSettings.defaults()
+        let first = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 1, filter: filter, visibleInstruments: [.lead]
+        )
+        var claims = SuggestionsPaginationPolicy.Claims()
+        let notPresented = claims.claim(first, rendered: nil, canContinue: true)
+        #expect(!notPresented)
+        let firstClaim = claims.claim(first, rendered: first, canContinue: true)
+        #expect(firstClaim)
+        let duplicate = claims.claim(first, rendered: first, canContinue: true)
+        #expect(!duplicate)
+        let unavailable = claims.claim(first, rendered: first, canContinue: false)
+        #expect(!unavailable)
+
+        let nextBatch = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 2, filter: filter, visibleInstruments: [.lead]
+        )
+        let stillShowingFirst = claims.claim(nextBatch, rendered: first, canContinue: true)
+        #expect(!stillShowingFirst,
+                "Another scroll callback for the old snapshot must not consume the next model batch")
+        let batchClaim = claims.claim(nextBatch, rendered: nextBatch, canContinue: true)
+        #expect(batchClaim)
+
+        var changedFilter = filter
+        changedFilter.setInstrumentEnabled(.bass, enabled: false)
+        let filtered = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 1, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
+        )
+        let staleFilter = claims.claim(filtered, rendered: nextBatch, canContinue: true)
+        #expect(!staleFilter)
+        let filterClaim = claims.claim(filtered, rendered: filtered, canContinue: true)
+        #expect(filterClaim)
+
+        let refreshed = SuggestionsPaginationPolicy.Token(
+            mixGeneration: 2, batchGeneration: 2, filter: changedFilter, visibleInstruments: [.lead]
+        )
+        let refreshClaim = claims.claim(refreshed, rendered: refreshed, canContinue: true)
+        #expect(refreshClaim)
+        claims.reset()
+        let resetClaim = claims.claim(first, rendered: first, canContinue: true)
+        #expect(resetClaim)
+    }
+
+    /// Refresh and account invalidation cannot let an older scheduled continuation into
+    /// the replacement mix.
+    @Test func suggestionViewModelAdvancesMixGeneration() {
+        let model = SuggestionsViewModel(filter: .defaults())
+        let initial = model.mixGeneration
+        model.invalidate()
+        let invalidated = model.mixGeneration
+        #expect(invalidated > initial)
+        model.startNewMix()
+        #expect(model.mixGeneration > invalidated)
+    }
+
+    @Test func cardWarmupIsLimitedToTheNewBatch() throws {
+        let category = { (number: Int) in
+            SuggestionCategory(
+                key: "warm-\(number)", title: "Warm \(number)", description: "",
+                type: .nearFC, instrument: .lead, songs: []
+            )
+        }
+        let categories = (0..<12).map(category)
+        let pending = SuggestionCardWarmupPolicy.appended(
+            categories: categories,
+            latestBatchIDs: Set(categories.dropFirst(2).map(\.id)),
+            previousIDs: Set([categories[0].id, categories[2].id]),
+            builtIDs: Set([categories[3].id]),
+            maximum: 10
+        )
+        #expect(pending.map(\.id) == categories.dropFirst(4).map(\.id))
+        #expect(pending.count == 8)
+    }
+
+    @Test func cardWarmupRejectsEveryStalePresentationInput() {
+        let token = SuggestionCardWarmupPolicy.Token(
+            presentation: 4, mix: 7, batch: 11, forward: true
+        )
+        #expect(SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 5, mix: 7, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 8, batch: 11, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 12, forward: true, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: false, active: true
+        ))
+        #expect(!SuggestionCardWarmupPolicy.isLive(
+            token, presentation: 4, mix: 7, batch: 11, forward: true, active: false
+        ))
+    }
+}
 #endif

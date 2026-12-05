@@ -47,6 +47,7 @@ final class SettingsJourneyTests: XCTestCase {
         let firstLaunch = fixtureApp()
         firstLaunch.launch()
         let toggle = firstLaunch.switches[toggleId]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: toggle, in: firstLaunch)
         SongsUITestSupport.reveal(toggle, in: firstLaunch, scrollingUp: true)
         let original = try XCTUnwrap(toggle.value as? String)
         let flipped = original == "1" ? "0" : "1"
@@ -57,6 +58,7 @@ final class SettingsJourneyTests: XCTestCase {
         let relaunched = fixtureApp()
         relaunched.launch()
         let restoredToggle = relaunched.switches[toggleId]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: restoredToggle, in: relaunched)
         SongsUITestSupport.reveal(restoredToggle, in: relaunched, scrollingUp: true)
         XCTAssertEqual(
             restoredToggle.value as? String, flipped,
@@ -76,6 +78,7 @@ final class SettingsJourneyTests: XCTestCase {
         let app = fixtureApp()
         app.launch()
         let enable = app.switches["fst.settings.enable-visual-order"]
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: enable, in: app)
         SongsUITestSupport.reveal(enable, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(enable, to: "1")
         let visualScore = app.descendants(matching: .any)
@@ -89,6 +92,8 @@ final class SettingsJourneyTests: XCTestCase {
         }
         // Earlier runs may have left a custom order: find the current first and last rows.
         let keys = ["note", "beat", "time", "od", "score"]
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: row("note"), in: app)
         SongsUITestSupport.reveal(row("score"), in: app, scrollingUp: true)
         SongsUITestSupport.reveal(row("note"), in: app, scrollingUp: false)
         let first = try XCTUnwrap(keys.map(row).first { $0.value as? String == "1 of 5" })
@@ -114,6 +119,7 @@ final class SettingsJourneyTests: XCTestCase {
         app.swipeUp()
         XCTAssertNotEqual(score.frame.minY, before, "Swiping over a reorder list must scroll the page")
 
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         let resetButton = app.buttons["fst.settings.reset"]
         SongsUITestSupport.reveal(resetButton, in: app, scrollingUp: true)
         resetButton.tap()
@@ -127,11 +133,14 @@ final class SettingsJourneyTests: XCTestCase {
             confirmations.allElementsBoundByIndex.first { $0.isHittable && $0.identifier != "fst.settings.reset" }
         )
         confirm.tap()
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: score, in: app)
         SongsUITestSupport.reveal(score, in: app, scrollingUp: false)
         let restored = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", "5 of 5"), object: score
         )
         XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        ShellUITestSupport.openSettingsTopic("appSettings", showing: enable, in: app)
         XCTAssertFalse(visualScore.exists, "Reset turns the independent visual order off")
     }
 
@@ -283,10 +292,12 @@ final class SettingsJourneyTests: XCTestCase {
         let app = fixtureApp()
         app.launch()
         let hideShop = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: hideShop, in: app)
         SongsUITestSupport.reveal(hideShop, in: app, scrollingUp: true)
         SongsUITestSupport.setSwitch(hideShop, to: "1")
         SongsUITestSupport.record(app, name: "settings-hide-shop-before-reset")
 
+        ShellUITestSupport.leaveSettingsTopic(in: app)
         let resetButton = app.buttons["fst.settings.reset"]
         SongsUITestSupport.reveal(resetButton, in: app, scrollingUp: false)
         resetButton.tap()
@@ -301,6 +312,7 @@ final class SettingsJourneyTests: XCTestCase {
         confirm.tap()
 
         let restoredHideShop = app.switches["fst.settings.hide-shop"]
+        ShellUITestSupport.openSettingsTopic("itemShop", showing: restoredHideShop, in: app)
         SongsUITestSupport.reveal(restoredHideShop, in: app, scrollingUp: true)
         let settledOff = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", "0"), object: restoredHideShop
@@ -353,11 +365,14 @@ final class SettingsJourneyTests: XCTestCase {
         XCTAssertTrue(quickLinks.waitForExistence(timeout: 15))
         quickLinks.tap()
 
-        let pageOrder = [
+        var pageOrder = [
             "app-settings", "accessibility", "item-shop", "show-instruments",
             "show-metadata", "version", "service-info", "first-run", "licenses", "privacy-policy",
             "reset",
         ]
+        #if FST_UIKIT_PORT
+        pageOrder.insert(contentsOf: ["score-and-path", "leaderboard"], at: 1)
+        #endif
         let rows = pageOrder.map { Self.quickLinkRow($0, in: app) }
         XCTAssertTrue(rows[0].waitForExistence(timeout: 10))
         XCTAssertFalse(
@@ -481,8 +496,10 @@ final class SettingsJourneyTests: XCTestCase {
             if id == "accessibility" {
                 // The hard-edge state is really on: the section just landed shows it.
                 let lessTransparency = app.switches["fst.settings.less-transparency"]
+                ShellUITestSupport.openSettingsTopic("accessibility", showing: lessTransparency, in: app)
                 XCTAssertTrue(lessTransparency.exists, "The Accessibility section has no Reduce Transparency switch")
                 XCTAssertEqual(lessTransparency.value as? String, "1", "Reduce Transparency is not on for this journey")
+                ShellUITestSupport.leaveSettingsTopic(in: app)
             }
             SongsUITestSupport.record(app, name: "settings-quick-links-landing-reduce-transparency-\(id)")
         }
@@ -598,7 +615,14 @@ final class SettingsJourneyTests: XCTestCase {
     @MainActor
     private static func landedTitle(_ title: String, in app: XCUIApplication) -> (frame: CGRect, gap: CGFloat)? {
         let barBottom = app.navigationBars.firstMatch.frame.maxY
-        return app.staticTexts.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
+        let label = NSPredicate(format: "label == %@", title)
+        var elements = app.staticTexts.matching(label).allElementsBoundByIndex
+        #if FST_UIKIT_PORT
+        elements += app.buttons.matching(label).allElementsBoundByIndex.filter {
+            $0.identifier.hasPrefix("fst.settings.")
+        }
+        #endif
+        return elements
             .filter { $0.frame.minY >= barBottom - 8 && $0.isHittable }
             .min { $0.frame.minY < $1.frame.minY }
             .map { ($0.frame, $0.frame.minY - barBottom) }
@@ -613,11 +637,15 @@ final class SettingsJourneyTests: XCTestCase {
     /// - Returns: The gap in points, or `nil` when no copy is near the top.
     @MainActor
     private static func titleGap(_ title: String, in app: XCUIApplication) -> CGFloat? {
+        #if FST_UIKIT_PORT
+        return landedTitle(title, in: app)?.gap
+        #else
         let barBottom = app.navigationBars.firstMatch.frame.maxY
         return app.staticTexts.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
             .map(\.frame.minY)
             .filter { $0 >= barBottom - 8 }
             .min()
             .map { $0 - barBottom }
+        #endif
     }
 }
