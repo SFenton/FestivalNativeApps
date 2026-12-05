@@ -40,6 +40,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         let scrollsRetained: Int
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     private struct Destination {
         let name: String
         let tab: String
@@ -173,6 +174,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
             )
         }
     }
+    #endif
 
     /// An ordinary iPad resize exercises the same registered event path without a Duo
     /// launch: the board virtualizes, changes width/columns, and then clamps at the end.
@@ -308,6 +310,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
 
     // MARK: Journey
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     @discardableResult
     private func verify(
@@ -485,6 +488,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         }
         return try XCTUnwrap(report, "No complete Duo scroll reflow report for \(from) -> \(to): \(probe.value as? String ?? "none")")
     }
+    #endif
 
     private func decodedReport(_ raw: String?) -> Report? {
         guard let data = raw?.data(using: .utf8) else { return nil }
@@ -560,6 +564,7 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         XCTAssertGreaterThan(scroll.layoutSamples, 0)
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     private func assertReport(_ report: Report, destination: Destination) {
         let expected = Set(destination.scrollIdentifiers)
@@ -641,4 +646,5 @@ final class DuoScrollReflowJourneyTests: XCTestCase {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
     }
+    #endif
 }

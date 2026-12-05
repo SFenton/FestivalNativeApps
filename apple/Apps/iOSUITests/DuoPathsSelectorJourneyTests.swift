@@ -314,26 +314,6 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         XCTAssertEqual(imageFrame.maxX, paneFrame.maxX, accuracy: 1, "Trailing gap at 100% in \(phase)")
     }
 
-    /// The pane widths change with the current shell publication, not the next pose.
-    @MainActor
-    private func assertPaneWidths(
-        _ image: XCUIElement, _ text: XCUIElement, book: Bool, phase: String
-    ) {
-        let imageWidth = image.frame.width
-        let textWidth = text.frame.width
-        if book {
-            XCTAssertGreaterThan(
-                abs(imageWidth - textWidth), 20,
-                "\(phase) pane widths still use the flat equal split: \(image.frame), \(text.frame)"
-            )
-        } else {
-            XCTAssertEqual(
-                imageWidth, textWidth, accuracy: 1,
-                "\(phase) pane widths retain the previous book split: \(image.frame), \(text.frame)"
-            )
-        }
-    }
-
     /// Each named selector gets an equal, reachable third of the flat inner row.
     @MainActor
     private func assertEqualFlatSelectorWidths(in app: XCUIApplication) {
@@ -381,6 +361,26 @@ final class DuoPathsSelectorJourneyTests: XCTestCase {
         add(tree)
     }
     #endif
+
+    /// The pane widths change with the current shell publication, not the next pose.
+    @MainActor
+    private func assertPaneWidths(
+        _ image: XCUIElement, _ text: XCUIElement, book: Bool, phase: String
+    ) {
+        let imageWidth = image.frame.width
+        let textWidth = text.frame.width
+        if book {
+            XCTAssertGreaterThan(
+                abs(imageWidth - textWidth), 20,
+                "\(phase) pane widths still use the flat equal split: \(image.frame), \(text.frame)"
+            )
+        } else {
+            XCTAssertEqual(
+                imageWidth, textWidth, accuracy: 1,
+                "\(phase) pane widths retain the previous book split: \(image.frame), \(text.frame)"
+            )
+        }
+    }
 
     /// An ordinary iPhone in portrait (owner, issue #612; web mobile Paths modal): the
     /// Instrument and View menus show only their icon, at least 44 pt square, Difficulty

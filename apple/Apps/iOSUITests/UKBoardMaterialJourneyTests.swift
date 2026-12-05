@@ -4,13 +4,16 @@ import XCTest
 /// Paint and accessibility coverage for the UIKit board's grouped material.
 final class UKBoardMaterialJourneyTests: XCTestCase {
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     private static let lessTransparencyOff = "com.sfenton.festivalscoretracker.test.less-transparency-off"
     private static let lessTransparencyOn = "com.sfenton.festivalscoretracker.test.less-transparency-on"
+    #endif
 
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The unfolded Duo keeps a painted card while rows scroll and a page swaps.
     @MainActor
     func testUnfoldedDuoPaintSurvivesScrollAndPage() throws {
@@ -175,6 +178,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         )
         try assertGroupedMaterialCount(in: app, columns: 2, backdropLayers: 0)
     }
+    #endif
 
     /// At AX5 every board row is still one named button in visual order, grows without
     /// clipping and keeps its 44 pt target.
@@ -221,6 +225,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         }
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     private func assertCardPaint(in app: XCUIApplication, row: XCUIElement, phase: String) throws {
         XCTAssertTrue(row.waitForExistence(timeout: 8), "\(phase): row is missing")
@@ -251,6 +256,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(pixels.count, 24, "\(phase): card sample is empty")
         XCTAssertLessThan(variation, 96, "\(phase): sampled card contains row glyphs rather than surface")
     }
+    #endif
 
     @MainActor
     @discardableResult
@@ -268,6 +274,7 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         return try XCTUnwrap(probe.value as? String)
     }
 
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     private func postAccessibilityBridge(_ name: String) {
         CFNotificationCenterPostNotification(
@@ -275,4 +282,5 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             CFNotificationName(name as CFString), nil, nil, true
         )
     }
+    #endif
 }
