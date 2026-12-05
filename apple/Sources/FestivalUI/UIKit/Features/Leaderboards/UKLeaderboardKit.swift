@@ -259,7 +259,7 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = super.preferredLayoutAttributesFitting(layoutAttributes)
-        if kind == .song, UKFont.isAccessibilitySize(traitCollection) {
+        if kind == .song || kind == .ranking, UKFont.isAccessibilitySize(traitCollection) {
             // Resolve the name and badge's wrap widths before returning a final height to the list.
             contentView.bounds.size = attributes.size
             contentView.setNeedsLayout()
