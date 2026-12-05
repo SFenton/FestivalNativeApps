@@ -63,13 +63,12 @@ changes, native rail compression or rail hit regions.
 - **Drawer motion:** `DrawerMotionJourneyTests/testDrawerSpringSlides` and `testReduceMotionDrawerFadesWithoutSliding` use a fresh plain loopback listener. A Debug-only action gate queues the real toolbar or scrim action until its native tap returns; XCTest releases it, then samples the system compositor (`XCUIScreen`). Require intermediate scrim and panel frames in the opening order and the reverse order on close.
 - **Suggestions:** `SuggestionsJourneyTests/testSuggestionsReturnToTopKeepsTheLargeTitleClearAtAX5OnPhysicalUnfoldedDuo` and `testSuggestionsIncrementalLoadWhenMixIsLargeEnoughOnPhysicalUnfoldedDuo` use a separate `--large-catalogue` listener via `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL` to check reverse scroll and more than ten categories after mixed-speed scrolls. Use the same hinge opt-in as the split journeys.
 
-For iPad Songs, `PageToolsSearchFieldJourneyTests/testSongsToolsUseLabelsInIPadLandscape`
-uses the large catalogue and a filled landscape window. Check painted Sort and Filter
-labels, their inline 44 pt targets, and a separate Quick Links action above the search row.
-While editing, check the painted query and the native Clear button beside, not under,
-the actions. Clearing may restore `Filter Songs` as the accessibility value; require
-the Clear button to disappear as well. The portrait counterpart,
-`testSongsToolsShareTheFilterFieldRow`, requires named icon buttons.
+For iPad Songs, `PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterField`
+uses the large catalogue and checks that the system navigation-bar page tools stay
+separate from the managed search drawer: no tool is inside or overlaps the field, the
+44 pt hit regions remain distinct, and the folded "Sort and Filter" menu is reachable
+when the window or text size requires it. The AX5 counterpart is
+`testSongsToolsSitApartFromTheFilterFieldAtAX5`.
 
 With the same fixture and opt-in, run
 `PlayerProfileLinksJourneyTests/testDuoProfileKeepsCoveredRankingsThroughFoldAndRotation`
