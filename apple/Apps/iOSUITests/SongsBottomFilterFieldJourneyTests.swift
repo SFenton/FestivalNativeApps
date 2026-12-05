@@ -168,7 +168,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(typed[typedField].frame.intersection(clearNode.frame).width, 0.5,
                                  "The editable region must not cover the separate Clear Search button")
         #endif
-        // VoiceOver skips unnamed containers; only inline actions may come between. Images are
+        // VoiceOver skips unnamed containers; nothing named comes between. Images are
         // left out: the iOS snapshot also lists views marked `accessibilityHidden(true)`,
         // such as the decorative magnifier at AX5 (testing/apple/accessibility.md), and the
         // hosted `SongsBottomFilterFieldAccessibilityTests` prove the field exposes no image.
@@ -178,17 +178,25 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         let betweenDump = between.map { node in
             "\(node.elementType.rawValue) id='\(node.identifier)' label='\(node.label)' \(node.frame)"
         }.joined(separator: "\n")
+        XCTAssertTrue(between.isEmpty, "between the field and Clear Search:\n\(betweenDump)")
         #if FST_UIKIT_PORT
-        XCTAssertEqual(between.map(\.identifier), inlineActions.map(\.0),
-                       "Expected Field → Sort → Filter → Clear Search:\n\(betweenDump)")
+        // R31: Clear Search belongs to the field, so Sort and Filter read after it, in
+        // drawn order (field → Clear Search → Sort → Filter).
+        let after = typed[(clearIndex + 1)...].filter { node in
+            inlineActions.contains { $0.0 == node.identifier }
+        }
+        XCTAssertEqual(after.map(\.identifier), inlineActions.map(\.0),
+                       "Expected Field → Clear Search → Sort → Filter\n\(typedDump)")
+        for (first, second) in zip([clearNode] + after, after) {
+            XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 0.5,
+                                     "\(first.label) \(first.frame) is not drawn before \(second.label) \(second.frame)")
+        }
         if typeSize == Self.ax5 {
-            for action in between + [clearNode] {
+            for action in after + [clearNode] {
                 XCTAssertEqual(action.frame.width, 44, accuracy: 0.5,
                                "\(action.label) consumed editing width at AX5: \(action.frame)")
             }
         }
-        #else
-        XCTAssertTrue(between.isEmpty, "between the field and Clear Search:\n\(betweenDump)")
         #endif
         XCTAssertEqual(typed[typedField].value as? String, Self.query, "the field's value")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
