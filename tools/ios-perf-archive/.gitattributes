@@ -1,3 +1,0 @@
-# A context line in a stored unified diff may consist of a single space.
-*.patch -whitespace
-*.diff -whitespace

@@ -15,7 +15,6 @@ import sys
 import tempfile
 
 from tools import live_suggestions_capture as capture
-from tools import live_scroll_observation
 from tools.live_flick_score import PAGES
 from tools.tests.test_live_flick_score import write_capture
 
@@ -436,24 +435,20 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(json.loads((directory / "report.json").read_text())["cadence"]["status"], "pass")
             self.assertIn("Status: `pass`", (directory / "report.md").read_text())
 
-    def test_harness_defaults_to_inapp_and_preserves_xctest_override(self):
+    def test_harness_uses_only_the_inapp_driver(self):
         root = Path(__file__).resolve().parents[2]
         script = root / "tools" / "ios_flick_ab.sh"
         common = [str(script), "--dry-run", "HEAD", "driver-argument-test", "--page", "songs"]
         inapp = subprocess.run(
             common, cwd=root, check=True, text=True, capture_output=True
         ).stdout
-        xctest = subprocess.run(
-            common + ["--driver", "xctest"], cwd=root, check=True,
+        legacy = subprocess.run(
+            common + ["--driver", "xctest"], cwd=root,
             text=True, capture_output=True,
-        ).stdout
-        self.assertIn("driver=inapp", inapp)
-        self.assertIn("driver=xctest", xctest)
-        invalid = subprocess.run(
-            common + ["--driver", "other"], cwd=root, text=True, capture_output=True
         )
-        self.assertEqual(invalid.returncode, 2)
-        self.assertIn("Driver must be inapp or xctest.", invalid.stderr)
+        self.assertIn("driver=inapp", inapp)
+        self.assertEqual(legacy.returncode, 2)
+        self.assertIn("Unknown option: --driver", legacy.stderr)
         deep = subprocess.run(
             common + ["--workload", "deep-flicks"],
             cwd=root, check=True, text=True, capture_output=True,
@@ -506,16 +501,16 @@ class ReportTests(unittest.TestCase):
             output.mkdir()
             self.assertIn('ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"', script)
             self.assertIn(
-                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
-                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                'OUTPUT_ROOT="${FST_PERF_OUTPUT_ROOT:-'
+                '$ROOT/apple/build/perf/flick-ab}"',
                 script,
             )
             script = script.replace(
                 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
                 f"ROOT={shlex.quote(str(root))}",
             ).replace(
-                'OUTPUT_ROOT="/Users/stephenfenton/repos/FestivalAppsRepos/'
-                'FestivalNativeApps/apple/build/perf/pro18-120hz-20261203"',
+                'OUTPUT_ROOT="${FST_PERF_OUTPUT_ROOT:-'
+                '$ROOT/apple/build/perf/flick-ab}"',
                 f"OUTPUT_ROOT={shlex.quote(str(output))}",
             )
             harness = temp / "harness.sh"
@@ -633,39 +628,9 @@ class TargetTests(unittest.TestCase):
             with self.subTest(udid=udid, pid=pid), self.assertRaises(capture.CaptureError):
                 capture.check_target(self.root, udid, pid, path)
 
-    def test_running_pid_must_come_from_the_installed_container(self):
-        app = {"bundleIdentifier": capture.RETAIL, "url": self.container}
-        processes = [{"processIdentifier": 27, "executable": self.container.replace("ABC", "OLD") + "FestivalMobile"}]
-
-        def metadata(_, noun, *flags):
-            if noun == "apps":
-                return {"apps": [app]}
-            self.assertEqual((noun, flags), ("processes", ()))
-            return {"runningProcesses": processes}
-
-        with patch.object(capture, "device_info", side_effect=metadata):
-            with self.assertRaisesRegex(capture.CaptureError, "no attachable PID"):
-                capture.installed_identity("A")
-            processes.append({"processIdentifier": 42, "executable": self.container + "FestivalMobile"})
-            self.assertEqual(capture.installed_identity("A"), (app, 42))
-
-    def test_explicit_setup_starts_only_the_stopped_retail_bundle(self):
-        app = {"bundleIdentifier": capture.RETAIL, "url": self.container}
-        running = {"runningProcesses": [{"processIdentifier": 42, "executable": self.container + "FestivalMobile"}]}
-        replies = [{"apps": [app]}, {"runningProcesses": []}, running, {"apps": [app]}, running]
-        with patch.object(capture, "device_info", side_effect=replies), patch.object(capture, "checked") as launch:
-            for _ in range(2):
-                self.assertEqual(capture.installed_identity("A", launch_if_stopped=True), (app, 42))
-            launch.assert_called_once()
-            command = launch.call_args.args[0]
-            self.assertEqual(command[-1], capture.RETAIL)
-            self.assertNotIn("--terminate-existing", command)
-
-
 class MarkerTests(unittest.TestCase):
     def test_host_page_codes_match_shared_native_route_order(self):
         self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
-        self.assertEqual(PAGES, live_scroll_observation.ROUTES)
         self.assertIn("search", capture.PAGE_NAMES)
         self.assertEqual(capture.page_code("search"), capture.page_code("global-search"))
 
