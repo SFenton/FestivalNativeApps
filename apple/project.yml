@@ -163,8 +163,6 @@ targets:
       - path: Apps/iOSUITests/FeedbackSentJourneyTests.swift
       # Issue #432 Songs Filter accessibility journey (no profile), run on iPad too.
       - path: Apps/iOSUITests/SongsFilterAccessibilityJourneyTests.swift
-      # D22: independently painted Songs tools and native Clear in a filled window.
-      - path: Apps/iOSUITests/PageToolsSearchFieldJourneyTests.swift
       - path: Apps/iOSUITests/SongsUITestSupport.swift
       # Issue #434 What's New at AX5, portrait and landscape, run on iPad too.
       - path: Apps/iOSUITests/WhatsNewAccessibilityJourneyTests.swift

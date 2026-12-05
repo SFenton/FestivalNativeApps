@@ -57,7 +57,7 @@ The iPhone column lists only the floating page tools, left to right (the same ro
 
 ## Small widths
 
-Floating circles (44 pt, 10 pt apart, 16 pt from the trailing edge; `FloatingPageToolsFit`) fold only when the window cannot fit them, not because text grows. A long press shows the Large Content Viewer. UIKit Songs' Sort and Filter are not floating circles: they stay in the Filter Songs row as the list scrolls (`SongsChromeJourneyTests/testSongsActionsStayReachableWhileScrolled`).
+The floating circles (44 pt, 10 pt apart, 16 pt from the trailing edge; `FloatingPageToolsFit`) fold Sort and Filter only when the window cannot fit them; they do not fold at accessibility text sizes (the circles do not grow; long-press shows the Large Content Viewer). The widest page (three tools, 152 pt plus margins) fits from a 375 pt window up. UI journeys: `NavButtonHitRegionJourneyTests/testAccessibilityTextKeepsTheFloatingToolsWhileScrolled`, `SongsChromeJourneyTests/testToolsStayFloatingWhileScrolled`.
 
 ## Drawer
 

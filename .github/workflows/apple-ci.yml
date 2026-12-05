@@ -190,10 +190,10 @@ jobs:
             PathsDismissAccessibilityJourneyTests/testPathsCloseAndZoomWithoutGesturesDuoUnfolded
             PathsDismissAccessibilityJourneyTests/testPathsCloseAndZoomWithoutGesturesDuoFoldedAtAX5
             PathsDismissAccessibilityJourneyTests/testPathsCloseAndZoomWithoutGesturesDuoUnfoldedAtAX5
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRow
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRowAtAX5
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRowDuoFolded
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRowAtAX5DuoFolded
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterField
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterFieldAtAX5
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterFieldDuoFolded
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterFieldAtAX5DuoFolded
             PageToolsSearchFieldJourneyTests/testLeaderboardsQuickLinksIsOneIconButton
             PageToolsSearchFieldJourneyTests/testLeaderboardsQuickLinksIsOneIconButtonDuoFolded
             SongSeasonAccessibilityJourneyTests/testTappedScoreSeasonIsReadableAtLargestText
@@ -453,8 +453,8 @@ jobs:
             PathsKaraokeNoticeAccessibilityJourneyTests/testNoticeWaitsForTheHeldPath
             PathsKaraokeNoticeAccessibilityJourneyTests/testNoticeWaitsForTheHeldPathAtAX5
             PathsKaraokeNoticeAccessibilityJourneyTests/testNoticeWaitsForEveryPaneDuoBook
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRow
-            PageToolsSearchFieldJourneyTests/testSongsToolsShareTheFilterFieldRowAtAX5
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterField
+            PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterFieldAtAX5
             PageToolsSearchFieldJourneyTests/testLeaderboardsQuickLinksIsOneIconButton
             SongsChromeJourneyTests/testSectionJumpIsAccessibleAtLargestText
             NotificationsPinnedTitleJourneyTests/testPinnedTitleAndRowsAtLargestText
@@ -481,7 +481,7 @@ jobs:
             --timeout 2400 --only BoardFooterFadeJourneyTests/testBoardKeyboardFocusClearsFooter
           # Hardware-keyboard focus on Songs' page tools and ⌥⌘↓/↑ on Quick Links (#442, for #89).
           python3 tools/ios_sim.py uitest --device "$device" --app phone --a11y full-keyboard-access --fail-on-skip --retries 1 \
-            --timeout 900 --only PageToolsSearchFieldJourneyTests/testSongsPageToolsStayReachableAndOperableFromTheKeyboard
+            --timeout 900 --only PageToolsSearchFieldJourneyTests/testPageToolsAreInTheKeyboardFocusGroupAndOperable
       - name: Rival Detail accessibility journeys (iPad, iPhone, iPhone Duo simulators)
         # It also runs after an earlier journey step fails, so a failure there never hides this step's result (its
         # own mock and devices; the job's setup steps must pass).

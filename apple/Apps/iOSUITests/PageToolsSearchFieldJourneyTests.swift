@@ -1,16 +1,16 @@
 import UIKit
 import XCTest
 
-/// Accessibility of Songs' page tools in and beside the Filter Songs field.
+/// Accessibility of the page tools #89 moved out of the search bar (#442, for #89).
 ///
-/// UIKit Sort and Filter share the Filter Songs row (R31). They use named icons in
-/// narrow layouts and add text when it fits on unfolded Duo or landscape iPad. Songs'
-/// field uses the system drawer on iPhone, a native inline field on iPad, or
-/// `BottomSearchField` on Duo.
-/// These journeys measure production chrome that hosted tests cannot reproduce:
+/// Since R31/D23, iPhone and iPad keep Sort and Filter in the page-tools row, separate
+/// from the managed Filter Songs drawer. The iPhone Duo exception keeps Sort and Filter
+/// beside its bottom `BottomSearchField`. These journeys measure production chrome that
+/// hosted tests cannot reproduce:
 ///
-/// - Sort and Filter are one named button each in the field's trailing row; Quick Links
-///   remains the one external page tool and never overlaps the row;
+/// - each tool is one named button, never part of or overlapping the field; iPhone/iPad
+///   keep Sort and Filter outside the managed drawer while Duo keeps them after its bottom
+///   field;
 /// - the tools read in their drawn order, each a 44 × 44 pt target (HIG Buttons: "the
 ///   hit region is at least 44x44 pt"; a navigation-bar item's 36 pt element gets its
 ///   44 pt region from the bar, proven by the audit), Quick Links one round icon button
@@ -37,57 +37,50 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private static let sort = Tool(id: "fst.songs.sort", label: "Sort")
     private static let filter = Tool(id: "fst.songs.filter", label: "Filter Songs")
     private static let quickLinks = Tool(id: "fst.quick-links.open", label: "Quick Links")
-    private static let actionGap: CGFloat = 8
 
     // MARK: - Songs
 
-    /// In portrait at the default text size, Sort and Filter share the field row without labels.
+    /// Songs (Year sort) at the default text size: Sort, Filter Songs and Quick Links are
+    /// separate buttons apart from the Filter Songs field.
     @MainActor
-    func testSongsToolsShareTheFilterFieldRow() throws {
+    func testSongsToolsSitApartFromTheFilterField() throws {
         continueAfterFailure = false
-        let device = XCUIDevice.shared
-        let originalOrientation = device.orientation
-        device.orientation = .portrait
-        defer { device.orientation = originalOrientation }
         let app = try launchSongs(typeSize: nil, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-default"
         )
-        XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
-        XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
     }
 
-    /// At the largest accessibility text size the inline controls remain named 44 pt
-    /// icon-only buttons.
+    /// Songs (Year sort) at the largest accessibility text size: Sort, Filter Songs and
+    /// Quick Links stay separate buttons; none joins the field.
     @MainActor
-    func testSongsToolsShareTheFilterFieldRowAtAX5() throws {
+    func testSongsToolsSitApartFromTheFilterFieldAtAX5() throws {
         continueAfterFailure = false
         let app = try launchSongs(typeSize: Self.ax5, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5"
         )
-        XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
-        XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
     }
 
     /// iPhone Duo folded keeps its actions in the bottom Filter Songs row.
     @MainActor
-    func testSongsToolsShareTheFilterFieldRowDuoFolded() throws {
+    func testSongsToolsSitApartFromTheFilterFieldDuoFolded() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
         continueAfterFailure = false
         let app = try launchSongs(typeSize: nil, duoWindow: "folded")
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-folded"
+            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-duo-folded",
+            checksAppliedState: true
         )
     }
 
     /// The same AX5 bottom-row placement preserves targets and reading order on the
     /// opaque accessibility surface.
     @MainActor
-    func testSongsToolsShareTheFilterFieldRowAtAX5DuoFolded() throws {
+    func testSongsToolsSitApartFromTheFilterFieldAtAX5DuoFolded() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
         continueAfterFailure = false
         let app = try launchSongs(
@@ -96,7 +89,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5-duo-folded"
+            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-ax5-duo-folded",
+            checksAppliedState: true
         )
     }
 
@@ -121,49 +115,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-duo-landscape"
         )
         assertWideSongsActionsPaintTitles(in: app)
-        assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: false)
-    }
-
-    /// A full iPad landscape window fits labelled inline actions without moving Quick Links.
-    @MainActor
-    func testSongsToolsUseLabelsInIPadLandscape() throws {
-        try assertFilledIPadSongsTools(size: UIContentSizeCategory.large.rawValue, arguments: [])
-    }
-
-    /// The opaque AX5 iPad row preserves the field, native Clear and the two actions.
-    @MainActor
-    func testSongsToolsUseSeparateOpaqueActionsAtAX5InIPadLandscape() throws {
-        try assertFilledIPadSongsTools(
-            size: Self.ax5, arguments: ["-fst.accessibility.lessTransparency", "YES"]
-        )
-    }
-
-    @MainActor
-    private func assertFilledIPadSongsTools(size: String, arguments: [String]) throws {
-        #if !FST_UIKIT_PORT
-        throw XCTSkip("This regression lane owns the UIKit renderer")
-        #endif
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires an iPad")
-        continueAfterFailure = false
-        let device = XCUIDevice.shared
-        let originalOrientation = device.orientation
-        device.orientation = .landscapeLeft
-        defer { device.orientation = originalOrientation }
-        let app = try launchSongs(typeSize: size, duoWindow: nil, arguments: arguments)
-        defer { app.terminate() }
-        XCTAssertTrue(WindowResize.fill(app), "Songs needs a filled iPad window")
-        let window = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(window.width, window.height, "Songs is not in iPad landscape: \(window)")
-        try assertToolsApartFromField(
-            in: app, tools: [Self.quickLinks, Self.sort, Self.filter], name: "songs-ipad-landscape"
-        )
-        if size == Self.ax5 {
-            XCTAssertLessThanOrEqual(app.buttons[Self.sort.id].frame.width, 60)
-            XCTAssertLessThanOrEqual(app.buttons[Self.filter.id].frame.width, 60)
-        } else {
-            assertWideSongsActionsPaintTitles(in: app)
-        }
-        assertWideSongsActionsKeepQueryAndClear(in: app, systemClear: true)
+        assertWideSongsActionsKeepQueryAndClear(in: app)
     }
 
     /// The action's AX name is unchanged in icon-only mode; read the painted label instead.
@@ -179,9 +131,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
 
     /// Editing reserves native Clear and the query; neither can be covered by the inline tools.
     @MainActor
-    private func assertWideSongsActionsKeepQueryAndClear(
-        in app: XCUIApplication, systemClear: Bool
-    ) {
+    private func assertWideSongsActionsKeepQueryAndClear(in app: XCUIApplication) {
         let field = SongsUITestSupport.songsSearchField(in: app)
         field.tap()
         field.typeText("Flare")
@@ -198,25 +148,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
             "Filter Songs covered the long-query caret tail"
         )
-        if systemClear {
-            for tool in [Self.sort, Self.filter] {
-                let buttonFrame = app.buttons[tool.id].frame
-                let gap = max(buttonFrame.minX - field.frame.maxX, field.frame.minX - buttonFrame.maxX)
-                XCTAssertGreaterThanOrEqual(
-                    gap + 0.5, Self.actionGap,
-                    "\(tool.id) closed the Filter Songs gap while editing: \(field.frame) / \(buttonFrame)"
-                )
-            }
-        }
-
-        let clear: XCUIElement
-        if systemClear {
-            clear = field.buttons.matching(
-                NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
-            ).firstMatch
-        } else {
-            clear = app.buttons["fst.songs.filter-clear"]
-        }
+        let clear = app.buttons["fst.songs.filter-clear"]
         XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "Clear Search is missing while editing")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
         for tool in [Self.sort, Self.filter] {
@@ -226,12 +158,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 clear.frame.insetBy(dx: 0.5, dy: 0.5).intersects(button.frame.insetBy(dx: 0.5, dy: 0.5)),
                 "\(tool.id) overlaps Clear Search: \(button.frame) / \(clear.frame)"
             )
-            if systemClear {
-                XCTAssertLessThanOrEqual(
-                    clear.frame.maxX, field.frame.maxX + 0.5,
-                    "Clear Search escaped the native Filter Songs field"
-                )
-            }
         }
 
         clear.tap()
@@ -671,31 +597,28 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     // MARK: - Keyboard (iPad)
 
     /// iPad with a hardware keyboard (`ios_sim.py uitest --a11y full-keyboard-access`):
-    /// the inline controls stay keyboard-reachable and Quick Links preserves its native
-    /// Next / Previous Section commands (⌥⌘↓ / ⌥⌘↑).
+    /// UIKit's keyboard focus rests in the navigation bar that holds Sort, Filter Songs
+    /// and Quick Links, the tools sit in that bar's focus group in drawn order with the
+    /// Filter Songs field after them, and the keyboard operates Quick Links through Go ›
+    /// Next / Previous Section (⌥⌘↓ / ⌥⌘↑).
     ///
     /// Needs the setting for a focus stop (the board's keyboard journey finds none without
     /// it, #473). XCUITest's Tab, arrows and Space never move or activate the simulator's
     /// keyboard focus (#461, #473, re-checked for #442), so Full Keyboard Access traversal
     /// itself stays an operator check (`.agents/design/apple/ipados.md`).
     @MainActor
-    func testSongsPageToolsStayReachableAndOperableFromTheKeyboard() throws {
+    func testPageToolsAreInTheKeyboardFocusGroupAndOperable() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The hardware-keyboard journey runs on iPad")
         continueAfterFailure = false
-        let device = XCUIDevice.shared
-        let originalOrientation = device.orientation
-        device.orientation = .landscapeLeft
-        defer { device.orientation = originalOrientation }
-        let app = try launchSongs(typeSize: UIContentSizeCategory.large.rawValue, duoWindow: nil)
+        let app = try launchSongs(typeSize: nil, duoWindow: nil)
         defer { app.terminate() }
-        XCTAssertTrue(WindowResize.fill(app), "Songs needs a filled iPad window")
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true"))
         let stop = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count > 0"), object: focused)
         XCTAssertEqual(XCTWaiter.wait(for: [stop], timeout: FestivalApp.budget(10)), .completed,
                        "No hardware-keyboard focus stop; run with --a11y full-keyboard-access")
 
         let entries = try accessibilityWalk(app)
-        let tools = [Self.quickLinks, Self.sort, Self.filter]
+        let tools = [Self.sort, Self.filter, Self.quickLinks]
         var indices: [Int] = []
         for tool in tools {
             let index = try XCTUnwrap(entries.indices.first { entries[$0].node.identifier == tool.id }, "\(tool.id) missing")
@@ -703,10 +626,17 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             XCTAssertTrue(entries[index].node.isEnabled, "\(tool.id) disabled")
             indices.append(index)
         }
+        let bars = entries.indices.filter { entries[$0].node.elementType == .navigationBar }
+        let bar = try XCTUnwrap(bars.first { bar in indices.allSatisfy { bar < $0 && $0 < entries[bar].end } },
+                                "Sort, Filter Songs and Quick Links are not in one navigation bar")
         XCTAssertEqual(indices, indices.sorted(), "the tools' focus order is not their drawn order")
-        XCTAssertGreaterThan(app.buttons[Self.sort.id].frame.width, 60)
-        XCTAssertGreaterThan(app.buttons[Self.filter.id].frame.width, 60)
-        _ = try XCTUnwrap(entries.indices.first { entries[$0].node.hasFocus }, "focus left the hierarchy")
+        let focusedNode = try XCTUnwrap(entries.indices.first { entries[$0].node.hasFocus }, "focus left the hierarchy")
+        XCTAssertTrue(bar < focusedNode && focusedNode < entries[bar].end,
+                      "keyboard focus \(entries[focusedNode].node.identifier) is outside the tools' navigation bar")
+        if let field = entries.indices.first(where: { entries[$0].node.elementType == .searchField }),
+           bar < field, field < entries[bar].end {
+            XCTAssertGreaterThan(field, indices.last ?? field, "the Filter Songs field is focused before the tools")
+        }
 
         // Keyboard operation: Next Section moves Quick Links on; Previous Section returns.
         let open = app.buttons[Self.quickLinks.id]
@@ -899,8 +829,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     }
     #endif
 
-    /// Require `tools` to be named 44 pt buttons read in drawn order. Sort and Filter
-    /// occupy the field row while Quick Links stays outside it; then audit them.
+    /// Require `tools` to be separate, named, 44 pt buttons read in drawn order and, with
+    /// `field`, apart from the Filter Songs field; then audit them.
     ///
     /// - Parameters:
     ///   - app: The running app, settled on the page.
@@ -910,6 +840,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     @MainActor
     private func assertToolsApartFromField(
         in app: XCUIApplication, tools: [Tool], field: Bool = true, name: String,
+        checksAppliedState: Bool = false,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         for tool in tools {
@@ -958,7 +889,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             // `BarItemSpokenState`); the floating tools keep the bare name.
             let named = node.label == tool.label || (inBar && node.label.hasPrefix("\(tool.label), "))
             XCTAssertTrue(named, "\(tool.id) name '\(node.label)'", file: file, line: line)
-            if tool.id == Self.sort.id || tool.id == Self.filter.id {
+            if checksAppliedState && (tool.id == Self.sort.id || tool.id == Self.filter.id) {
                 XCTAssertEqual(
                     node.isSelected, tool.id == Self.sort.id,
                     "\(tool.id) did not expose its independent applied state",
@@ -973,9 +904,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             // bar extends its hit region to 44 pt, so the `.hitRegion` audit below proves
             // it (same as Choose Profile, `NavButtonHitRegionJourneyTests`); the
             // floating tools' own circles are 44 pt elements.
-            let minimum: CGFloat = inBar && tool.id == Self.quickLinks.id ? 36 : 44
+            let minimum: CGFloat = inBar ? 36 : 44
             XCTAssertGreaterThanOrEqual(node.frame.width, minimum, "\(tool.id) \(node.frame)", file: file, line: line)
             XCTAssertGreaterThanOrEqual(node.frame.height, minimum, "\(tool.id) \(node.frame)", file: file, line: line)
+            XCTAssertFalse(ancestors(of: index).contains { entries[$0].node.elementType == .button },
+                           "\(tool.id) is inside another button\n\(context)", file: file, line: line)
             indices.append(index)
         }
         if let open = tools.firstIndex(where: { $0.id == Self.quickLinks.id }) {
@@ -1001,17 +934,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             XCTAssertTrue(first.maxX <= second.minX + 0.5 || first.maxY <= second.minY + 0.5,
                           "\(first) is not before \(second)", file: file, line: line)
         }
-        if let sort = tools.firstIndex(where: { $0.id == Self.sort.id }),
-           let filter = tools.firstIndex(where: { $0.id == Self.filter.id }) {
-            let first = entries[indices[sort]].node.frame
-            let second = entries[indices[filter]].node.frame
-            XCTAssertGreaterThanOrEqual(
-                second.minX - first.maxX + 0.5, Self.actionGap,
-                "Sort and Filter are not independently spaced: \(first) / \(second)",
-                file: file, line: line
-            )
-        }
-
         var audited = Set(tools.map(\.id))
         if field {
             let fields = entries.indices.filter { index in
@@ -1026,38 +948,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 "field name '\(fieldNode.label)' / '\(fieldNode.placeholderValue ?? "")'", file: file, line: line
             )
             for (tool, index) in zip(tools, indices) {
-                let frame = entries[index].node.frame
-                #if FST_UIKIT_PORT
-                if tool.id == Self.sort.id || tool.id == Self.filter.id {
-                    XCTAssertLessThan(fieldIndex, index, "\(tool.id) reads before Filter Songs",
-                                      file: file, line: line)
-                    XCTAssertEqual(frame.midY, fieldNode.frame.midY, accuracy: 3, file: file, line: line)
-                    XCTAssertFalse(
-                        frame.insetBy(dx: 0.5, dy: 0.5)
-                            .intersects(fieldNode.frame.insetBy(dx: 0.5, dy: 0.5)),
-                        "\(tool.id) \(frame) touches Filter Songs \(fieldNode.frame)",
-                        file: file, line: line
-                    )
-                    XCTAssertGreaterThanOrEqual(
-                        frame.minX - fieldNode.frame.maxX + 0.5, Self.actionGap,
-                        "\(tool.id) has no visible gap after Filter Songs",
-                        file: file, line: line
-                    )
-                } else {
-                    XCTAssertFalse(
-                        frame.intersects(fieldNode.frame),
-                        "\(tool.id) \(frame) overlaps the Filter Songs row \(fieldNode.frame)",
-                        file: file, line: line
-                    )
-                }
-                #else
                 XCTAssertFalse(fieldIndex < index && index < entries[fieldIndex].end,
                                "\(tool.id) is inside the Filter Songs field\n\(context)",
                                file: file, line: line)
-                XCTAssertFalse(frame.intersects(fieldNode.frame),
-                               "\(tool.id) \(frame) overlaps the field \(fieldNode.frame)",
+                XCTAssertFalse(entries[index].node.frame.intersects(fieldNode.frame),
+                               "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
                                file: file, line: line)
-                #endif
             }
             if !fieldNode.identifier.isEmpty { audited.insert(fieldNode.identifier) }
         }

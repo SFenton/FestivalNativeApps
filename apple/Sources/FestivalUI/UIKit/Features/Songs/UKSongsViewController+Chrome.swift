@@ -15,9 +15,6 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.overrideUserInterfaceStyle = .dark
         searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
         searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
-        if !usesInlineFilterRow { systemFilterActions.install(in: searchController.searchBar) }
-        systemFilterActions.onSort = { [weak self] in self?.presentSort() }
-        systemFilterActions.onFilter = { [weak self] in self?.presentFilter() }
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true
@@ -44,7 +41,6 @@ extension UKSongsViewController: UISearchResultsUpdating {
             UKAccessibility.glassSurface(traitCollection), glassAvailable: FestivalGlassSurface.glassAvailable
         )
         searchDrawerTransition.updateBacking(backing)
-        inlineFilterRow?.updateBacking(backing)
     }
 
     func updateSearchResults(for searchController: UISearchController) {
@@ -60,12 +56,10 @@ extension UKSongsViewController: UISearchResultsUpdating {
         let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
         if placement == lastPlacement, navigationItem.searchController != nil || placement == .bottom {
             bottomField?.refreshPlacement()
-            if placement == .system { installSystemFilterPlacement() }
             return
         }
         lastPlacement = placement
         if placement == .bottom {
-            inlineFilterRow?.uninstall()
             navigationItem.searchController = nil
             if bottomField == nil {
                 let field = UKBottomSearchField(
@@ -101,38 +95,11 @@ extension UKSongsViewController: UISearchResultsUpdating {
             bottomFilterActions?.isHidden = true
             bottomEdge = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
-            installSystemFilterPlacement()
         }
+        toolsToken = []
+        ukPageToolsDidChange()
         searchDrawerTransition.installBacking()
         constrainStatusAboveFilterField()
-    }
-
-    private var usesInlineFilterRow: Bool {
-        traitCollection.userInterfaceIdiom == .pad
-    }
-
-    /// Installs either the iPad-owned field row or the unchanged system iPhone field.
-    private func installSystemFilterPlacement() {
-        guard usesInlineFilterRow else {
-            inlineFilterRow?.uninstall()
-            inlineFilterRow = nil
-            systemFilterActions.install(in: searchController.searchBar)
-            return
-        }
-        let row = inlineFilterRow ?? {
-            let row = UKSongsInlineSearchRow(actions: systemFilterActions)
-            row.onChange = { [weak self] text in
-                guard let self else { return }
-                self.searchController.searchBar.text = text
-                self.setSearch(text)
-            }
-            inlineFilterRow = row
-            return row
-        }()
-        row.text = searchText
-        searchController.searchBar.text = searchText
-        row.install(in: searchController.searchBar)
-        updateSearchDrawerBacking()
     }
 }
 
@@ -790,19 +757,23 @@ extension UKSongsViewController {
 extension UKSongsViewController {
     private var sortCustomized: Bool { !(settings.sortMode == .title && settings.sortAscending) }
 
+    private var foldsInBar: Bool {
+        guard ukWindowLayout.sectionChrome == .tabBar else { return false }
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return true }
+        let width = view.bounds.width
+        return width > 0 && width < SongsToolbarFold.minimumUnfoldedWidth
+    }
+
     private var canLabelFilterActions: Bool {
         guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
         let layout = ukWindowLayout
-        let duoLandscape = layout.orientation == .landscape
+        return layout.orientation == .landscape
             && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
-        let iPadLandscape = layout.pose == .standard
-            && layout.sectionChrome == .sidebar
-            && layout.orientation == .landscape
-            && layout.widthClass == .regular
-        return duoLandscape || iPadLandscape
     }
 
-    func pageTools() -> [UKPageTool] { [quickLinks?.tool].compactMap { $0 } }
+    func pageTools() -> [UKPageTool] {
+        (lastPlacement == .bottom ? [] : tools) + [quickLinks?.tool].compactMap { $0 }
+    }
 
     func updateTools(pipeline: SongsPipeline) {
         let filterActive = pipeline.generalFilterActive || pipeline.appliedPlayerScoreFilter?.isActive == true
@@ -810,34 +781,90 @@ extension UKSongsViewController {
         let sortValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
             + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
         let labels = canLabelFilterActions
-        if usesInlineFilterRow {
-            inlineFilterRow?.refreshPresentation()
+        if lastPlacement == .bottom {
+            if let bottomFilterActions, let bottomField {
+                bottomFilterActions.install(
+                    beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+                )
+                updateFilterActions(
+                    bottomFilterActions, preferLabels: labels,
+                    canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
+                    sortActive: sortCustomized, filterActive: filterActive,
+                    bookWidth: bottomField.bookActionWidth, companionField: bottomField
+                )
+            }
+            if !tools.isEmpty {
+                tools = []
+                toolsToken = []
+                ukPageToolsDidChange()
+            }
+            return
+        }
+
+        let floating = ukShell?.floatsPageTools ?? false
+        let folds: Bool
+        if floating {
+            folds = FloatingPageToolsFit.folds(
+                windowWidth: view.window?.bounds.width ?? 0, pageTools: (canFilter ? 2 : 1) + (quickLinks?.tool != nil ? 1 : 0)
+            )
         } else {
-            systemFilterActions.install(in: searchController.searchBar)
+            folds = foldsInBar
         }
-        updateFilterActions(
-            systemFilterActions, preferLabels: labels,
-            canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
-            sortActive: sortCustomized, filterActive: filterActive
-        )
-        if let bottomFilterActions, let bottomField {
-            bottomFilterActions.install(
-                beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+        let token = [
+            settings.sortMode.label, String(settings.sortAscending), pipeline.sortPausedMessage ?? "",
+            pipeline.filterAccessibilityValue, String(filterActive), String(canFilter), String(folds), String(floating),
+            String(describing: lastPlacement),
+        ]
+        guard token != toolsToken else { return }
+        toolsToken = token
+        let highlighted = sortCustomized || filterActive
+        var built: [UKPageTool] = []
+        if folds {
+            let sort = UIAction(title: "Sort…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.presentSort() }
+            sort.accessibilityIdentifier = "fst.songs.tools.sort"
+            var children: [UIMenuElement] = [sort]
+            if canFilter {
+                let filter = UIAction(title: "Filter…", image: UIImage(systemName: "line.3.horizontal.decrease")) { [weak self] _ in self?.presentFilter() }
+                filter.accessibilityIdentifier = "fst.songs.tools.filter"
+                children.append(filter)
+            }
+            let item = UIBarButtonItem(title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: children))
+            item.preferredMenuElementOrder = .fixed
+            item.tintColor = highlighted ? BrandUIColors.gold : BrandUIColors.accentBlue
+            item.accessibilityLabel = "Sort and Filter"
+            item.accessibilityIdentifier = "fst.songs.tools"
+            built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+        } else {
+            let sort = UIBarButtonItem(
+                title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
             )
-            updateFilterActions(
-                bottomFilterActions, preferLabels: labels,
-                canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
-                sortActive: sortCustomized, filterActive: filterActive,
-                bookWidth: bottomField.bookActionWidth, companionField: bottomField
-            )
+            sort.accessibilityLabel = "Sort"
+            sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
+                + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
+            sort.accessibilityIdentifier = "fst.songs.sort"
+            sort.tintColor = sortCustomized ? BrandUIColors.gold : BrandUIColors.accentBlue
+            built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
+            if canFilter {
+                let filter = UIBarButtonItem(
+                    title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"),
+                    primaryAction: UIAction { [weak self] _ in self?.presentFilter() }
+                )
+                filter.accessibilityLabel = "Filter Songs"
+                filter.accessibilityValue = pipeline.filterAccessibilityValue
+                filter.accessibilityIdentifier = "fst.songs.filter"
+                filter.tintColor = filterActive ? BrandUIColors.gold : BrandUIColors.accentBlue
+                built.append(UKPageTool(order: PageToolOrder.secondary, item: filter))
+            }
         }
+        tools = built
+        ukPageToolsDidChange()
     }
 
     private func updateFilterActions(
         _ actions: UKSongsFilterActions, preferLabels: Bool,
         canFilter: Bool, sortValue: String, filterValue: String,
         sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil,
-        companionField: UKBottomSearchField? = nil
+        companionField: UKBottomSearchField
     ) {
         var showLabels = false
         if preferLabels {
@@ -845,13 +872,13 @@ extension UKSongsViewController {
             if let bookWidth {
                 showLabels = width <= bookWidth
             } else {
-                let editable = companionField?.editableWidth(reserving: width) ?? actions.editableWidth(reserving: width)
+                let editable = companionField.editableWidth(reserving: width)
                 showLabels = editable >= UKSongsFilterActions.minimumFieldWidth
             }
         }
         actions.update(showLabels: showLabels, canFilter: canFilter, sortValue: sortValue,
                        filterValue: filterValue, sortActive: sortActive, filterActive: filterActive)
-        companionField?.trailingActionWidth = actions.intrinsicContentSize.width
+        companionField.trailingActionWidth = actions.intrinsicContentSize.width
         actions.refreshPresentation()
     }
 

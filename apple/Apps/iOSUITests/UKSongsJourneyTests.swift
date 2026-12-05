@@ -60,7 +60,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
-    /// Checks R31's separate 44 pt actions, with painted text as the compact/wide oracle.
+    /// Checks R31's Duo bottom-row 44 pt actions, with painted text as the compact/wide oracle.
     @MainActor
     private func assertInlineFilterActions(
         in app: XCUIApplication, field: XCUIElement, wide: Bool,
@@ -110,42 +110,6 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(
             leadingFrame.maxX, trailingFrame.minX + 0.1,
             "\(leading.label) overlaps \(trailing.label): \(leadingFrame) / \(trailingFrame)",
-            file: file, line: line
-        )
-    }
-
-    /// Checks the native Clear remains inside the managed field, before the glass actions.
-    @MainActor
-    private func assertManagedClear(
-        _ clear: XCUIElement, before sort: XCUIElement, in field: XCUIElement,
-        file: StaticString = #filePath, line: UInt = #line
-    ) {
-        let clearFrame = clear.frame
-        let fieldFrame = field.frame
-        let geometry = XCTAttachment(string: "Field: \(fieldFrame), Clear: \(clearFrame), Sort: \(sort.frame)")
-        geometry.name = "songs-managed-clear-geometry"
-        geometry.lifetime = .keepAlways
-        add(geometry)
-        XCTAssertTrue(clear.isHittable, "Managed Clear Search is not hittable", file: file, line: line)
-        assertInlineActionsDoNotOverlap(clear, sort, file: file, line: line)
-        XCTAssertGreaterThanOrEqual(
-            clearFrame.minX, fieldFrame.minX - 0.5,
-            "Managed Clear Search left the field: \(clearFrame) / \(fieldFrame)",
-            file: file, line: line
-        )
-        XCTAssertLessThanOrEqual(
-            clearFrame.maxX, fieldFrame.maxX + 0.5,
-            "Managed Clear Search left the field's trailing edge: \(clearFrame) / \(fieldFrame)",
-            file: file, line: line
-        )
-        XCTAssertGreaterThanOrEqual(
-            clearFrame.minY, fieldFrame.minY - 0.5,
-            "Managed Clear Search left the field's top edge: \(clearFrame) / \(fieldFrame)",
-            file: file, line: line
-        )
-        XCTAssertLessThanOrEqual(
-            clearFrame.maxY, fieldFrame.maxY + 0.5,
-            "Managed Clear Search left the field's bottom edge: \(clearFrame) / \(fieldFrame)",
             file: file, line: line
         )
     }
@@ -260,31 +224,6 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertEqual(filter.value as? String, "No filters")
         assertTarget(sort, "Sort")
         assertTarget(filter, "Filter")
-        #if FST_UIKIT_PORT
-        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        assertInlineFilterActions(in: app, field: field, wide: false)
-
-        field.tap()
-        field.typeText("Pulse")
-        let clear = field.buttons.matching(
-            NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
-        ).firstMatch
-        XCTAssertTrue(clear.waitForExistence(timeout: 5), "The system field did not expose Clear")
-        XCTAssertTrue(["Clear text", "Clear"].contains(clear.label), "Managed Clear name: \(clear.label)")
-        XCTAssertEqual(field.value as? String, "Pulse")
-        assertInlineFilterActions(in: app, field: field, wide: false)
-        assertManagedClear(clear, before: sort, in: field)
-        clear.tap()
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
-            let value = field.value as? String ?? ""
-            let empty = value.isEmpty || value == field.placeholderValue
-            return !clear.exists && empty && sort.isHittable && filter.isHittable
-        }, "Clear Search did not empty Filter Songs and restore its actions")
-        let value = field.value as? String ?? ""
-        XCTAssertTrue(value.isEmpty || value == field.placeholderValue, "Cleared Filter Songs kept '\(value)'")
-        assertInlineFilterActions(in: app, field: field, wide: false)
-        #endif
     }
 
     /// The native header leaves the first song named, reachable and actionable.

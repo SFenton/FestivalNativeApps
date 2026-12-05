@@ -382,8 +382,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        // Exclude the rounded ends and rim. Use coverage so the inline actions and prompt
-        // can paint over the opaque sRGB (11, 18, 32) fill without changing the material verdict.
+        // Sample the trailing half, clear of the prompt.
         let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
         let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
             max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12
@@ -425,19 +424,22 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(field.exists, "Filter Songs field disappeared")
     }
 
-    /// Sort and Filter stay reachable in their row while Songs scrolls and the tab bar
-    /// minimizes. Profile remains in the header, separate from the page actions.
+    /// Issue #92, #632: Sort and Filter float above the tab bar, not in the navigation
+    /// bar, and stay reachable while the Songs list scrolls; the pinned Filter Songs field
+    /// remains present for local filtering. Issue #300: the row shows the same items
+    /// while the tab bar minimizes (no fold mid-scroll), and Profile stays the navigation
+    /// bar's trailing button.
     ///
     /// Needs a catalogue that scrolls (`TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL`, as for
     /// ``testScrollingBackToTopNearTheTopStaysResponsive``); skips on the two-song fixture.
     @MainActor
-    func testSongsActionsStayReachableWhileScrolled() throws {
+    func testToolsStayFloatingWhileScrolled() throws {
         continueAfterFailure = false
         try assertToolsWhileScrolled(profile: false, tools: ["fst.songs.sort", "fst.songs.filter"])
         try assertToolsWhileScrolled(profile: true, tools: ["fst.songs.sort", "fst.songs.filter"])
     }
 
-    /// Launch the scrolling catalogue and check the Songs tools stay with their row.
+    /// Launch the scrolling catalogue and check the Songs tools stay in the floating row.
     ///
     /// - Parameters:
     ///   - profile: Launch with the fixture player selected.
@@ -464,26 +466,6 @@ final class SongsChromeJourneyTests: XCTestCase {
         let field = app.searchFields["Filter Songs"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         let who = profile ? "profile" : "anonymous"
-        #if FST_UIKIT_PORT
-        func assertInline(_ state: String) {
-            XCTAssertTrue(app.buttons["fst.shell.profile"].isHittable, "\(who): Profile left the header \(state)")
-            XCTAssertTrue(field.isHittable, "\(who): Filter Songs left the header \(state)")
-            for id in tools {
-                let matches = app.buttons.matching(identifier: id)
-                XCTAssertEqual(matches.count, 1, "\(who): expected one \(id) \(state)")
-                let tool = matches.firstMatch
-                XCTAssertTrue(tool.isHittable, "\(who): \(id) not hittable \(state)")
-                XCTAssertEqual(tool.frame.midY, field.frame.midY, accuracy: 3, "\(who): \(id) left the field row")
-                XCTAssertTrue(tool.frame.intersects(field.frame), "\(who): \(id) left the field accessory")
-                XCTAssertGreaterThanOrEqual(tool.frame.width, 43.5, "\(id) slot under 44 pt")
-                XCTAssertGreaterThanOrEqual(tool.frame.height, 43.5, "\(id) slot under 44 pt")
-            }
-        }
-        assertInline("at the top")
-        app.swipeUp()
-        assertInline("while scrolled")
-        SongsUITestSupport.record(app, name: "songs-tools-inline-\(who)")
-        #else
         let accessory = app.descendants(matching: .any).matching(identifier: "fst.page-tools").firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 5), "\(who): floating page tools missing")
         func assertFloating(_ ids: [String], _ state: String) {
@@ -512,7 +494,6 @@ final class SongsChromeJourneyTests: XCTestCase {
         assertFloating(tools, "while scrolled")
         XCTAssertTrue(field.exists, "\(who): Filter Songs hid while scrolled")
         SongsUITestSupport.record(app, name: "songs-tools-floating-\(who)")
-        #endif
     }
 
     /// Reversing the sort re-orders the list and shows it from the top: the new first

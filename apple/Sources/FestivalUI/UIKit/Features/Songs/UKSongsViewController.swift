@@ -84,6 +84,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
+    var tools: [UKPageTool] = []
+    var toolsToken: [String] = []
     struct GridFit: Equatable {
         let columns: Int
         let band: HingeBand?
@@ -129,9 +131,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private var pageTopScrollEdge: UKScrollEdge?
     var bottomEdge: UKScrollEdge?
     var bottomField: UKBottomSearchField?
-    let systemFilterActions = UKSongsFilterActions()
     var bottomFilterActions: UKSongsFilterActions?
-    var inlineFilterRow: UKSongsInlineSearchRow?
     let searchController = UISearchController(searchResultsController: nil)
     let rowHeightMeasurer = UKSongRowHeightMeasurer()
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
@@ -286,7 +286,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if (widthChanged || bandChanged) && (session.selectedPlayer != nil || session.selectedBand != nil) {
             reconfigureRows()
         }
-        updateTools(pipeline: makePipeline())
     }
 
     private var lastLayoutWidth: CGFloat = 0
@@ -393,7 +392,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func applyPreset(instrument preset: Instrument?) {
         instrument = preset
         searchController.searchBar.text = ""
-        inlineFilterRow?.text = ""
         bottomField?.text = ""
         searchTask?.cancel()
         searchText = ""
