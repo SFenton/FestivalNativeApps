@@ -301,6 +301,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             reconfigureRows()
             scrollChromeNeedsTextSizeUpdate = true
             view.setNeedsLayout()
+            // Wait one turn so the headers' and rows' `UKFontRefresh` handlers apply the
+            // new fonts before the layout re-measures them; once per text-size change.
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.collectionView.collectionViewLayout.invalidateLayout()

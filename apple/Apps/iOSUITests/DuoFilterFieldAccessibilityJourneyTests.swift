@@ -20,8 +20,7 @@ import XCTest
 ///   which empties it;
 /// - the system audit (hit region, description, Dynamic Type, clipping) reports nothing
 ///   on the field or Clear Search;
-/// - flat in portrait, where page tools float above the tab bar (issue #633), the field
-///   stacks above the 44 pt floating Sort and Filter buttons instead of covering them.
+/// - Sort and Filter follow the field as standalone 44 pt controls (page-tools R31/D22).
 ///
 /// HIG Accessibility: iOS default control size 44×44 pt; "Provide VoiceOver descriptions
 /// for all interface elements". HIG Designing for iPhone Duo: "use reserved-region APIs to
@@ -254,7 +253,9 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             let sharesActionRow = sort.exists && filter.exists
                 && sort.frame.minX >= frame.maxX - 0.5
                 && filter.frame.minX >= sort.frame.maxX - 0.5
-            if fold == nil, sharesActionRow { return true }
+            if fold == nil {
+                return sharesActionRow && frame.minX < window.midX - 40 && filter.frame.maxX > window.midX + 40
+            }
             if let fold {
                 let split = sharesActionRow
                     && frame.maxX < CGFloat(fold) - Self.foldHalfWidth
@@ -262,7 +263,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
                     && filter.frame.minX > CGFloat(fold) + Self.foldHalfWidth
                 if split { return true }
                 if sharesActionRow, frame.minX < CGFloat(fold) - Self.foldHalfWidth,
-                   filter.frame.maxX > CGFloat(fold) + Self.foldHalfWidth {
+                   frame.maxX > CGFloat(fold) + Self.foldHalfWidth {
                     return true
                 }
                 if onRightPage(frame) { return frame.minX > CGFloat(fold) + 12 }
@@ -302,7 +303,13 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         // whole capsule as the field's frame.
         XCTAssertGreaterThan(clear.frame.midX, element.frame.midX, "\(label): Clear Search \(clear.frame) is not trailing the field \(element.frame)")
         XCTAssertLessThanOrEqual(clear.frame.maxX, window.maxX, "\(label): Clear Search \(clear.frame) leaves the window")
-        if let fold { XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold") }
+        if let fold {
+            if element.frame.maxX < CGFloat(fold) - Self.foldHalfWidth {
+                XCTAssertLessThan(clear.frame.maxX, CGFloat(fold) - Self.foldHalfWidth, "\(label): Clear Search \(clear.frame) crosses the fold")
+            } else {
+                XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold")
+            }
+        }
         let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
             .map(\.identifier)
         XCTAssertEqual(order, [Self.field, Self.clear], "\(label): reading order \(order)")
