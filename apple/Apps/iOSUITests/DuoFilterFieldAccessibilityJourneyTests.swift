@@ -278,9 +278,13 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
         let placed = NSPredicate { _, _ in
             let frame = element.frame
+            let sharesActionRow = sort.exists && filter.exists
+                && sort.frame.minX >= frame.maxX - 0.5
+                && filter.frame.minX >= sort.frame.maxX - 0.5
+            if fold == nil, sharesActionRow { return true }
             if let fold {
-                let split = frame.maxX < CGFloat(fold) - Self.foldHalfWidth
-                    && sort.exists && filter.exists
+                let split = sharesActionRow
+                    && frame.maxX < CGFloat(fold) - Self.foldHalfWidth
                     && sort.frame.minX > CGFloat(fold) + Self.foldHalfWidth
                     && filter.frame.minX > CGFloat(fold) + Self.foldHalfWidth
                 if split { return true }
