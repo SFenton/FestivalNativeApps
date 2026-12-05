@@ -626,9 +626,11 @@ final class UKRankingRowView: UIView {
     private func fitValuesLine() {
         let stacked = !accessibilityLine.isHidden
         let available = bounds.width - UKLeaderboardMetrics.horizontalPadding * 2
-        let needed = songsSlot.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-            + Self.valuesSpacing * 2 + 8 + ratingColumn.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-        let shares = !stacked || available <= 0 || needed <= available
+        let shares = !stacked || available <= 0 || {
+            songsSlot.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+                + Self.valuesSpacing * 2 + 8
+                + ratingColumn.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width <= available
+        }()
         let axis: NSLayoutConstraint.Axis = shares ? .horizontal : .vertical
         guard valuesLine.axis != axis || valuesGap.isHidden == shares else { return }
         valuesLine.axis = axis
