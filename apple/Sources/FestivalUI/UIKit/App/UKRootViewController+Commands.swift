@@ -64,7 +64,17 @@ extension UKRootViewController: UKShellCommands {
 
     @objc func ukCloseOverlay() {
         if sheetOpen, drawer != nil { dismissDrawer(); return }
+        if let sheet = frontSheet { sheet.close(); return }
         if !searchActive { closeDetail() }
+    }
+
+    /// The Festival sheet in front of the window, when nothing (an alert) covers it: the
+    /// menu bar's Close reaches the root when no responder inside the sheet is first.
+    var frontSheet: UKSheetNavigationController? {
+        var front = presentedViewController
+        while let next = front?.presentedViewController { front = next }
+        guard let sheet = front as? UKSheetNavigationController, !sheet.isBeingDismissed else { return nil }
+        return sheet
     }
 
     @objc func ukOpenWebsite() {
@@ -96,7 +106,8 @@ extension UKRootViewController: UKShellCommands {
         case #selector(ukShowNavigation):
             return !sheetOpen && presentation.navigation == .flyout
         case #selector(ukCloseOverlay):
-            return drawer != nil || (!sheetOpen && splitOpenSections.contains(selected) && !searchActive)
+            return drawer != nil || frontSheet != nil
+                || (!sheetOpen && splitOpenSections.contains(selected) && !searchActive)
         case #selector(ukNextSection), #selector(ukPreviousSection):
             return !sheetOpen && (UKQuickLinksRegistry.shared.front?.isAvailable ?? false)
         default:

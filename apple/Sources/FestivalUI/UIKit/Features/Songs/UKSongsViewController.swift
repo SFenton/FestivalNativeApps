@@ -102,6 +102,22 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var quickLinksKey: [String] = []
     var teleporting = false
     var debugPushed = false
+    var debugParked = false
+    /// The pinned-heading fade most recently applied to visible and newly reused rows.
+    var sectionFadeEdge: CGFloat?
+    var sectionFadeVisibleTop: CGFloat = 0
+    var sectionFadeDepth: CGFloat = 0
+    /// Moves the list for the large-title rest check and the Debug park (issue #560).
+    let titleNudger = ListScrollNudger()
+    /// Finishes a large title's part-way collapse once the list rests (issue #560).
+    lazy var titleRest = LargeTitleRestWatch(
+        isInteracting: { [weak self] in self?.titleNudger.isInteracting ?? false },
+        settle: { [weak self] target in
+            if self?.titleNudger.settleLargeTitle(at: target) == true {
+                MainThreadStallMonitor.count("songs.largeTitle.settle")
+            }
+        }
+    )
     lazy var collectionView = UKScrollReflowCollectionView(frame: .zero, collectionViewLayout: makeLayout())
     var dataSource: UICollectionViewDiffableDataSource<UKSongsSectionID, UKSongsItem>!
     let indexView = UKSongSectionIndexView()
@@ -222,6 +238,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         installFilterPlacement()
         #if DEBUG
         startDebugPush()
+        startDebugPark()
         #endif
     }
 
@@ -245,6 +262,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         super.viewDidLayoutSubviews()
         layoutNavigationNotice(in: ukWindowLayout)
         layoutChrome()
+        if scrollChromeNeedsTextSizeUpdate {
+            scrollChromeNeedsTextSizeUpdate = false
+            updateScrollChrome()
+        }
         let width = collectionView.bounds.width
         let widthChanged = width != lastLayoutWidth
         let band = profilePanelFoldBand
@@ -274,12 +295,15 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private var lastProfilePanelFoldBand: HingeBand?
     private var lastSongGridFoldBand: HingeBand?
     private var lastNoticeFoldReserve: CGFloat = 0
+    private var scrollChromeNeedsTextSizeUpdate = false
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             collectionView.collectionViewLayout.invalidateLayout()
             reconfigureRows()
+            scrollChromeNeedsTextSizeUpdate = true
+            view.setNeedsLayout()
         }
         if previous?.accessibilityContrast != traitCollection.accessibilityContrast {
             refreshScrollChromePolicy()
@@ -292,6 +316,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
+        collectionView.showsHorizontalScrollIndicator = false
+        titleNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
         collectionView.keyboardDismissMode = .onDrag

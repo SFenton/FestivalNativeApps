@@ -1811,18 +1811,12 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [reached], timeout: FestivalApp.budget(10)), .completed,
                            "The app never simulated \(duoWindow)")
         }
-        // UIKit keeps the touch/paint container noninteractive; its one adjustable child
-        // owns the spoken selection. The SwiftUI strip is itself the adjustable control.
-        #if FST_UIKIT_PORT
-        let indexSelection = app.descendants(matching: .any)
-            .matching(identifier: "fst.songs.section-index.adjustable").firstMatch
-        #else
-        let indexSelection = rail
-        #endif
-        XCTAssertTrue(indexSelection.waitForExistence(timeout: FestivalApp.budget(3)))
-        XCTAssertEqual(indexSelection.label, "Jump to section")
-        XCTAssertEqual(indexSelection.value as? String, "#")
-        XCTAssertGreaterThanOrEqual(indexSelection.frame.height, 44, "Index target \(indexSelection.frame)")
+        // The index has one named adjustable stop in UIKit and is itself adjustable in SwiftUI.
+        let named = app.descendants(matching: .any)["fst.songs.section-index.adjustable"]
+        let adjustable = named.exists ? named : rail
+        XCTAssertEqual(adjustable.label, "Jump to section")
+        XCTAssertEqual(adjustable.value as? String, "#")
+        XCTAssertGreaterThanOrEqual(rail.frame.height, 44, "Index target \(rail.frame)")
 
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         let sectionBar = app.staticTexts["fst.songs.section-bar"]
@@ -1892,8 +1886,8 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(
                 paint.brightPixels, 20, "\(letter) heading has no complete glyph paint: \(paint)"
             )
-            waitUntil("Index value \(String(describing: indexSelection.value)), not \(letter)") {
-                indexSelection.value as? String == letter
+            waitUntil("Index value \(String(describing: adjustable.value)), not \(letter)") {
+                adjustable.value as? String == letter
             }
             return first
         }

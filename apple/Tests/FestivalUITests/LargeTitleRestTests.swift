@@ -74,6 +74,22 @@ private func collapsedOnce() -> LargeTitleRest {
     #expect(flat.restingOffset(offsetY: 30, topInset: 52) == nil)
 }
 
+/// Flung past its top, the List reports the stretched title's larger inset for a frame with
+/// its offset at the top (#710). Coming to rest at the top with the title open restores the
+/// expanded inset, so a later part-way rest still settles; a rest closed at the top (an
+/// A–Z jump to "#") keeps it.
+@Test func restAtTheTopReplacesAStretchedInset() {
+    var rest = collapsedOnce()
+    rest.update(offsetY: -expanded - 17, topInset: expanded + 17, containerWidth: 402)
+    #expect(rest.restingOffset(offsetY: -207, topInset: expanded) == nil)
+    rest.rested(offsetY: -expanded, topInset: expanded)
+    #expect(rest.expandedInset == expanded)
+    #expect(rest.restingOffset(offsetY: -207, topInset: expanded) == -expanded)
+    rest.rested(offsetY: -collapsed, topInset: collapsed)
+    rest.rested(offsetY: -150, topInset: expanded)
+    #expect(rest.expandedInset == expanded)
+}
+
 /// A new width (rotation, window resize) forgets both insets; zero or non-finite samples
 /// are ignored.
 @Test func widthChangeAndBadSamplesReset() {

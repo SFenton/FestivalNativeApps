@@ -1297,15 +1297,16 @@ enum SongsUITestSupport {
     ///   - app: Foreground app.
     /// - Returns: `true` when nothing at the bottom of the window can take its taps.
     @MainActor
-    private static func clearsBottomChrome(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+    static func clearsBottomChrome(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         let window = app.windows.firstMatch.frame
         var limit = window.maxY
         let tools = app.descendants(matching: .any).matching(identifier: "fst.page-tools").firstMatch
         if tools.exists, !tools.frame.isEmpty, tools.frame.minY > window.midY {
             limit = min(limit, tools.frame.minY)
         }
+        // iPad's tab bar sits at the top of the window, above the content.
         let tabs = app.tabBars.firstMatch
-        if tabs.exists { limit = min(limit, tabs.frame.minY) }
+        if tabs.exists, tabs.frame.minY > window.midY { limit = min(limit, tabs.frame.minY) }
         return element.frame.maxY <= limit
     }
 

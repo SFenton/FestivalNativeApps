@@ -88,11 +88,24 @@ enum ShellUITestSupport {
             direct.tap()
             return
         }
-        let more = app.buttons.matching(identifier: "BottomOverflowBarButtonItem").firstMatch
+        let more = overflowButton(in: app)
         XCTAssertTrue(more.waitForExistence(timeout: 10), "No \(identifier) or toolbar overflow", file: file, line: line)
         more.tap()
         let entry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", identifier, labels)).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "The overflow has no \(identifier) entry", file: file, line: line)
         entry.tap()
+    }
+
+    /// The bar's More button: the bottom toolbar's, or the navigation bar's where the
+    /// UIKit shell collapses Open Navigation into it (the folded iPhone Duo window with a
+    /// profile, `UKRootChrome.install`).
+    ///
+    /// - Parameter app: The running app.
+    /// - Returns: The first overflow button.
+    @MainActor
+    static func overflowButton(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"])
+        ).firstMatch
     }
 }

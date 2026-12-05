@@ -42,6 +42,11 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     private let label = UILabel()
     private var listIdentifier = ""
     private var appearanceObserver: UKAccessibilityObserver?
+    private var fontRefresh: UKFontRefresh?
+    /// Width kept clear of the A–Z rail beyond the 20 pt margin.
+    var trailingReserve: CGFloat = 0 {
+        didSet { if trailingReserve != oldValue { setNeedsLayout() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -58,10 +63,19 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
             self.refreshPaint()
         }
         refreshPaint()
+        fontRefresh = UKFontRefresh(self) { [weak self] in
+            self?.label.font = UKFont.font(.subheadline, weight: .bold)
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The title text's own frame, matching the pinned supplementary's painted bounds.
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(label.frame, in: self) }
+        set { super.accessibilityFrame = newValue }
+    }
 
     /// Sets the title.
     func configure(group: SongsListGroup) {
@@ -108,14 +122,19 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        let text = label.sizeThatFits(CGSize(width: layoutAttributes.size.width - 40, height: .greatestFiniteMagnitude))
+        let text = label.sizeThatFits(
+            CGSize(width: layoutAttributes.size.width - 40 - trailingReserve, height: .greatestFiniteMagnitude)
+        )
         attributes.size.height = ceil(text.height) + Self.topPadding + Self.bottomPadding
         return attributes
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 20, y: Self.topPadding, width: max(0, bounds.width - 40), height: max(0, bounds.height - Self.topPadding - Self.bottomPadding))
+        label.frame = CGRect(
+            x: 20, y: Self.topPadding, width: max(0, bounds.width - 40 - trailingReserve),
+            height: max(0, bounds.height - Self.topPadding - Self.bottomPadding)
+        )
     }
 }
 
@@ -967,6 +986,16 @@ final class UKSongSectionIndexView: UIView {
         return points / 11
     }
 
+    /// The rail's semibold letter font at the current Dynamic Type size.
+    static func letterFont(size: CGFloat, traits: UITraitCollection) -> UIFont {
+        let metrics = UIFontMetrics(forTextStyle: .caption2)
+        let unit = metrics.scaledValue(for: size, compatibleWith: traits)
+        let base = unit > 0 ? size * size / unit : size
+        return metrics.scaledFont(
+            for: UIFont.systemFont(ofSize: base, weight: .semibold), compatibleWith: traits
+        )
+    }
+
     /// The rail's width for a text size.
     static func width(for category: UIContentSizeCategory) -> CGFloat {
         (SongSectionIndexScrubber.baseWidth * scale(for: category)).rounded()
@@ -983,8 +1012,7 @@ final class UKSongSectionIndexView: UIView {
         self.sections = sections
         let category = traitCollection.preferredContentSizeCategory
         let scale = Self.scale(for: category)
-        let font = UKFont.font(.caption2, weight: .semibold)
-        let sized = UIFont(descriptor: font.fontDescriptor, size: 11 * scale)
+        let sized = Self.letterFont(size: 11 * scale, traits: traitCollection)
         let displayScale = max(1, traitCollection.displayScale)
         labelHeight = ceil(sized.lineHeight * displayScale) / displayScale
         let limit = SongSectionIndexScrubber.heightLimit(labelCount: sections.count, labelHeight: labelHeight, scale: scale)
@@ -994,6 +1022,7 @@ final class UKSongSectionIndexView: UIView {
         while labels.count < entries.count {
             let label = UILabel()
             label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = true
             card.contentView.addSubview(label)
             labels.append(label)
         }

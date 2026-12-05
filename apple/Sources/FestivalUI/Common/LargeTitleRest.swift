@@ -52,6 +52,21 @@ struct LargeTitleRest: Equatable {
         }
     }
 
+    /// Fold in where the List came to rest. At its top with the title open, the resting
+    /// inset is the expanded title's: it replaces a larger one learned from a moving sample.
+    /// A List flung past its top stretches the title, and for a frame UIKit reports that
+    /// stretched inset with the offset at the top (#710); kept, it hid every later part-way
+    /// rest from ``restingOffset(offsetY:topInset:)``.
+    ///
+    /// - Parameters:
+    ///   - offsetY: The resting vertical content offset.
+    ///   - topInset: The resting top content inset.
+    mutating func rested(offsetY: CGFloat, topInset: CGFloat) {
+        guard offsetY.isFinite, topInset.isFinite, abs(offsetY + topInset) < Self.tolerance,
+              let collapsedInset, topInset > collapsedInset + Self.tolerance else { return }
+        expandedInset = topInset
+    }
+
     /// The content offset a List resting at `offsetY` must move to, or `nil` when it
     /// already rests at an end of the large title's collapse.
     ///
@@ -148,7 +163,9 @@ final class LargeTitleRestWatch {
                 try? await Task.sleep(for: delay)
                 guard let self, !Task.isCancelled, self.phaseIdle else { return }
                 if self.isInteracting() { continue }
-                guard let latest = self.latest, let target = self.decision.restingOffset(
+                guard let latest = self.latest else { return }
+                self.decision.rested(offsetY: latest.offsetY, topInset: latest.topInset)
+                guard let target = self.decision.restingOffset(
                     offsetY: latest.offsetY, topInset: latest.topInset
                 ) else { return }
                 self.settle(target)

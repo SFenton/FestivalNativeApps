@@ -288,6 +288,11 @@ struct UKCardViewTests {
 
     @Test("The next grouped card can prefetch a page only after forward scrolling settles")
     func settledGroupedCardsPrefetchBeforeNextFlick() async throws {
+        let key = SuggestionFilterSettings.storageKey
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: key)
+        defaults.set(try SuggestionFilterSettings.defaults().encoded(), forKey: key)
+        defer { defaults.set(saved, forKey: key) }
         let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
         defer { window.isHidden = true }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)

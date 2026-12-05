@@ -147,8 +147,10 @@ final class UKSuggestionStatusChips: UIView {
 
 /// One flat row inside a category's material card (``SuggestionSongRowView``): album art,
 /// title and "artist · year", then the category's metadata. On a compact width the metadata
-/// wraps to a right-aligned second line (web `twoRow`). One button element opening the song.
-final class UKSuggestionSongRowView: UIControl {
+/// wraps to a right-aligned second line (web `twoRow`). One button element opening the song;
+/// a `UIButton`, so XCUITest lists its title and subtitle as the row's static texts (#710),
+/// as it does for ``UKSongLeaderboardEntryRowView``.
+final class UKSuggestionSongRowView: UIButton {
     enum Presentation {
         case live
         case guide(allowsArtwork: Bool)
@@ -181,6 +183,8 @@ final class UKSuggestionSongRowView: UIControl {
     private var metaSize: CGSize = .zero
     private var stacksMetadata = false
     private var spokenMetadata: [String] = []
+    /// Whether this row owns the compact hand-laid hierarchy with a width-independent height.
+    var hasCompactIntrinsicHeight: Bool { compactInfo != nil }
     static let artworkSide: CGFloat = 44
     private static let labelSpacing: CGFloat = 2
     private static let inlineSpacing: CGFloat = 12

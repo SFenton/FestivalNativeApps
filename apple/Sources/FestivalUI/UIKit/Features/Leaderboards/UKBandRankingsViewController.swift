@@ -130,14 +130,20 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
 
     var ukPageTools: [UKPageTool] {
         var tools: [UKPageTool] = []
+        if !lastFitKey.isEmpty, !lastFitKey.hasSuffix("|\(verticalBar)") {
+            // The shell re-reads tools when its window layout changes, which can follow the
+            // board's own layout pass: lay out again so the pill follows the bar (#710).
+            boardView.setNeedsLayout()
+        }
         if verticalBar {
-            let item = UIBarButtonItem(
-                title: bandType.label, image: UIImage(systemName: "person.3.fill"), primaryAction: nil, menu: bandTypeMenu()
-            )
-            item.accessibilityIdentifier = "fst.band-rankings.band-type-menu"
-            item.accessibilityLabel = "Band size"
-            item.accessibilityValue = bandType.label
-            item.tintColor = UKBoardMenus.bandTypeRailTint
+            // One rail item for the page's life (as Song Band Leaderboard's): a fresh item on
+            // every chrome refresh dropped taps and closed its open menu. A trailing pane needs
+            // fresh items when UIKit attaches its rail.
+            let item = ukIsSplitSubPage ? makeBandTypeRailItem() : bandTypeRailItem
+            if item.title != bandType.label {
+                item.title = bandType.label
+                item.accessibilityValue = bandType.label
+            }
             tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
         }
         if experimental {
@@ -147,6 +153,19 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             tools.append(UKPageTool(order: verticalBar ? PageToolOrder.secondary : PageToolOrder.primary, item: item))
         }
         return tools
+    }
+
+    private lazy var bandTypeRailItem = makeBandTypeRailItem()
+
+    private func makeBandTypeRailItem() -> UIBarButtonItem {
+        let item = UIBarButtonItem(
+            title: bandType.label, image: UIImage(systemName: "person.3.fill"), primaryAction: nil, menu: bandTypeMenu()
+        )
+        item.accessibilityIdentifier = "fst.band-rankings.band-type-menu"
+        item.accessibilityLabel = "Band size"
+        item.accessibilityValue = bandType.label
+        item.tintColor = UKBoardMenus.bandTypeRailTint
+        return item
     }
 
     private func bandTypeMenu() -> UIMenu {
@@ -162,6 +181,11 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         bandType = size
         page = 1
         board = nil
+        // The rail's single-selection menu already shows a choice made in it; one made
+        // elsewhere (the pill, the page menu) needs a new menu.
+        if (bandTypeRailItem.menu?.selectedElements.first as? UIAction)?.title != size.label {
+            bandTypeRailItem.menu = bandTypeMenu()
+        }
         ukSetPageTitle("\(bandType.label) Rankings")
         ukPageToolsDidChange()
         startLoad()
@@ -310,7 +334,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
         if bar.superview == nil {
-            chrome.addArrangedSubview(ukPadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
         }
     }
 }

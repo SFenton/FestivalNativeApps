@@ -133,7 +133,12 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         tap.delegate = self
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
-        NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(keyboardWillHide),
+            name: UIResponder.keyboardWillHideNotification, object: nil
+        )
+        center.addObserver(
             self, selector: #selector(keyboardDidHide),
             name: UIResponder.keyboardDidHideNotification, object: nil
         )
@@ -355,6 +360,11 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     @objc private func focusField() {
         field.becomeFirstResponder()
+    }
+
+    @objc private func keyboardWillHide(_ notification: Notification) {
+        keyboardActive = false
+        refreshPlacement(keyboardActive: false)
     }
 
     @objc private func keyboardDidHide(_ notification: Notification) {

@@ -205,7 +205,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     /// The list.
     let collectionView: UKScrollReflowCollectionView
     /// The bottom chrome: the player's footer, then the pager. Empty hides the fade.
-    let chrome = UIStackView()
+    let chrome = UKChromeContainerStack()
     private let listHost = UIView()
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
     private var bottomEdge: UKScrollEdge?
@@ -320,6 +320,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         chrome.spacing = 0
         chrome.alignment = .fill
         chrome.translatesAutoresizingMaskIntoConstraints = false
+        chrome.scrollTarget = collectionView
         addSubview(chrome)
         #if DEBUG
         if probesMaterials {

@@ -673,14 +673,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             hasFooter: hasFooter, hasPager: board != nil
         )
         if let footer {
-            chrome.addArrangedSubview(ukPadded(footer, UIEdgeInsets(top: spacing.footerTop, left: 16, bottom: spacing.footerBottom, right: 16)))
+            chrome.addArrangedSubview(ukChromePadded(footer, UIEdgeInsets(top: spacing.footerTop, left: 16, bottom: spacing.footerBottom, right: 16)))
         }
         if let board {
             let pager = self.pager ?? UKRankingsPagerView(idPrefix: "fst.full-rankings", shell: context.shell)
             self.pager = pager
             pager.onChange = { [weak self] destination in self?.go(to: destination) }
             pager.show(RankingsPagerState(page: page, totalPages: board.totalPages))
-            chrome.addArrangedSubview(ukPadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

@@ -470,6 +470,15 @@ extension UKSongsViewController {
 
     func sectionBarNeedsUpdate() { updateScrollChrome() }
 
+    /// Applies the latest pinned-heading mask state to a newly visible or reused row.
+    func applyRowSectionFade(to cell: UICollectionViewCell) {
+        guard let row = cell as? UKSongRowCell else { return }
+        row.updateSectionFade(
+            frame: cell.frame, edge: sectionFadeEdge, visibleTop: sectionFadeVisibleTop,
+            fadeDepth: sectionFadeDepth
+        )
+    }
+
     /// Updates visible Songs rows through their one pinned-heading mask owner.
     ///
     /// - Parameters:
@@ -498,12 +507,14 @@ extension UKSongsViewController {
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         quickLinks?.scrollViewDidScroll()
+        titleRest.record(
+            offsetY: collectionView.contentOffset.y, topInset: collectionView.adjustedContentInset.top,
+            width: collectionView.bounds.width
+        )
         guard presented.isList, groups != nil else {
             sectionLandingAnchor = nil
             updatePinnedHeading(section: nil)
-            Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
-            )
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
             return
         }
         preserveSectionLandingDuringCollapse()
@@ -511,9 +522,7 @@ extension UKSongsViewController {
         let scrolled = collectionView.contentOffset.y + adjustedInset > 1
         guard scrolled else {
             updatePinnedHeading(section: nil)
-            Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
-            )
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
             return
         }
         let visibleTop = collectionView.contentOffset.y + sectionPinInset
@@ -536,9 +545,7 @@ extension UKSongsViewController {
         }
         guard let pinned else {
             updatePinnedHeading(section: nil, visibleTop: clipTop, supplementaries: supplementaries)
-            Self.updateRowSectionFades(
-                in: collectionView.visibleCells, edge: nil, visibleTop: 0, fadeDepth: 0
-            )
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
             return
         }
         updatePinnedHeading(
@@ -546,9 +553,18 @@ extension UKSongsViewController {
         )
         let edge = pinned.frame.maxY
         let fade = PinnedHeaderEdgeFade.height(hardEdge: scrollChromeUsesHardEdge)
-        Self.updateRowSectionFades(
-            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop,
+        updateRowSectionFades(
+            edge: edge, visibleTop: visibleTop,
             fadeDepth: PinnedHeaderEdgeFade.depth(scrollOffset: visibleTop, fade: fade)
+        )
+    }
+
+    private func updateRowSectionFades(edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        sectionFadeEdge = edge
+        sectionFadeVisibleTop = visibleTop
+        sectionFadeDepth = fadeDepth
+        Self.updateRowSectionFades(
+            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
         )
     }
 
@@ -843,6 +859,24 @@ extension UKSongsViewController {
 
     #if DEBUG
     /// `FST_DEBUG_SONG=<title or songId>` pushes that song's page once the catalogue loads.
+    /// `FST_DEBUG_SONGS_PARK_TOP=<points>[@<seconds>|@<trigger path>]`: once the list
+    /// shows, parks it part-way through the large title's collapse (issue #560).
+    func startDebugPark() {
+        guard !debugParked, let park = SongsScrollStress.parkRequest else { return }
+        debugParked = true
+        Task { @MainActor [weak self] in
+            await SongsScrollStress.waitForPark(park)
+            for _ in 0..<200 {
+                guard let self else { return }
+                if self.presented.isList, self.collectionView.window != nil {
+                    self.titleNudger.moveContent(by: -park.points)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
     func startDebugPush() {
         guard debugPushed == false, let target = FestivalDebugLaunch.songTitleOrId else { return }
         Task { @MainActor [weak self] in
