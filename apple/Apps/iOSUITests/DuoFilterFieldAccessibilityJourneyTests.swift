@@ -288,6 +288,10 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
                     && sort.frame.minX > CGFloat(fold) + Self.foldHalfWidth
                     && filter.frame.minX > CGFloat(fold) + Self.foldHalfWidth
                 if split { return true }
+                if sharesActionRow, frame.minX < CGFloat(fold) - Self.foldHalfWidth,
+                   filter.frame.maxX > CGFloat(fold) + Self.foldHalfWidth {
+                    return true
+                }
                 if onRightPage(frame) { return frame.minX > CGFloat(fold) + 12 }
             }
             return frame.minX < window.midX - 40 && frame.maxX > window.midX + 40
