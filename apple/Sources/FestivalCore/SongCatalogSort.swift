@@ -1,29 +1,88 @@
 import Foundation
 
-/// Songs sort modes: catalogue and public-Shop modes that work without a selected
-/// profile, then the web's selected-player modes for one instrument
-/// (`INSTRUMENT_SORT_MODES`; only Score, Percentile and Stars are ported).
+/// Which Songs sort section owns a mode.
+public enum SongSortGroup: Sendable {
+    /// Catalogue and public Shop modes, offered to everyone.
+    case catalogue
+    /// Selected-player modes across visible charts.
+    case player
+    /// Modes that require one explicit chart filter.
+    case singleChart
+}
+
+/// Songs sort modes, preserving the web's persisted raw identifiers.
 public enum SongSortMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case title
     case artist
     case year
     case duration
     case shop
+    case hasFC = "hasfc"
+    case lastPlayed = "lastplayed"
     case score
+    case percentage
     case percentile
     case stars
+    case season = "seasonachieved"
+    case intensity
+    case difficulty
+    case maxDistance = "maxdistance"
+    case maxScoreDiff = "maxscorediff"
 
     public var id: String { rawValue }
 
-    /// Modes offered without a selected instrument (web `sort.mode` section).
+    /// Modes offered in the catalogue section, independent of a selected profile.
     public static let catalogueModes: [SongSortMode] = [.title, .artist, .year, .duration, .shop]
 
-    /// Selected-player modes offered once Songs shows a single instrument (web
-    /// "Filtered Instrument Sort Mode", in the web's order).
+    /// Selected-player modes offered before the filtered-instrument section.
+    public static let playerModes: [SongSortMode] = [.hasFC, .lastPlayed]
+
+    /// Modes offered for one filtered instrument, in the web's order.
+    public static let singleChartModes: [SongSortMode] = [
+        .score, .percentage, .percentile, .stars, .season, .intensity, .difficulty,
+        .maxDistance, .maxScoreDiff,
+    ]
+
+    /// Temporary compatibility alias for consumers moved in the next implementation commit.
+    @available(*, deprecated, renamed: "singleChartModes")
     public static let playerChartModes: [SongSortMode] = [.score, .percentile, .stars]
 
-    /// Whether the mode orders rows by the selected player's score on one chart.
-    public var isPlayerChartMode: Bool { Self.playerChartModes.contains(self) }
+    /// The sheet section where the mode belongs.
+    public var group: SongSortGroup {
+        switch self {
+        case .title, .artist, .year, .duration, .shop: .catalogue
+        case .hasFC, .lastPlayed: .player
+        default: .singleChart
+        }
+    }
+
+    /// Whether the comparator reads a selected-player score index.
+    public var needsScores: Bool { group != .catalogue && self != .intensity }
+
+    /// Whether the comparator needs one explicit chart filter.
+    public var needsChart: Bool { group == .singleChart }
+
+    /// Whether the comparator uses a score and catalogue maximum pair.
+    public var isMaxScoreMode: Bool { self == .maxDistance || self == .maxScoreDiff }
+
+    /// Settings metadata key governing availability and row promotion.
+    public var metadataKey: String? {
+        switch self {
+        case .score: "score"
+        case .percentage: "percentage"
+        case .percentile: "percentile"
+        case .stars: "stars"
+        case .season: "seasonachieved"
+        case .intensity: "intensity"
+        case .difficulty: "difficulty"
+        case .lastPlayed: "lastplayed"
+        default: nil
+        }
+    }
+
+    /// Temporary compatibility predicate for consumers moved in the next implementation commit.
+    @available(*, deprecated, renamed: "needsChart")
+    public var isPlayerChartMode: Bool { needsChart }
 
     /// Name the available sort without implying profile-only data exists.
     ///
@@ -35,10 +94,23 @@ public enum SongSortMode: String, CaseIterable, Codable, Sendable, Identifiable 
         case .year: "Year"
         case .duration: "Duration"
         case .shop: "Item Shop"
+        case .hasFC: "Has FC"
+        case .lastPlayed: "Last Played"
         case .score: "Score"
+        case .percentage: "Percentage"
         case .percentile: "Percentile"
         case .stars: "Stars"
+        case .season: "Season"
+        case .intensity: "Intensity"
+        case .difficulty: "Difficulty"
+        case .maxDistance: "Max Score %"
+        case .maxScoreDiff: "Max Score Diff"
         }
+    }
+
+    /// Spoken sheet label where the visual percent glyph is ambiguous.
+    public var accessibilityLabel: String {
+        self == .maxDistance ? "Max Score percent" : label
     }
 }
 
@@ -134,7 +206,62 @@ public struct SongDurationSection: Identifiable, Sendable {
     public var id: SongDurationBucket { bucket }
 }
 
-/// Sort typed catalogue fields and validated public Shop membership, never profile scores.
+/// One available, publication-matched score index as seen by Songs sorting.
+public struct SongSortScores: Sendable {
+    /// The filtered chart, or the first Settings-visible chart for Has FC.
+    public let chart: Instrument?
+    /// Settings-visible charts in service order for unfiltered Last Played.
+    public let visible: [Instrument]
+    /// Effective scores after the selected Invalid Score policy.
+    public let index: [String: [Instrument: PlayerScore]]
+
+    /// Create score-aware sort inputs without changing their provenance.
+    ///
+    /// - Parameters:
+    ///   - chart: Filtered chart, or first visible chart.
+    ///   - visible: Settings-visible charts in service order.
+    ///   - index: Effective score index for the same catalogue publication.
+    public init(
+        chart: Instrument?, visible: [Instrument],
+        index: [String: [Instrument: PlayerScore]]
+    ) {
+        self.chart = chart
+        self.visible = visible
+        self.index = index
+    }
+
+    /// Return one song's effective score on a chart.
+    ///
+    /// - Parameters:
+    ///   - songId: Catalogue song.
+    ///   - chart: Solo chart.
+    /// - Returns: The effective score when present.
+    public func score(_ songId: String, _ chart: Instrument) -> PlayerScore? {
+        index[songId]?[chart]
+    }
+
+    /// Return the score on the sort's single/default chart.
+    ///
+    /// - Parameter songId: Catalogue song.
+    /// - Returns: The effective score when a chart is available and scored.
+    public func chartScore(_ songId: String) -> PlayerScore? {
+        chart.flatMap { score(songId, $0) }
+    }
+
+    /// Find the newest play across Settings-visible charts.
+    ///
+    /// - Parameter songId: Catalogue song.
+    /// - Returns: The winning chart and its ISO timestamp, or nil.
+    public func latestPlayed(_ songId: String) -> (Instrument, String)? {
+        visible.compactMap { chart -> (Instrument, String)? in
+            let score = score(songId, chart)
+            guard let played = score?.validLastPlayedAt ?? score?.lastPlayedAt else { return nil }
+            return (chart, played)
+        }.max { $0.1 < $1.1 }
+    }
+}
+
+/// Sort typed catalogue fields, validated public Shop membership and effective player scores.
 public enum SongCatalogSort {
     /// Order catalogue rows with source ties and a stable ID for otherwise equal songs.
     ///
@@ -143,62 +270,82 @@ public enum SongCatalogSort {
     ///   - mode: Public catalogue or Item Shop sorting field selected by the user.
     ///   - ascending: Reverse all fields and title ties when false.
     ///   - shopSongIds: Validated public Shop membership, required for `.shop` even when empty.
-    ///   - chartScores: The selected player's scores on the Songs instrument, by song ID,
-    ///     from an available score index matching the catalogue; required for the
-    ///     player modes (``SongSortMode/isPlayerChartMode``) even when empty.
+    ///   - scores: Effective selected-player scores from the catalogue's publication.
+    ///   - chart: Explicit chart for Intensity when no player score index is required.
     /// - Returns: New array in the requested order, leaving its input unchanged.
     /// - Throws: `FestivalAPIError.invalidShop` if Shop sorting has no validated feed;
     ///   `FestivalAPIError.invalidPlayerProfile` if a player mode has no score index.
     public static func sorted(
         _ songs: [Song], mode: SongSortMode, ascending: Bool,
         shopSongIds: Set<String>? = nil,
-        chartScores: [String: PlayerScore]? = nil
+        scores: SongSortScores? = nil,
+        chart: Instrument? = nil
     ) throws -> [Song] {
         guard mode != .shop || shopSongIds != nil else {
             throw FestivalAPIError.invalidShop
         }
-        guard !mode.isPlayerChartMode || chartScores != nil else {
+        guard !mode.needsScores || scores != nil else {
+            throw FestivalAPIError.invalidPlayerProfile
+        }
+        let filteredChart = chart
+        let resolvedChart = chart ?? scores?.chart
+        guard !mode.needsChart || resolvedChart != nil else {
+            throw FestivalAPIError.invalidPlayerProfile
+        }
+        guard mode != .hasFC || resolvedChart != nil else {
             throw FestivalAPIError.invalidPlayerProfile
         }
         let membership = shopSongIds ?? []
-        let scores = chartScores ?? [:]
-        return songs.sorted { left, right in
-            let primary: ComparisonResult
-            switch mode {
-            case .title:
-                primary = left.title.localizedCompare(right.title)
-            case .artist:
-                primary = left.artist.localizedCompare(right.artist)
-            case .year:
-                primary = compare(left.year ?? 0, right.year ?? 0)
-            case .duration:
-                primary = compare(left.durationSeconds ?? 0, right.durationSeconds ?? 0)
-            case .shop:
-                primary = compare(
-                    membership.contains(right.songId) ? 1 : 0,
-                    membership.contains(left.songId) ? 1 : 0
-                )
-            case .score, .percentile, .stars:
-                primary = SongScoreSortKey.compare(
-                    scores[left.songId], scores[right.songId], mode: mode
-                )
-            }
-            let title = left.title.localizedCompare(right.title)
+        let prepared = songs.map { song in
+            PreparedSong(
+                song: song,
+                score: resolvedChart.flatMap { scores?.score(song.songId, $0) },
+                latestPlayed: scores?.latestPlayed(song.songId)
+            )
+        }
+        return prepared.sorted { left, right in
+            let primary = primary(
+                left, right, mode: mode, ascending: ascending,
+                membership: membership, chart: resolvedChart,
+                filteredChart: filteredChart
+            )
+            let title = left.song.title.localizedCompare(right.song.title)
             let result: ComparisonResult
             if primary != .orderedSame {
                 result = primary
             } else if title != .orderedSame || mode != .shop {
                 result = title
             } else {
-                let artist = left.artist.localizedCompare(right.artist)
+                let artist = left.song.artist.localizedCompare(right.song.artist)
                 result = artist == .orderedSame
-                    ? compare(left.year ?? 0, right.year ?? 0) : artist
+                    ? compare(left.song.year ?? 0, right.song.year ?? 0) : artist
             }
             if result == .orderedSame {
-                return ascending ? left.songId < right.songId : left.songId > right.songId
+                return ascending
+                    ? left.song.songId < right.song.songId
+                    : left.song.songId > right.song.songId
             }
             return ascending ? result == .orderedAscending : result == .orderedDescending
+        }.map { $0.song }
+    }
+
+    /// Temporary compatibility for the current Apple UI until it passes full sort inputs.
+    @available(*, deprecated, message: "Pass a SongSortScores value")
+    public static func sorted(
+        _ songs: [Song], mode: SongSortMode, ascending: Bool,
+        shopSongIds: Set<String>? = nil,
+        chartScores: [String: PlayerScore]?
+    ) throws -> [Song] {
+        let scores = chartScores.map {
+            SongSortScores(
+                chart: .lead, visible: [.lead],
+                index: $0.mapValues { [.lead: $0] }
+            )
         }
+        return try sorted(
+            songs, mode: mode, ascending: ascending,
+            shopSongIds: shopSongIds, scores: scores, chart: .lead
+        )
     }
 
     /// Group sorted Shop rows as the source's first-seen quick-link buckets.
@@ -271,12 +418,18 @@ public enum SongCatalogSort {
     ///   - chartScores: The same score map the sort used.
     /// - Returns: Nonempty buckets in first-seen order; empty for other modes.
     public static func scoreSections(
-        _ sortedSongs: [Song], mode: SongSortMode, chartScores: [String: PlayerScore]
+        _ sortedSongs: [Song], mode: SongSortMode, scores: SongSortScores?,
+        chart: Instrument? = nil, now: Date = Date()
     ) -> [SongScoreSection] {
-        guard mode.isPlayerChartMode else { return [] }
+        let chart = chart ?? scores?.chart
+        guard mode.needsScores || mode == .intensity else { return [] }
         var sections: [SongScoreSection] = []
         for song in sortedSongs {
-            let bucket = SongScoreSection.bucket(for: chartScores[song.songId], mode: mode)
+            let bucket = SongScoreSection.bucket(
+                for: song, score: chart.flatMap { scores?.score(song.songId, $0) },
+                latestPlayed: scores?.latestPlayed(song.songId),
+                chart: chart, mode: mode, now: now
+            )
             if let index = sections.firstIndex(where: { $0.key == bucket.key }) {
                 sections[index].songs.append(song)
             } else {
@@ -286,6 +439,118 @@ public enum SongCatalogSort {
             }
         }
         return sections
+    }
+
+    /// Temporary compatibility for the pre-R4 selected-player section tests and callers.
+    @available(*, deprecated, message: "Pass a SongSortScores value")
+    public static func scoreSections(
+        _ sortedSongs: [Song], mode: SongSortMode,
+        chartScores: [String: PlayerScore]
+    ) -> [SongScoreSection] {
+        var sections: [SongScoreSection] = []
+        guard mode.group == .singleChart else { return sections }
+        for song in sortedSongs {
+            let bucket = SongScoreSection.bucket(
+                for: song, score: chartScores[song.songId], latestPlayed: nil,
+                chart: nil, mode: mode, now: Date()
+            )
+            if let index = sections.firstIndex(where: { $0.key == bucket.key }) {
+                sections[index].songs.append(song)
+            } else {
+                sections.append(SongScoreSection(
+                    key: bucket.key, label: bucket.label,
+                    spokenLabel: bucket.spoken, songs: [song]
+                ))
+            }
+        }
+        return sections
+    }
+
+    private struct PreparedSong {
+        let song: Song
+        let score: PlayerScore?
+        let latestPlayed: (Instrument, String)?
+    }
+
+    private static func primary(
+        _ left: PreparedSong, _ right: PreparedSong,
+        mode: SongSortMode, ascending: Bool,
+        membership: Set<String>, chart: Instrument?,
+        filteredChart: Instrument?
+    ) -> ComparisonResult {
+        switch mode {
+        case .title:
+            return left.song.title.localizedCompare(right.song.title)
+        case .artist:
+            return left.song.artist.localizedCompare(right.song.artist)
+        case .year:
+            return compare(left.song.year ?? 0, right.song.year ?? 0)
+        case .duration:
+            return compare(left.song.durationSeconds ?? 0, right.song.durationSeconds ?? 0)
+        case .shop:
+            let membership = compare(
+                membership.contains(right.song.songId) ? 1 : 0,
+                membership.contains(left.song.songId) ? 1 : 0
+            )
+            guard membership == .orderedSame else { return membership }
+            if filteredChart != nil {
+                let score = SongScoreSortKey.compare(left.score, right.score, mode: .score)
+                guard score == .orderedSame else { return score }
+            }
+            let title = left.song.title.localizedCompare(right.song.title)
+            guard title == .orderedSame else { return title }
+            let artist = left.song.artist.localizedCompare(right.song.artist)
+            guard artist == .orderedSame else { return artist }
+            return compare(left.song.year ?? 0, right.song.year ?? 0)
+        case .intensity:
+            return compareMeasured(
+                chart.flatMap { left.song.difficulty?.chartedValue(for: $0) },
+                chart.flatMap { right.song.difficulty?.chartedValue(for: $0) },
+                ascending: ascending
+            ) ?? .orderedSame
+        case .maxDistance, .maxScoreDiff:
+            return compareMeasured(
+                maxMetric(score: left.score, song: left.song, chart: chart, mode: mode),
+                maxMetric(score: right.score, song: right.song, chart: chart, mode: mode),
+                ascending: ascending
+            ) ?? SongScoreSortKey.compare(left.score, right.score, mode: .score)
+        case .lastPlayed:
+            if filteredChart != nil {
+                return SongScoreSortKey.compare(left.score, right.score, mode: mode)
+            }
+            return compareMeasured(
+                left.latestPlayed?.1, right.latestPlayed?.1, ascending: ascending
+            ) ?? .orderedSame
+        default:
+            return SongScoreSortKey.compare(left.score, right.score, mode: mode)
+        }
+    }
+
+    private static func compareMeasured<T: Comparable>(
+        _ left: T?, _ right: T?, ascending: Bool
+    ) -> ComparisonResult? {
+        switch (left, right) {
+        case let (left?, right?):
+            if left == right { return .orderedSame }
+            return left < right ? .orderedAscending : .orderedDescending
+        case (_?, nil):
+            return ascending ? .orderedAscending : .orderedDescending
+        case (nil, _?):
+            return ascending ? .orderedDescending : .orderedAscending
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    private static func maxMetric(
+        score: PlayerScore?, song: Song, chart: Instrument?, mode: SongSortMode
+    ) -> Double? {
+        guard let chart, let value = song.maxScore(for: chart),
+              let score = score?.score, score > 0 else { return nil }
+        if mode == .maxDistance {
+            return Double(score) / Double(value)
+        }
+        return Double(score - value)
     }
 
     /// Compare numeric values without locale-dependent string conversion.

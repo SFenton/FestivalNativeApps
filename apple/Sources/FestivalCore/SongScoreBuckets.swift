@@ -156,7 +156,7 @@ public enum SongBucketKind: String, CaseIterable, Sendable, Identifiable {
 
 // MARK: - Player-mode sorting
 
-/// The web's `compareByMode` for the ported selected-player sorts.
+/// The web's `compareByMode` for selected-player sorts.
 enum SongScoreSortKey {
     /// Compare two songs' selected-player scores; a song without a score sorts after
     /// one with a score in ascending order (and, reversed, before it in descending
@@ -176,6 +176,10 @@ enum SongScoreSortKey {
             switch mode {
             case .score:
                 return compare(Double(left.score), Double(right.score))
+            case .percentage:
+                let accuracy = compare(left.accuracy ?? 0, right.accuracy ?? 0)
+                guard accuracy == .orderedSame else { return accuracy }
+                return compare(left.isFullCombo == true ? 1 : 0, right.isFullCombo == true ? 1 : 0)
             case .stars:
                 return compare(Double(left.stars ?? 0), Double(right.stars ?? 0))
             case .percentile:
@@ -183,6 +187,18 @@ enum SongScoreSortKey {
                 let lhs = SongPercentileBucket.rankFraction(left) ?? .infinity
                 let rhs = SongPercentileBucket.rankFraction(right) ?? .infinity
                 return compare(lhs, rhs)
+            case .season:
+                return compare(Double(left.season ?? 0), Double(right.season ?? 0))
+            case .difficulty:
+                return compare(left.difficulty ?? -1, right.difficulty ?? -1)
+            case .hasFC:
+                return compare(left.isFullCombo == true ? 1 : 0, right.isFullCombo == true ? 1 : 0)
+            case .lastPlayed:
+                let lhs = left.validLastPlayedAt ?? left.lastPlayedAt ?? ""
+                let rhs = right.validLastPlayedAt ?? right.lastPlayedAt ?? ""
+                if !lhs.isEmpty, rhs.isEmpty { return .orderedAscending }
+                if lhs.isEmpty, !rhs.isEmpty { return .orderedDescending }
+                return lhs.localizedCompare(rhs)
             default:
                 return .orderedSame
             }
@@ -197,7 +213,7 @@ enum SongScoreSortKey {
 
 // MARK: - Player-mode sections
 
-/// A nonempty run of rows sorted by a player mode, grouped like the web's quick links.
+/// A nonempty run of rows sorted by a score-aware mode, grouped like the web's quick links.
 public struct SongScoreSection: Identifiable, Sendable {
     /// Bucket key: "no-score", "no-rank", a score floor, a percentile or a star count.
     public let key: String
@@ -209,20 +225,52 @@ public struct SongScoreSection: Identifiable, Sendable {
 
     public var id: String { key }
 
-    /// The web's bucket for one score.
+    /// The web's quick-link bucket for one sorted song.
     ///
     /// - Parameters:
-    ///   - score: Selected-player score on the Songs instrument.
-    ///   - mode: Score, Percentile or Stars.
+    ///   - song: Catalogue row providing chart intensity and max score.
+    ///   - score: Selected-player score on the sort chart.
+    ///   - latestPlayed: Most-recent visible chart play for Last Played.
+    ///   - chart: Explicit sort chart, if any.
+    ///   - mode: Score-aware or catalogue-backed instrument sort.
+    ///   - now: Clock injected for deterministic Last Played buckets.
     /// - Returns: Key, visible label and spoken label.
-    static func bucket(for score: PlayerScore?, mode: SongSortMode) -> (key: String, label: String, spoken: String) {
+    static func bucket(
+        for song: Song, score: PlayerScore?, latestPlayed: (Instrument, String)?,
+        chart: Instrument?, mode: SongSortMode, now: Date
+    ) -> (key: String, label: String, spoken: String) {
         switch mode {
+        case .hasFC:
+            guard let score, score.score > 0 else {
+                return ("no-score", "No Score", "No Score")
+            }
+            return score.isFullCombo == true
+                ? ("fc", "FC", "Full combo")
+                : ("no-fc", "No FC", "No full combo")
+        case .lastPlayed:
+            let played = chart == nil
+                ? latestPlayed?.1
+                : score?.validLastPlayedAt ?? score?.lastPlayedAt
+            return lastPlayedBucket(played, now: now)
         case .score:
             guard let value = score?.score, value > 0 else { return ("no-score", "No Score", "No Score") }
             let step = value >= 1_000_000 ? 100_000 : 50_000
             let floor = (value / step) * step
             let text = "\(compactNumber(floor))+"
-            return (String(floor), text, text)
+            return (String(floor), text, "\(floor.formatted()) or more")
+        case .percentage:
+            guard let accuracy = score?.accuracy, accuracy.isFinite, accuracy > 0 else {
+                return ("no-score", "No Score", "No Score")
+            }
+            let percent = accuracy / 1_000
+            switch percent {
+            case 100...: return ("100", "100%", "100 percent")
+            case 99...: return ("99", "99%", "99 percent")
+            case 98...: return ("98", "98%", "98 percent")
+            case 95...: return ("95", "95-97%", "95 to 97 percent")
+            case 90...: return ("90", "90-94%", "90 to 94 percent")
+            default: return ("lt90", "<90%", "Under 90 percent")
+            }
         case .percentile:
             let key = SongPercentileBucket.key(for: score)
             guard key > 0 else { return ("no-rank", "No Rank", "No Rank") }
@@ -231,9 +279,91 @@ public struct SongScoreSection: Identifiable, Sendable {
             guard let stars = score?.stars, stars > 0 else { return ("no-score", "No Score", "No Score") }
             let spoken = stars >= 6 ? "Gold stars" : (stars == 1 ? "1 star" : "\(stars) stars")
             return (String(stars), "\(stars)★", spoken)
+        case .season:
+            guard let season = score?.season, season > 0 else {
+                return ("no-season", "No Season", "No Season")
+            }
+            return ("s\(season)", "S\(season)", "Season \(season)")
+        case .intensity:
+            guard let chart, let raw = song.difficulty?.chartedValue(for: chart) else {
+                return ("unknown", "Unknown Intensity", "Unknown Intensity")
+            }
+            let bars = min(7, max(1, Int(raw) + 1))
+            return (String(Int(raw)), "\(bars)", "Intensity \(bars) of 7")
+        case .difficulty:
+            guard let score, score.score > 0 else {
+                return ("no-score", "No Score", "No Score")
+            }
+            guard let difficulty = score.difficulty, difficulty.isFinite, difficulty >= 0 else {
+                return ("unknown", "Unknown Difficulty", "Unknown Difficulty")
+            }
+            let names = ["Easy", "Medium", "Hard", "Expert"]
+            let label = difficulty.rounded() == difficulty && names.indices.contains(Int(difficulty))
+                ? names[Int(difficulty)] : difficulty.formatted()
+            return (String(difficulty), label, label)
+        case .maxDistance:
+            return maxDistanceBucket(score, max: chart.flatMap(song.maxScore))
+        case .maxScoreDiff:
+            return maxScoreDiffBucket(score, max: chart.flatMap(song.maxScore))
         default:
             return ("none", "", "")
         }
+    }
+
+    private static func lastPlayedBucket(
+        _ raw: String?, now: Date
+    ) -> (key: String, label: String, spoken: String) {
+        guard let raw else { return ("never", "Never Played", "Never Played") }
+        guard let date = try? Date.ISO8601FormatStyle().parse(raw) else {
+            return ("older", "Older", "Older")
+        }
+        let days = max(0, now.timeIntervalSince(date) / 86_400)
+        switch days {
+        case ..<1: return ("today", "Today", "Today")
+        case ..<7: return ("week", "This Week", "This Week")
+        case ..<31: return ("month", "This Month", "This Month")
+        case ..<366: return ("year", "This Year", "This Year")
+        default: return ("older", "Older", "Older")
+        }
+    }
+
+    private static func maxDistanceBucket(
+        _ score: PlayerScore?, max: Int?
+    ) -> (key: String, label: String, spoken: String) {
+        guard let score = score?.score, score > 0 else {
+            return ("no-score", "No Score", "No Score")
+        }
+        guard let max, max > 0 else {
+            return ("max-unavailable", "Max Score Unavailable", "Max Score Unavailable")
+        }
+        let ratio = Double(score) / Double(max)
+        switch ratio {
+        case 1...: return ("100", "100%", "100 percent")
+        case 0.99...: return ("99", "99%+", "99 percent or more")
+        case 0.98...: return ("98", "98%+", "98 percent or more")
+        case 0.95...: return ("95", "95%+", "95 percent or more")
+        case 0.90...: return ("90", "90%+", "90 percent or more")
+        default: return ("lt90", "<90%", "Under 90 percent")
+        }
+    }
+
+    private static func maxScoreDiffBucket(
+        _ score: PlayerScore?, max: Int?
+    ) -> (key: String, label: String, spoken: String) {
+        guard let score = score?.score, score > 0 else {
+            return ("no-score", "No Score", "No Score")
+        }
+        guard let max, max > 0 else {
+            return ("max-unavailable", "Max Score Unavailable", "Max Score Unavailable")
+        }
+        let difference = score - max
+        if difference >= 0 { return ("max", "At Max", "At Max") }
+        if difference >= -1_000 { return ("lt1k", "<1k", "Within 1,000") }
+        if difference >= -5_000 { return ("lt5k", "<5k", "Within 5,000") }
+        if difference >= -10_000 { return ("lt10k", "<10k", "Within 10,000") }
+        if difference >= -25_000 { return ("lt25k", "<25k", "Within 25,000") }
+        if difference >= -50_000 { return ("lt50k", "<50k", "Within 50,000") }
+        return ("gte50k", "50k+", "50,000 or more below max")
     }
 
     /// The web's `formatCompactNumber`: 1.2M, 950k.

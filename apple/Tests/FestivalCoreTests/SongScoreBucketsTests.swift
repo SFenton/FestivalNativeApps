@@ -160,12 +160,18 @@ private func leadScores(_ index: [String: [Instrument: PlayerScore]]) -> [String
     #expect(throws: FestivalAPIError.invalidPlayerProfile) {
         try SongCatalogSort.sorted(songs, mode: .stars, ascending: true)
     }
-    let playerModes = SongSortMode.playerChartModes.filter { $0.isPlayerChartMode }
-    let cataloguePlayerModes = SongSortMode.catalogueModes.filter { $0.isPlayerChartMode }
-    #expect(playerModes == [.score, .percentile, .stars])
-    #expect(cataloguePlayerModes.isEmpty)
+    let instrumentModes = SongSortMode.singleChartModes.filter(\.needsChart)
+    let catalogueChartModes = SongSortMode.catalogueModes.filter(\.needsChart)
+    #expect(instrumentModes == [
+        .score, .percentage, .percentile, .stars, .season,
+        .intensity, .difficulty, .maxDistance, .maxScoreDiff,
+    ])
+    #expect(catalogueChartModes.isEmpty)
     #expect(SongSortMode.allCases.count
-            == SongSortMode.catalogueModes.count + SongSortMode.playerChartModes.count)
+            == SongSortMode.catalogueModes.count
+            + SongSortMode.playerModes.count
+            + SongSortMode.singleChartModes.count)
+    #expect(SongSortMode.playerModes.allSatisfy { $0.group == .player })
     #expect(SongSectionIndex.sections(songs, mode: .score).isEmpty)
 }
 
@@ -222,6 +228,88 @@ private func leadScores(_ index: [String: [Instrument: PlayerScore]]) -> [String
     #expect(PlayerStatLinks.percentileBucket(.lead, percentile: 10)
             == .songs(.percentileBucket(.lead, percentile: 10)))
     #expect(PlayerStatLinks.instrumentStars(.lead, starKey: 4).requiresSelection)
+}
+
+private func sortBucketScore(_ fields: String) throws -> PlayerScore {
+    let profile = try JSONDecoder().decode(PlayerProfileResponse.self, from: Data(
+        """
+        {"accountId":"bucket-row","totalScores":1,
+         "scores":[{"si":"bucket","ins":"01",\(fields)}]}
+        """.utf8
+    ))
+    return try #require(profile.scores.first)
+}
+
+private func sortBucketSong(max: Int? = 100_000, intensity: Double? = 2) throws -> Song {
+    let difficulty = intensity.map { #""guitar":\#($0)"# } ?? #""guitar":99"#
+    let maxScores = max.map { #","maxScores":{"Solo_Guitar":\#($0)}"# } ?? ""
+    return try #require(JSONDecoder().decode(SongsResponse.self, from: Data(
+        """
+        {"count":1,"songs":[{"songId":"bucket","title":"Bucket","artist":"Fixture",
+          "difficulty":{\(difficulty)}\(maxScores)}]}
+        """.utf8
+    )).songs.first)
+}
+
+@Test func scoreSectionBoundariesMatchWebBuckets() throws {
+    let now = try Date.ISO8601FormatStyle().parse("2026-12-01T12:00:00Z")
+    let chart: Instrument = .lead
+    func bucket(
+        fields: String, mode: SongSortMode, max: Int? = 100_000,
+        intensity: Double? = 2
+    ) throws -> (key: String, label: String, spoken: String) {
+        SongScoreSection.bucket(
+            for: try sortBucketSong(max: max, intensity: intensity),
+            score: try sortBucketScore(fields),
+            latestPlayed: nil, chart: chart, mode: mode, now: now
+        )
+    }
+    #expect(try bucket(fields: #""sc":100,"acc":100"#, mode: .percentage).key == "100")
+    #expect(try bucket(fields: #""sc":100,"acc":99"#, mode: .percentage).key == "99")
+    #expect(try bucket(fields: #""sc":100,"acc":98"#, mode: .percentage).key == "98")
+    #expect(try bucket(fields: #""sc":100,"acc":95"#, mode: .percentage).key == "95")
+    #expect(try bucket(fields: #""sc":100,"acc":90"#, mode: .percentage).key == "90")
+    #expect(try bucket(fields: #""sc":100,"acc":89.9"#, mode: .percentage).key == "lt90")
+    #expect(try bucket(fields: #""sc":100"#, mode: .percentage).key == "no-score")
+    #expect(try bucket(fields: #""sc":100,"fc":true"#, mode: .hasFC).spoken == "Full combo")
+    #expect(try bucket(fields: #""sc":100,"sn":0"#, mode: .season).key == "no-season")
+    #expect(try bucket(fields: #""sc":100,"dif":-1"#, mode: .difficulty).label == "Unknown Difficulty")
+    #expect(try bucket(fields: #""sc":100"#, mode: .intensity, intensity: 2).key == "2")
+    #expect(try bucket(fields: #""sc":100"#, mode: .intensity, intensity: nil).key == "unknown")
+    #expect(try bucket(fields: #""sc":100000"#, mode: .maxDistance).key == "100")
+    #expect(try bucket(fields: #""sc":99000"#, mode: .maxDistance).key == "99")
+    #expect(try bucket(fields: #""sc":98000"#, mode: .maxDistance).key == "98")
+    #expect(try bucket(fields: #""sc":95000"#, mode: .maxDistance).key == "95")
+    #expect(try bucket(fields: #""sc":90000"#, mode: .maxDistance).key == "90")
+    #expect(try bucket(fields: #""sc":89999"#, mode: .maxDistance).key == "lt90")
+    #expect(try bucket(fields: #""sc":1"#, mode: .maxDistance, max: nil).key == "max-unavailable")
+    #expect(try bucket(fields: #""sc":0"#, mode: .maxDistance).key == "no-score")
+    #expect(try bucket(fields: #""sc":100000"#, mode: .maxScoreDiff).key == "max")
+    #expect(try bucket(fields: #""sc":99000"#, mode: .maxScoreDiff).key == "lt1k")
+    #expect(try bucket(fields: #""sc":98999"#, mode: .maxScoreDiff).key == "lt5k")
+    #expect(try bucket(fields: #""sc":94999"#, mode: .maxScoreDiff).key == "lt10k")
+    #expect(try bucket(fields: #""sc":89999"#, mode: .maxScoreDiff).key == "lt25k")
+    #expect(try bucket(fields: #""sc":74999"#, mode: .maxScoreDiff).key == "lt50k")
+    #expect(try bucket(fields: #""sc":49999"#, mode: .maxScoreDiff).key == "gte50k")
+}
+
+@Test func lastPlayedScoreSectionsUseDeterministicDayBoundaries() throws {
+    let song = try sortBucketSong()
+    let score = try sortBucketScore(#""sc":1"#)
+    let now = try Date.ISO8601FormatStyle().parse("2026-12-31T12:00:00Z")
+    func key(_ date: String?) -> String {
+        SongScoreSection.bucket(
+            for: song, score: score, latestPlayed: date.map { (.lead, $0) },
+            chart: nil, mode: .lastPlayed, now: now
+        ).key
+    }
+    #expect(key("2026-12-31T11:00:00Z") == "today")
+    #expect(key("2026-12-25T12:00:00Z") == "week")
+    #expect(key("2026-12-01T12:00:00Z") == "month")
+    #expect(key("2026-12-01T11:00:00Z") == "month")
+    #expect(key("2026-01-01T12:00:00Z") == "year")
+    #expect(key("2025-12-30T12:00:00Z") == "older")
+    #expect(key(nil) == "never")
 }
 
 // MARK: - Season and intensity

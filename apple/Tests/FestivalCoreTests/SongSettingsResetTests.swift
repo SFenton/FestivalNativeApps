@@ -23,7 +23,11 @@ import Testing
 @Test func profileChangeResetClearsFiltersInstrumentAndPlayerSorts() throws {
     let general = SongGeneralFilter(excludedDecades: [1970], doubleBassSupported: false)
     let filter = SongPlayerScoreFilter(hasScores: [.lead])
-    for mode in [SongSortMode.score, .percentile, .stars] {
+    let resetModes = SongSortMode.allCases.filter { $0.needsScores || $0.needsChart }
+    #expect(resetModes.contains(.hasFC))
+    #expect(resetModes.contains(.lastPlayed))
+    #expect(resetModes.contains(.intensity))
+    for mode in resetModes {
         let saved = SongsSavedState(
             instrument: .lead, sortMode: mode, sortAscending: false,
             generalFilter: general, playerFilter: filter
@@ -35,7 +39,7 @@ import Testing
 /// Catalogue sorts need no player, so they and their direction survive (web
 /// `normalizeSongSettings` only touches instrument sorts).
 @Test func profileChangeResetKeepsCatalogueSorts() {
-    for mode in SongSortMode.allCases where !mode.isPlayerChartMode {
+    for mode in SongSortMode.allCases where !mode.needsScores && !mode.needsChart {
         let saved = SongsSavedState(
             instrument: .drums, sortMode: mode, sortAscending: false,
             playerFilter: SongPlayerScoreFilter(hasScores: [.drums])
