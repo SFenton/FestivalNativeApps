@@ -48,7 +48,7 @@
       "title": "Scroll edge: content under pinned chrome",
       "status": "current",
       "doc": ".agents/patterns/scroll-edge.md",
-      "summary": "Content is clear at any pinned edge (page/sheet header, pinned section title, bottom chrome) and ramps opaque over 40 units linear (top edges and every board footer with or without a player row, web Page useScrollMask; Apple and Android boards 40 since #329); accessibility settings give a hard cut, never content behind chrome; pinned titles are never dimmed; one mechanism per edge kind per platform; UIKit has one passive drag-rate owner for contact and the speed-bounded fast coast.",
+      "summary": "Content is clear at any pinned edge (page/sheet header, pinned section title, bottom chrome) and ramps opaque over 40 units linear (top edges and every board footer with or without a player row, web Page useScrollMask; Apple and Android boards 40 since #329); accessibility settings give a hard cut, never content behind chrome; pinned titles are never dimmed; one mechanism per edge kind per platform. UIKit registers Item Shop and Band Rankings with the canonical soft/hard UKScrollEdge, rebinding Shop to a scrolling status state, and has one passive drag-rate owner for contact and the speed-bounded fast coast.",
       "keywords": [
         "fade",
         "mask",
@@ -58,7 +58,9 @@
         "sticky header",
         "pinned header",
         "section header",
-        "footer fade"
+        "footer fade",
+        "item shop",
+        "band rankings"
       ],
       "web": [
         {
@@ -953,7 +955,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; page tools use Apple's registry-drawn floating Liquid Glass buttons above every horizontal tab bar (iPhone, iPhone Duo inner portrait, compact iPad) with Notifications beside Profile in one header pill and leading titles (owner-approved, R28, #632; extended by agent decision #633: rail items on the Duo vertical bar, trailing bar items in the regular iPad sidebar shell, the Mac window toolbar with every toolbar item also a menu-bar command), Android floating toolbar at every window size (owner-approved, #576) or Windows title/page-header placement rather than a parallel command surface; every Apple page keeps its standard navigation title in every iPhone Duo pose, except song pages, which show their pinned song title only after the header scrolls away (owner-approved, #363); Android, Windows and Apple Rival pages name the rival and the section in the bar (Windows: the page header; Apple: R18's in-list InstrumentPageTitle with a subtitle line, pinned title over subtitle once it scrolls away): Rival Detail is the rival's name over \"Rivals\" or a single chart's \"{icon} {Instrument} Rivals\", Rivalry is the section over the rival's name (R23, #604); on the Android player page and Statistics only, Select/Switch/Deselect Profile is its own pill beside the floating toolbar in the same row (owner-approved, R24, #590); the drawer keeps its Deselect too. Apple system bar items (the iPhone Duo rail's board switchers, Choose Profile) keep their system metrics, and tests prove their 44 pt target by hit region, not by element frame (R27, agent decision #625). Windows page tools stay put while content scrolls: each page's header (title, Quick Links, Rank By, Select/Switch/Deselect Profile) sits above its ScrollViewer with content clipped under it, and Song Details' pinned bar carries Paths, Item Shop and Quick Links at one 40 epx height (R29, agent decision #639). On the iPhone Duo vertical rail, UIKit orders native Back/Hamburger, the always-available account group, contextual More and tabs; account actions never enter More, split Back replaces the drawer while a detail is open, and Profile Quick Links follows the account group. The trailing display-edge item forwards each visible pane's tools once while pane titles and Back stay local; page and split refreshes retain the same anchor for one action and never replace it at ownership handoff. Vertical bars keep one persistent compact native title and horizontal bars keep their native title presentation. Tab reset happens after the destination is visible and touches only the policy-approved departing stack (R30). On the iPhone Duo bottom Filter Songs row, UIKit Songs keeps Filter and Sort beside the field; unfolded Duo landscape shows text when it fits (R31). iPhone and iPad keep R28/R2 page tools (agent decision D23).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations.",
       "keywords": [
         "navigation",
         "page tools",
@@ -979,7 +981,13 @@
         "rival name",
         "select profile",
         "pinned page header",
-        "stays visible on scroll"
+        "stays visible on scroll",
+        "single-item overflow",
+        "bottomRail",
+        "verticalBarPlacement",
+        "hostSection",
+        "page tool metric",
+        "neutral active state"
       ],
       "web": [
         {
@@ -1068,6 +1076,26 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Search/BottomSearchField.swift",
             "symbol": "BottomSearchFieldPlacement"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Search/BottomSearchField.swift",
+            "symbol": "PageToolMetrics"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolAppearance"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageTools.swift",
+            "symbol": "UKPageTool"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift",
+            "symbol": "PageToolsRowPolicy"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
+            "symbol": "RailGroupShape"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKBottomSearchField.swift",
@@ -1345,6 +1373,29 @@
             "apple/Sources/FestivalUI/Features/Profile/ProfileSelectionSheet.swift"
           ],
           "message": "A pushing page's search drawer goes through SongsSystemFilterField so SearchDrawerTransitionFill gives it the glass backing at every scroll position (#559) and draws its capsule during push and pop (page-tools-and-nav-chrome R19); the Profile sheet never pushes and keeps the system look."
+        },
+        {
+          "id": "apple-page-tool-tint",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\b(?:item|sort|filter|sortItem|filterItem|tool\\.item)\\.tintColor\\s*=\\s*[^\\n]*(?:isDefault|isActive|sortCustomized|filterActive|highlighted|isCustomized)[^\\n]*BrandUIColors\\.(?:gold|accentBlue)",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift"
+          ],
+          "message": "Page-tool state goes through UKPageToolAppearance.apply(active:to:): neutral default, prominent accent fill when active, no gold/blue default tint (page-tools R33)."
+        },
+        {
+          "id": "apple-page-tool-badge",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "SelectedMark|checkmark\\.circle\\.fill",
+          "allow": [],
+          "message": "Active page tools carry no badge; state is the fill, the selected trait and the spoken value (page-tools R33)."
+        },
+        {
+          "id": "apple-single-leading-rail-control",
+          "glob": "apple/Sources/FestivalUI/UIKit/App/Chrome/*.swift",
+          "regex": "centerItemGroups\\s*=\\s*\\[(?!\\])",
+          "allow": [],
+          "message": "Menu and Back remain in the leading slot; center rail groups cannot reintroduce single-item overflow (page-tools R34)."
         },
         {
           "id": "android-one-top-app-bar",
