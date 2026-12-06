@@ -3,6 +3,14 @@ import UIKit
 
 // MARK: - Page tools
 
+/// Where a tool renders beside a vertical system bar.
+enum UKPageToolRailPlacement: Equatable {
+    /// Keep the tool in the native bar or its overflow.
+    case systemRail
+    /// Put list-local Filter/Sort/View tools in the shell's bottom page-tools row.
+    case bottomRail
+}
+
 /// One of a page's tools (Sort, Filter, Find Rival, Quick Links …).
 ///
 /// Pages vend their tools; the shell places them: in the navigation bar before the account
@@ -18,6 +26,8 @@ struct UKPageTool {
     var sheet: UKPageToolSheet?
     /// Decorative glyph to show instead of the item's image when the tool floats.
     let floatingGlyph: UIView?
+    /// Opt-in placement beside an iPhone Duo vertical bar.
+    var verticalBarPlacement: UKPageToolRailPlacement
 
     /// Creates a tool.
     ///
@@ -26,11 +36,17 @@ struct UKPageTool {
     ///   - item: The bar button.
     ///   - sheet: The floating tool's choice sheet, if it has one.
     ///   - floatingGlyph: A sized, decorative view for the floating button.
-    init(order: Int, item: UIBarButtonItem, sheet: UKPageToolSheet? = nil, floatingGlyph: UIView? = nil) {
+    ///   - verticalBarPlacement: Where the tool goes beside a Duo vertical bar.
+    init(
+        order: Int, item: UIBarButtonItem, sheet: UKPageToolSheet? = nil,
+        floatingGlyph: UIView? = nil,
+        verticalBarPlacement: UKPageToolRailPlacement = .systemRail
+    ) {
         self.order = order
         self.item = item
         self.sheet = sheet
         self.floatingGlyph = floatingGlyph
+        self.verticalBarPlacement = verticalBarPlacement
     }
 }
 

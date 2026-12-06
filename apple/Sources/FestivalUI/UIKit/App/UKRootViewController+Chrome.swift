@@ -79,12 +79,36 @@ extension UKRootViewController {
         ((page as? UKPageToolsProviding)?.ukPageTools ?? []).sorted { $0.order < $1.order }
     }
 
+    private func barToolItems(of page: UIViewController) -> [UIBarButtonItem] {
+        let provider = page as? UKPageToolsProviding
+        return tools(of: page).filter {
+            PageToolsRowPolicy.destination(
+                floatsAboveTabBar: floatsPageTools,
+                verticalBar: layout.sectionChrome.isVerticalBar,
+                staysInBar: provider?.ukToolsStayInBar ?? false,
+                prefersBottomRail: $0.verticalBarPlacement == .bottomRail
+            ) == .bar
+        }.map(\.item)
+    }
+
+    private func rowTools(of page: UIViewController?) -> [UKPageTool] {
+        guard let page else { return [] }
+        let provider = page as? UKPageToolsProviding
+        return tools(of: page).filter {
+            PageToolsRowPolicy.destination(
+                floatsAboveTabBar: floatsPageTools,
+                verticalBar: layout.sectionChrome.isVerticalBar,
+                staysInBar: provider?.ukToolsStayInBar ?? false,
+                prefersBottomRail: $0.verticalBarPlacement == .bottomRail
+            ) == .floatingRow
+        }
+    }
+
     private func barTools(of page: UIViewController) -> [UIBarButtonItem] {
         let provider = page as? UKPageToolsProviding
-        let floating = floatsPageTools && !(provider?.ukToolsStayInBar ?? false)
         let pinned = provider?.ukPinnedBarItems ?? []
         let vertical = layout.sectionChrome.isVerticalBar
-        return (vertical ? [] : pinned) + (floating ? [] : tools(of: page).map(\.item))
+        return (vertical ? [] : pinned) + barToolItems(of: page)
     }
 
     /// Rail actions supplement native Back or follow an explicit split Back/Close.
@@ -158,16 +182,24 @@ extension UKRootViewController {
             mirror.update(self)
         }
         #endif
-        placeFloatingToolsInSelectedStack()
-        let floats = floatsPageTools
         let page = frontPage
-        let tools = floats && !((page as? UKPageToolsProviding)?.ukToolsStayInBar ?? false) ? tools(of: page) : []
+        let tools = rowTools(of: page)
+        let vertical = layout.sectionChrome.isVerticalBar
+        let controlHeight = vertical
+            ? PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
+            : FloatingPageToolsFit.slot
+        floatingTools.configure(
+            controlHeight: controlHeight,
+            surface: vertical ? .bottomRow : .floating
+        )
+        placeFloatingToolsInSelectedStack()
         let covered = searchActive || presentedViewController != nil || drawer != nil
         floatingTools.update(tools: tools, scope: page, covered: covered)
-        floatingTools.isHidden = !floats || tools.isEmpty
+        floatingTools.isHidden = tools.isEmpty
         // Each page with tools reserves the row, so its last row scrolls clear (issue #678).
         for (section, stack) in stacks {
-            let reserve: CGFloat = floats && section == selected && !tools.isEmpty ? FloatingPageToolsFit.reservedHeight : 0
+            let reserve = section == selected && !tools.isEmpty
+                ? controlHeight + FloatingPageToolsFit.verticalPadding * 2 : 0
             if stack.additionalSafeAreaInsets.bottom != reserve { stack.additionalSafeAreaInsets.bottom = reserve }
         }
     }
@@ -177,7 +209,8 @@ extension UKRootViewController {
     /// change, so the constraints must live with the tool's host, not span to the shell.
     func placeFloatingToolsInSelectedStack() {
         let root: UIView = view
-        let stack = floatsPageTools && !searchActive ? stacks[selected]?.viewIfLoaded : nil
+        let stack = !rowTools(of: frontPage).isEmpty && !searchActive
+            ? stacks[selected]?.viewIfLoaded : nil
         let host = stack.flatMap { $0.isDescendant(of: root) ? $0 : nil } ?? root
         guard floatingTools.superview !== host else { return }
         NSLayoutConstraint.deactivate(floatingConstraints)
@@ -199,6 +232,19 @@ extension UKRootViewController {
     /// so only a bar wider than tall counts (#710).
     func positionFloatingTools() {
         guard let host = floatingTools.superview else { return }
+        if layout.sectionChrome.isVerticalBar {
+            let centre = BottomSearchFieldPlacement.railSearchButtonCenter(
+                windowBottom: view.bounds.maxY
+            )
+            let controlHeight = PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
+            let rowBottom = centre + controlHeight / 2 + FloatingPageToolsFit.verticalPadding
+            let hostY = view.convert(
+                CGPoint(x: view.bounds.midX, y: rowBottom), to: host
+            ).y
+            let constant = hostY - host.bounds.maxY
+            if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
+            return
+        }
         let barFrame = tabs.tabBar.frame
         let bar = barFrame.width > barFrame.height ? max(barFrame.height, 0) : 0
         let inset = tabs.selectedViewController?.view.safeAreaInsets.bottom ?? 0

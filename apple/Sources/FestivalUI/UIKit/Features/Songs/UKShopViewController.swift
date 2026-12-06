@@ -967,7 +967,16 @@ final class UKShopViewController:
         filterItem.accessibilityValue = ShopScreen.filterAccessibilityValue(filter)
         filterItem.accessibilityIdentifier = "fst.shop.filter"
         UKPageToolAppearance.apply(active: filter.isActive, to: filterItem)
-        var built = [UKPageTool(order: PageToolOrder.primary, item: sortItem), UKPageTool(order: PageToolOrder.secondary, item: filterItem)]
+        var built = [
+            UKPageTool(
+                order: PageToolOrder.primary, item: sortItem,
+                verticalBarPlacement: .bottomRail
+            ),
+            UKPageTool(
+                order: PageToolOrder.secondary, item: filterItem,
+                verticalBarPlacement: .bottomRail
+            ),
+        ]
         if showsViewToggle {
             let grid = viewMode == .grid
             let toggle = UIBarButtonItem(
@@ -979,7 +988,10 @@ final class UKShopViewController:
             )
             toggle.accessibilityLabel = grid ? "List View" : "Grid View"
             toggle.accessibilityIdentifier = "fst.shop.view-toggle"
-            built.append(UKPageTool(order: PageToolOrder.tertiary, item: toggle))
+            built.append(UKPageTool(
+                order: PageToolOrder.tertiary, item: toggle,
+                verticalBarPlacement: .bottomRail
+            ))
         }
         tools = built
         ukPageToolsDidChange()

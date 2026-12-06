@@ -429,6 +429,29 @@ enum FloatingPageToolsFit {
     }
 }
 
+// MARK: - Placement policy
+
+/// Chooses a page tool's system bar or floating-row destination.
+enum PageToolsRowPolicy {
+    /// The shared row or the native bar.
+    enum Destination: Equatable {
+        case bar
+        case floatingRow
+    }
+
+    /// Resolves one tool's destination from window and page policy.
+    nonisolated static func destination(
+        floatsAboveTabBar: Bool,
+        verticalBar: Bool,
+        staysInBar: Bool,
+        prefersBottomRail: Bool
+    ) -> Destination {
+        if staysInBar { return .bar }
+        if floatsAboveTabBar { return .floatingRow }
+        return verticalBar && prefersBottomRail ? .floatingRow : .bar
+    }
+}
+
 // MARK: - Motion
 
 /// How the floating page tools appear and leave (pure, unit-tested; issue #632).

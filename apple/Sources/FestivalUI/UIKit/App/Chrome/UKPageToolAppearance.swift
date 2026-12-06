@@ -5,7 +5,7 @@ import UIKit
 // MARK: - Page tool appearance
 
 /// The app-drawn surface that presents a page tool.
-enum UKPageToolSurface {
+enum UKPageToolSurface: Equatable {
     /// The individual page tool floating above a horizontal tab bar.
     case floating
     /// A page tool sharing the bottom row with Search or Filter.

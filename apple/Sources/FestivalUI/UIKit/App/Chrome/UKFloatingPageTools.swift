@@ -18,6 +18,7 @@ import UIKit
 final class UKFloatingPageToolsView: UIView {
     private final class ToolButton: UIButton {
         var item: UIBarButtonItem?
+        private var sideConstraints: [NSLayoutConstraint] = []
         var glyph: UIView? {
             didSet {
                 guard oldValue !== glyph else { return }
@@ -42,6 +43,19 @@ final class UKFloatingPageToolsView: UIView {
             )
             self.configuration = configuration
         }
+
+        /// Updates the circle diameter while preserving this button's identity.
+        func setControlHeight(_ height: CGFloat) {
+            for constraint in sideConstraints { constraint.constant = height }
+        }
+
+        func installSize(_ height: CGFloat) {
+            sideConstraints = [
+                widthAnchor.constraint(equalToConstant: height),
+                heightAnchor.constraint(equalToConstant: height),
+            ]
+            NSLayoutConstraint.activate(sideConstraints)
+        }
     }
 
     private let stack = UIStackView()
@@ -49,6 +63,8 @@ final class UKFloatingPageToolsView: UIView {
     private var shownTools: [UKPageTool] = []
     private var revealedScopes = Set<ObjectIdentifier>()
     private var appearanceObserver: UKAccessibilityObserver?
+    private var controlHeight = FloatingPageToolsFit.slot
+    private var appearanceSurface = UKPageToolSurface.floating
 
     /// Creates the row.
     init() {
@@ -104,6 +120,26 @@ final class UKFloatingPageToolsView: UIView {
         return UIFont.preferredFont(forTextStyle: .body, compatibleWith: sizingTraits).pointSize
     }
 
+    /// Applies the row metric and surface for the active window chrome.
+    ///
+    /// - Parameters:
+    ///   - controlHeight: The circle/capsule height.
+    ///   - surface: The placement's inactive glass.
+    func configure(controlHeight: CGFloat, surface: UKPageToolSurface) {
+        let height = max(PageToolMetrics.minimumTarget, controlHeight)
+        if self.controlHeight != height {
+            self.controlHeight = height
+            for case let button as ToolButton in stack.arrangedSubviews {
+                button.setControlHeight(height)
+            }
+            setNeedsLayout()
+        }
+        if appearanceSurface != surface {
+            appearanceSurface = surface
+            refreshAppearance()
+        }
+    }
+
     /// Shows the front page's tools.
     ///
     /// - Parameters:
@@ -124,7 +160,10 @@ final class UKFloatingPageToolsView: UIView {
             let old = stack.arrangedSubviews
             old.forEach { $0.removeFromSuperview() }
             for (index, tool) in tools.enumerated() {
-                let button = Self.button(for: tool, presenter: { [weak self] in self?.presenter() })
+                let button = Self.button(
+                    for: tool, controlHeight: controlHeight, surface: appearanceSurface,
+                    presenter: { [weak self] in self?.presenter() }
+                )
                 stack.addArrangedSubview(button)
                 switch motion {
                 case .none: break
@@ -149,7 +188,7 @@ final class UKFloatingPageToolsView: UIView {
             // Links' active section, a menu's checked choice).
             for (view, tool) in zip(stack.arrangedSubviews, tools) {
                 guard let button = view as? ToolButton else { continue }
-                Self.refresh(button, from: tool)
+                Self.refresh(button, from: tool, surface: appearanceSurface)
             }
         }
         isHidden = tools.isEmpty
@@ -173,11 +212,13 @@ final class UKFloatingPageToolsView: UIView {
     /// Carry a rebuilt item's look, spoken name and value, and menu onto its existing button.
     /// The menu is replaced only when its rows changed: swapping an equal menu while it opens
     /// crashed the context menu's row list (Full Rankings' instrument menu).
-    private static func refresh(_ button: ToolButton, from tool: UKPageTool) {
+    private static func refresh(
+        _ button: ToolButton, from tool: UKPageTool, surface: UKPageToolSurface
+    ) {
         let item = tool.item
         let active = UKPageToolAppearance.isActive(item)
         button.configuration = UKPageToolAppearance.configuration(
-            active: active, surface: .floating, title: nil,
+            active: active, surface: surface, title: nil,
             image: tool.floatingGlyph == nil ? item.image : nil,
             symbolConfiguration: button.configuration?.preferredSymbolConfigurationForImage,
             traits: button.traitCollection
@@ -219,10 +260,13 @@ final class UKFloatingPageToolsView: UIView {
     }
 
     /// One glass circle for a page tool's bar item.
-    private static func button(for tool: UKPageTool, presenter: @escaping () -> UIViewController?) -> UIButton {
+    private static func button(
+        for tool: UKPageTool, controlHeight: CGFloat, surface: UKPageToolSurface,
+        presenter: @escaping () -> UIViewController?
+    ) -> UIButton {
         let item = tool.item
         var configuration = UKPageToolAppearance.configuration(
-            active: UKPageToolAppearance.isActive(item), surface: .floating, title: nil,
+            active: UKPageToolAppearance.isActive(item), surface: surface, title: nil,
             image: tool.floatingGlyph == nil ? item.image : nil,
             symbolConfiguration: nil,
             traits: UITraitCollection()
@@ -254,16 +298,15 @@ final class UKFloatingPageToolsView: UIView {
                 }
             }, for: .touchUpInside)
         }
-        refresh(button, from: tool)
-        button.widthAnchor.constraint(equalToConstant: FloatingPageToolsFit.slot).isActive = true
-        button.heightAnchor.constraint(equalToConstant: FloatingPageToolsFit.slot).isActive = true
+        refresh(button, from: tool, surface: surface)
+        button.installSize(controlHeight)
         return button
     }
 
     private func refreshAppearance() {
         for (view, tool) in zip(stack.arrangedSubviews, shownTools) {
             guard let button = view as? ToolButton else { continue }
-            Self.refresh(button, from: tool)
+            Self.refresh(button, from: tool, surface: appearanceSurface)
         }
     }
 }

@@ -69,6 +69,48 @@ struct FloatingPageToolsFitTests {
     }
 }
 
+// MARK: - Placement policy (R35)
+
+@Suite("Page tools row placement")
+struct PageToolsRowPolicyTests {
+    @Test("The policy covers every horizontal/vertical/stay/prefers combination")
+    func allCombinations() {
+        for floats in [false, true] {
+            for vertical in [false, true] {
+                for stays in [false, true] {
+                    for bottom in [false, true] {
+                        let destination = PageToolsRowPolicy.destination(
+                            floatsAboveTabBar: floats, verticalBar: vertical,
+                            staysInBar: stays, prefersBottomRail: bottom
+                        )
+                        let floating = !stays && (floats || (vertical && bottom))
+                        #expect(
+                            destination == (floating ? .floatingRow : .bar),
+                            "floats=\(floats) vertical=\(vertical) stays=\(stays) bottom=\(bottom)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("A tab bar floats, but a system-rail-only tool stays in the bar")
+    func keyDestinations() {
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: true, verticalBar: false, staysInBar: false, prefersBottomRail: false
+        ) == .floatingRow)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: false, verticalBar: true, staysInBar: false, prefersBottomRail: true
+        ) == .floatingRow)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: false, verticalBar: true, staysInBar: false, prefersBottomRail: false
+        ) == .bar)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: true, verticalBar: true, staysInBar: true, prefersBottomRail: true
+        ) == .bar)
+    }
+}
+
 // MARK: - FloatingPageToolsMotion (issue #632)
 
 @Suite("Floating page tools motion")
@@ -388,7 +430,7 @@ struct FloatingPageToolsHostTests {
         #expect(!FloatingPageToolsHost.floatsPageTools(in: sidebar))
     }
 
-    @Test("Duo vertical bars never float page tools, in every rotation and pose")
+    @Test("Duo vertical bars do not opt into a row by host chrome alone")
     func verticalBarsDoNot() {
         let folded = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,

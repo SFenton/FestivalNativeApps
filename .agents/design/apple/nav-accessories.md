@@ -46,8 +46,8 @@ The iPhone column lists only the floating page tools, left to right (the same ro
 | Songs (root) | Sort · Filter · Quick Links (sectioned sorts); a window too narrow for three circles: Sort and Filter · Quick Links. Pinned "Filter Songs" field in the header | Sort, Filter, Quick Links; "Filter Songs" field (iPad: header; Duo: bottom of the page, trailing page in book pose only, #333, #334) |
 | Player, Statistics | Quick Links; header: Select/Switch before the account pill | Rail: `VerticalBarActionItem` |
 | Song Detail | Item Shop · Paths · Quick Links | Toolbar |
-| Item Shop | Filter · List/Grid (where the toggle shows) | Toolbar |
-| Suggestions | Filter | Toolbar |
+| Item Shop | Filter · List/Grid (where the toggle shows) | Bottom page-tools row on the Duo vertical bar; iPad toolbar |
+| Suggestions | Filter | Bottom page-tools row on the Duo vertical bar; iPad toolbar |
 | Rivals / Rivalry / Rival Detail | Find Rival / View Profile · Quick Links | Toolbar |
 | Leaderboards, Band Rankings, Band Detail | Rank By · Quick Links | Toolbar; in-content pager under the board (#345) |
 | Full Rankings | Instrument · Rank By | Toolbar (Instrument, Rank By); in-content pager under the board (#345) |
