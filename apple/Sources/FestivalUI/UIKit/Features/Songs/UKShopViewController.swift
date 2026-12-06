@@ -298,6 +298,8 @@ final class UKShopViewController:
     private var offerEntrances: [UICollectionViewCell: Task<Void, Never>] = [:]
     private var enteredOffers: Set<String> = []
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var pageTopScrollEdge: UKScrollEdge?
+    private weak var registeredContentScrollView: UIScrollView?
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
@@ -370,8 +372,7 @@ final class UKShopViewController:
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
-        setContentScrollView(collectionView)
-        ukRegisterScrollReflow(collectionView, source: self)
+        bindContentScrollView(collectionView)
         configureDataSource()
         gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
         gate.onReveal = { [weak self] in self?.revealOffers() }
@@ -812,6 +813,7 @@ final class UKShopViewController:
 
     private func recompute() {
         guard isViewLoaded, dataSource != nil else { return }
+        bindContentScrollView(collectionView)
         let layout = offerLayout
         let modeChanged = layout.mode != lastOfferLayout?.mode
         if modeChanged { stopOfferEntrances() }
@@ -924,6 +926,23 @@ final class UKShopViewController:
             content.bottomAnchor.constraint(equalTo: body.bottomAnchor),
         ])
         statusView = content
+        gate.contentView.layoutIfNeeded()
+        bindContentScrollView(UKPageScrollViewport.scrollingDescendant(in: content))
+    }
+
+    /// Keeps the native bar and soft edge attached to the page's active scroller.
+    ///
+    /// - Parameter scrollView: The loaded collection or a scrolling state replacement.
+    private func bindContentScrollView(_ scrollView: UIScrollView?) {
+        guard scrollView !== registeredContentScrollView
+            || (scrollView == nil && pageTopScrollEdge != nil) else { return }
+        registeredContentScrollView = scrollView
+        pageTopScrollEdge = nil
+        setContentScrollView(scrollView, for: .top)
+        ukRegisterScrollReflow(scrollView, source: self)
+        if let scrollView {
+            pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
+        }
     }
 
     // MARK: Tools

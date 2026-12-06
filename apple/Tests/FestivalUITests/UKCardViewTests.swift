@@ -164,6 +164,44 @@ struct UKCardViewTests {
         #expect(list.topEdgeEffect.style == .hard)
     }
 
+    @Test("Shop and Band Rankings register a soft top edge from mount")
+    func shopAndBandRankingsUseSoftTopEdgesAtMount() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let context = UKContext(session: session)
+        let pages: [(UIViewController, String)] = [
+            (UKShopViewController(context: context, pushed: true), "fst.shop.list"),
+            (
+                UKBandRankingsViewController(
+                    context: context, bandType: BandType.duets.rawValue,
+                    rankBy: BandRankingMetric.totalscore.rawValue, page: 1
+                ),
+                "fst.band-rankings.rows"
+            ),
+        ]
+        for (page, identifier) in pages {
+            let scene = try #require(
+                UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                    .first { $0.activationState == .foregroundActive }
+            )
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UINavigationController(rootViewController: page)
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            let list = try #require(
+                descendants(of: page.view).first {
+                    ($0 as? UICollectionView)?.accessibilityIdentifier == identifier
+                } as? UICollectionView
+            )
+            #expect(page.contentScrollView(for: .top) === list)
+            #expect(list.topEdgeEffect.style == .soft && !list.topEdgeEffect.isHidden)
+            list.traitOverrides.accessibilityContrast = .high
+            list.updateTraitsIfNeeded()
+            #expect(list.topEdgeEffect.style == .hard)
+            window.isHidden = true
+        }
+    }
+
     @Test("The system top edge softens detail scrolled behind the Suggestions title")
     func suggestionsContentSoftensBeneathNavigation() async throws {
         guard #available(iOS 26.0, *) else { return }
