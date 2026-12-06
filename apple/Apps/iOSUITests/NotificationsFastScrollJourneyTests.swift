@@ -17,7 +17,7 @@ final class NotificationsFastScrollJourneyTests: XCTestCase {
         return app
     }
 
-    /// Fast flings leave every hittable notification named, tall enough and separate.
+    /// Fast flings leave every visible notification named, tall enough and separate.
     @MainActor
     func testFastFlingsKeepVisibleRowsIntact() throws {
         continueAfterFailure = false
@@ -37,9 +37,10 @@ final class NotificationsFastScrollJourneyTests: XCTestCase {
             attachment.name = "notifications-fast-fling-\(step)"
             attachment.lifetime = .keepAlways
             add(attachment)
+            let viewport = list.frame.intersection(app.windows.firstMatch.frame)
             let rows = app.buttons.matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", Self.rowPrefix)
-            ).allElementsBoundByIndex.filter(\.isHittable)
+            ).allElementsBoundByIndex.filter { $0.frame.intersects(viewport) }
             XCTAssertFalse(rows.isEmpty, "No visible notification rows after fling \(step)")
             let frames = rows.map(\.frame)
             for (row, frame) in zip(rows, frames) {
