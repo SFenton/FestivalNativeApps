@@ -73,15 +73,22 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 actions.onFilter = { [weak self] in self?.presentFilter() }
                 bottomFilterActions = actions
                 bottomField = field
-                field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
                 let updateActions: (CGFloat?) -> Void = { [weak self] _ in
                     guard let self else { return }
                     self.updateTools(pipeline: self.makePipeline())
                 }
                 field.onFieldWidthChange = updateActions
                 field.onBookActionWidthChange = updateActions
+                field.onControlHeightChange = { [weak self, weak field] height in
+                    guard let self, let field else { return }
+                    self.bottomFilterActions?.setControlHeight(height)
+                    field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: height)
+                    self.updateTools(pipeline: self.makePipeline())
+                }
                 field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
-                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
+                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth(
+                    controlHeight: field.controlHeight
+                )
                 actions.install(beside: field, in: view, split: false)
             }
             if bottomEdge == nil, let bottomField, let bottomFilterActions {

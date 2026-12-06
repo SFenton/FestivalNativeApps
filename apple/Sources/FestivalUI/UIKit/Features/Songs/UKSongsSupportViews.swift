@@ -146,9 +146,11 @@ final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
     private static let spacing = BottomSearchFieldPlacement.actionGap
-    private static let target: CGFloat = 44
+    private(set) var controlHeight: CGFloat = PageToolMetrics.minimumTarget
     /// Minimum pane budget for two icon buttons and their gap.
-    static var minimumBookWidth: CGFloat { 2 * target + spacing }
+    static func minimumBookWidth(controlHeight: CGFloat) -> CGFloat {
+        PageToolMetrics.iconRowWidth(count: 2, height: controlHeight)
+    }
 
     var onSort: (() -> Void)?
     var onFilter: (() -> Void)?
@@ -156,8 +158,6 @@ final class UKSongsFilterActions: UIView {
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
-    private let sortSelectedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
-    private let filterSelectedMark = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
     private weak var field: UITextField?
     private weak var overlayHost: UIView?
     private var splitPresentation = false
@@ -168,7 +168,7 @@ final class UKSongsFilterActions: UIView {
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
-        let width = button.widthAnchor.constraint(equalToConstant: Self.target)
+        let width = button.widthAnchor.constraint(equalTo: button.heightAnchor)
         // Let the stack collapse an unavailable action.
         width.priority = UILayoutPriority(999)
         return width
@@ -177,7 +177,7 @@ final class UKSongsFilterActions: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         stack.axis = .horizontal
-        stack.alignment = .center
+        stack.alignment = .fill
         stack.spacing = Self.spacing
         stack.translatesAutoresizingMaskIntoConstraints = true
         addSubview(stack)
@@ -186,31 +186,18 @@ final class UKSongsFilterActions: UIView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
-        for (button, mark, symbol) in [
-            (sort, sortSelectedMark, "arrow.up.arrow.down"),
-            (filter, filterSelectedMark, "line.3.horizontal.decrease"),
+        for (button, symbol) in [
+            (sort, "arrow.up.arrow.down"),
+            (filter, "line.3.horizontal.decrease"),
         ] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: symbol)
             button.configuration = configuration
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.target).isActive = true
-            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.target)
+            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
             minimumWidth.priority = UILayoutPriority(999)
             minimumWidth.isActive = true
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.showsLargeContentViewer = true
-            mark.tintColor = BrandUIColors.textPrimary
-            mark.isAccessibilityElement = false
-            mark.accessibilityElementsHidden = true
-            mark.translatesAutoresizingMaskIntoConstraints = false
-            mark.isHidden = true
-            button.addSubview(mark)
-            NSLayoutConstraint.activate([
-                mark.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
-                mark.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
-                mark.widthAnchor.constraint(equalToConstant: 12),
-                mark.heightAnchor.constraint(equalToConstant: 12),
-            ])
             stack.addArrangedSubview(button)
         }
         sort.accessibilityIdentifier = "fst.songs.sort"
@@ -270,10 +257,26 @@ final class UKSongsFilterActions: UIView {
                     constant: -BottomSearchFieldPlacement.actionGap
                 )
         }
-        overlayConstraints = [edge, centerYAnchor.constraint(equalTo: search.centerYAnchor),
-                              heightAnchor.constraint(equalToConstant: Self.target)]
+        overlayConstraints = [
+            edge,
+            centerYAnchor.constraint(equalTo: search.centerYAnchor),
+            heightAnchor.constraint(equalTo: search.heightAnchor),
+        ]
         NSLayoutConstraint.activate(overlayConstraints)
         refreshAppearance()
+    }
+
+    /// Updates the measured row height used for intrinsic and labelled sizing.
+    ///
+    /// - Parameter height: The companion field's current laid-out height.
+    func setControlHeight(_ height: CGFloat) {
+        let value = max(PageToolMetrics.minimumTarget, height)
+        guard abs(controlHeight - value) > 0.5 else { return }
+        controlHeight = value
+        labelledSortWidth = nil
+        labelledFilterWidth = nil
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     /// Updates names, values, active tint and whether visible text accompanies each icon.
@@ -314,7 +317,7 @@ final class UKSongsFilterActions: UIView {
     }
 
     private func measureLabel(_ title: String, for button: UIButton) -> CGFloat {
-        var width = Self.target
+        var width = controlHeight
         traitCollection.performAsCurrent {
             let sizingButton = UIButton(configuration: configuration(for: button, title: title, active: button.isSelected))
             width = max(width, sizingButton.intrinsicContentSize.width)
@@ -348,7 +351,6 @@ final class UKSongsFilterActions: UIView {
         } else {
             button.accessibilityTraits.subtract(.selected)
         }
-        (button === sort ? sortSelectedMark : filterSelectedMark).isHidden = !active
         refreshAccessibilityOrder()
     }
 
@@ -379,7 +381,7 @@ final class UKSongsFilterActions: UIView {
         return configuration
     }
 
-    /// Keep icon-only actions inside their 44 pt slots at accessibility sizes.
+    /// Keep icon-only actions inside row-height slots at accessibility sizes.
     ///
     /// Text and native text-field editing keep their own Dynamic Type sizing.
     private func refreshSymbolSizes() {
@@ -404,11 +406,11 @@ final class UKSongsFilterActions: UIView {
     override var intrinsicContentSize: CGSize {
         CGSize(
             width: stack.systemLayoutSizeFitting(
-                CGSize(width: UIView.layoutFittingCompressedSize.width, height: Self.target),
+                CGSize(width: UIView.layoutFittingCompressedSize.width, height: controlHeight),
                 withHorizontalFittingPriority: .fittingSizeLevel,
                 verticalFittingPriority: .required
             ).width,
-            height: Self.target
+            height: controlHeight
         )
     }
 

@@ -247,7 +247,7 @@ struct UIKitLayoutReuseTests {
         var layout = flat
         let field = UKBottomSearchField(prompt: "Filter Songs", label: "Filter Songs",
                                         identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear")
-        field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
+        field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: 48)
         field.trailingActionWidth = 160
         field.install(in: owner, layout: { layout })
         field.text = "Fixture"
@@ -295,6 +295,41 @@ struct UIKitLayoutReuseTests {
             #expect(field.field === editor)
             let range = try #require(editor.selectedTextRange)
             #expect(editor.offset(from: editor.beginningOfDocument, to: range.start) == 2)
+        }
+    }
+
+    @Test("The Songs row actions take the companion field's Search-button height")
+    func songsBottomActionsMatchTheFieldHeight() throws {
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let vertical = RailActions().chromeLayout
+        var layout = vertical
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs", label: "Filter Songs",
+            identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear"
+        )
+        let actions = UKSongsFilterActions()
+        field.onControlHeightChange = { actions.setControlHeight($0) }
+        field.install(in: owner, layout: { layout })
+        actions.install(beside: field, in: owner.view, split: false)
+        for candidate in [
+            vertical,
+            DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 669, height: 951), widthClass: .regular,
+                heightClass: .regular, hinge: .fullyOpen
+            )),
+        ] {
+            layout = candidate
+            field.refreshPlacement()
+            owner.view.layoutIfNeeded()
+            let buttons = actions.orderedAccessibilityElements
+            #expect(abs(actions.bounds.height - field.bounds.height) <= 0.5)
+            #expect(buttons.allSatisfy { abs($0.bounds.height - field.bounds.height) <= 0.5 })
+            #expect(buttons.allSatisfy { abs($0.bounds.width - $0.bounds.height) <= 0.5 })
+            #expect(buttons.allSatisfy { $0.bounds.height >= PageToolMetrics.minimumTarget })
         }
     }
 
