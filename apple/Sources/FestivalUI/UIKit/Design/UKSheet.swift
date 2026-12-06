@@ -74,17 +74,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
         configureFixedHeader(controller.navigationItem)
         guard controller === viewControllers.first else { return }
         if let sheetTitle { controller.navigationItem.title = sheetTitle }
-        let close: UIBarButtonItem
-        let action = UIAction { [weak self] _ in self?.close() }
-        if #available(iOS 26.0, *) {
-            close = UIBarButtonItem(systemItem: .close, primaryAction: action)
-            close.style = .prominent
-        } else {
-            close = UIBarButtonItem(title: "Close", primaryAction: action)
-            close.style = .done
+        let close = UKSystemClose.barButton(identifier: closeIdentifier) { [weak self] in
+            self?.close()
         }
-        close.accessibilityLabel = "Close"
-        close.accessibilityIdentifier = closeIdentifier
         controller.navigationItem.rightBarButtonItem = close
     }
 

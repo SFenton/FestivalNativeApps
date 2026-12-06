@@ -240,6 +240,39 @@ struct UIKitRootChromeInstallationTests {
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {
+    @Test("Drawer Close keeps the shared system style, label and 44 pt target")
+    func drawerCloseUsesSharedSystemButton() throws {
+        let item = UKSystemClose.barButton(identifier: "fst.test.sheet.close") {}
+        if #available(iOS 26.0, *) {
+            #expect(item.style == (UKSystemClose.usesProminentStyle ? .prominent : .plain))
+        } else {
+            #expect(item.style == .done)
+        }
+        let actions = TestUKChromeActions(layout: .standardPhone)
+        let drawer = UKDrawerViewController(
+            session: actions.chromeSession, layout: { actions.chromeLayout }, visibleSections: [.songs],
+            hideShop: false, selected: .songs, topRoute: nil, showsSearch: false, searchActive: false,
+            closesOnEscape: false, footerScrolls: false, slides: false,
+            onIntent: { _ in }, onClose: {}, onReopen: {}, onDismissed: {}
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = drawer
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        drawer.view.layoutIfNeeded()
+        let button = try #require(descendants(of: drawer.view)
+            .compactMap { $0 as? UIButton }
+            .first { $0.accessibilityIdentifier == "fst.shell.drawer.close" })
+
+        #expect(button.accessibilityLabel == "Close Navigation")
+        #expect(button.accessibilityTraits.contains(.button))
+        #expect(button.bounds.width >= 44)
+        #expect(button.bounds.height >= 44)
+        if #available(iOS 26.0, *) {
+            #expect(button.configuration?.cornerStyle == .capsule)
+        }
+    }
+
     @Test("An opening layout pass cannot reveal the panel before the scrim", arguments: [true, false])
     func initialLayoutPreservesClosedPanel(slides: Bool) throws {
         let actions = TestUKChromeActions(layout: .standardPhone)
@@ -322,6 +355,10 @@ struct UIKitDrawerMotionPolicyTests {
         #expect(!UKDrawerMotion.dismisses(
             translation: -40, predicted: -80, direction: -1, width: 340
         ))
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap(descendants(of:))
     }
 }
 #endif

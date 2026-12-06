@@ -46,7 +46,11 @@ final class UKDrawerViewController: UIViewController {
     private let content = UIView()
     private let header = UIStackView()
     private let titleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private lazy var closeButton = UKSystemClose.button(
+        label: "Close Navigation", identifier: "fst.shell.drawer.close"
+    ) { [weak self] in
+        self?.onClose()
+    }
     private let scroll = UIScrollView()
     private let rows = UIStackView()
     private let footer = UIStackView()
@@ -237,21 +241,7 @@ final class UKDrawerViewController: UIViewController {
         titleLabel.accessibilityTraits = .header
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .default))
-        configuration.baseForegroundColor = BrandUIColors.textSecondary
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
-        closeButton.configuration = configuration
-        closeButton.accessibilityLabel = "Close Navigation"
-        closeButton.accessibilityIdentifier = "fst.shell.drawer.close"
-        closeButton.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .touchUpInside)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
-        // A fixed 44 pt target at every size, as SwiftUI's `.frame(width: 44, height: 44)`: a
-        // growing button squeezed the title column at AX5.
-        configuration.contentInsets = .zero
-        closeButton.configuration = configuration
-        closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
         header.axis = .horizontal
         header.alignment = .center
