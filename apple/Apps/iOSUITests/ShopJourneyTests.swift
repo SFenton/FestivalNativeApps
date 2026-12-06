@@ -702,7 +702,27 @@ final class ShopJourneyTests: XCTestCase {
         let modes = app.buttons.matching(identifier: "fst.shop.sort.mode")
         let labels = modes.allElementsBoundByIndex.map(\.label)
         XCTAssertEqual(labels, ["Title", "Artist", "Year", "Duration"])
-        try app.performAccessibilityAudit(for: .all)
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "shop-sort-audit-hierarchy"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let auditType = issue.auditType == .elementDetection
+                ? "elementDetection (\(issue.auditType))"
+                : "\(issue.auditType)"
+            let report = (
+                "SHOP_SORT_AUDIT auditType=\(auditType) "
+                    + "compact=\(issue.compactDescription) "
+                    + "detailed=\(issue.detailedDescription) "
+                    + "element=\(issue.element?.debugDescription ?? "nil")"
+            )
+            print(report)
+            let diagnostic = XCTAttachment(string: report + "\n\nHierarchy:\n" + app.debugDescription)
+            diagnostic.name = "shop-sort-audit-issue"
+            diagnostic.lifetime = .keepAlways
+            self.add(diagnostic)
+            return false
+        }
         app.buttons["fst.shop.sort.direction.descending"].tap()
         SongsUITestSupport.record(app, name: "shop-sort-sheet-title-descending")
         app.buttons["fst.shop.sort.done"].tap()

@@ -394,6 +394,7 @@ final class UKSortDirectionControl: UIView {
     static let minimumTarget: CGFloat = 44
     private let title = UKLabel()
     private let detail = UKLabel(style: .footnote)
+    private let copy = UIStackView()
     private let pill = UKSortDirectionPill()
     private let thumb = UIView()
     private let selectionFeedback = UISelectionFeedbackGenerator()
@@ -415,9 +416,14 @@ final class UKSortDirectionControl: UIView {
         self.ascendingDetail = ascendingDetail
         self.descendingDetail = descendingDetail
         super.init(frame: .zero)
-        let texts = UIStackView(arrangedSubviews: [title, detail])
-        texts.axis = .vertical
-        texts.spacing = 2
+        title.isAccessibilityElement = false
+        detail.isAccessibilityElement = false
+        copy.addArrangedSubview(title)
+        copy.addArrangedSubview(detail)
+        copy.axis = .vertical
+        copy.spacing = 2
+        copy.isAccessibilityElement = true
+        copy.accessibilityTraits = .staticText
         pill.spacing = 4
         pill.isLayoutMarginsRelativeArrangement = true
         pill.layoutMargins = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
@@ -462,7 +468,7 @@ final class UKSortDirectionControl: UIView {
             choices.append((up, button, arrow))
             pill.addArrangedSubview(button)
         }
-        let row = UIStackView(arrangedSubviews: [texts, pill])
+        let row = UIStackView(arrangedSubviews: [copy, pill])
         // Match the reference's 8 pt spacer and the 12 pt spacing on either side.
         row.spacing = 12 + 8 + 12
         row.alignment = .center
@@ -516,13 +522,15 @@ final class UKSortDirectionControl: UIView {
     private func apply(animated: Bool, userInitiated: Bool) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.usesDefaultHyphenation = true
+        let directionTitle = ascending ? "Ascending" : "Descending"
+        let directionDetail = ascending ? ascendingDetail : descendingDetail
         let updateTitle = {
             self.title.attributedText = NSAttributedString(
-                string: self.ascending ? "Ascending" : "Descending", attributes: [.paragraphStyle: paragraph]
+                string: directionTitle, attributes: [.paragraphStyle: paragraph]
             )
         }
         let updateDetail = {
-            self.detail.text = self.ascending ? self.ascendingDetail : self.descendingDetail
+            self.detail.text = directionDetail
         }
         if animated {
             UIView.transition(with: title, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
@@ -535,6 +543,7 @@ final class UKSortDirectionControl: UIView {
             updateTitle()
             updateDetail()
         }
+        copy.accessibilityLabel = "\(directionTitle), \(directionDetail)"
         for (up, button, arrow) in choices {
             let selected = ascending == up
             var configuration = button.configuration

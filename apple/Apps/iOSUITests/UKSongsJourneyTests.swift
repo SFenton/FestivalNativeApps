@@ -1458,6 +1458,66 @@ final class UKSongsJourneyTests: XCTestCase {
         try assertSongSortPaint(sort, active: false)
     }
 
+    /// A reopened descending sheet exposes one copy element and passes the full audit.
+    @MainActor
+    func testSortSheetReopenDescendingAccessibilityAudit() throws {
+        continueAfterFailure = false
+        let app = fixtureApp(size: UIContentSizeCategory.large.rawValue)
+        app.launch()
+        let sort = app.buttons["fst.songs.sort"]
+        XCTAssertTrue(sort.waitForExistence(timeout: FestivalApp.budget(20)))
+        sort.tap()
+        SongsUITestSupport.revealSortReset(in: app).tap()
+        app.buttons["fst.songs.sort.done"].tap()
+        XCTAssertTrue(sort.waitForExistence(timeout: 10))
+        sort.tap()
+        let descending = app.buttons["fst.songs.sort.direction.descending"]
+        XCTAssertTrue(descending.waitForExistence(timeout: 10))
+        descending.tap()
+        app.buttons["fst.songs.sort.done"].tap()
+        let retained = FeedbackJourney.waitUntil(timeout: 10) {
+            let current = sort.value as? String
+            return current == "Title, descending"
+                || sort.label == "Sort, Title, descending"
+        }
+        XCTAssertTrue(
+            retained,
+            "Closing the sheet must retain the live direction change; "
+                + "label=\(sort.label) value=\(String(describing: sort.value))"
+        )
+        sort.tap()
+        XCTAssertTrue(descending.waitForExistence(timeout: 10))
+        XCTAssertTrue(descending.isSelected)
+        XCTAssertFalse(app.buttons["fst.songs.sort.direction.ascending"].isSelected)
+        XCTAssertTrue(app.otherElements["fst.songs.sort.direction"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.staticTexts["Descending, Z–A, high to low"].waitForExistence(timeout: 5),
+            "Painted direction title and detail need one accessibility element"
+        )
+        assertTarget(descending, "Descending sort direction")
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "songs-sort-reopen-audit-hierarchy"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let auditType = issue.auditType == .elementDetection
+                ? "elementDetection (\(issue.auditType))"
+                : "\(issue.auditType)"
+            let report = (
+                "SONGS_SORT_AUDIT auditType=\(auditType) "
+                    + "compact=\(issue.compactDescription) "
+                    + "detailed=\(issue.detailedDescription) "
+                    + "element=\(issue.element?.debugDescription ?? "nil")"
+            )
+            print(report)
+            let diagnostic = XCTAttachment(string: report + "\n\nHierarchy:\n" + app.debugDescription)
+            diagnostic.name = "songs-sort-audit-issue"
+            diagnostic.lifetime = .keepAlways
+            self.add(diagnostic)
+            return false
+        }
+    }
+
     /// The native SwiftUI toolbar speaks the value as part of the label, not a second field.
     @MainActor
     private func assertSortState(_ sort: XCUIElement, _ state: String, file: StaticString = #filePath, line: UInt = #line) {

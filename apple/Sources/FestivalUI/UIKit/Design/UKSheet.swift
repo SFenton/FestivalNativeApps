@@ -251,7 +251,14 @@ enum UKSheet {
         coverage: FestivalModalCoverage = .sheet, onClose: (() -> Void)? = nil
     ) -> UKSheetNavigationController {
         let navigation = UKSheetNavigationController(root: content, title: title, closeIdentifier: closeIdentifier, onClose: onClose)
-        switch coverage {
+        let effectiveCoverage: FestivalModalCoverage
+        #if DEBUG
+        effectiveCoverage = ProcessInfo.processInfo.environment["FST_UI_TEST_FULL_SCREEN_SHEETS"] == "1"
+            ? .fullScreen : coverage
+        #else
+        effectiveCoverage = coverage
+        #endif
+        switch effectiveCoverage {
         case .fullScreen:
             navigation.modalPresentationStyle = .fullScreen
             navigation.view.backgroundColor = BrandUIColors.cardBackground
