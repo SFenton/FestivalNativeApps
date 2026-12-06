@@ -303,7 +303,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.showsVerticalScrollIndicator = true
-        collectionView.alwaysBounceVertical = true
+        collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
         headReuseIdentifiers.allIdentifiers.forEach {

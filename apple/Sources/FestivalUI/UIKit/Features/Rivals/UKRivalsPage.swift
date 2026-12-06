@@ -71,7 +71,7 @@ class UKRivalsPageViewController:
         super.viewDidLoad()
         view.backgroundColor = .clear
         scrollView.backgroundColor = .clear
-        scrollView.alwaysBounceVertical = true
+        scrollView.ukScrollsOnlyWhenOverflowing()
         scrollView.accessibilityIdentifier = "fst.rivals.page.scroll"
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .automatic

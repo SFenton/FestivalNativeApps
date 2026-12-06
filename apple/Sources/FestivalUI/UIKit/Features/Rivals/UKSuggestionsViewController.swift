@@ -527,7 +527,6 @@ final class UKSuggestionsViewController:
         collection.backgroundColor = .clear
         collection.delegate = self
         collection.prefetchDataSource = self
-        collection.alwaysBounceVertical = true
         collection.accessibilityIdentifier = "fst.suggestions.list"
         gate.contentView.addSubview(collection)
         pinPageViewport(collection, in: gate.contentView)
@@ -544,6 +543,7 @@ final class UKSuggestionsViewController:
             }, for: .valueChanged)
             return control
         }()
+        collection.ukScrollsOnlyWhenOverflowing()
         configureDataSource()
     }
 

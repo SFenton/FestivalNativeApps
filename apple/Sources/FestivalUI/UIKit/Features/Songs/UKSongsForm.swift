@@ -96,7 +96,7 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.alwaysBounceVertical = true
+        scroll.ukScrollsOnlyWhenOverflowing()
         scroll.keyboardDismissMode = .onDrag
         stack.axis = .vertical
         stack.spacing = Self.sectionSpacing

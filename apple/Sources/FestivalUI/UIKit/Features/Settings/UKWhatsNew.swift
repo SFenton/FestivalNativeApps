@@ -45,7 +45,7 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
         super.viewDidLoad()
         view.backgroundColor = BrandUIColors.cardBackground
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.alwaysBounceVertical = true
+        scroll.ukScrollsOnlyWhenOverflowing()
         column.axis = .vertical
         column.spacing = 28
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -85,6 +85,7 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
             column.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
         ])
         pull = UKPullDownToDismiss(scrollView: scroll) { [weak self] in self?.onDismiss() }
+        scroll.ukScrollsOnlyWhenOverflowing(keepsPullGesture: true)
         observations.observe { [weak self] in
             let channel = AppDistributionResolver.shared.channel
             self?.render(entries: channel.map { Changelog.displayEntries(distribution: $0) })

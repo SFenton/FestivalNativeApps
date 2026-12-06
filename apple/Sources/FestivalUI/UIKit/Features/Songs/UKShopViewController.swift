@@ -368,7 +368,7 @@ final class UKShopViewController:
         if pushed { ukInstallAccountItems() }
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.alwaysBounceVertical = true
+        collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.accessibilityIdentifier = "fst.shop.list"
         setContentScrollView(collectionView)
         ukRegisterScrollReflow(collectionView, source: self)

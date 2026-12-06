@@ -90,7 +90,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
         super.viewDidLoad()
         view.backgroundColor = .clear
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.alwaysBounceVertical = true
+        scrollView.ukScrollsOnlyWhenOverflowing()
         scrollView.keyboardDismissMode = .interactive
         scrollView.backgroundColor = .clear
         scrollView.accessibilityIdentifier = "fst.settings.page.scroll"

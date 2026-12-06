@@ -59,7 +59,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         super.viewDidLoad()
         view.backgroundColor = .clear
         scrollView.delegate = self
-        scrollView.alwaysBounceVertical = true
+        scrollView.ukScrollsOnlyWhenOverflowing()
         scrollView.backgroundColor = .clear
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false

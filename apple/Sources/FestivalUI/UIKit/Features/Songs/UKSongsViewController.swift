@@ -321,13 +321,13 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func buildViews() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.alwaysBounceVertical = true
         collectionView.showsHorizontalScrollIndicator = false
         indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
         collectionView.keyboardDismissMode = .onDrag
         collectionView.refreshControl = nil
+        collectionView.ukScrollsOnlyWhenOverflowing()
         setContentScrollView(collectionView)
         ukRegisterScrollReflow(collectionView, source: self)
         let refresh = UIRefreshControl()
@@ -338,6 +338,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
         }, for: .valueChanged)
         collectionView.refreshControl = refresh
+        collectionView.ukScrollsOnlyWhenOverflowing()
     }
 
     // MARK: Observation
