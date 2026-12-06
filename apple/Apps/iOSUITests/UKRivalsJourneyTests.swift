@@ -54,11 +54,18 @@ final class UKRivalsJourneyTests: XCTestCase {
     @MainActor
     func testRivalsHubRowsAreButtonsWithSpokenCounts() throws {
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
         XCTAssertTrue(
-            app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)),
+            songHeading.waitForExistence(timeout: FestivalApp.budget(20)),
             "Song Rivals is the first page section"
         )
-        XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists, "both hub sections share the page")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"].exists
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"].exists,
+            "all three hub sections share the page"
+        )
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row.")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "rival rows are buttons")
         XCTAssertTrue(row.label.contains(" songs ahead, "), "a row speaks both counts: \(row.label)")
@@ -88,15 +95,20 @@ final class UKRivalsJourneyTests: XCTestCase {
         let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
         XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(5)), "the named page spinner opens")
         XCTAssertEqual(app.activityIndicators.count, 1, "one loading control owns the page")
-        XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "sections wait for the first settle")
-        XCTAssertFalse(app.staticTexts["Leaderboard Rivals"].exists)
+        let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
+        let instrumentHeading = app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+        let leaderboardHeading = app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
+        XCTAssertFalse(songHeading.exists, "sections wait for the first settle")
+        XCTAssertFalse(instrumentHeading.exists)
+        XCTAssertFalse(leaderboardHeading.exists)
         XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Quick Links waits with the cards")
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row."))
         XCTAssertFalse(rows.firstMatch.exists, "The covered hub must not expose a partially mounted row")
 
         try await Self.setSongRivalsHold("release")
-        XCTAssertTrue(app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)))
-        XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists)
+        XCTAssertTrue(songHeading.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(instrumentHeading.exists)
+        XCTAssertTrue(leaderboardHeading.exists)
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         XCTAssertEqual(app.activityIndicators.count, 0, "cards never replace the page spinner with local spinners")
         XCTAssertTrue(rows.firstMatch.exists)
@@ -172,23 +184,31 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertEqual(actual, expected, "Retry must not reissue Combo, Bass or Leaderboard reads")
     }
 
-    /// The two section headings define Quick Links order after the gate reveals.
+    /// The three section headings define Quick Links order after the gate reveals.
     @MainActor
-    func testRivalsHubQuickLinksFollowSongThenLeaderboardSections() throws {
+    func testRivalsHubQuickLinksFollowSongInstrumentThenLeaderboardSections() throws {
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
         let open = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(20)))
         open.tap()
         let song = FestivalApp.quickLinkRow("song-rivals", label: "Song Rivals", in: app)
+        let instrument = FestivalApp.quickLinkRow(
+            "instrument-rivals", label: "Instrument Rivals", in: app
+        )
         let leaderboard = FestivalApp.quickLinkRow(
             "leaderboard-rivals", label: "Leaderboard Rivals", in: app
         )
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(instrument.exists)
         XCTAssertTrue(leaderboard.exists)
-        XCTAssertLessThan(song.frame.minY, leaderboard.frame.minY)
+        XCTAssertLessThan(song.frame.minY, instrument.frame.minY)
+        XCTAssertLessThan(instrument.frame.minY, leaderboard.frame.minY)
         let scroll = app.scrollViews.firstMatch
-        let leaderHeading = scroll.staticTexts["Leaderboard Rivals"]
-        XCTAssertLessThan(scroll.staticTexts["Song Rivals"].frame.minY, leaderHeading.frame.minY)
+        let songHeading = scroll.descendants(matching: .any)["fst.rivals.section.song-rivals"]
+        let instrumentHeading = scroll.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+        let leaderHeading = scroll.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
+        XCTAssertLessThan(songHeading.frame.minY, instrumentHeading.frame.minY)
+        XCTAssertLessThan(instrumentHeading.frame.minY, leaderHeading.frame.minY)
         let headingBeforeJump = leaderHeading.frame.minY
         leaderboard.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
@@ -304,7 +324,7 @@ final class UKRivalsJourneyTests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(15)) {
             abs(hinge.angle - .pi) < 0.05 && window.frame.width > 900
-                && app.staticTexts["Song Rivals"].exists
+                && app.descendants(matching: .any)["fst.rivals.section.song-rivals"].exists
         })
         let card = app.descendants(matching: .any)["fst.rivals.song-card.common"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(15)))
@@ -342,6 +362,7 @@ final class UKRivalsJourneyTests: XCTestCase {
             guard let element = issue.element,
                   element.identifier.hasPrefix("fst.rivals.")
                     || element.label == "Song Rivals"
+                    || element.label == "Instrument Rivals"
                     || element.label == "Leaderboard Rivals" else {
                 return true
             }
@@ -355,29 +376,44 @@ final class UKRivalsJourneyTests: XCTestCase {
     /// Assert the first row-major group and the independent second section.
     @MainActor
     private func assertCardColumns(_ app: XCUIApplication, expected: Int, phase: String) {
-        let songCards = ["common", "combo", "Solo_Guitar", "Solo_Bass"].map {
+        let songCards = ["common", "combo"].map {
+            app.descendants(matching: .any)["fst.rivals.song-card.\($0)"].firstMatch
+        }
+        let instrumentCards = ["Solo_Guitar", "Solo_Bass"].map {
             app.descendants(matching: .any)["fst.rivals.song-card.\($0)"].firstMatch
         }
         XCTAssertTrue(songCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
                       "\(phase): Song Rivals cards loaded")
-        let songHeading = app.staticTexts["Song Rivals"].firstMatch
-        let leaderboardHeading = app.staticTexts["Leaderboard Rivals"].firstMatch
+        XCTAssertTrue(instrumentCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
+                      "\(phase): Instrument Rivals cards loaded")
+        let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
+        let instrumentHeading = app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+        let leaderboardHeading = app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
         XCTAssertTrue(leaderboardHeading.waitForExistence(timeout: FestivalApp.budget(10)))
-        let frames = songCards.map(\.frame)
-        XCTAssertLessThanOrEqual(songHeading.frame.maxY, frames.map(\.minY).min()! + 1)
+        let songFrames = songCards.map(\.frame)
+        let instrumentFrames = instrumentCards.map(\.frame)
+        XCTAssertLessThanOrEqual(songHeading.frame.maxY, songFrames.map(\.minY).min()! + 1)
         XCTAssertGreaterThanOrEqual(
-            leaderboardHeading.frame.minY + 1, frames.map(\.maxY).max()!,
-            "\(phase): Leaderboard Rivals follows the full Song Rivals group"
+            instrumentHeading.frame.minY + 1, songFrames.map(\.maxY).max()!,
+            "\(phase): Instrument Rivals follows Common and Combo cards"
+        )
+        XCTAssertLessThanOrEqual(
+            instrumentHeading.frame.maxY, instrumentFrames.map(\.minY).min()! + 1
+        )
+        XCTAssertGreaterThanOrEqual(
+            leaderboardHeading.frame.minY + 1, instrumentFrames.map(\.maxY).max()!,
+            "\(phase): Leaderboard Rivals follows Instrument Rivals"
         )
         if expected == 2 {
-            XCTAssertEqual(frames[0].minY, frames[1].minY, accuracy: 1)
-            XCTAssertLessThan(frames[0].maxX, frames[1].minX)
-            XCTAssertEqual(frames[2].minY, frames[3].minY, accuracy: 1)
-            XCTAssertGreaterThanOrEqual(frames[2].minY, max(frames[0].maxY, frames[1].maxY) - 1)
+            XCTAssertEqual(songFrames[0].minY, songFrames[1].minY, accuracy: 1)
+            XCTAssertLessThan(songFrames[0].maxX, songFrames[1].minX)
+            XCTAssertEqual(instrumentFrames[0].minY, instrumentFrames[1].minY, accuracy: 1)
+            XCTAssertLessThan(instrumentFrames[0].maxX, instrumentFrames[1].minX)
         } else {
-            XCTAssertGreaterThanOrEqual(frames[1].minY, frames[0].maxY - 1)
-            XCTAssertGreaterThanOrEqual(frames[2].minY, frames[1].maxY - 1)
-            XCTAssertGreaterThanOrEqual(frames[3].minY, frames[2].maxY - 1)
+            XCTAssertGreaterThanOrEqual(songFrames[1].minY, songFrames[0].maxY - 1)
+            XCTAssertGreaterThanOrEqual(
+                instrumentFrames[1].minY, instrumentFrames[0].maxY - 1
+            )
         }
     }
 #endif
