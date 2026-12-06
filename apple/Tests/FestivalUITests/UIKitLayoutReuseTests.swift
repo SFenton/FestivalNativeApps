@@ -1473,6 +1473,35 @@ struct UIKitLayoutReuseTests {
         #expect(label.debugLineBehaviorWriteCount == writes)
     }
 
+    @Test("A fresh notification row keeps its collection binding after fit")
+    func notificationFreshCellIsNotRebuiltAfterFit() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationReuseFixture(
+                id: "fresh-traits", title: "Fresh Traits", kind: .grid, previous: false
+            ),
+            isUnread: true,
+            session: session,
+            traits: host.traitCollection
+        ) {}
+        fitNotificationCell(cell, width: 402)
+        #expect(cell.debugFullConfigureCount == 1)
+
+        host.view.addSubview(cell)
+        host.updateTraitsIfNeeded()
+        cell.updateTraitsIfNeeded()
+        cell.layoutIfNeeded()
+
+        #expect(cell.debugFullConfigureCount == 1)
+    }
+
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
     func notificationReuseCollisionsMatchFreshCells() throws {
         var pool = UKIdentityReusePool<String>(identifierPrefix: "UKNotificationCell", capacity: 60)

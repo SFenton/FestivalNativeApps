@@ -112,7 +112,12 @@ final class UKNotificationsViewController:
                 withReuseIdentifier: identifier, for: indexPath
             ) as! UKNotificationCell
             guard let notification = notificationsByID[id] else { return cell }
-            cell.configure(notification: notification, isUnread: unread.contains(id), session: session) { [weak self] in
+            cell.configure(
+                notification: notification,
+                isUnread: unread.contains(id),
+                session: session,
+                traits: collection.traitCollection
+            ) { [weak self] in
                 Task { await self?.open(notification) }
             }
             return cell
@@ -551,12 +556,26 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     }
 
     /// Binds a notification.
-    func configure(notification: AppNotification, isUnread: Bool, session: FestivalSession, open: @escaping () -> Void) {
+    ///
+    /// - Parameters:
+    ///   - notification: Rendered notification.
+    ///   - isUnread: Whether the row is in the session unread set.
+    ///   - session: Shared account and artwork session.
+    ///   - traits: The owning collection's traits, or the cell's traits for direct tests.
+    ///   - open: Row accessibility action.
+    func configure(
+        notification: AppNotification,
+        isUnread: Bool,
+        session: FestivalSession,
+        traits: UITraitCollection? = nil,
+        open: @escaping () -> Void
+    ) {
+        let renderedTraits = traits ?? traitCollection
         let key = BindingKey(
             notification: notification,
             isUnread: isUnread,
             session: ObjectIdentifier(session),
-            traits: UKRenderedTraitInputs(traitCollection)
+            traits: UKRenderedTraitInputs(renderedTraits)
         )
         proxy.onActivate = open
         boundSession = session
@@ -564,9 +583,14 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
         #if DEBUG
         debugFullConfigureCount += 1
         #endif
-        title.text = notification.title
-        message.attributedText = Self.message(notification.messageParts, traits: message.traitCollection)
-        flags.configure(notification: notification)
+        renderedTraits.performAsCurrent {
+            title.text = notification.title
+            title.useWrappingForLayout(UKFont.isAccessibilitySize(renderedTraits))
+            message.attributedText = Self.message(
+                notification.messageParts, traits: renderedTraits
+            )
+            flags.configure(notification: notification, traits: renderedTraits)
+        }
         trailing.isHidden = !isUnread && notification.destination == nil
         chevron.isHidden = notification.destination == nil
         dot.isHidden = !isUnread
@@ -582,6 +606,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
             notification: bindingKey.notification,
             isUnread: bindingKey.isUnread,
             session: boundSession,
+            traits: traitCollection,
             open: open
         )
     }
@@ -745,9 +770,6 @@ final class UKNotificationFlagsView: UIStackView {
         axis = .vertical
         spacing = 4
         translatesAutoresizingMaskIntoConstraints = false
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKNotificationFlagsView, _) in
-            if view.measuredSize != nil { view.rebuildFlags() }
-        }
     }
 
     @available(*, unavailable)
@@ -758,40 +780,48 @@ final class UKNotificationFlagsView: UIStackView {
     }
 
     /// Binds a notification's flags.
-    func configure(notification: AppNotification) {
+    ///
+    /// - Parameters:
+    ///   - notification: Rendered notification.
+    ///   - traits: Resolved traits from the owning collection.
+    func configure(notification: AppNotification, traits: UITraitCollection) {
         let nextKinds = notification.flagGroups.isEmpty ? notification.flags : []
-        guard measuredSize != traitCollection.preferredContentSizeCategory
+        guard measuredSize != traits.preferredContentSizeCategory
                 || groups != notification.flagGroups || kinds != nextKinds else { return }
         groups = notification.flagGroups
         kinds = nextKinds
-        rebuildFlags()
+        rebuildFlags(traits: traits)
     }
 
-    private func rebuildFlags() {
-        measuredSize = traitCollection.preferredContentSizeCategory
+    private func rebuildFlags(traits: UITraitCollection) {
+        measuredSize = traits.preferredContentSizeCategory
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         flows = []
         iconWidth = [:]
-        if !groups.isEmpty {
-            for group in groups {
-                let icon = UKInstrumentIconView(group.instrument, size: 20, hidesFromAccessibility: true)
-                icon.setContentHuggingPriority(.required, for: .horizontal)
-                let flow = UKChipFlowView(kinds: group.flags)
-                iconWidth[ObjectIdentifier(flow)] = 24
-                let line = UIStackView(arrangedSubviews: [icon, flow])
-                line.axis = .horizontal
-                line.alignment = .center
-                line.spacing = 4
-                addArrangedSubview(line)
+        traits.performAsCurrent {
+            if !groups.isEmpty {
+                for group in groups {
+                    let icon = UKInstrumentIconView(
+                        group.instrument, size: 20, hidesFromAccessibility: true
+                    )
+                    icon.setContentHuggingPriority(.required, for: .horizontal)
+                    let flow = UKChipFlowView(kinds: group.flags, traits: traits)
+                    iconWidth[ObjectIdentifier(flow)] = 24
+                    let line = UIStackView(arrangedSubviews: [icon, flow])
+                    line.axis = .horizontal
+                    line.alignment = .center
+                    line.spacing = 4
+                    addArrangedSubview(line)
+                    flows.append(flow)
+                }
+            } else if !kinds.isEmpty {
+                let flow = UKChipFlowView(kinds: kinds, traits: traits)
+                addArrangedSubview(flow)
                 flows.append(flow)
             }
-        } else if !kinds.isEmpty {
-            let flow = UKChipFlowView(kinds: kinds)
-            addArrangedSubview(flow)
-            flows.append(flow)
+            isHidden = arrangedSubviews.isEmpty
+            flows.forEach { $0.availableWidth = flowWidth($0) }
         }
-        isHidden = arrangedSubviews.isEmpty
-        flows.forEach { $0.availableWidth = flowWidth($0) }
     }
 }
 
@@ -813,13 +843,19 @@ final class UKChipFlowView: UIView {
 
     /// Creates the flow.
     ///
-    /// - Parameter kinds: The chips, in order.
-    init(kinds: [NotificationFlagKind]) {
-        chips = kinds.map(Self.chip)
-        sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
-        measuredSize = .unspecified
+    /// - Parameters:
+    ///   - kinds: The chips, in order.
+    ///   - traits: Traits used to measure the chip labels.
+    init(kinds: [NotificationFlagKind], traits: UITraitCollection) {
+        var measuredChips: [UIView] = []
+        traits.performAsCurrent { measuredChips = kinds.map(Self.chip) }
+        chips = measuredChips
+        sizes = []
+        measuredSize = traits.preferredContentSizeCategory
         super.init(frame: .zero)
-        measuredSize = traitCollection.preferredContentSizeCategory
+        traits.performAsCurrent {
+            sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+        }
         translatesAutoresizingMaskIntoConstraints = false
         chips.forEach(addSubview)
         setContentHuggingPriority(.defaultLow, for: .horizontal)
