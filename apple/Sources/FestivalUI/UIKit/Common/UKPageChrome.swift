@@ -11,6 +11,8 @@ private struct UKPageTitleMode {
     let mode: FestivalTitlePlacement.PageMode
     let keepsNativeModeOnOpenDuo: Bool
     let keepsNavigationBarVisible: Bool
+    let titleIcon: Instrument?
+    let titleIdentifier: String?
 }
 
 /// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
@@ -95,17 +97,21 @@ extension UIViewController {
     ///   - outerMode: The enclosing page's mode, inherited by an `automatic` child.
     ///   - keepsNativeModeOnOpenDuo: Preserve the native title's scroll behavior on the flat inner display.
     ///   - keepsNavigationBarVisible: Keep the compact navigation title visible while its page scrolls.
+    ///   - titleIcon: Instrument shown before the title on a persistent vertical bar.
+    ///   - titleIdentifier: Accessibility identifier for the custom pane title.
     func ukSetPageTitle(
         _ title: String, mode: FestivalTitlePlacement.PageMode = .automatic,
         outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false,
-        keepsNavigationBarVisible: Bool = false
+        keepsNavigationBarVisible: Bool = false, titleIcon: Instrument? = nil,
+        titleIdentifier: String? = nil
     ) {
         self.title = title
         navigationItem.title = title
         let effective = FestivalTitlePlacement.effectiveMode(mode, outer: outerMode)
         let preference = UKPageTitleMode(
             mode: effective, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo,
-            keepsNavigationBarVisible: keepsNavigationBarVisible
+            keepsNavigationBarVisible: keepsNavigationBarVisible,
+            titleIcon: titleIcon, titleIdentifier: titleIdentifier
         )
         objc_setAssociatedObject(navigationItem, &pageTitleModeKey, preference, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         ukRefreshPageTitlePlacement(floatsPageTools: ukSectionStack?.ukShell?.floatsPageTools == true)
@@ -138,7 +144,152 @@ extension UIViewController {
         }
         let placement = FestivalTitlePlacement.resolve(floatsPageTools: floatsPageTools && !keepNative)
         navigationItem.style = placement.usesEditorRole ? .editor : .navigator
+        let needsPaneTitle = layout.sectionChrome.isVerticalBar
+            && (ukSplitPane != nil || preference.titleIcon != nil)
+        if needsPaneTitle {
+            let identifier = preference.titleIdentifier ?? "fst.navigation.pane-title"
+            if let paneTitle = navigationItem.titleView as? UKPaneTitleView,
+               paneTitle.matches(instrument: preference.titleIcon, title: navigationItem.title ?? "", identifier: identifier) {
+                paneTitle.visibleSpanProvider = { [weak self] titleView in
+                    self?.ukVisiblePaneSpan(in: titleView)
+                }
+                paneTitle.setNeedsLayout()
+            } else {
+                let paneTitle = UKPaneTitleView(
+                    instrument: preference.titleIcon,
+                    title: navigationItem.title ?? "", identifier: identifier
+                )
+                paneTitle.visibleSpanProvider = { [weak self] titleView in
+                    self?.ukVisiblePaneSpan(in: titleView)
+                }
+                navigationItem.titleView = paneTitle
+            }
+        } else if navigationItem.titleView is UKPaneTitleView {
+            navigationItem.titleView = nil
+        }
     }
+
+    private func ukVisiblePaneSpan(in titleView: UIView) -> CGRect? {
+        guard let stack = ukSectionStack, ukSplitPane != nil else {
+            return ukWindowVisibleSpan(in: titleView, pane: navigationController?.view ?? view)
+        }
+        let pane: UIView
+        if ukSplitPane == .trailing, let trailing = stack.trailing {
+            pane = trailing.view
+        } else {
+            pane = stack.leading.view
+        }
+        return ukWindowVisibleSpan(in: titleView, pane: pane)
+    }
+
+    private func ukWindowVisibleSpan(in titleView: UIView, pane: UIView) -> CGRect? {
+        guard let window = pane.window ?? titleView.window,
+              let span = ukWindowLayout.freeSpan(
+                  layoutDirection: pane.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                      ? .rightToLeft : .leftToRight
+              ) else { return nil }
+        let free = CGRect(
+            x: span.lowerBound, y: window.bounds.minY,
+            width: span.upperBound - span.lowerBound, height: window.bounds.height
+        )
+        let paneFrame = pane.convert(pane.bounds, to: titleView)
+        let freeFrame = window.convert(free, to: titleView)
+        let visible = paneFrame.intersection(freeFrame)
+        return visible.isNull || visible.isEmpty ? paneFrame : visible
+    }
+}
+
+// MARK: - Pane title
+
+/// The one navigation-bar title for a split pane or instrument page on a vertical bar.
+/// Its content stays centered on the pane's visible span, excluding a system rail and
+/// clamped inside the title slot UIKit reserves beside its bar items.
+@MainActor
+final class UKPaneTitleView: UIView {
+    /// Returns the free pane span converted to this view's coordinates.
+    var visibleSpanProvider: ((UKPaneTitleView) -> CGRect?)?
+
+    private let content: UKInstrumentPageTitleView
+    private let instrument: Instrument?
+    private let titleText: String
+    private let identity: String
+
+    /// Creates a visible-span-aware bar title.
+    ///
+    /// - Parameters:
+    ///   - instrument: Optional leading instrument icon.
+    ///   - title: Page title.
+    ///   - identifier: Accessibility identifier.
+    init(instrument: Instrument?, title: String, identifier: String) {
+        self.instrument = instrument
+        titleText = title
+        identity = identifier
+        content = UKInstrumentPageTitleView(
+            instrument: instrument, title: title, style: .pinned,
+            identifier: identifier
+        )
+        super.init(frame: .zero)
+        addSubview(content)
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        accessibilityIdentifier = identifier
+        accessibilityTraits = .header
+        content.isAccessibilityElement = false
+        content.accessibilityElementsHidden = true
+        showsLargeContentViewer = true
+        largeContentTitle = title
+        addInteraction(UILargeContentViewerInteraction())
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKPaneTitleView, _) in
+            self.invalidateIntrinsicContentSize()
+            self.setNeedsLayout()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var intrinsicContentSize: CGSize { UIView.layoutFittingExpandedSize }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        var size = content.systemLayoutSizeFitting(
+            CGSize(width: bounds.width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .fittingSizeLevel,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        size.width = min(size.width, max(0, bounds.width))
+        size.height = min(size.height, max(0, bounds.height))
+        let half = size.width / 2
+        let lower = bounds.minX + half
+        let upper = bounds.maxX - half
+        let requested = visibleSpanProvider?(self)?.midX ?? bounds.midX
+        let center = upper >= lower ? min(upper, max(lower, requested)) : bounds.midX
+        content.frame = CGRect(
+            x: center - half, y: bounds.midY - size.height / 2,
+            width: size.width, height: size.height
+        )
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(content.bounds, in: content) }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    /// Whether an installed title already has this identity.
+    ///
+    /// - Parameters:
+    ///   - instrument: Leading instrument icon.
+    ///   - title: Page title.
+    ///   - identifier: Accessibility identifier.
+    /// - Returns: Whether the title can be retained.
+    func matches(instrument: Instrument?, title: String, identifier: String) -> Bool {
+        self.instrument == instrument && titleText == title && identity == identifier
+    }
+
+    #if DEBUG
+    /// The fitted title/content element used by geometry tests.
+    var debugContentFrame: CGRect { content.frame }
+    #endif
 }
 
 // MARK: - Instrument page title
