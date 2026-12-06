@@ -314,6 +314,10 @@ extension UKSongsViewController {
     /// Decides what the page shows from the session, settings and search, and applies it.
     func recompute() {
         guard isVisible, isViewLoaded, dataSource != nil else { return }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songsRecompute)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let pipeline = makePipeline()
         var next = Presented.loading
         var newDisclosures: [SongsDisclosure] = []

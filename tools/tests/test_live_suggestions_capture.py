@@ -836,6 +836,43 @@ class MarkerTests(unittest.TestCase):
         root.append(node)
         return ET.tostring(root)
 
+    def transition_export(self, image):
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        for stamp, event_type, identifier, message in [
+            ("10", "Begin", "1",
+             "kind=1 index=1 thermal=0 low_power=0 maximum_fps=120 pose=2"),
+            ("410000000", "End", "1", "kind=1 index=1"),
+        ]:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>{event_type}</event-type>
+                <string>PerfTransition</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{identifier}</string>
+                <string>{message}</string><return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        return ET.tostring(root)
+
+    def test_transition_markers_require_matching_kind_and_conditions(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        transitions, conditions = capture.named_perf_transitions(
+            self.transition_export(image), 12, image, expected_count=1
+        )
+        self.assertEqual(transitions, [{
+            "index": 1, "start_ns": 10, "end_ns": 410_000_000,
+        }])
+        self.assertEqual(conditions, [{
+            "thermal": 0,
+            "low_power": False,
+            "maximum_frames_per_second": 120,
+            "duo_pose": "unfolded",
+        }])
+
     def test_suggestions_loading_metrics_are_bounded_and_anonymous(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"
         parsed = capture.named_suggestions_loading_metrics(

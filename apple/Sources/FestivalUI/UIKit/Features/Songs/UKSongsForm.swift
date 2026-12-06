@@ -110,6 +110,10 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
             scroll.bottomAnchor.constraint(equalTo: scrollBottom),
         ])
         contentLayout = UKFormContentLayout(stack, in: scroll, bottom: 20)
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.formBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         build()
     }
 
