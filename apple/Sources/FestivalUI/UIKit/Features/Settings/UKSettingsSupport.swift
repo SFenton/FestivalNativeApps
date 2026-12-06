@@ -378,18 +378,14 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
 
 /// A standalone link row (``SettingsScreen``'s `chevronRow`): the section title and
 /// description with a trailing chevron, no card, the whole row tappable. In a split it
-/// shows the open state with an accent fill and bar.
+/// exposes the open state to assistive technologies without a visual selection marker.
 @MainActor
 final class UKSettingsLinkRow: UIControl {
-    private let fill = UIView()
-    private let bar = UIView()
     private var action: () -> Void
 
     /// Whether the row's route is open beside the list.
     var isOpen = false {
         didSet {
-            fill.isHidden = !isOpen
-            bar.isHidden = !isOpen
             accessibilityTraits = isOpen ? [.button, .selected] : .button
         }
     }
@@ -410,15 +406,6 @@ final class UKSettingsLinkRow: UIControl {
         self.action = action
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        fill.backgroundColor = BrandUIColors.accentBlue.withAlphaComponent(0.22)
-        fill.layer.cornerRadius = 12
-        fill.layer.cornerCurve = .continuous
-        fill.isHidden = true
-        fill.isUserInteractionEnabled = false
-        bar.backgroundColor = BrandUIColors.accentBlue
-        bar.layer.cornerRadius = 1.5
-        bar.isHidden = true
-        bar.isUserInteractionEnabled = false
         let text: UIView = inCard
             ? UKSettingLabel(title, detail: subtitle)
             : UKSectionHeaderView(title, subtitle: subtitle, usesSwiftUILeading: true)
@@ -435,16 +422,10 @@ final class UKSettingsLinkRow: UIControl {
         row.alignment = .center
         row.spacing = inCard ? 8 : 16
         row.isUserInteractionEnabled = false
-        for view in [fill, bar, row] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-        }
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         let inset: CGFloat = inCard ? 0 : 4
         NSLayoutConstraint.activate([
-            fill.leadingAnchor.constraint(equalTo: leadingAnchor), fill.trailingAnchor.constraint(equalTo: trailingAnchor),
-            fill.topAnchor.constraint(equalTo: topAnchor), fill.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bar.leadingAnchor.constraint(equalTo: leadingAnchor), bar.widthAnchor.constraint(equalToConstant: 3),
-            bar.topAnchor.constraint(equalTo: topAnchor, constant: 8), bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
