@@ -625,6 +625,8 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
             reason = reasons[int(match[1])]
             claims[reason] = claims.get(reason, 0) + 1
         elif kind == "batch-append":
+            if not message:
+                continue
             match = re.fullmatch(
                 r"added_height=(\d+(?:,\d{3})*) remaining=(\d+(?:,\d{3})*) "
                 r"velocity=(\d+(?:,\d{3})*)",

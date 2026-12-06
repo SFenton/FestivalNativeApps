@@ -841,6 +841,7 @@ class MarkerTests(unittest.TestCase):
              "reason=5 remaining=1,200 runway=1,500"),
             ("6", "PerfSuggestionsBatchAppend",
              "added_height=2,200 remaining=1,000 velocity=2,500"),
+            ("6", "PerfSuggestionsBatchAppend", ""),
             ("7", "PerfSuggestionsBatchAppend",
              "added_height=100 remaining=900 velocity=2,000"),
             ("8", "PerfSuggestionsBoundaryWithMore", "index=4"),
