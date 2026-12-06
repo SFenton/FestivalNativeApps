@@ -387,7 +387,7 @@ class UKModalListViewController:
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = false
-        collection.alwaysBounceVertical = true
+        collection.ukScrollsOnlyWhenOverflowing()
         collection.keyboardDismissMode = .onDrag
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.accessibilityIdentifier = listIdentifier

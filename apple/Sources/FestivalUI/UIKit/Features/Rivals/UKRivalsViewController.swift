@@ -198,7 +198,7 @@ final class UKRivalsViewController:
     private func configureCollection() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.alwaysBounceVertical = true
+        collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.showsVerticalScrollIndicator = true
         collectionView.register(
             UKRivalsSectionCell.self,
