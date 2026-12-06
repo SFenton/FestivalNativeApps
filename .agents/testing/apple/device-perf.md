@@ -24,7 +24,7 @@ tools/ios_flick_ab.sh HEAD smoke-songs --page songs --workload deep-flicks
 python3 tools/live_suggestions_capture.py rescore <capture-dir>
 ```
 
-Page keys are `songs`, `suggestions`, `leaderboards`, `rivals`, `compete`, `shop`, `settings`, `song-detail`, `player-profile`, `search`, `notifications`, `song-leaderboard`, `songs-filter`, `songs-sort` and `suggestions-filter`; `global-search` is a Search alias. Numeric page code 29 (`songs-filter-sub`) remains reserved for R3's sub-page controller, scroll ID and push API. Captures go below `${FST_PERF_OUTPUT_ROOT:-apple/build/perf/flick-ab}/<label>/`. Set `FST_PERF_KEEP_DERIVED_DATA=1` only while debugging a build.
+Page keys are `songs`, `suggestions`, `leaderboards`, `rivals`, `compete`, `shop`, `settings`, `song-detail`, `player-profile`, `search`, `notifications`, `song-leaderboard`, `songs-filter`, `songs-sort`, `suggestions-filter` and `songs-filter-sub:<id>`; `global-search` is a Search alias. Sub-page IDs are the suffix after `fst.songs.filter.` (for example `year`, `double-bass`, `season` or `score.individual`). Numeric page code 29 (`songs-filter-sub`) resolves the top `UKModalSubpage`; root and pushed pages intentionally share `fst.songs.filter.form`, so ownership is proved from navigation depth and `topViewController`, not the identifier. Captures go below `${FST_PERF_OUTPUT_ROOT:-apple/build/perf/flick-ab}/<label>/`. Set `FST_PERF_KEEP_DERIVED_DATA=1` only while debugging a build.
 
 Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/unscored evidence. A CLI usage error can also use `2`; a started capture records its numeric result in `capture.exit`.
 
@@ -32,7 +32,7 @@ Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/
 
 `deep-flicks` generates 14 forward contacts and 4 reverse contacts, each covering 87% of the viewport with a 10 ms press and a 300 ms post-release gap. Finite ranges reset to the correct end and in-app plans are capped at 20 gestures.
 
-Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. A sheet that cannot scroll at default size is measured at AX3 and gated on transitions at the default size. `sheet-cycle` presents, settles and dismisses the sheet ten times; `toggle-cycle` accepts a bounded accessibility identifier for twelve actions. `subpage-cycle` and code 29 stay reserved until R3.
+Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A sheet that cannot scroll at default size is measured at AX3 and gated on transitions at the default size. `sheet-cycle` presents, settles and dismisses the sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` accepts a bounded accessibility identifier for twelve actions.
 
 | Page | Release velocity | Special geometry |
 |---|---:|---|
@@ -45,7 +45,7 @@ Choose finite-page endpoints and velocity so contact plus 200 pt of modeled fast
 
 ## Transitions
 
-`sheet-cycle`, `toggle-cycle` and the future `subpage-cycle` grade nearest-rank p99 of target-scoped frame-lifetime intervals inside `PerfTransition` signpost windows, from action through completion plus one frame, with an 8.3833 ms limit and `n ≥ 300` over all cycles. Action-to-first-frame latency and longest interval are report-only. `detent-cycle` is reserved and not yet accepted as a measurement surface.
+`sheet-cycle`, `subpage-cycle` and `toggle-cycle` grade nearest-rank p99 of target-scoped frame-lifetime intervals inside `PerfTransition` signpost windows, from action through completion plus one frame, with an 8.3833 ms limit and `n ≥ 300` over all cycles. Action-to-first-frame latency and longest interval are report-only. `detent-cycle` is reserved and not yet accepted as a measurement surface.
 
 ## Loading
 
