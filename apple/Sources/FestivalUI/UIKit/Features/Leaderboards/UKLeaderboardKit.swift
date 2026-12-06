@@ -216,7 +216,7 @@ struct UKLeaderboardRow {
 /// The one collection-view cell every leaderboard board uses: flat grouped-row content,
 /// a hairline above all but the first row and the selected-player band. Grouped boards
 /// are backed by one ``UKCardView`` per column in ``UKBoardMaterialDecorationView``;
-/// `separateCards` boards still retain one card in each row.
+/// separate-card boards still retain one card in each row.
 final class UKLeaderboardRowCell: UKSelfSizingCell {
     /// Reuse identifier.
     static let reuseIdentifier = "UKLeaderboardRowCell"
