@@ -187,22 +187,55 @@ extension View {
 /// (`SortModal.tsx` direction row). Shared by every sort sheet (Songs, Score History).
 struct SortDirectionControl: View {
     @Binding var ascending: Bool
+    @State private var displayedAscending: Bool
+    @State private var upBounce = 0
+    @State private var downBounce = 0
+    @State private var selectionTrigger = 0
+    @Namespace private var thumbNamespace
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     /// Identifier of the control; its buttons append `.ascending` / `.descending`.
-    var identifier = "fst.songs.sort.direction"
+    let identifier: String
     /// Subtitle for ascending (the sheet's own web copy).
-    var ascendingDetail = "A–Z, low to high"
+    let ascendingDetail: String
     /// Subtitle for descending.
-    var descendingDetail = "Z–A, high to low"
+    let descendingDetail: String
+
+    /// Create a shared two-arrow direction picker.
+    ///
+    /// - Parameters:
+    ///   - ascending: Applied direction; user changes are deferred to the next run loop.
+    ///   - identifier: Prefix for the group and each arrow button.
+    ///   - ascendingDetail: Native vocabulary for ascending.
+    ///   - descendingDetail: Native vocabulary for descending.
+    init(
+        ascending: Binding<Bool>,
+        identifier: String = "fst.songs.sort.direction",
+        ascendingDetail: String = "A–Z, low to high",
+        descendingDetail: String = "Z–A, high to low"
+    ) {
+        _ascending = ascending
+        _displayedAscending = State(initialValue: ascending.wrappedValue)
+        self.identifier = identifier
+        self.ascendingDetail = ascendingDetail
+        self.descendingDetail = descendingDetail
+    }
+
+    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     var body: some View {
         HStack(spacing: 12) {
             // Titled row with the description as a subtitle (operator batch 7).
             VStack(alignment: .leading, spacing: 2) {
-                Text(ascending ? "Ascending" : "Descending")
+                Text(displayedAscending ? "Ascending" : "Descending")
                     .foregroundStyle(FestivalText.primary)
-                Text(ascending ? ascendingDetail : descendingDetail)
+                    .id("sort-title-\(displayedAscending)")
+                    .transition(.opacity)
+                Text(displayedAscending ? ascendingDetail : descendingDetail)
                     .font(.footnote)
                     .foregroundStyle(FestivalText.primary)
+                    .id("sort-detail-\(displayedAscending)")
+                    .transition(.opacity)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -215,24 +248,64 @@ struct SortDirectionControl: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+        .sensoryFeedback(.selection, trigger: selectionTrigger)
+        .onChange(of: ascending) { _, next in
+            guard next != displayedAscending else { return }
+            withAnimation(animation) { displayedAscending = next }
+        }
     }
 
     private func button(up: Bool) -> some View {
-        let selected = ascending == up
+        let selected = displayedAscending == up
         return Button {
-            ascending = up
+            guard displayedAscending != up else { return }
+            withAnimation(animation) {
+                displayedAscending = up
+            }
+            if !reduceMotion {
+                if up { upBounce &+= 1 } else { downBounce &+= 1 }
+            }
+            selectionTrigger &+= 1
+            DispatchQueue.main.async {
+                guard ascending != up else { return }
+                ascending = up
+            }
         } label: {
-            Image(systemName: up ? "arrow.up" : "arrow.down")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(selected ? FestivalText.primary : FestivalText.deemphasized)
-                .frame(width: 44, height: 36)
-                .background(selected ? BrandTokens.accentPurple : .clear, in: Capsule())
-                .contentShape(Capsule())
+            ZStack {
+                if selected {
+                    if reduceMotion {
+                        Capsule()
+                            .fill(BrandTokens.accentPurple)
+                            .transition(.opacity)
+                    } else {
+                        Capsule()
+                            .fill(BrandTokens.accentPurple)
+                            .matchedGeometryEffect(id: "sort-direction-thumb", in: thumbNamespace)
+                    }
+                }
+                if up {
+                    Image(systemName: "arrow.up")
+                        .symbolEffect(.bounce.up, options: .nonRepeating, value: upBounce)
+                } else {
+                    Image(systemName: "arrow.down")
+                        .symbolEffect(.bounce.down, options: .nonRepeating, value: downBounce)
+                }
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(selected ? FestivalText.primary : FestivalText.deemphasized)
+            .frame(width: 44, height: 36)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(up ? "Ascending" : "Descending")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("\(identifier).\(up ? "ascending" : "descending")")
+    }
+
+    private var animation: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(duration: 0.35, bounce: 0.22)
     }
 }
 
