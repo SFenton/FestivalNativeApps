@@ -78,7 +78,7 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
                 cancel.tap()
             } else {
                 app.otherElements["PopoverDismissRegion"]
-                    .coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.15)).tap()
+                    .coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
             }
             XCTAssertTrue(confirmation.waitForNonExistence(timeout: 10))
         }
