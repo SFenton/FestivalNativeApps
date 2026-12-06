@@ -1326,6 +1326,117 @@ struct UIKitLayoutReuseTests {
         #expect(cell.debugSelfSizingFitCount - before == 2)
     }
 
+    @Test("Notification chips stay inside their measured row")
+    func notificationChipFramesStayInsideTheirFlow() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        for width in [CGFloat(320), 375, 402, 440, 834] {
+            for trailingVisible in [false, true] {
+                for safeAreaLeading in [CGFloat(0), 44] {
+                    for grouped in [false, true] {
+                        for chipCount in 1...8 {
+                            let host = UIViewController()
+                            host.additionalSafeAreaInsets.left = safeAreaLeading
+                            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: max(402, width), height: 1200))
+                            window.rootViewController = host
+                            window.makeKeyAndVisible()
+                            let cell = UKNotificationCell(
+                                frame: CGRect(x: 0, y: 0, width: width, height: 1)
+                            )
+                            host.view.addSubview(cell)
+                            host.updateTraitsIfNeeded()
+                            cell.configure(
+                                notification: notificationChipFixture(
+                                    chipCount: chipCount, grouped: grouped
+                                ),
+                                isUnread: trailingVisible,
+                                session: session
+                            ) {}
+                            fitNotificationCell(cell, width: width)
+                            let textColumn = cell.debugTextColumn
+                            let expected = UKNotificationCell.textColumnWidth(
+                                cellWidth: width,
+                                safeAreaInsets: cell.contentView.safeAreaInsets,
+                                trailingVisible: trailingVisible
+                            )
+                            #expect(abs(expected - textColumn.bounds.width) <= 0.5)
+                            for flow in descendants(
+                                of: UKNotificationFlagsView.self, in: cell
+                            ).flatMap(\.debugFlows) {
+                                let frames = flow.debugChipFrames
+                                #expect(!frames.isEmpty)
+                                for frame in frames {
+                                    #expect(frame.minX >= -0.5)
+                                    #expect(frame.minY >= -0.5)
+                                    #expect(frame.maxX <= flow.bounds.width + 0.5)
+                                    #expect(frame.maxY <= flow.bounds.height + 0.5)
+                                }
+                                for (index, frame) in frames.enumerated() {
+                                    for other in frames.dropFirst(index + 1) {
+                                        #expect(!frame.intersects(other))
+                                    }
+                                }
+                            }
+                            let textFrame = textColumn.convert(textColumn.bounds, to: cell.contentView)
+                            #expect(textFrame.maxY <= cell.contentView.bounds.maxY - 21 + 0.5)
+                            cell.removeFromSuperview()
+                            window.isHidden = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Notification chips reflow after a width change without a new fit")
+    func notificationChipsFollowAWidthChangeWithoutRefit() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationChipFixture(chipCount: 8, grouped: false),
+            isUnread: true,
+            session: session
+        ) {}
+        let fittedHeight = fitNotificationCell(cell, width: 402)
+        let flow = try #require(
+            descendants(of: UKNotificationFlagsView.self, in: cell).first?.debugFlows.first
+        )
+        let wideHeight = flow.intrinsicContentSize.height
+
+        cell.frame.size = CGSize(width: 320, height: fittedHeight)
+        cell.bounds.size = cell.frame.size
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        #expect(flow.intrinsicContentSize.height > wideHeight)
+        for frame in flow.debugChipFrames {
+            #expect(frame.minX >= -0.5)
+            #expect(frame.minY >= -0.5)
+            #expect(frame.maxX <= flow.bounds.width + 0.5)
+            #expect(frame.maxY <= flow.bounds.height + 0.5)
+        }
+    }
+
+    @Test("Notification trailing-column changes refit chip flow")
+    func notificationTrailingToggleRefitsChips() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
+        let notification = notificationChipFixture(chipCount: 6, grouped: false)
+        cell.configure(notification: notification, isUnread: true, session: session) {}
+        fitNotificationCell(cell, width: 320)
+
+        cell.configure(notification: notification, isUnread: false, session: session) {}
+        fitNotificationCell(cell, width: 320)
+
+        let flow = try #require(
+            descendants(of: UKNotificationFlagsView.self, in: cell).first?.debugFlows.first
+        )
+        for frame in flow.debugChipFrames {
+            #expect(frame.minX >= -0.5)
+            #expect(frame.maxX <= flow.bounds.width + 0.5)
+            #expect(frame.maxY <= flow.bounds.height + 0.5)
+        }
+    }
+
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
     func notificationReuseCollisionsMatchFreshCells() throws {
         var pool = UKIdentityReusePool<String>(identifierPrefix: "UKNotificationCell", capacity: 60)
@@ -2626,6 +2737,45 @@ struct UIKitLayoutReuseTests {
             media: rail,
             songId: kind == .grid ? id : nil,
             instrument: kind == .solo ? .drums : nil,
+            destination: nil
+        )
+    }
+
+    private func notificationChipFixture(
+        chipCount: Int, grouped: Bool
+    ) -> AppNotification {
+        let flags = Array(NotificationFlagKind.allCases.prefix(chipCount))
+        let groups: [NotificationFlagGroup]
+        let media: NotificationMedia
+        if grouped {
+            let instruments: [Instrument] = [.lead, .bass, .drums, .vocals]
+            let selected = instruments.prefix(max(2, min(4, (chipCount % 3) + 2)))
+            groups = selected.map {
+                NotificationFlagGroup(instrument: $0, label: $0.label, flags: flags)
+            }
+            media = .songInstrumentGrid(albumArt: "chip-grid", instruments: Array(selected))
+        } else {
+            groups = []
+            media = .soloInstrument(.lead)
+        }
+        return AppNotification(
+            id: "chip-\(chipCount)-\(grouped)",
+            eventId: chipCount,
+            eventKind: "fixture",
+            detectedAt: nil,
+            title: "Notification with \(chipCount) layout chips",
+            message: "A deliberately wrapped message for chip flow measurement.",
+            messageParts: [
+                NotificationMessagePart(
+                    "A deliberately wrapped message for chip flow measurement."
+                )
+            ],
+            flags: flags,
+            flagGroups: groups,
+            accessibilityLabel: "Notification with \(chipCount) layout chips.",
+            media: media,
+            songId: nil,
+            instrument: .lead,
             destination: nil
         )
     }

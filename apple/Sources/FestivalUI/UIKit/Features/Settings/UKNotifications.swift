@@ -438,6 +438,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private let title = UKRowLabel("", font: UKFont.font(.headline, weight: nil))
     private let message = UKLabel(style: .subheadline)
     private let flags = UKNotificationFlagsView()
+    private let texts = UIStackView()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
     private let dot = UIView()
     private let trailing = UIView()
@@ -462,7 +463,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        let texts = UIStackView(arrangedSubviews: [title, message, flags])
+        [title, message, flags].forEach(texts.addArrangedSubview)
         texts.axis = .vertical
         texts.spacing = 4
         message.lineBreakStrategy = []
@@ -599,6 +600,8 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     #if DEBUG
     /// Number of Core Animation writes issued by the row fade.
     var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    /// The title column used to verify measured and laid-out widths.
+    var debugTextColumn: UIStackView { texts }
     #endif
 
     private func layoutProxy() {
@@ -686,14 +689,31 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     override var fittingHeightScale: CGFloat { max(1, traitCollection.displayScale) }
 
+    /// Computes the width available to the row's title, message and chip flows.
+    ///
+    /// - Parameters:
+    ///   - cellWidth: Proposed row width.
+    ///   - safeAreaInsets: The row content view's resolved safe-area insets.
+    ///   - trailingVisible: Whether the unread/chevron column is visible.
+    /// - Returns: The width Auto Layout gives the text stack.
+    static func textColumnWidth(
+        cellWidth: CGFloat, safeAreaInsets: UIEdgeInsets, trailingVisible: Bool
+    ) -> CGFloat {
+        let padding = max(Layout.horizontalInset, safeAreaInsets.left)
+            + max(Layout.horizontalInset, safeAreaInsets.right)
+        let action = trailingVisible ? Layout.actionWidth + Layout.spacing : 0
+        return max(
+            0,
+            cellWidth - padding - Layout.railWidth - Layout.spacing * 2 - action
+        )
+    }
+
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        // The chips wrap to the text column's width, which is the row less the rail, the
-        // trailing column and the padding.
-        let action = trailing.isHidden ? 0 : Layout.actionWidth + Layout.spacing
-        let safe = contentView.safeAreaInsets
-        let padding = max(Layout.horizontalInset, safe.left) + max(Layout.horizontalInset, safe.right)
-        let inset = padding + Layout.railWidth + Layout.spacing * 2 + action
-        flags.availableWidth = max(0, layoutAttributes.size.width - inset)
+        flags.availableWidth = Self.textColumnWidth(
+            cellWidth: layoutAttributes.size.width,
+            safeAreaInsets: contentView.safeAreaInsets,
+            trailingVisible: !trailing.isHidden
+        )
         return super.preferredLayoutAttributesFitting(layoutAttributes)
     }
 }
@@ -713,6 +733,11 @@ final class UKNotificationFlagsView: UIStackView {
     private var groups: [NotificationFlagGroup] = []
     private var kinds: [NotificationFlagKind] = []
     private var measuredSize: UIContentSizeCategory?
+
+    #if DEBUG
+    /// Flows used by hosted chip-geometry assertions.
+    var debugFlows: [UKChipFlowView] { flows }
+    #endif
 
     init() {
         super.init(frame: .zero)
@@ -773,11 +798,16 @@ final class UKNotificationFlagsView: UIStackView {
 @MainActor
 final class UKChipFlowView: UIView {
     private let chips: [UIView]
-    private let sizes: [CGSize]
-    private var heightConstraint: NSLayoutConstraint!
-    /// The width to wrap to; sets the height.
+    private var sizes: [CGSize]
+    private var arrangedWidth: CGFloat = 0
+    private var measuredSize: UIContentSizeCategory
+    /// A pre-layout width hint; layout replaces it with the laid-out width.
     var availableWidth: CGFloat = 0 {
-        didSet { if availableWidth != oldValue { updateHeight() } }
+        didSet {
+            guard abs(availableWidth - oldValue) > 0.5 else { return }
+            arrangedWidth = availableWidth
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// Creates the flow.
@@ -786,15 +816,17 @@ final class UKChipFlowView: UIView {
     init(kinds: [NotificationFlagKind]) {
         chips = kinds.map(Self.chip)
         sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+        measuredSize = .unspecified
         super.init(frame: .zero)
+        measuredSize = traitCollection.preferredContentSizeCategory
         translatesAutoresizingMaskIntoConstraints = false
         chips.forEach(addSubview)
-        heightConstraint = heightAnchor.constraint(equalToConstant: sizes.map(\.height).max() ?? 0)
-        heightConstraint.isActive = true
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKChipFlowView, _) in self.setNeedsLayout() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (flow: UKChipFlowView, _) in
+            flow.remeasureForTraits()
+        }
     }
 
     @available(*, unavailable)
@@ -824,19 +856,38 @@ final class UKChipFlowView: UIView {
         NotificationChipFlow.arrange(sizes, width: width, spacing: 4)
     }
 
-    private func updateHeight() {
-        let all = frames(width: availableWidth > 0 ? availableWidth : .infinity)
-        heightConstraint.constant = all.map(\.maxY).max() ?? 0
+    override var intrinsicContentSize: CGSize {
+        let width = arrangedWidth > 0 ? arrangedWidth : .infinity
+        let height = frames(width: width).map(\.maxY).max() ?? 0
+        return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = bounds.width > 0 ? bounds.width : availableWidth
+        let width = bounds.width > 0 ? bounds.width : arrangedWidth
+        if bounds.width > 0, abs(arrangedWidth - bounds.width) > 0.5 {
+            arrangedWidth = bounds.width
+            invalidateIntrinsicContentSize()
+        }
+        let layoutWidth = arrangedWidth > 0 ? arrangedWidth : .infinity
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        for (chip, frame) in zip(chips, frames(width: width > 0 ? width : .infinity)) {
+        for (chip, frame) in zip(chips, frames(width: width > 0 ? width : layoutWidth)) {
             chip.frame = rtl ? frame.offsetBy(dx: bounds.width - frame.minX * 2 - frame.width, dy: 0) : frame
         }
-        if bounds.width > 0, abs(availableWidth - bounds.width) > 0.5, availableWidth == 0 { availableWidth = bounds.width }
     }
+
+    private func remeasureForTraits() {
+        let category = traitCollection.preferredContentSizeCategory
+        guard measuredSize != category else { return }
+        measuredSize = category
+        sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    #if DEBUG
+    /// Laid-out chip frames, excluding labels inside the chip surfaces.
+    var debugChipFrames: [CGRect] { chips.map(\.frame) }
+    #endif
 }
 #endif
