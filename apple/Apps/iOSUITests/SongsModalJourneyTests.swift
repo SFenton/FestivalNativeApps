@@ -245,11 +245,12 @@ final class SongsModalJourneyTests: XCTestCase {
         )
         let id = "fst.songs.filter.score.chart.Solo_Guitar.hasScores"
         let toggle = app.switches[id]
-        SongsUITestSupport.revealFilterOption(toggle, identifier: id, in: app)
+        _ = SongsUITestSupport.revealFilterOption(toggle, identifier: id, in: app)
         XCTAssertEqual(toggle.label, "Has Lead Scores")
         assertTarget(toggle)
         let painted = RecognizedText.recognize(toggle, label: toggle.label, frame: toggle.frame)
         XCTAssertTrue(RecognizedText.showsWhole(toggle.label, in: painted.text), "\(painted)")
+        SongsUITestSupport.record(app, name: "songs-individual-charts-ax5")
         try auditSheet(app, form: app.collectionViews["fst.songs.filter.form"], name: "Individual Charts AX5")
     }
 
