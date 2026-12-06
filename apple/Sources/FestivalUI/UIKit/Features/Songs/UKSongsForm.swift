@@ -568,7 +568,8 @@ final class UKSortDirectionControl: UIView {
                 with: pill, duration: 0.15,
                 options: [.transitionCrossDissolve, .allowUserInteraction]
             ) {
-                self.thumb.transform = target
+                // Crossfade only: the transition block would otherwise animate the travel.
+                UIView.performWithoutAnimation { self.thumb.transform = target }
             }
             return
         }

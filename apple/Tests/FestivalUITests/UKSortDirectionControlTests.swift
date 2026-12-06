@@ -103,6 +103,10 @@ struct UKSortDirectionControlTests {
             Mirror(reflecting: control).children.first { $0.label == "thumb" }?.value as? UIView
         )
         #expect(!hasSpringAnimation(in: thumb.layer))
+        let animationKeys = thumb.layer.animationKeys() ?? []
+        #expect(!animationKeys.contains("transform"), "Reduce Motion crossfades without thumb travel.")
+        #expect(!animationKeys.contains("position"))
+        #expect(thumb.transform.tx > 0)
         withExtendedLifetime(window) {}
     }
 
