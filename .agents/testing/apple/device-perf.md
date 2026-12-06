@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Use a physical ProMotion iPhone. The default is the authorized iPhone 18 Pro; override it with `FST_PERF_DEVICE_UDID`.
+- Use the authorized physical iPhone 18 Pro for cadence. The authorized iPhone Duo is accepted for Suggestions loading; its cadence gate applies only when the receipt reports `maximumFramesPerSecond >= 120`. Override the target with `FST_PERF_DEVICE_UDID`.
 - Keep the device unlocked, trusted, on Developer Mode and a wired connection. Require nominal thermals and Low Power Mode off.
 - The script pins `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`; signing uses the repository's Apple Development team. Override it with `FST_PERF_DEVELOPMENT_TEAM`.
 - Device runs use the keyless public service. Do not send an API key or selected-profile headers, and do not add blocked reads; follow [service safety](../../platforms/service-safety.md). Search's perf seed is song-only and does not query players or bands.

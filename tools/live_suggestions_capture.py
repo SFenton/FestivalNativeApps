@@ -21,6 +21,10 @@ import xml.etree.ElementTree as ET
 
 RETAIL = "com.sfenton.festivalscoretracker.native"
 MODEL = "iPhone 18 Pro"
+AUTHORIZED_PERF_DEVICES = {
+    "00008160-00022d8230914036": MODEL,
+    "00008160-000e30d934c00036": "iPhone Duo",
+}
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
@@ -1160,13 +1164,16 @@ def write_inapp_receipt(data, directory, *, page, plan):
 
 
 def require_usb_pro(udid):
-    """Reject simulator, wireless or wrong-device targets before launch or input."""
+    """Reject unauthorized, simulator or wireless targets before launch or input."""
+    expected_model = AUTHORIZED_PERF_DEVICES.get(udid.lower())
+    require(expected_model is not None, "The perf run requires an authorized physical Apple device.")
     info = device_info(udid, "details")
     hw = info.get("hardwareProperties", {})
-    require(hw.get("marketingName") == MODEL and hw.get("udid", "").lower() == udid.lower(),
-            "Expected the explicitly named physical iPhone 18 Pro, not a simulator or another phone.")
+    require(hw.get("marketingName") == expected_model and hw.get("udid", "").lower() == udid.lower(),
+            "Device identity does not match the authorized perf target.")
     require(info.get("connectionProperties", {}).get("transportType", "").lower() in {"wired", "usb"},
             "The live run requires the requested USB connection.")
+    return expected_model
 
 
 def inapp_record(
@@ -1181,7 +1188,7 @@ def inapp_record(
     artifact_directory=None,
 ):
     """Launch and grade one xctrace-owned app using the perf-only in-process touch stream."""
-    require_usb_pro(udid)
+    device_model = require_usb_pro(udid)
     require(page in PAGE_NAMES, "Unknown in-app native page.")
     require(re.fullmatch(
         r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_marker_uuid
@@ -1329,7 +1336,8 @@ def inapp_record(
         "In-app commit signposts were not available to the scorer.",
     )
     report = {
-        "device": MODEL,
+        "device": device_model,
+        "device_udid": udid,
         "os": run.find("info/target/device").get("os-version"),
         "bundle": RETAIL,
         "version": app["version"],
@@ -1402,6 +1410,7 @@ def save_flick_markdown(path, report, *, replace=False):
         f"# Native scroll report: {report.get('surface', 'unknown')}",
         "",
         f"- Status: `{cadence.get('status', 'inconclusive')}`",
+        f"- Device: `{report.get('device', 'unknown')}` / `{report.get('device_udid', 'unknown')}`",
         f"- Driver: `{report.get('driver', 'xctest')}`",
         f"- Pattern: `{report.get('gesture_pattern', '')}`",
         f"- Marker image UUID: `{','.join(report.get('marker_image_uuids', []))}`",

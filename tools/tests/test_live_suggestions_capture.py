@@ -20,6 +20,23 @@ from tools.tests.test_live_flick_score import write_capture
 
 
 class ReportTests(unittest.TestCase):
+    def test_device_perf_accepts_only_authorized_wired_iphone_targets(self):
+        for udid, model in capture.AUTHORIZED_PERF_DEVICES.items():
+            with self.subTest(udid=udid), patch.object(
+                capture,
+                "device_info",
+                return_value={
+                    "hardwareProperties": {
+                        "marketingName": model,
+                        "udid": udid.upper(),
+                    },
+                    "connectionProperties": {"transportType": "USB"},
+                },
+            ):
+                self.assertEqual(capture.require_usb_pro(udid.upper()), model)
+        with self.assertRaisesRegex(capture.CaptureError, "authorized physical"):
+            capture.require_usb_pro("00000000-0000000000000000")
+
     def test_transition_plan_uses_actions_instead_of_scroll_gestures(self):
         sheet = capture.validated_gesture_plan(
             None, workload="sheet-cycle", page="songs-filter"
@@ -359,7 +376,9 @@ class ReportTests(unittest.TestCase):
                 }
 
             with (
-                patch.object(capture, "require_usb_pro"),
+                patch.object(
+                    capture, "require_usb_pro", return_value="iPhone 18 Pro"
+                ),
                 patch.object(capture, "installed_app", return_value=app),
                 patch.object(
                     capture,
