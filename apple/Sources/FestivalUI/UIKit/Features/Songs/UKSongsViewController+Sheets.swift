@@ -16,7 +16,7 @@ extension UKSongsViewController {
             defaults.set(mode.rawValue, forKey: "fst.songs.sortMode")
             defaults.set(ascending, forKey: "fst.songs.sortAscending")
         }
-        ukPresentSongsSheet(sheet, title: "Sort By", closeIdentifier: "fst.songs.sort.done", size: .compact)
+        ukPresentSongsSheet(sheet, title: "Sort Songs", closeIdentifier: "fst.songs.sort.done", size: .compact)
     }
 
     /// Opens the Filter sheet (large detent).

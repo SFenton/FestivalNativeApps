@@ -19,7 +19,7 @@ final class UKNotificationsViewController:
     private let session: FestivalSession
     private let openRoute: (AppRoute, UIViewController) -> Void
     private var center: NotificationsCenter { session.notificationsCenter }
-    private var collection: UKNotificationsCollectionView!
+    private var collection: UKModalCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>!
     private var stateView: UIView?
     private let observations = UKObservationBag()
@@ -82,9 +82,15 @@ final class UKNotificationsViewController:
             if section == .new, self?.startsAtCoverPinLine == true {
                 list.headerTopPadding = 0
             }
-            return NSCollectionLayoutSection.list(using: list, layoutEnvironment: environment)
+            let layoutSection = NSCollectionLayoutSection.list(
+                using: list, layoutEnvironment: environment
+            )
+            layoutSection.boundarySupplementaryItems
+                .filter { $0.elementKind == UICollectionView.elementKindSectionHeader }
+                .forEach(UKModalSectionHeader.pin)
+            return layoutSection
         }
-        collection = UKNotificationsCollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = UKModalCollectionView(frame: .zero, collectionViewLayout: layout)
         collection.didLayOutRows = { [weak self] in
             self?.collection.ukScrollReflowLayoutDidFinish()
             self?.updatePinnedRows()
@@ -116,10 +122,13 @@ final class UKNotificationsViewController:
             }
             return cell
         }
-        let header = UICollectionView.SupplementaryRegistration<UKNotificationHeader>(elementKind: UICollectionView.elementKindSectionHeader) {
+        let header = UICollectionView.SupplementaryRegistration<UKModalSectionHeader>(elementKind: UICollectionView.elementKindSectionHeader) {
             [unowned self] view, _, indexPath in
             let section = dataSource.snapshot().sectionIdentifiers[indexPath.section]
-            view.configure(isFirst: section == .new)
+            view.configure(
+                title: section == .new ? "New" : "Older",
+                identifier: nil, isFirst: section == .new, lines: 1
+            )
         }
         dataSource.supplementaryViewProvider = { collection, _, indexPath in
             collection.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
@@ -283,26 +292,8 @@ final class UKNotificationsViewController:
     }
 
     private func updatePinnedRows() {
-        guard let collection, !collection.isHidden else { return }
-        let visibleTop = collection.bounds.minY
-        let pinLine = visibleTop + collection.adjustedContentInset.top
-        var edge = pinLine
-        for case let header as UKNotificationHeader in
-            collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
-            let frame = header.convert(header.bounds, to: collection)
-            let gap = min(max(frame.minY, 0), PinnedHeaderEdgeFade.maximumHeaderGap)
-            let lift = header.isFirst ? min(gap, max(0, frame.minY - pinLine)) : 0
-            header.setLift(lift)
-            if frame.minY - lift <= pinLine + 1 { edge = max(edge, frame.maxY - lift) }
-        }
-        let fade = PinnedHeaderEdgeFade.height(
-            hardEdge: UKAccessibility.hardEdge(collection.traitCollection)
-        )
-        let fadeDepth = PinnedHeaderEdgeFade.depth(scrollOffset: pinLine, fade: fade)
-        for case let row as UKNotificationCell in collection.visibleCells {
-            let frame = row.convert(row.bounds, to: collection)
-            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth)
-        }
+        guard !collection.isHidden else { return }
+        UKModalPinnedRows.update(in: collection)
     }
 
     private func show(_ state: UIView) {
@@ -348,59 +339,13 @@ final class UKNotificationsViewController:
     }
 }
 
-/// Reads the native supplementary header's position after compositional layout pins it.
-private final class UKNotificationsCollectionView: UICollectionView {
-    var didLayOutRows: (() -> Void)?
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        didLayOutRows?()
-    }
-}
-
-// MARK: - Section header
-
-/// "New" / "Older": white subheadline semibold, a heading.
-@MainActor
-final class UKNotificationHeader: UICollectionReusableView {
-    private let label = UKLabel(style: .subheadline, weight: .semibold, lines: 1)
-    private(set) var isFirst = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isAccessibilityElement = true
-        accessibilityTraits = [.header, .staticText]
-        label.isAccessibilityElement = false
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(label)
-        UKNotificationCell.fitHorizontally(label, in: self)
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Sets the heading and resets any visual lift from its last section.
-    func configure(isFirst: Bool) {
-        self.isFirst = isFirst
-        label.text = isFirst ? "New" : "Older"
-        accessibilityLabel = label.text
-        setLift(0)
-    }
-
-    /// Draws the first heading at its pin line without moving its layout band.
-    func setLift(_ lift: CGFloat) { label.transform = CGAffineTransform(translationX: 0, y: -lift) }
-}
-
 // MARK: - Row
 
 /// One notification row (``NotificationRow``): a leading media rail, the title, the message
 /// with bold runs, flag chips, and the trailing unread dot / chevron column. The row reads as
 /// one element, "title. message", followed by the flag labels.
 @MainActor
-final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
+final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedRow {
     private enum Layout {
         static let horizontalInset: CGFloat = 16
         static let verticalInset: CGFloat = 21 // SwiftUI row padding (6) plus the plain List's inset (15).

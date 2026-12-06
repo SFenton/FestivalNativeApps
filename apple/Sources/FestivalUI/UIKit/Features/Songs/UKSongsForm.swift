@@ -49,25 +49,38 @@ struct UKFormContentLayout {
     ///   - view: The sheet root, before the scroll view has been inset to its safe area.
     ///   - layout: The current window layout, including the rail's directional edge.
     func updateGutters(in view: UIView, layout: DeviceLayout) {
-        var leadingMargin = Self.horizontalMargin
-        var trailingMargin = Self.horizontalMargin
+        let margins = Self.gutters(in: view, layout: layout)
+        if leading.constant != margins.leading { leading.constant = margins.leading }
+        if trailing.constant != -margins.trailing { trailing.constant = -margins.trailing }
+    }
+
+    /// Resolves the form's native horizontal insets around the folded-Duo rail.
+    ///
+    /// - Parameters:
+    ///   - view: Sheet root whose safe area supplies the rail gutter.
+    ///   - layout: Current window layout and directional rail edge.
+    /// - Returns: Leading and trailing insets for a form or modal list.
+    static func gutters(in view: UIView, layout: DeviceLayout) -> NSDirectionalEdgeInsets {
+        var leadingMargin = horizontalMargin
+        var trailingMargin = horizontalMargin
         if layout.pose == .folded, case let .verticalBar(edge) = layout.sectionChrome {
             let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             let railOnLeft = edge == .leading ? !rtl : rtl
             let insets = view.safeAreaInsets
-            if (railOnLeft ? insets.left : insets.right) >= Self.horizontalMargin {
+            if (railOnLeft ? insets.left : insets.right) >= horizontalMargin {
                 if edge == .leading { leadingMargin = 0 } else { trailingMargin = 0 }
             }
         }
-        if leading.constant != leadingMargin { leading.constant = leadingMargin }
-        if trailing.constant != -trailingMargin { trailing.constant = -trailingMargin }
+        return NSDirectionalEdgeInsets(
+            top: 0, leading: leadingMargin, bottom: 0, trailing: trailingMargin
+        )
     }
 }
 
 // MARK: - Form page
 
-/// A sheet page of grouped rows (the SwiftUI `Form` in `FestivalModal`): a scrolling stack of
-/// ``UKGroupSectionView`` form sections with the sheet's top edge fade driven by its scroll view.
+/// The keyboard editing form used by ``UKFindRivalViewController``. New list-style filter and
+/// sort sheets use ``UKModalListViewController`` instead.
 class UKFormViewController: UIViewController, UKModalScrollProviding {
     /// Vertical separation between adjacent form sections, including accordion sections.
     static let sectionSpacing: CGFloat = 35
@@ -236,7 +249,7 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     }
 
     /// The destructive sheet action colour (#FF8C88).
-    static let destructive = UIColor(red: 1.0, green: 140.0 / 255, blue: 136.0 / 255, alpha: 1)
+    static var destructive: UIColor { UKModalStyle.destructive }
 }
 
 // MARK: - Toggle row
@@ -440,7 +453,7 @@ final class UKSortDirectionControl: UIView {
 
 /// The Sort sheet (``SongsSortSheet``): sort mode, the filtered-instrument modes, the
 /// direction and Reset; each change applies at once.
-final class UKSongsSortSheetController: UKFormViewController {
+final class UKSongsSortSheetController: UKModalListViewController {
     private var draftMode: SongSortMode
     private var draftAscending: Bool
     private let mode: SongSortMode
@@ -467,6 +480,7 @@ final class UKSongsSortSheetController: UKFormViewController {
         self.identifier = identifier
         self.onApply = onApply
         super.init(nibName: nil, bundle: nil)
+        listIdentifier = "\(identifier).form"
     }
 
     @available(*, unavailable)
@@ -508,7 +522,8 @@ final class UKSongsSortSheetController: UKFormViewController {
                 }
             }
             addSection(
-                "Filtered Instrument Sort Mode", subtitle: "Filtering to a single instrument enables more sort options.", rows: playerRows
+                "Filtered Instrument Sort Mode", rows: playerRows,
+                footer: "Filtering to a single instrument enables more sort options."
             )
         }
         let direction = UKSortDirectionControl(ascending: draftAscending, identifier: "\(identifier).direction")
@@ -516,14 +531,17 @@ final class UKSongsSortSheetController: UKFormViewController {
             draftAscending = value
             commit()
         }
-        addSection("Sort Direction", rows: [direction])
-        let reset = buttonRow("Reset to Title A–Z", color: Self.destructive, identifier: "\(identifier).reset") { [unowned self] in
+        addSection("Sort Direction", rows: [customRow(direction)])
+        addResetSection(
+            title: "Reset Sort Settings",
+            hint: "Restore sort mode and direction to their defaults.",
+            identifier: "\(identifier).reset"
+        ) { [unowned self] in
             draftMode = .title
             draftAscending = true
             direction.ascending = true
             commit()
         }
-        addSection(rows: [reset])
     }
 }
 #endif
