@@ -20,6 +20,7 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 - **R8. Purge identity caches on known invalidation and memory pressure.** Publication, account, mix and filter-input changes release stale cards. A memory warning retains only visible and near-visible identities and cancels pending warm-up work.
 - **R9. Keep Search's deliberate structural rebinding.** Its slot-compatible rows intentionally cross identities; do not add identity IDs or an identity view cache without a new measured decision.
 - **R10. Board rows remain structural.** `UKBoardView` gives only externally owned head/tail views identity-stable host cells. Leaderboard score-row rebinds remain on their cheap shape/kind paths unless a new device measurement identifies row binding as the cause.
+- **R11. Sheet forms are bounded and modal-owned.** Today's sheet forms build every row up front. Pushed filter sub-pages must build lazily and cache their row views; each sub-page scroller registers through `UKModalScrollProviding` so it holds the passive 120 Hz preference.
 
 ## Canonical implementation
 
