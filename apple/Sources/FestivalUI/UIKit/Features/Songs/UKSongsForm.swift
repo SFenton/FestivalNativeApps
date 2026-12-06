@@ -571,7 +571,7 @@ final class UKSongsSortSheetController: UKFormViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var isApplicable: Bool {
-        if draftMode.isPlayerChartMode { return playerModes.contains(draftMode) }
+        if draftMode.needsChart { return playerModes.contains(draftMode) }
         guard modes.contains(draftMode) else { return false }
         return draftMode != .shop || (showShop && shopAvailable)
     }

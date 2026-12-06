@@ -10,7 +10,8 @@ extension UKSongsViewController {
         let pipeline = makePipeline()
         let sheet = UKSongsSortSheetController(
             mode: settings.sortMode, ascending: settings.sortAscending, showShop: !settings.hideShop,
-            shopAvailable: pipeline.shopOffersForCurrentSongs != nil, playerModes: pipeline.playerSortModesOffered
+            shopAvailable: pipeline.shopOffersForCurrentSongs != nil,
+            playerModes: pipeline.instrumentSortModesOffered, modes: pipeline.catalogueSortModesOffered
         ) { mode, ascending in
             let defaults = UserDefaults.standard
             defaults.set(mode.rawValue, forKey: "fst.songs.sortMode")
@@ -50,7 +51,7 @@ extension UKSongsViewController {
 
     /// Player sorts need one instrument: without one the web resets to Title A–Z.
     func normalizePlayerSort() {
-        guard instrument == nil, settings.sortMode.isPlayerChartMode else { return }
+        guard instrument == nil, settings.sortMode.needsChart else { return }
         let defaults = UserDefaults.standard
         defaults.set(SongSortMode.title.rawValue, forKey: "fst.songs.sortMode")
         defaults.set(true, forKey: "fst.songs.sortAscending")

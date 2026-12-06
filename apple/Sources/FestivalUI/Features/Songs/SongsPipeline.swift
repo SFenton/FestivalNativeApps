@@ -302,7 +302,7 @@ struct SongsPipeline {
 
     /// Keep a saved Shop or player sort visible when its source is hidden or unavailable.
     var sortPausedMessage: String? {
-        if settings.sortMode.isPlayerChartMode { return playerSortPausedMessage }
+        if settings.sortMode.needsScores { return playerSortPausedMessage }
         guard settings.sortMode == .shop else { return nil }
         if settings.hideShop {
             return "Item Shop sort paused while Shop is hidden. Showing title order; "
@@ -319,10 +319,19 @@ struct SongsPipeline {
         return nil
     }
 
-    /// Why a saved Score/Percentile/Stars sort cannot order the rows right now.
+    /// Why a saved player sort cannot order the rows right now.
     var playerSortPausedMessage: String? {
         let name = settings.sortMode.label
-        guard instrument != nil, session.selectedPlayer != nil else { return nil }
+        guard session.selectedPlayer != nil else { return nil }
+        if settings.sortMode.needsChart && instrument == nil { return nil }
+        if settings.sortMode == .hasFC && orderedVisibleInstruments.first == nil {
+            return "\(name) sort paused until a Songs instrument is visible in Settings. "
+                + "Showing title order; your preference is saved."
+        }
+        if settings.sortMode == .lastPlayed && orderedVisibleInstruments.isEmpty {
+            return "\(name) sort paused until a Songs instrument is visible in Settings. "
+                + "Showing title order; your preference is saved."
+        }
         if !scoreFilterAvailable {
             return "\(name) sort paused until selected scores and songs share the current "
                 + "publication. Showing title order; your preference is saved."
@@ -334,28 +343,75 @@ struct SongsPipeline {
     /// sort has no instrument or no player to order by.
     var effectiveSortMode: SongSortMode {
         if sortPausedMessage != nil { return .title }
-        if settings.sortMode.isPlayerChartMode && (instrument == nil || session.selectedPlayer == nil) { return .title }
+        if settings.sortMode.needsScores && session.selectedPlayer == nil { return .title }
+        if settings.sortMode.needsChart && instrument == nil { return .title }
         return settings.sortMode
     }
 
-    /// Selected-player sorts the Sort sheet offers.
-    var playerSortModesOffered: [SongSortMode] {
-        guard instrument != nil, session.selectedPlayer != nil else { return [] }
-        return SongSortMode.playerChartModes.filter { mode in
+    /// Songs' service-order instruments that remain visible in Settings.
+    private var orderedVisibleInstruments: [Instrument] {
+        Instrument.allCases.filter(visibleInstruments.contains)
+    }
+
+    /// Catalogue modes in the sheet's web order, including player modes when applicable.
+    var catalogueSortModesOffered: [SongSortMode] {
+        Self.catalogueSortModes(hasPlayer: session.selectedPlayer != nil)
+    }
+
+    /// Selected-player modes for one explicit instrument in the sheet's web order.
+    var instrumentSortModesOffered: [SongSortMode] {
+        Self.instrumentSortModes(
+            metadata: settings.metadata, hasInstrument: instrument != nil,
+            hasPlayer: session.selectedPlayer != nil
+        )
+    }
+
+    /// Resolve the catalogue section without requiring a live session.
+    ///
+    /// - Parameter hasPlayer: Whether a selected player supplies score data.
+    /// - Returns: Catalogue choices followed by Has FC and Last Played when offered.
+    static func catalogueSortModes(hasPlayer: Bool) -> [SongSortMode] {
+        SongSortMode.catalogueModes + (hasPlayer ? SongSortMode.playerModes : [])
+    }
+
+    /// Resolve metadata-gated instrument sorts without requiring a live session.
+    ///
+    /// - Parameters:
+    ///   - metadata: Saved Songs row metadata visibility.
+    ///   - hasInstrument: Whether exactly one chart is filtered.
+    ///   - hasPlayer: Whether a player is selected.
+    /// - Returns: Web-ordered single-chart modes available to this state.
+    static func instrumentSortModes(
+        metadata: SongMetadataVisibility, hasInstrument: Bool, hasPlayer: Bool
+    ) -> [SongSortMode] {
+        guard hasInstrument, hasPlayer else { return [] }
+        return SongSortMode.singleChartModes.filter { mode in
+            let metadataVisible: Bool
             switch mode {
-            case .score: settings.metadata.score
-            case .percentile: settings.metadata.percentile
-            case .stars: settings.metadata.stars
-            default: false
+            case .score: metadataVisible = metadata.score
+            case .percentage: metadataVisible = metadata.percentage
+            case .percentile: metadataVisible = metadata.percentile
+            case .stars: metadataVisible = metadata.stars
+            case .season: metadataVisible = metadata.season
+            case .intensity: metadataVisible = metadata.intensity
+            case .difficulty: metadataVisible = metadata.difficulty
+            default: metadataVisible = false
             }
+            return metadataVisible || mode.isMaxScoreMode
         }
     }
 
-    /// The selected player's scores on the Songs instrument, only from an available score
-    /// index observed with this catalogue.
-    func chartScores(for payload: CatalogPayload) -> [String: PlayerScore]? {
-        guard let instrument, session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else { return nil }
-        return playerScoreIndex(songs: payload.catalog.songs).compactMapValues { $0[instrument] }
+    /// The selected player's resolved score index, only when observed with this catalogue.
+    ///
+    /// - Parameter payload: Current Songs catalogue.
+    /// - Returns: Sort inputs using the filter chart or Settings-visible charts.
+    func sortScores(for payload: CatalogPayload) -> SongSortScores? {
+        guard session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else { return nil }
+        return SongSortScores(
+            chart: instrument ?? orderedVisibleInstruments.first,
+            visible: orderedVisibleInstruments,
+            index: playerScoreIndex(songs: payload.catalog.songs)
+        )
     }
 
     // MARK: Rows
@@ -391,9 +447,11 @@ struct SongsPipeline {
                 overThresholdLeeway: invalidScoreLeeway
             )
             MainThreadStallMonitor.count("songs.sort")
+            let scores = mode.needsScores || (mode == .shop && instrument != nil)
+                ? sortScores(for: payload) : nil
             return try SongCatalogSort.sorted(
                 filtered, mode: mode, ascending: settings.sortAscending, shopSongIds: membership,
-                chartScores: mode.isPlayerChartMode ? chartScores(for: payload) : nil
+                scores: scores, chart: instrument
             )
         }
     }
@@ -401,7 +459,7 @@ struct SongsPipeline {
     /// Group the sorted rows for the active sort (nil: an ungrouped list).
     ///
     /// Title/Artist use the A–Z scrubber; Year (decades), Duration (one-minute buckets),
-    /// Item Shop and the Score/Percentile/Stars sorts use Quick Links.
+    /// Item Shop and player sorts use Quick Links.
     ///
     /// - Parameters:
     ///   - visible: Songs left after search and filters, in sort order.
@@ -415,8 +473,11 @@ struct SongsPipeline {
             ? shopOffersForCurrentSongs.map { SongCatalogSort.shopSections(visible, offersById: $0) } : nil
         let durationSections = mode == .duration ? SongCatalogSort.durationSections(visible) : nil
         let yearSections = mode == .year ? SongCatalogSort.yearSections(visible) : nil
-        let scoreSections = mode.isPlayerChartMode
-            ? chartScores(for: payload).map { SongCatalogSort.scoreSections(visible, mode: mode, chartScores: $0) } : nil
+        let scoreSections = mode.needsScores || mode == .intensity
+            ? SongCatalogSort.scoreSections(
+                visible, mode: mode, scores: sortScores(for: payload), chart: instrument
+            )
+            : nil
         let groups = Self.listGroups(
             indexSections: showsIndex ? indexSections : nil, shopSections: shopSections,
             durationSections: durationSections, yearSections: yearSections, scoreSections: scoreSections
@@ -562,7 +623,7 @@ struct SongsPipeline {
         let filtered = payload.catalog.songs.filter { song in instrument.map(song.supports) ?? true }
         let sortMode = settings.sortMode
         let ordered = (try? SongCatalogSort.sorted(
-            filtered, mode: sortMode == .shop || sortMode.isPlayerChartMode ? .title : sortMode,
+            filtered, mode: sortMode.group == .catalogue && sortMode != .shop ? sortMode : .title,
             ascending: settings.sortAscending
         )) ?? filtered
         let artworkPaths = ordered.prefix(artworkPrimeCount)

@@ -15,7 +15,7 @@ struct SongsSortSheet: View {
     let showShop: Bool
     let shopAvailable: Bool
     /// Selected-player sorts offered for the one Songs instrument (empty hides them).
-    let playerModes: [SongSortMode]
+    let instrumentModes: [SongSortMode]
     /// Catalogue modes in sheet order (Songs: ``SongSortMode/catalogueModes``; Item Shop:
     /// ``ShopSortChoice/modes``).
     let modes: [SongSortMode]
@@ -30,7 +30,7 @@ struct SongsSortSheet: View {
     ///   - ascending: Applied direction.
     ///   - showShop: False when Settings hides the entire Shop feature.
     ///   - shopAvailable: True only after receiving a validated public feed.
-    ///   - playerModes: Score/Percentile/Stars sorts offered with a selected player and
+    ///   - instrumentModes: Web's single-chart sorts offered with a selected player and
     ///     one Songs instrument (web "Filtered Instrument Sort Mode"); empty hides them.
     ///   - modes: Catalogue modes the page offers, in order.
     ///   - identifier: Prefix of the sheet's accessibility identifiers.
@@ -38,7 +38,7 @@ struct SongsSortSheet: View {
     init(
         mode: SongSortMode, ascending: Bool,
         showShop: Bool = false, shopAvailable: Bool = false,
-        playerModes: [SongSortMode] = [],
+        instrumentModes: [SongSortMode] = [],
         modes: [SongSortMode] = SongSortMode.catalogueModes,
         identifier: String = "fst.songs.sort",
         onApply: @escaping (SongSortMode, Bool) -> Void
@@ -47,7 +47,7 @@ struct SongsSortSheet: View {
         self.ascending = ascending
         self.showShop = showShop
         self.shopAvailable = shopAvailable
-        self.playerModes = playerModes
+        self.instrumentModes = instrumentModes
         self.modes = modes
         self.identifier = identifier
         self.onApply = onApply
@@ -57,7 +57,7 @@ struct SongsSortSheet: View {
 
     /// A choice the list can actually use (Item Shop needs a visible, loaded feed).
     private var isApplicable: Bool {
-        if draftMode.isPlayerChartMode { return playerModes.contains(draftMode) }
+        if draftMode.needsChart { return instrumentModes.contains(draftMode) }
         guard modes.contains(draftMode) else { return false }
         return draftMode != .shop || (showShop && shopAvailable)
     }
@@ -65,11 +65,11 @@ struct SongsSortSheet: View {
     /// One of two pickers sharing the draft mode: each shows a checkmark only for its
     /// own group's modes.
     ///
-    /// - Parameter player: True for the selected-player group.
+    /// - Parameter instrument: True for the explicit-instrument group.
     /// - Returns: A binding that is nil while the other group's mode is chosen.
-    private func modeBinding(player: Bool) -> Binding<SongSortMode?> {
+    private func modeBinding(instrument: Bool) -> Binding<SongSortMode?> {
         Binding(
-            get: { draftMode.isPlayerChartMode == player ? draftMode : nil },
+            get: { draftMode.needsChart == instrument ? draftMode : nil },
             set: { if let choice = $0 { draftMode = choice } }
         )
     }
@@ -78,11 +78,12 @@ struct SongsSortSheet: View {
         FestivalModal("Sort By", closeIdentifier: "\(identifier).done") {
             Form {
                 Section {
-                    Picker("Sort By", selection: modeBinding(player: false)) {
+                    Picker("Sort By", selection: modeBinding(instrument: false)) {
                         ForEach(modes.filter {
                             showShop || $0 != .shop
                         }) { choice in
                             Text(choice.label).tag(SongSortMode?.some(choice))
+                                .accessibilityLabel(choice.accessibilityLabel)
                                 .disabled(choice == .shop && !shopAvailable)
                         }
                     }
@@ -103,11 +104,12 @@ struct SongsSortSheet: View {
                 } header: {
                     FestivalSectionHeader("Sort Mode")
                 }
-                if !playerModes.isEmpty {
+                if !instrumentModes.isEmpty {
                     Section {
-                        Picker("Instrument Sort", selection: modeBinding(player: true)) {
-                            ForEach(playerModes) { choice in
+                        Picker("Instrument Sort", selection: modeBinding(instrument: true)) {
+                            ForEach(instrumentModes) { choice in
                                 Text(choice.label).tag(SongSortMode?.some(choice))
+                                    .accessibilityLabel(choice.accessibilityLabel)
                             }
                         }
                         .pickerStyle(.inline)

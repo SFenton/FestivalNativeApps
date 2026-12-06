@@ -43,10 +43,6 @@ public enum SongSortMode: String, CaseIterable, Codable, Sendable, Identifiable 
         .maxDistance, .maxScoreDiff,
     ]
 
-    /// Temporary compatibility alias for consumers moved in the next implementation commit.
-    @available(*, deprecated, renamed: "singleChartModes")
-    public static let playerChartModes: [SongSortMode] = [.score, .percentile, .stars]
-
     /// The sheet section where the mode belongs.
     public var group: SongSortGroup {
         switch self {
@@ -79,10 +75,6 @@ public enum SongSortMode: String, CaseIterable, Codable, Sendable, Identifiable 
         default: nil
         }
     }
-
-    /// Temporary compatibility predicate for consumers moved in the next implementation commit.
-    @available(*, deprecated, renamed: "needsChart")
-    public var isPlayerChartMode: Bool { needsChart }
 
     /// Name the available sort without implying profile-only data exists.
     ///
@@ -329,25 +321,6 @@ public enum SongCatalogSort {
         }.map { $0.song }
     }
 
-    /// Temporary compatibility for the current Apple UI until it passes full sort inputs.
-    @available(*, deprecated, message: "Pass a SongSortScores value")
-    public static func sorted(
-        _ songs: [Song], mode: SongSortMode, ascending: Bool,
-        shopSongIds: Set<String>? = nil,
-        chartScores: [String: PlayerScore]?
-    ) throws -> [Song] {
-        let scores = chartScores.map {
-            SongSortScores(
-                chart: .lead, visible: [.lead],
-                index: $0.mapValues { [.lead: $0] }
-            )
-        }
-        return try sorted(
-            songs, mode: mode, ascending: ascending,
-            shopSongIds: shopSongIds, scores: scores, chart: .lead
-        )
-    }
-
     /// Group sorted Shop rows as the source's first-seen quick-link buckets.
     ///
     /// - Parameters:
@@ -409,13 +382,12 @@ public enum SongCatalogSort {
         return sections
     }
 
-    /// Group rows sorted by a player mode into the web's quick-link buckets
-    /// (`songQuickLinks.ts` `getScoreBucket` / `getPercentileBucket` / `getStarsBucket`).
+    /// Group rows sorted by a score-aware mode into the web's quick-link buckets.
     ///
     /// - Parameters:
     ///   - sortedSongs: Songs already ordered by `mode`.
-    ///   - mode: ``SongSortMode/score``, ``SongSortMode/percentile`` or ``SongSortMode/stars``.
-    ///   - chartScores: The same score map the sort used.
+    ///   - mode: A player, max-score or Intensity sort.
+    ///   - scores: The same publication-matched score inputs the sort used.
     /// - Returns: Nonempty buckets in first-seen order; empty for other modes.
     public static func scoreSections(
         _ sortedSongs: [Song], mode: SongSortMode, scores: SongSortScores?,
@@ -435,31 +407,6 @@ public enum SongCatalogSort {
             } else {
                 sections.append(SongScoreSection(
                     key: bucket.key, label: bucket.label, spokenLabel: bucket.spoken, songs: [song]
-                ))
-            }
-        }
-        return sections
-    }
-
-    /// Temporary compatibility for the pre-R4 selected-player section tests and callers.
-    @available(*, deprecated, message: "Pass a SongSortScores value")
-    public static func scoreSections(
-        _ sortedSongs: [Song], mode: SongSortMode,
-        chartScores: [String: PlayerScore]
-    ) -> [SongScoreSection] {
-        var sections: [SongScoreSection] = []
-        guard mode.group == .singleChart else { return sections }
-        for song in sortedSongs {
-            let bucket = SongScoreSection.bucket(
-                for: song, score: chartScores[song.songId], latestPlayed: nil,
-                chart: nil, mode: mode, now: Date()
-            )
-            if let index = sections.firstIndex(where: { $0.key == bucket.key }) {
-                sections[index].songs.append(song)
-            } else {
-                sections.append(SongScoreSection(
-                    key: bucket.key, label: bucket.label,
-                    spokenLabel: bucket.spoken, songs: [song]
                 ))
             }
         }

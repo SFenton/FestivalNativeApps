@@ -38,6 +38,10 @@ private func leadScores(_ index: [String: [Instrument: PlayerScore]]) -> [String
     index.compactMapValues { $0[.lead] }
 }
 
+private func leadSortScores(_ index: [String: [Instrument: PlayerScore]]) -> SongSortScores {
+    SongSortScores(chart: .lead, visible: [.lead], index: index)
+}
+
 // MARK: - Buckets
 
 @Test func starAndPercentileBucketsMatchTheWeb() throws {
@@ -147,9 +151,12 @@ private func leadScores(_ index: [String: [Instrument: PlayerScore]]) -> [String
 
 @Test func playerSortsOrderLikeTheWebAndNeedAScoreIndex() throws {
     let songs = try bucketSongs()
-    let lead = leadScores(try bucketScores())
+    let index = try bucketScores()
+    let lead = leadSortScores(index)
     func order(_ mode: SongSortMode, _ ascending: Bool) throws -> [String] {
-        try SongCatalogSort.sorted(songs, mode: mode, ascending: ascending, chartScores: lead).map(\.songId)
+        try SongCatalogSort.sorted(
+            songs, mode: mode, ascending: ascending, scores: lead, chart: .lead
+        ).map(\.songId)
     }
     // Missing scores sort last ascending and (reversed, like `cmp * dir`) first descending.
     #expect(try order(.score, true) == ["unranked", "mid", "top1", "gold", "none"])
@@ -177,19 +184,33 @@ private func leadScores(_ index: [String: [Instrument: PlayerScore]]) -> [String
 
 @Test func playerSortSectionsUseTheWebQuickLinkBuckets() throws {
     let songs = try bucketSongs()
-    let lead = leadScores(try bucketScores())
-    let byScore = try SongCatalogSort.sorted(songs, mode: .score, ascending: false, chartScores: lead)
-    let scoreSections = SongCatalogSort.scoreSections(byScore, mode: .score, chartScores: lead)
+    let lead = leadSortScores(try bucketScores())
+    let byScore = try SongCatalogSort.sorted(
+        songs, mode: .score, ascending: false, scores: lead, chart: .lead
+    )
+    let scoreSections = SongCatalogSort.scoreSections(
+        byScore, mode: .score, scores: lead, chart: .lead
+    )
     #expect(scoreSections.map(\.label) == ["No Score", "1.2M+", "950k+", "400k+", "0+"])
-    let byStars = try SongCatalogSort.sorted(songs, mode: .stars, ascending: true, chartScores: lead)
-    let starSections = SongCatalogSort.scoreSections(byStars, mode: .stars, chartScores: lead)
+    let byStars = try SongCatalogSort.sorted(
+        songs, mode: .stars, ascending: true, scores: lead, chart: .lead
+    )
+    let starSections = SongCatalogSort.scoreSections(
+        byStars, mode: .stars, scores: lead, chart: .lead
+    )
     #expect(starSections.map(\.label) == ["1★", "3★", "5★", "6★", "No Score"])
     #expect(starSections.map(\.spokenLabel) == ["1 star", "3 stars", "5 stars", "Gold stars", "No Score"])
-    let byPercentile = try SongCatalogSort.sorted(songs, mode: .percentile, ascending: true, chartScores: lead)
-    let percentileSections = SongCatalogSort.scoreSections(byPercentile, mode: .percentile, chartScores: lead)
+    let byPercentile = try SongCatalogSort.sorted(
+        songs, mode: .percentile, ascending: true, scores: lead, chart: .lead
+    )
+    let percentileSections = SongCatalogSort.scoreSections(
+        byPercentile, mode: .percentile, scores: lead, chart: .lead
+    )
     #expect(percentileSections.map(\.label) == ["1%", "3%", "40%", "No Rank"])
     #expect(percentileSections.last?.songs.map(\.songId) == ["unranked", "none"])
-    #expect(SongCatalogSort.scoreSections(byScore, mode: .title, chartScores: lead).isEmpty)
+    #expect(SongCatalogSort.scoreSections(
+        byScore, mode: .title, scores: lead, chart: .lead
+    ).isEmpty)
     #expect(SongScoreSection.compactNumber(2_000_000) == "2M")
     #expect(SongScoreSection.compactNumber(500) == "500")
 }
