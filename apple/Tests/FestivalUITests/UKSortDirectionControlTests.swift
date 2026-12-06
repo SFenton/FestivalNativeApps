@@ -54,6 +54,24 @@ struct UKSortDirectionControlTests {
         withExtendedLifetime(window) {}
     }
 
+    @Test func segmentsKeepA44PointTargetAroundTheirCapsule() throws {
+        let control = UKSortDirectionControl(
+            ascending: true, identifier: "fst.test.sort.direction"
+        )
+        let window = host(control)
+        for id in ["ascending", "descending"] {
+            let segment = try button(in: control, identifier: "fst.test.sort.direction.\(id)")
+            #expect(segment.bounds.height < UKSortDirectionControl.minimumTarget)
+            #expect(segment.accessibilityFrame.height >= UKSortDirectionControl.minimumTarget)
+            #expect(segment.accessibilityFrame.width >= UKSortDirectionControl.minimumTarget)
+            let edge = segment.convert(
+                CGPoint(x: segment.bounds.midX, y: segment.bounds.maxY + 3), to: window
+            )
+            #expect(window.hitTest(edge, with: nil) === segment, "A tap just below the capsule hits it.")
+        }
+        withExtendedLifetime(window) {}
+    }
+
     @Test func selectedTapDoesNothingAndReduceMotionHasNoSpring() throws {
         let key = "fst.accessibility.reduceMotion"
         let previous = UserDefaults.standard.object(forKey: key)

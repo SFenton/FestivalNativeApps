@@ -356,11 +356,42 @@ final class UKRadioRow: UIControl {
 
 // MARK: - Sort direction
 
+/// Grows a rect to at least the 44 pt minimum target, centred on the original.
+private func ukMinimumTarget(_ rect: CGRect) -> CGRect {
+    let minimum = UKSortDirectionControl.minimumTarget
+    return rect.insetBy(
+        dx: -max(0, (minimum - rect.width) / 2),
+        dy: -max(0, (minimum - rect.height) / 2)
+    )
+}
+
+/// A direction segment whose 36 pt capsule keeps a 44 pt hit and accessibility frame.
+private final class UKSortDirectionButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        ukMinimumTarget(bounds).contains(point)
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { ukMinimumTarget(super.accessibilityFrame) }
+        set { super.accessibilityFrame = newValue }
+    }
+}
+
+/// The direction pill; accepts touches in its segments' 44 pt targets beyond its edge.
+private final class UKSortDirectionPill: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        arrangedSubviews.contains { ukMinimumTarget($0.frame).contains(point) }
+            || super.point(inside: point, with: event)
+    }
+}
+
 /// The Ascending / Descending control (``SortDirectionControl``).
 final class UKSortDirectionControl: UIView {
+    /// Minimum hit and accessibility height for each direction segment.
+    static let minimumTarget: CGFloat = 44
     private let title = UKLabel()
     private let detail = UKLabel(style: .footnote)
-    private let pill = UIStackView()
+    private let pill = UKSortDirectionPill()
     private let thumb = UIView()
     private let selectionFeedback = UISelectionFeedbackGenerator()
     private var choices: [(ascending: Bool, button: UIButton, arrow: UIImageView)] = []
@@ -400,7 +431,7 @@ final class UKSortDirectionControl: UIView {
         for up in [true, false] {
             var configuration = UIButton.Configuration.plain()
             configuration.cornerStyle = .capsule
-            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            let button = UKSortDirectionButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
                 guard let self, self.ascending != up else { return }
                 self.userInitiatedChange = true
                 self.ascending = up
