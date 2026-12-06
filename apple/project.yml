@@ -112,6 +112,8 @@ targets:
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UKPageToolAppearanceTests.swift
+      - path: Tests/FestivalUITests/ModalListShellTests.swift
+      - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
@@ -173,6 +175,7 @@ targets:
       - path: Apps/iOSUITests/FeedbackSentJourneyTests.swift
       # Issue #432 Songs Filter accessibility journey (no profile), run on iPad too.
       - path: Apps/iOSUITests/SongsFilterAccessibilityJourneyTests.swift
+      - path: Apps/iOSUITests/SongsModalJourneyTests.swift
       - path: Apps/iOSUITests/SongsUITestSupport.swift
       # Issue #434 What's New at AX5, portrait and landscape, run on iPad too.
       - path: Apps/iOSUITests/WhatsNewAccessibilityJourneyTests.swift

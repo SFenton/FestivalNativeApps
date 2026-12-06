@@ -394,8 +394,13 @@ enum SongsUITestSupport {
     static func returnToFilterRoot(in app: XCUIApplication) {
         if app.navigationBars["Filter Songs"].exists { return }
         let back = app.navigationBars.buttons["Filter Songs"].firstMatch
+        let railBack = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "Filter Songs")
+        ).firstMatch
         if back.exists {
             back.tap()
+        } else if railBack.exists {
+            railBack.tap()
         } else {
             app.navigationBars.firstMatch.buttons.firstMatch.tap()
         }
@@ -468,10 +473,10 @@ enum SongsUITestSupport {
         let form = app.descendants(matching: .any).matching(
             identifier: "fst.songs.filter.form"
         ).firstMatch
-        let footer = app.buttons["fst.songs.filter.done"]
+        let sheetNavigation = app.navigationBars.firstMatch
         XCTAssertTrue(
-            form.exists && footer.exists,
-            "Missing Filter Form or pinned actions: "
+            form.exists && sheetNavigation.exists,
+            "Missing Filter Form or sheet navigation: "
                 + "\(app.collectionViews.allElementsBoundByIndex.prefix(4).map(\.identifier))"
         )
         for _ in 0..<12 {
