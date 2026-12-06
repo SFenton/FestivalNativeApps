@@ -148,18 +148,47 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let lead = leadQuery.firstMatch
         let symbol = symbolQuery.firstMatch
         XCTAssertTrue(lead.waitForExistence(timeout: FestivalApp.budget(10)), "The chooser did not open")
-        // At AX5 the rows are tall: scroll the chooser until both rows are on screen.
         let list = app.collectionViews.containing(Self.rowPredicate(id: Self.lead, label: "Lead")).firstMatch
-        for _ in 0..<4 where !(lead.isHittable && symbol.exists && symbol.isHittable) && list.exists {
-            list.swipeUp(velocity: .slow)
-        }
-        // A submenu nested in the Duo rail's "More page actions" is shorter than its
-        // collection view reports (iOS 27 clips it to the parent menu), so at AX sizes the
-        // symbol row draws clipped while it still reads as on screen: drag it into view.
         if !open.exists, category != nil {
-            let start = lead.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -(symbol.frame.height + 20))),
-                        withVelocity: .slow, thenHoldForDuration: 0.3)
+            // The nested Duo platter is clipped to the parent menu even though its collection
+            // view reports a much taller frame. Align Lead inside the visible top portion with
+            // short, held drags so the slow accessibility rows do not inherit swipe momentum.
+            // A drag shorter than the pan slop lands as a tap and chooses the row under it, and
+            // the list's content inset can keep Lead a few points below the top, so stop
+            // within `slack`: Lead and Rank History still fit the clipped platter.
+            XCTAssertTrue(list.exists, "Quick Links did not expose Lead's collection view")
+            let listFrame = list.frame
+            let top = listFrame.minY + 40
+            let bottom = listFrame.minY + 300
+            let slack: CGFloat = 24
+            for _ in 0..<8 {
+                let dragUp: Bool
+                let distance: CGFloat
+                if lead.exists {
+                    let offset = lead.frame.minY - listFrame.minY
+                    if abs(offset) <= slack { break }
+                    dragUp = offset > 0
+                    distance = min(200, abs(offset))
+                } else {
+                    dragUp = false
+                    distance = 200
+                }
+                let startY = dragUp ? bottom : top
+                let endY = startY + (dragUp ? -distance : distance)
+                let start = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: listFrame.midX, dy: startY))
+                let end = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: listFrame.midX, dy: endY))
+                start.press(forDuration: 0.05, thenDragTo: end,
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertEqual(lead.frame.minY, listFrame.minY, accuracy: slack,
+                           "Lead did not align with the nested menu's visible top")
+        } else {
+            // At AX5 the rows are tall: scroll the chooser until both rows are on screen.
+            for _ in 0..<4 where !(lead.isHittable && symbol.exists && symbol.isHittable) && list.exists {
+                list.swipeUp(velocity: .slow)
+            }
         }
         sleep(UInt32(FestivalApp.budget(1)))
         SongsUITestSupport.record(app, name: name)
@@ -192,18 +221,10 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let symbolGlyphs = try measure(symbol, name: "\(name)-symbol")
         let context = "Lead \(leadGlyphs); symbol \(symbolGlyphs)"
         if menu && category != nil {
-            if !open.exists {
-                // The nested overflow's glass crop shifts the text origin; a text-only
-                // "Lead" still has at most two ink runs. iPad's direct AX5 menu covers parity.
-                XCTAssertLessThanOrEqual(
-                    leadGlyphs.runCount, 2, "Artwork drawn in a text-only menu: \(context)"
-                )
-            } else {
-                // No artwork at all: the title starts in the symbol row's text column (where its
-                // wrapped line returns) and its leading glyph is a capital, as tall as "Rank"'s R.
-                XCTAssertEqual(leadGlyphs.firstInkX, symbolGlyphs.leftmostInkX, accuracy: 4, "Text column moved: \(context)")
-                XCTAssertLessThanOrEqual(leadGlyphs.firstRunHeight, symbolGlyphs.firstRunHeight * 1.1, "Artwork drawn in a text-only menu: \(context)")
-            }
+            // No artwork at all: the title starts in the symbol row's text column (where its
+            // wrapped line returns) and its leading glyph is a capital, as tall as "Rank"'s R.
+            XCTAssertEqual(leadGlyphs.firstInkX, symbolGlyphs.leftmostInkX, accuracy: 4, "Text column moved: \(context)")
+            XCTAssertLessThanOrEqual(leadGlyphs.firstRunHeight, symbolGlyphs.firstRunHeight * 1.1, "Artwork drawn in a text-only menu: \(context)")
         } else {
             // Rendered icon: in the symbol's column, the same height as the symbol beside
             // the same text, and clear of the title.
@@ -347,8 +368,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// Ink is any pixel that differs clearly from the row's background (sampled at the
     /// same scan line, just inside the leading edge), so a coloured disc, a tinted symbol
     /// and the title all count whatever the chooser's material. Only the first line of ink
-    /// counts (rows separated by more than 2 pt end it): at AX5 a wrapped title's second
-    /// line starts under the icon. Columns of ink are grouped
+    /// counts (rows separated by more than 2 pt end it; a text-only row uses its tallest
+    /// line): at AX5 a wrapped title's second line starts under the icon. Columns of ink are grouped
     /// into runs separated by more than half a point, so a letter's antialiasing never
     /// splits a word and a word space never joins two. The icon is the squarer of the two
     /// end runs (leading in the sheet; a menu may draw it trailing), and the title word is
@@ -377,10 +398,21 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let inset = Int(scale * 2)
         let inner = inset..<max(inset + 1, height - inset)
         let inkRows = inner.filter { y in (inset..<max(inset + 1, width - inset)).contains { ink($0, y) } }
-        guard let top = inkRows.first else { return nil }
-        var bottom = top
-        for y in inkRows where y - bottom <= Int(scale * 2) { bottom = y }
-        let ys = top..<(bottom + 1)
+        // Bands of ink rows. A text-only row's title is its tallest band: a nested menu's
+        // first row sits flush with the platter, whose glass edge is a shorter band above it.
+        var bands: [ClosedRange<Int>] = []
+        for y in inkRows {
+            if let last = bands.last, y - last.upperBound <= Int(scale * 2) {
+                bands[bands.count - 1] = last.lowerBound...y
+            } else {
+                bands.append(y...y)
+            }
+        }
+        let tallest = bands.enumerated().max { a, b in
+            a.element.count != b.element.count ? a.element.count < b.element.count : a.offset > b.offset
+        }?.element
+        guard let line = textOnly ? tallest : bands.first else { return nil }
+        let ys = line.lowerBound..<(line.upperBound + 1)
         let columns = (0..<width).map { x in x >= inset && x < width - inset && ys.contains { ink(x, $0) } }
         let tolerance = max(1, Int((scale * 0.7).rounded()))
         var runs: [ClosedRange<Int>] = []
