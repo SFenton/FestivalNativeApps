@@ -61,7 +61,7 @@ protocol UKPageToolsProviding: UIViewController {
     /// Whether the page shows the notifications bell (some pages hide it).
     var ukShowsNotifications: Bool { get }
     /// Whether the page's tools stay in the navigation bar even where tools float above the
-    /// tab bar (Suggestions' Filter: its SwiftUI page keeps it in the bar row).
+    /// tab bar or opt into a Duo bottom rail.
     var ukToolsStayInBar: Bool { get }
 }
 

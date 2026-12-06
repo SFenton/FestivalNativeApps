@@ -8,9 +8,10 @@ import UIKit
 /// the horizontal tab bar (iPhone, compact iPad windows, the iPhone Duo inner display in
 /// portrait; issues #92, #632, #633): the UIKit counterpart of ``FloatingPageToolsBar``.
 ///
-/// Elsewhere (the Duo vertical bar, the iPad flyout shell) pages keep their tools as
-/// navigation-bar items. The row hides while Search or a root sheet covers the page, and
-/// fades its tools with ``FloatingPageToolsMotion``.
+/// List-local tools that opt into ``UKPageToolRailPlacement/bottomRail`` reuse this row
+/// beside a Duo vertical bar; other rail and iPad tools remain system navigation items.
+/// The row hides while Search or a root sheet covers the page, and fades its tools with
+/// ``FloatingPageToolsMotion``.
 ///
 /// A tool with a ``UKPageToolSheet`` (Quick Links) opens that compact sheet, as the SwiftUI
 /// floating tool does; any other tool's menu opens inline from its circle.

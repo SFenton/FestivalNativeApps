@@ -19,7 +19,7 @@ import SwiftUI
 /// | List page (leading pane top) | Detail roots (trailing pane) |
 /// |---|---|
 /// | Rivals root, `.rivals`, `.allRivals` | `.rivalDetail` |
-/// | Compete root, `.compete` | `.rivalDetail`, Full/Combo Rankings and `.allRivals` (UIKit) |
+/// | Compete root, `.compete` | `.rivalDetail`, Full/Combo Rankings and `.allRivals` (UIKit only) |
 /// | Leaderboards root, `.leaderboards` | `.fullRankings`, `.bandRankings`; `.player`, `.band` (full page) |
 /// | `.songDetail` | `.songLeaderboard`, `.songBandLeaderboard` (issue #367), `.playerHistory` |
 /// | Settings root | `.licenses`, `.settingsTopic` (issue #371) |
@@ -29,9 +29,12 @@ import SwiftUI
 /// (``ListPage/placeholder``) until a row opens a topic, and no Close button shows on it.
 ///
 /// Songs, Song Leaderboard, Song Band Leaderboard, Full and Band Rankings, Item Shop,
-/// Suggestions, Statistics, Band Detail, Player Bands and Rivalry never split: what
-/// they push opens full width. Compete splits for its rival rows only; its leaderboard
-/// previews, View Full Leaderboard and View All Rivals push full width (issue #369).
+/// Suggestions, Statistics, Band Detail, Player Bands and Rivalry are not list-page
+/// roots: what they push opens full width. Compete splits its rival rows on every
+/// renderer; UIKit also keeps direct Full/Combo Rankings and All Rivals routes in its
+/// trailing pane (issue #369). On phones, Compete can also host the hidden Leaderboards
+/// or Rivals route at the start of its path; that route then becomes the list page and
+/// applies its own split rules.
 ///
 /// **Profiles are full pages** (issue #352, agent decision the owner may override):
 /// a player or band profile never sits in a half pane. Opened from the list page it

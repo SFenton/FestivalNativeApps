@@ -42,6 +42,21 @@ struct UKPageToolAppearanceTests {
         #expect(neutral.baseBackgroundColor != UKAccentText.prominentFill)
     }
 
+    @Test("High-contrast tools use the opaque bordered fallback")
+    func highContrastConfiguration() {
+        let view = UIView()
+        view.traitOverrides.accessibilityContrast = .high
+        view.updateTraitsIfNeeded()
+        let configuration = UKPageToolAppearance.configuration(
+            active: true, surface: .floating, title: nil,
+            image: UIImage(systemName: "line.3.horizontal.decrease"),
+            symbolConfiguration: nil, traits: view.traitCollection
+        )
+        #expect(configuration.baseBackgroundColor == UKAccentText.prominentFill)
+        #expect(configuration.background.strokeWidth == 1)
+        #expect(configuration.background.strokeColor == BrandUIColors.borderSubtle)
+    }
+
     @Test("A floating tool updates active state without replacing its button")
     func floatingStateKeepsIdentity() throws {
         let item = UIBarButtonItem(image: UIImage(systemName: "line.3.horizontal.decrease"))
@@ -51,14 +66,14 @@ struct UKPageToolAppearanceTests {
         let row = UKFloatingPageToolsView()
         UKPageToolAppearance.apply(active: true, to: item)
         row.update(tools: [tool], scope: nil, covered: false)
-        let button = try #require(button(identifier: item.accessibilityIdentifier, in: row))
-        #expect(button.isSelected)
-        #expect(button.accessibilityTraits.contains(.selected))
+        let original = try #require(button(identifier: item.accessibilityIdentifier, in: row))
+        #expect(original.isSelected)
+        #expect(original.accessibilityTraits.contains(.selected))
 
         UKPageToolAppearance.apply(active: false, to: item)
         row.update(tools: [tool], scope: nil, covered: false)
         let updated = try #require(button(identifier: item.accessibilityIdentifier, in: row))
-        #expect(updated === button)
+        #expect(updated === original)
         #expect(!updated.isSelected)
         #expect(!updated.accessibilityTraits.contains(.selected))
     }

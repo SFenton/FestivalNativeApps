@@ -214,8 +214,8 @@ Owner: perf harness (`UIKit/Perf`, `tools/ios_flick_ab.sh`, `tools/uikit_perf.py
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| R1 Nav chrome & rails | done ([R1](research/R1.md)) | pending | pending | |
-| R2 Page-tool styling | done ([R2](research/R2.md)) | pending | pending | |
+| R1 Nav chrome & rails | done ([R1](research/R1.md)) | done (implementation branch) | unit/hosted done; device matrix pending test agent | |
+| R2 Page-tool styling | done ([R2](research/R2.md)) | done (implementation branch) | unit/hosted done; device matrix pending test agent | |
 | R3 Modal shell + Filter | done ([R3](research/R3.md)) | pending | pending | |
 | R4 Sort + row parity | done ([R4](research/R4.md)) | pending | pending | |
 | R5 Notifications | done ([R5](research/R5.md)) | pending | pending | |
@@ -244,3 +244,4 @@ _Filled in from the research docs._
 
 - 2026-12-06 — Plan written; research wave launched.
 - 2026-12-06 — All 8 research docs landed; implementation wave launched.
+- 2026-12-06 — R1/R2 implementation completed in the combined Apple bug-pass branch; device and accessibility journeys are queued for the test lane.
