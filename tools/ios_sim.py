@@ -10,7 +10,7 @@ Every local ``xcodebuild`` invocation (``build``, and ``drive``'s
 ``build-for-testing``) is separately serialized on ``~/.fst-build.lock`` —
 several lanes compiling at once has driven load average far past this Mac's
 core count. The build lock and the simulator lock are never held together:
-a build fully finishes and releases ``~/.fst-build.lock`` before ``drive``
+a build fully finishes and releases ``~/.fst-build.lock`` before any command
 requests ``~/.fst-sim.lock`` for the actual device interaction. This mirrors
 ``tools/lane_integrate.sh``, which wraps its own ``swift build`` in the same
 ``~/.fst-build.lock`` (via ``lockf``) and calls ``ios_sim.py build`` after
@@ -36,6 +36,9 @@ Examples::
     # Run real XCUITest journey classes (batched into one simulator-lock hold).
     python3 tools/ios_sim.py uitest \
         --only ShellJourneyTests --only LeaderboardsJourneyTests
+
+    # Run one or more prebuilt Swift Testing suites in the app-hosted test target.
+    python3 tools/ios_sim.py unittest --only ModalListShellTests --only UKPaneTitleTests
 
     # apple-ci only: a throwaway runner simulator, and fail when a journey skips.
     python3 tools/ios_sim.py uitest --device "$(python3 tools/ios_sim.py ci-device)" \
@@ -1709,6 +1712,127 @@ def cmd_build(args: argparse.Namespace) -> int:
     return result.returncode
 
 
+UNIT_TEST_TARGET = "FestivalMobileUnitTests"
+
+
+def unit_test_argv(
+    udid: str, selectors: list[str], derived: Path, result_bundle: Path
+) -> list[str]:
+    """Build an ``xcodebuild test-without-building`` command for unit-test suites.
+
+    Args:
+        udid: Simulator to receive the app-hosted test bundle.
+        selectors: Swift Testing suite names under ``FestivalMobileUnitTests``.
+        derived: DerivedData containing the completed ``build-for-testing`` product.
+        result_bundle: Output ``.xcresult`` path.
+
+    Returns:
+        Complete argument vector, using the universal app's mobile unit-test scheme.
+    """
+    command = [
+        "xcodebuild", "-project", "FestivalNativeApple.xcodeproj",
+        "-scheme", "FestivalMobile",
+        "-destination", f"platform=iOS Simulator,id={udid}",
+        "-derivedDataPath", str(derived),
+        "-resultBundlePath", str(result_bundle),
+    ]
+    command.extend(f"-only-testing:{UNIT_TEST_TARGET}/{selector}" for selector in selectors)
+    command += ["-collect-test-diagnostics", "never", "test-without-building", "-quiet"]
+    return command
+
+
+def cmd_unittest(args: argparse.Namespace) -> int:
+    """Run one or more prebuilt ``FestivalMobileUnitTests`` suites on one simulator.
+
+    The optional build-for-testing runs first under the machine-wide build lock. The
+    simulator boot and bounded test process then run together under ``sim_lock``.
+
+    Args:
+        args: Parsed CLI arguments (device, only, rebuild, timeout).
+
+    Returns:
+        Process exit code, or 2 when no suite ran.
+    """
+    if not args.only:
+        print("at least one --only SuiteStruct is required", file=sys.stderr)
+        return 2
+
+    udid = resolve_device(args.device)
+    derived = derived_data()
+    if args.rebuild:
+        _run(["xcodegen", "generate", "-q"], cwd=APPLE_DIR)
+        with build_lock():
+            build = _run([
+                "xcodebuild", "-project", "FestivalNativeApple.xcodeproj",
+                "-scheme", "FestivalMobile",
+                "-destination", "generic/platform=iOS Simulator",
+                "-derivedDataPath", str(derived),
+                "build-for-testing", "-quiet",
+            ], cwd=APPLE_DIR, check=False)
+        if build.returncode:
+            return build.returncode
+
+    built = (
+        derived / "Build/Products/Debug-iphonesimulator/FestivalMobile.app"
+        / f"PlugIns/{UNIT_TEST_TARGET}.xctest"
+    )
+    if not built.exists():
+        print(f"No unit-test build at {built}; run with `--rebuild` or build-for-testing first.",
+              file=sys.stderr)
+        return 2
+
+    result_bundle = derived / "Results" / f"unittest-{uuid.uuid4().hex}.xcresult"
+    result_bundle.parent.mkdir(parents=True, exist_ok=True)
+    log_path = Path(tempfile.gettempdir()) / f"fst-unittest-log-{uuid.uuid4().hex}.txt"
+    command = unit_test_argv(udid, args.only, derived, result_bundle)
+    with sim_lock(udid, "unit tests"):
+        start = time.monotonic()
+        boot_exclusive(udid)
+        with open(log_path, "w") as log:
+            returncode = run_bounded(
+                command, args.timeout, watch=log_path, stop_on=NO_DESTINATION_SIGNATURE,
+                cwd=APPLE_DIR, stdout=log, stderr=subprocess.STDOUT,
+            )
+            if returncode is None:
+                terminate_app(udid)
+                returncode = 124
+                log.write(f"\n{TIMEOUT_MARKER} {args.timeout}s; killed.\n")
+    elapsed = time.monotonic() - start
+
+    summary = _result_summary(result_bundle)
+    if returncode:
+        print(
+            f"unittest FAILED after {elapsed:.1f}s{_result_counts(summary)}; log {log_path}; "
+            f"result bundle {result_bundle}",
+            file=sys.stderr,
+        )
+        print("\n".join(log_path.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines()[-60:]), file=sys.stderr)
+        return returncode
+
+    if summary is None:
+        print(f"unittest FAILED: no readable result summary; kept {result_bundle}",
+              file=sys.stderr)
+        return 2
+    if not any(int(summary.get(key, 0) or 0) for key in (
+        "passedTests", "skippedTests", "failedTests"
+    )):
+        print(f"unittest FAILED: no test ran; kept {result_bundle}", file=sys.stderr)
+        return 2
+    print(
+        f"unittest OK in {elapsed:.1f}s ({len(args.only)} suite selector(s))"
+        f"{_result_counts(summary)}",
+        file=sys.stderr,
+    )
+    if os.environ.get("FST_UITEST_KEEP_RESULTS") == "1":
+        print(f"kept: {log_path} {result_bundle}", file=sys.stderr)
+    else:
+        log_path.unlink(missing_ok=True)
+        shutil.rmtree(result_bundle, ignore_errors=True)
+    return 0
+
+
 def cmd_shot(args: argparse.Namespace) -> int:
     """Install, launch and screenshot under the global simulator lock.
 
@@ -2857,6 +2981,25 @@ def main(argv: list[str] | None = None) -> int:
                              "failed attempt's result bundle; timeouts and setup errors are not retried "
                              "(default 0)")
     uitest.set_defaults(func=cmd_uitest)
+
+    unittest = sub.add_parser(
+        "unittest", help="run prebuilt Swift Testing suites in FestivalMobileUnitTests (serialized)"
+    )
+    unittest.add_argument("--device", default="iphone",
+                          help=f"alias {sorted(DEVICES)} or UDID")
+    unittest.add_argument(
+        "--only", action="append", required=True,
+        help="Swift Testing suite struct under FestivalMobileUnitTests (repeatable)",
+    )
+    unittest.add_argument(
+        "--rebuild", action="store_true",
+        help="regenerate the project and run build-for-testing before the simulator test",
+    )
+    unittest.add_argument(
+        "--timeout", type=float, default=300.0,
+        help="kill the run after this many seconds (default 300 = 5 min)",
+    )
+    unittest.set_defaults(func=cmd_unittest)
 
     ci_device = sub.add_parser(
         "ci-device", help="CI runner only: create (or reuse) an iPhone or iPad simulator and print its UDID"
