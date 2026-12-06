@@ -527,7 +527,7 @@ struct UIKitLayoutReuseTests {
         #expect(harness.detailControllerWasReleased)
     }
 
-    @Test("A settled pushed-list split keeps both Back roles and releases on close")
+    @Test("A vertical-bar split keeps one rail Back and restores native Back on close")
     func pushedListSplitRestoresNativeBackAndReleasesDetail() async throws {
         let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
         let window = harness.mount(size: CGSize(width: 951, height: 669))
@@ -541,14 +541,16 @@ struct UIKitLayoutReuseTests {
         harness.openListDetail()
         #expect(harness.hasTrailingNavigationResource)
         #expect(harness.animatedPageGroups.last == ["fst.rival-detail.view-profile", "fst.quick-links.open"])
-        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
         try await Task.sleep(for: .milliseconds(450))
         #expect(harness.railOwnerIsDetail)
         #expect(harness.detailBackIdentifier == "fst.split.close")
-        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
         #expect(harness.detailDiffersFromList)
         #expect(harness.splitBackItemCount == 1)
-        #expect(harness.listBackItemCount == 1)
+        #expect(harness.listBackItemCount == 0)
 
         harness.closeDetail()
         #expect(harness.outgoingPaneHasValidSize)
@@ -562,6 +564,25 @@ struct UIKitLayoutReuseTests {
         #expect(harness.splitBackItemCount == 0)
         #expect(harness.listBackItemCount == 0)
         #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("A regular horizontal split keeps its pane-local list Back")
+    func regularPushedListKeepsItsListBack() async throws {
+        let harness = UKSectionStackLifecycleHarness(.regularPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        harness.openListDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listHidesBack)
+        #expect(harness.listBackItemCount == 1)
+
+        harness.closeDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
     }
 
     @Test("Ordinary phone navigation never allocates the split stack or changes Back")

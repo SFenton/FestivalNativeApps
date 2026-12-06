@@ -119,6 +119,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var transitionRailOwner: UKSplitRailTransition.Owner = .automatic
     private var paneAnimationGeneration = 0
     private var transitionBackSnapshot: UKNavigationBackSnapshot?
+    private weak var suppressedListBackPage: UIViewController?
     #if DEBUG
     private var paneAnimationTrace: UKSplitAnimationTraceView?
     #endif
@@ -640,6 +641,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             installTrailingChrome(on: page, navigation: trailingNavigation)
         }
         restoreTransitionBack()
+        if let page = leading.topViewController {
+            installLeadingChrome(on: page, navigation: leading)
+        }
         if detachesPaneWhenSettled { releaseTrailingNavigation() }
         host.stackDidChangePath(self)
     }
@@ -676,6 +680,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Re-evaluates the shape after the shell published a new layout.
     func layoutDidChange() {
         let floats = ukShell?.floatsPageTools == true
+        if let page = leading.topViewController {
+            installLeadingChrome(on: page, navigation: leading)
+        }
         for page in [leading.topViewController, trailing?.topViewController].compactMap({ $0 }) {
             page.ukRefreshPageTitlePlacement(floatsPageTools: floats)
             // Book and flat poses can have identical page bounds.
@@ -808,6 +815,19 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private func installLeadingChrome(on controller: UIViewController, navigation: UINavigationController) {
         let item = controller.navigationItem
         let hasSplitBack = item.leftBarButtonItem?.accessibilityIdentifier == "fst.split.list-back"
+        let vertical = host.stackLayout.sectionChrome.isVerticalBar
+        if vertical, cut?.selection != nil, showsSideBySidePages,
+           controller === navigation.viewControllers.last, controller.ukRoute != nil {
+            if hasSplitBack { item.leftBarButtonItem = nil }
+            item.hidesBackButton = true
+            suppressedListBackPage = controller
+            return
+        }
+        if suppressedListBackPage === controller,
+           !(vertical && cut?.selection != nil && showsSideBySidePages) {
+            item.hidesBackButton = false
+            suppressedListBackPage = nil
+        }
         guard cut?.selection != nil, controller === navigation.viewControllers.last, controller.ukRoute != nil else {
             if hasSplitBack {
                 item.leftBarButtonItem = nil
@@ -841,6 +861,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     enum Scenario {
         case unfoldedRoot
         case unfoldedPushedList
+        case regularPushedList
         case ordinaryPhone
     }
 
@@ -861,7 +882,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     init(_ scenario: Scenario) {
         self.scenario = scenario
         switch scenario {
-        case .unfoldedRoot, .unfoldedPushedList:
+        case .unfoldedRoot, .unfoldedPushedList, .regularPushedList:
             chromeLayout = DeviceLayout.resolve(LayoutSignals(
                 uikitSize: CGSize(width: 951, height: 669),
                 widthClass: .regular, heightClass: .regular,
@@ -957,7 +978,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
             safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
             verticalBarIsLeading: false, hinge: toBook ? .partiallyOpen : .fullyOpen,
             occlusions: [], divisions: toBook ? [CGRect(x: 455, y: 0, width: 41, height: 669)] : [],
-            hinges: [], usesSidebarShell: false
+            hinges: [],
+            usesSidebarShell: scenario == .regularPushedList
         ))
         stack.layoutDidChange()
         stack.view.layoutIfNeeded()
