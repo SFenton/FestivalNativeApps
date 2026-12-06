@@ -838,12 +838,24 @@ extension UKSongsViewController {
                 filter.accessibilityIdentifier = "fst.songs.tools.filter"
                 children.append(filter)
             }
-            let item = UIBarButtonItem(title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: children))
-            item.preferredMenuElementOrder = .fixed
-            UKPageToolAppearance.apply(active: highlighted, to: item)
-            item.accessibilityLabel = "Sort and Filter"
-            item.accessibilityIdentifier = "fst.songs.tools"
-            built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            if MenuFlattening.flattens(childCount: children.count), let sort = children.first as? UIAction {
+                let item = UIBarButtonItem(title: "Sort", image: sort.image, primaryAction: sort)
+                item.accessibilityLabel = "Sort"
+                item.accessibilityValue = sortValue
+                item.accessibilityIdentifier = "fst.songs.sort"
+                UKPageToolAppearance.apply(active: sortCustomized, to: item)
+                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            } else {
+                let item = UIBarButtonItem(
+                    title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"),
+                    menu: UIMenu(children: children)
+                )
+                item.preferredMenuElementOrder = .fixed
+                UKPageToolAppearance.apply(active: highlighted, to: item)
+                item.accessibilityLabel = "Sort and Filter"
+                item.accessibilityIdentifier = "fst.songs.tools"
+                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            }
         } else {
             let sort = UIBarButtonItem(
                 title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }

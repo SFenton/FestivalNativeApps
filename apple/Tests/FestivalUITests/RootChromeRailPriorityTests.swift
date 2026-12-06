@@ -17,11 +17,11 @@ import Testing
 /// is pure and belongs in a fast unit test.
 @Suite("Root chrome rail overflow ranking")
 struct RootChromeRailPriorityTests {
-    @Test("Bell and profile stay visible ahead of the drawer")
-    func bellAndProfileOutrankDrawer() {
+    @Test("Drawer, bell and profile stay visible ahead of ordinary page tools")
+    func navigationAndAccountStayVisible() {
         #expect(RootChromeRailItem.bell.staysVisibleAheadOfOthers)
         #expect(RootChromeRailItem.profile.staysVisibleAheadOfOthers)
-        #expect(!RootChromeRailItem.drawer.staysVisibleAheadOfOthers)
+        #expect(RootChromeRailItem.drawer.staysVisibleAheadOfOthers)
     }
 
     @Test("Quick Links yields the folded rail to the bell and profile (issue #92)")
@@ -47,6 +47,21 @@ struct RootChromeRailPriorityTests {
         }
         let plain = VerticalBarActionItem(title: "Action", systemImage: "star", identifier: "x", action: {})
         #expect(plain.railItem == .pageAction)
+    }
+
+    @Test("One item is inline and only larger groups collapse")
+    func railGroupsFollowItemCount() {
+        #expect(RailGroupShape.forItemCount(0) == .none)
+        #expect(RailGroupShape.forItemCount(1) == .inline)
+        #expect(RailGroupShape.forItemCount(2) == .collapsible)
+        #expect(RailGroupShape.forItemCount(5) == .collapsible)
+    }
+
+    @Test("A one-child menu is its child")
+    func oneChildMenusFlatten() {
+        #expect(MenuFlattening.flattens(childCount: 0) == false)
+        #expect(MenuFlattening.flattens(childCount: 1))
+        #expect(MenuFlattening.flattens(childCount: 2) == false)
     }
 
     @Test("Every rail item resolves to a ranking (no silent gaps as cases are added)")

@@ -276,7 +276,9 @@ final class SongsDeselectAccessibilityJourneyTests: XCTestCase {
                 assertTarget(filter, "Filter Songs")
             }
         } else {
-            assertTarget(app.buttons["BottomOverflowBarButtonItem"].firstMatch, "More")
+            let sort = app.buttons["fst.songs.sort"]
+            XCTAssertTrue(sort.waitForExistence(timeout: FestivalApp.budget(5)))
+            assertTarget(sort, "Sort")
         }
         assertNoPausedState(app)
         SongsUITestSupport.record(app, name: "songs-deselect-after-ax5")
