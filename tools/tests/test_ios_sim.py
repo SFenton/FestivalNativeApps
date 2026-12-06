@@ -139,12 +139,36 @@ class ResolveDeviceTests(unittest.TestCase):
     """Aliases map to UDIDs; anything else (a raw UDID) passes through."""
 
     def test_known_alias(self):
-        self.assertEqual(
-            resolve_device("iphone"), "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"
-        )
+        with unittest.mock.patch.dict(
+                ios_sim.DEVICES, {"iphone": "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"}):
+            self.assertEqual(
+                resolve_device("iphone"), "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"
+            )
 
     def test_unknown_alias_passes_through_as_udid(self):
         self.assertEqual(resolve_device("SOME-OTHER-UDID"), "SOME-OTHER-UDID")
+
+
+class HostDevicesTests(unittest.TestCase):
+    """A host-local JSON file may remap aliases when the shared UDIDs are gone."""
+
+    def test_missing_file_means_no_overrides(self):
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(ios_sim._load_host_devices(Path(tmp) / "none.json"), {})
+
+    def test_valid_file_maps_aliases(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "devices.json"
+            path.write_text('{"duo": "NEW-DUO-UDID"}', encoding="utf-8")
+            self.assertEqual(ios_sim._load_host_devices(path), {"duo": "NEW-DUO-UDID"})
+
+    def test_malformed_file_fails_loudly(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "devices.json"
+            for text in ("not json", '["duo"]', '{"duo": 1}'):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    ios_sim._load_host_devices(path)
 
 
 class CiDeviceTests(unittest.TestCase):

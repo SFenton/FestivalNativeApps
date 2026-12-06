@@ -88,6 +88,37 @@ DEVICES = {
     "promax": "F397FB0A-7466-4D40-95BD-2E4EF91C4224",  # FST App Store iPhone 17 Pro Max (26.5), 6.9" shots
 }
 
+#: Host-local alias overrides (JSON object alias -> UDID) for a Mac whose runtimes no longer
+#: carry the shared UDIDs above, e.g. after an Xcode update removed the older iOS runtimes.
+HOST_DEVICES_PATH = Path(os.environ.get("FST_SIM_DEVICES_FILE", Path.home() / ".fst-sim-devices.json"))
+
+
+def _load_host_devices(path: Path) -> dict[str, str]:
+    """Read host-local simulator alias overrides.
+
+    Args:
+        path: JSON file mapping alias to UDID; a missing file means no overrides.
+
+    Returns:
+        The alias -> UDID overrides; empty when the file is absent.
+
+    Raises:
+        SystemExit: The file exists but is not a JSON object of strings.
+    """
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"{path}: invalid JSON ({error})") from error
+    if not isinstance(data, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
+        raise SystemExit(f"{path}: expected a JSON object mapping alias to UDID")
+    return data
+
+
+DEVICES.update(_load_host_devices(HOST_DEVICES_PATH))
+
 #: App Store marketing status bar (``simctl status_bar override`` flags): 9:41, full signal, charged.
 CLEAN_STATUS_BAR = (
     "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
@@ -481,6 +512,13 @@ def boot_exclusive(udid: str) -> bool:
         True when the device came up fresh (booted now, or rebooted by a first slim), so
         an iPhone Duo is folded in its default orientation; False when it stayed booted.
     """
+    listed = _run(["xcrun", "simctl", "list", "devices", udid], check=False,
+                  capture_output=True, text=True)
+    if udid not in (listed.stdout or ""):
+        raise SystemExit(
+            f"simulator {udid} does not exist on this Mac (its runtime may have been removed); "
+            f"map the alias to an existing FST device in {HOST_DEVICES_PATH} "
+            "(see .agents/platforms/apple/simulators.md)")
     for other in set(DEVICES.values()) - {udid}:
         state = _run(["xcrun", "simctl", "list", "devices", other], check=False,
                      capture_output=True, text=True)
