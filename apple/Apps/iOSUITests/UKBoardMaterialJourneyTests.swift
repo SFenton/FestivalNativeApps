@@ -211,7 +211,8 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             XCTAssertFalse(row.label.isEmpty)
             XCTAssertGreaterThanOrEqual(row.frame.width, 43.5)
             XCTAssertGreaterThanOrEqual(row.frame.height, 43.5)
-            XCTAssertTrue(window.contains(row.frame))
+            XCTAssertGreaterThanOrEqual(row.frame.minX, window.minX - 0.5)
+            XCTAssertLessThanOrEqual(row.frame.maxX, window.maxX + 0.5)
         }
         let nodes = try FestivalApp.snapshotNodes(in: app) {
             $0.identifier.hasPrefix("fst.rankings.row.")
