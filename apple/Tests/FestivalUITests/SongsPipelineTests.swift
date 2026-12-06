@@ -78,6 +78,12 @@ struct SongsPipelineTests {
     }
 
     @Test func instrumentSortModesFollowMetadataVisibilityAndContext() {
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: .init(), hasInstrument: true, hasPlayer: true
+        ) == [
+            .score, .percentage, .percentile, .stars, .season, .intensity, .difficulty,
+            .maxDistance, .maxScoreDiff,
+        ])
         let visible = SongMetadataVisibility(
             score: false, percentage: true, percentile: false, season: true,
             intensity: false, difficulty: true, stars: false, lastPlayed: false
@@ -91,6 +97,13 @@ struct SongsPipelineTests {
         #expect(SongsPipeline.instrumentSortModes(
             metadata: .init(), hasInstrument: true, hasPlayer: false
         ).isEmpty)
+        let hidden = SongMetadataVisibility(
+            score: false, percentage: false, percentile: false, season: false,
+            intensity: false, difficulty: false, stars: false, lastPlayed: false
+        )
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: hidden, hasInstrument: true, hasPlayer: true
+        ) == [.maxDistance, .maxScoreDiff])
     }
 
     @Test func scoreSortsPauseWithoutCurrentScoresButIntensityDoesNot() throws {
