@@ -286,11 +286,9 @@ extension UKRootViewController: UKNavigating {
 
     /// Opens a route through its owning UIKit stack.
     ///
-    /// Item Shop is the one route with a root section in the shared Apple model but no
-    /// UIKit root: every entry, including the regular-width flyout and debug launch,
-    /// resolves to Songs' `[.shop]` path. Re-activating that destination replaces the
-    /// existing Shop trail, so Back reaches Songs after one pop; other tabs keep their
-    /// paths.
+    /// Phone-only pages with a hidden tab reset under their visible host: Item Shop under
+    /// Songs and Leaderboards/Rivals under Compete. Re-activating a destination replaces
+    /// the existing host trail, so Back reaches its host root; other tabs keep their paths.
     ///
     /// - Parameter route: The route to show.
     func openRoute(_ route: AppRoute) {
@@ -298,18 +296,19 @@ extension UKRootViewController: UKNavigating {
             searchActive = false
             syncTabSelection()
         }
-        guard route == .shop else {
+        guard let host = FestivalTabPolicy.hostSection(for: route, visible: sections) else {
             stacks[selected]?.push(route)
             return
         }
-        let hidden = UKSettings.bool("fst.settings.hideShop", default: false)
+        let hidden = route == .shop
+            && UKSettings.bool("fst.settings.hideShop", default: false)
         var selection: UKSectionSelection?
-        if selected != .songs {
-            selection = selectSection(.songs)
+        if selected != host {
+            selection = selectSection(host)
         }
-        guard let songs = stackFor(.songs) else { return }
-        songs.setPath(hidden ? [] : [.shop], animated: true)
-        if hidden, let page = songs.root as? UKSongsViewController {
+        guard let stack = stackFor(host) else { return }
+        stack.setPath(hidden ? [] : [route], animated: true)
+        if hidden, let page = stack.root as? UKSongsViewController {
             page.showNavigationNotice(ShopScreen.hiddenNavigationNotice)
         }
         shellState.searchActive = false
