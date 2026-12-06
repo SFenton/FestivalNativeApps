@@ -209,8 +209,16 @@ final class UKSettingsJourneyTests: XCTestCase {
         defer { if isPad { XCUIDevice.shared.orientation = .portrait } }
         let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
         defer { app.terminate() }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                abs(app.windows.firstMatch.frame.width - 951) < 1
+            }, "Requires unfolded Duo")
+        }
         let placeholder = element(app, "fst.settings.placeholder")
         try XCTSkipUnless(placeholder.waitForExistence(timeout: 15), "Requires a real wide Settings split")
+        SongsUITestSupport.record(app, name: "settings-split-root")
         let row = app.buttons["fst.settings.topic.appSettings"]
         XCTAssertTrue(row.waitForExistence(timeout: 10) && row.isHittable)
         XCTAssertFalse(row.isSelected)
@@ -252,7 +260,32 @@ final class UKSettingsJourneyTests: XCTestCase {
         assertUnchanged(nextBefore, nextAfter, topic: "Score and Path")
     }
 
-    /// A fitting App Settings page stays still when dragged.
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Exercise the same selection and pixel assertions on the actual unfolded Duo.
+    @MainActor
+    func testPhysicalUnfoldedSettingsSelectionHasNoVisibleMarker() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        defer {
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        try testSplitSettingsSelectionHasNoVisibleMarker()
+    }
+    #endif
+
+    /// A fitting App Settings page returns to the same position after a drag.
     @MainActor
     func testFittingAppSettingsDoesNotScroll() throws {
         let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"], topic: "appSettings")
@@ -268,8 +301,30 @@ final class UKSettingsJourneyTests: XCTestCase {
         let before = first.frame
         scroll.swipeUp()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertEqual(first.frame.minY, before.minY, accuracy: 1, "Fitting content moved")
+        XCTAssertEqual(first.frame.minY, before.minY, accuracy: 1, "Fitting content changed its resting position")
         SongsUITestSupport.record(app, name: "settings-fitting-after-drag")
+    }
+
+    /// The iPad's native Quick Links item responds throughout a 44 pt hit region.
+    @MainActor
+    func testIPadQuickLinksHitRegion() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad")
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer { app.terminate() }
+        let open = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15) && open.isHittable)
+        for offset in [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ] {
+            let frame = open.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+            let row = FestivalApp.quickLinkRow("app-settings", label: "App Settings", in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "Quick Links ignored offset \(offset) from \(frame)")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        }
     }
 
     /// Largest text overflows a phone's App Settings and remains reachable by scrolling.
