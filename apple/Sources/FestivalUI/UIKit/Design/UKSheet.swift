@@ -33,6 +33,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
     private var backdrop: UIView?
     private var observer: UKAccessibilityObserver?
     private var registeredCoverage = false
+    #if FST_PERF_TOUCH_DRIVER
+    private(set) var ukPerfHasAppeared = false
+    #endif
 
     /// Creates the sheet's stack.
     ///
@@ -159,6 +162,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        #if FST_PERF_TOUCH_DRIVER
+        ukPerfHasAppeared = true
+        #endif
         if !registeredCoverage {
             registeredCoverage = true
             FestivalSheetCoverage.shared.begin()

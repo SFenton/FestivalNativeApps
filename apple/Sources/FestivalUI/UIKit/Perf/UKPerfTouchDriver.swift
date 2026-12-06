@@ -430,6 +430,10 @@ struct UKPerfTouchPage {
                         && !presented.isBeingPresented
                         && !presented.isBeingDismissed
                         && presented.transitionCoordinator == nil
+                        && (
+                            (presented as? UKSheetNavigationController)?
+                                .ukPerfHasAppeared ?? true
+                        )
                 } else {
                     presentationComplete = false
                 }
