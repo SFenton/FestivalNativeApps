@@ -214,8 +214,8 @@ Owner: perf harness (`UIKit/Perf`, `tools/ios_flick_ab.sh`, `tools/uikit_perf.py
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| R1 Nav chrome & rails | done ([R1](research/R1.md)) | pending | pending | |
-| R2 Page-tool styling | done ([R2](research/R2.md)) | pending | pending | |
+| R1 Nav chrome & rails | done ([R1](research/R1.md)) | done (implementation branch) | unit/hosted done; device matrix pending test agent | |
+| R2 Page-tool styling | done ([R2](research/R2.md)) | done (implementation branch) | unit/hosted done; device matrix pending test agent | |
 | R3 Modal shell + Filter | done ([R3](research/R3.md)) | pending | pending | |
 | R4 Sort + row parity | done ([R4](research/R4.md)) | pending | pending | |
 | R5 Notifications | done ([R5](research/R5.md)) | pending | pending | |
@@ -269,3 +269,4 @@ Short answers; the research docs have the evidence (file:line).
 - 2026-12-06 — Filed Android/Windows follow-ups #878 and #879 (R4.3 unscored rows, Last Played, R2.3 trigger fill).
 - 2026-12-06 — Host disk filled (125 MB free); I1–I5 and I7 were interrupted. Freed 817 GB by pruning merged worktrees and branches and stale session build caches. I6 (R7) had finished on t3/8f366722. Resumed the rest in their existing worktrees as I1b (22ccf40b), I2b (d72ab02f), I3b (8b22455f), I4b (c80b5718), I5b (91f2bf81) and I7b (7ae9656b).
 - 2026-12-06 — Root cause of every agent's simulator bootstatus 148: Xcode 27.3 removed the iOS 26.5/27.0/27.1 runtimes, so the shared product UDIDs no longer exist. Created FST iPhone 18 Pro, iPad Pro 11, iPhone Duo (FST) and Pro Max devices on iOS 27.3, mapped in ~/.fst-sim-devices.json; ios_sim.py reads host overrides (8cef3a022). Verified boot and Songs screenshot. R4 (d60f4b417), R6 (e0a5c96ea), R7 (4681cfa2a) and R1/R2 (d37d8420f) are done; R5 is merged (da1f072d7).
+- 2026-12-06 — R1/R2 implementation completed in the combined Apple bug-pass branch; device and accessibility journeys are queued for the test lane.

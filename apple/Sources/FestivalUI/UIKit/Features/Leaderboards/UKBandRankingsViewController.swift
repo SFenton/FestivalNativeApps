@@ -36,6 +36,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var lastRankBy: BandRankingMetric?
     private var statusHost: UIView?
     private var lastFitKey = ""
+    private var pageTopScrollEdge: UKScrollEdge?
 
     /// Creates the screen.
     ///
@@ -77,7 +78,9 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         view.backgroundColor = .clear
         ukInstallAccountItems()
         ukSetPageTitle("\(bandType.label) Rankings")
+        setContentScrollView(boardView.collectionView, for: .top)
         ukRegisterScrollReflow(boardView.collectionView, source: boardView)
+        pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)

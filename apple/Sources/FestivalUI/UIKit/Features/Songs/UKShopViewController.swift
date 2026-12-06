@@ -301,6 +301,8 @@ final class UKShopViewController:
     private var offerEntrances: [UICollectionViewCell: Task<Void, Never>] = [:]
     private var enteredOffers: Set<String> = []
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var pageTopScrollEdge: UKScrollEdge?
+    private weak var registeredContentScrollView: UIScrollView?
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
@@ -373,8 +375,7 @@ final class UKShopViewController:
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
-        setContentScrollView(collectionView)
-        ukRegisterScrollReflow(collectionView, source: self)
+        bindContentScrollView(collectionView)
         configureDataSource()
         gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
         gate.onReveal = { [weak self] in self?.revealOffers() }
@@ -815,6 +816,7 @@ final class UKShopViewController:
 
     private func recompute() {
         guard isViewLoaded, dataSource != nil else { return }
+        bindContentScrollView(collectionView)
         let layout = offerLayout
         let modeChanged = layout.mode != lastOfferLayout?.mode
         if modeChanged { stopOfferEntrances() }
@@ -927,6 +929,23 @@ final class UKShopViewController:
             content.bottomAnchor.constraint(equalTo: body.bottomAnchor),
         ])
         statusView = content
+        gate.contentView.layoutIfNeeded()
+        bindContentScrollView(UKPageScrollViewport.scrollingDescendant(in: content))
+    }
+
+    /// Keeps the native bar and soft edge attached to the page's active scroller.
+    ///
+    /// - Parameter scrollView: The loaded collection or a scrolling state replacement.
+    private func bindContentScrollView(_ scrollView: UIScrollView?) {
+        guard scrollView !== registeredContentScrollView
+            || (scrollView == nil && pageTopScrollEdge != nil) else { return }
+        registeredContentScrollView = scrollView
+        pageTopScrollEdge = nil
+        setContentScrollView(scrollView, for: .top)
+        ukRegisterScrollReflow(scrollView, source: self)
+        if let scrollView {
+            pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
+        }
     }
 
     // MARK: Tools
@@ -964,13 +983,22 @@ final class UKShopViewController:
         sortItem.accessibilityLabel = "Sort Item Shop"
         sortItem.accessibilityValue = sort.accessibilityValue(paused: sortPaused)
         sortItem.accessibilityIdentifier = "fst.shop.sort"
-        sortItem.tintColor = sort.isDefault ? BrandUIColors.accentBlue : BrandUIColors.gold
+        UKPageToolAppearance.apply(active: !sort.isDefault, to: sortItem)
         let filterItem = UIBarButtonItem(title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"), primaryAction: UIAction { [weak self] _ in self?.presentFilter() })
         filterItem.accessibilityLabel = "Filter Item Shop"
         filterItem.accessibilityValue = ShopScreen.filterAccessibilityValue(filter)
         filterItem.accessibilityIdentifier = "fst.shop.filter"
-        filterItem.tintColor = filter.isActive ? BrandUIColors.gold : BrandUIColors.accentBlue
-        var built = [UKPageTool(order: PageToolOrder.primary, item: sortItem), UKPageTool(order: PageToolOrder.secondary, item: filterItem)]
+        UKPageToolAppearance.apply(active: filter.isActive, to: filterItem)
+        var built = [
+            UKPageTool(
+                order: PageToolOrder.primary, item: sortItem,
+                verticalBarPlacement: .bottomRail
+            ),
+            UKPageTool(
+                order: PageToolOrder.secondary, item: filterItem,
+                verticalBarPlacement: .bottomRail
+            ),
+        ]
         if showsViewToggle {
             let grid = viewMode == .grid
             let toggle = UIBarButtonItem(
@@ -982,7 +1010,10 @@ final class UKShopViewController:
             )
             toggle.accessibilityLabel = grid ? "List View" : "Grid View"
             toggle.accessibilityIdentifier = "fst.shop.view-toggle"
-            built.append(UKPageTool(order: PageToolOrder.tertiary, item: toggle))
+            built.append(UKPageTool(
+                order: PageToolOrder.tertiary, item: toggle,
+                verticalBarPlacement: .bottomRail
+            ))
         }
         tools = built
         ukPageToolsDidChange()

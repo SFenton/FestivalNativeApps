@@ -119,6 +119,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var transitionRailOwner: UKSplitRailTransition.Owner = .automatic
     private var paneAnimationGeneration = 0
     private var transitionBackSnapshot: UKNavigationBackSnapshot?
+    private weak var suppressedListBackPage: UIViewController?
     #if DEBUG
     private var paneAnimationTrace: UKSplitAnimationTraceView?
     #endif
@@ -300,6 +301,17 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         let candidates = [leading.topViewController, trailing?.topViewController].compactMap { $0 }
         return candidates.reduce(into: []) { pages, page in
             if !pages.contains(where: { $0 === page }) { pages.append(page) }
+        }
+    }
+
+    /// Removes shell chrome from every managed page except the current owner.
+    ///
+    /// A reshape can keep the owner identity while changing which panes are visible.
+    ///
+    /// - Parameter owner: The page that keeps the window's chrome.
+    func clearChrome(except owner: UIViewController) {
+        for page in chromeManagedPages where page !== owner {
+            UKRootChrome.clear(on: page)
         }
     }
 
@@ -629,6 +641,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             installTrailingChrome(on: page, navigation: trailingNavigation)
         }
         restoreTransitionBack()
+        if let page = leading.topViewController {
+            installLeadingChrome(on: page, navigation: leading)
+        }
         if detachesPaneWhenSettled { releaseTrailingNavigation() }
         host.stackDidChangePath(self)
     }
@@ -665,6 +680,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Re-evaluates the shape after the shell published a new layout.
     func layoutDidChange() {
         let floats = ukShell?.floatsPageTools == true
+        if let page = leading.topViewController {
+            installLeadingChrome(on: page, navigation: leading)
+        }
         for page in [leading.topViewController, trailing?.topViewController].compactMap({ $0 }) {
             page.ukRefreshPageTitlePlacement(floatsPageTools: floats)
             // Book and flat poses can have identical page bounds.
@@ -797,6 +815,19 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private func installLeadingChrome(on controller: UIViewController, navigation: UINavigationController) {
         let item = controller.navigationItem
         let hasSplitBack = item.leftBarButtonItem?.accessibilityIdentifier == "fst.split.list-back"
+        let vertical = host.stackLayout.sectionChrome.isVerticalBar
+        if vertical, cut?.selection != nil, showsSideBySidePages,
+           controller === navigation.viewControllers.last, controller.ukRoute != nil {
+            if hasSplitBack { item.leftBarButtonItem = nil }
+            item.hidesBackButton = true
+            suppressedListBackPage = controller
+            return
+        }
+        if suppressedListBackPage === controller,
+           !(vertical && cut?.selection != nil && showsSideBySidePages) {
+            item.hidesBackButton = false
+            suppressedListBackPage = nil
+        }
         guard cut?.selection != nil, controller === navigation.viewControllers.last, controller.ukRoute != nil else {
             if hasSplitBack {
                 item.leftBarButtonItem = nil
@@ -830,6 +861,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     enum Scenario {
         case unfoldedRoot
         case unfoldedPushedList
+        case regularPushedList
+        case foldedFullRankings
         case ordinaryPhone
     }
 
@@ -850,12 +883,21 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     init(_ scenario: Scenario) {
         self.scenario = scenario
         switch scenario {
-        case .unfoldedRoot, .unfoldedPushedList:
+        case .unfoldedRoot, .unfoldedPushedList, .regularPushedList:
             chromeLayout = DeviceLayout.resolve(LayoutSignals(
                 uikitSize: CGSize(width: 951, height: 669),
                 widthClass: .regular, heightClass: .regular,
                 safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
                 verticalBarIsLeading: false, hinge: .fullyOpen,
+                occlusions: [], divisions: [], hinges: [],
+                usesSidebarShell: scenario == .regularPushedList
+            ))
+        case .foldedFullRankings:
+            chromeLayout = DeviceLayout.resolve(LayoutSignals(
+                uikitSize: CGSize(width: 466, height: 678),
+                widthClass: .compact, heightClass: .compact,
+                safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+                verticalBarIsLeading: false, hinge: .closed,
                 occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
             ))
         case .ordinaryPhone:
@@ -890,8 +932,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         if owner === stack.trailing?.topViewController { observedDetailController = owner }
         if installedChromeOwner !== owner {
             if let installedChromeOwner { UKRootChrome.clear(on: installedChromeOwner) }
-            for page in stack.chromeManagedPages where page !== owner { UKRootChrome.clear(on: page) }
         }
+        stack.clearChrome(except: owner)
         var toolIDs = ["fst.quick-links.open"]
         if stack.isDetailOpen { toolIDs.insert("fst.rival-detail.view-profile", at: 0) }
         let items = toolIDs.map { id in
@@ -946,9 +988,29 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
             safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
             verticalBarIsLeading: false, hinge: toBook ? .partiallyOpen : .fullyOpen,
             occlusions: [], divisions: toBook ? [CGRect(x: 455, y: 0, width: 41, height: 669)] : [],
-            hinges: [], usesSidebarShell: false
+            hinges: [],
+            usesSidebarShell: scenario == .regularPushedList
         ))
         stack.layoutDidChange()
+        stack.view.layoutIfNeeded()
+    }
+
+    /// Recreates the folded push-to-detail path, then unfolds it while retaining the owner.
+    func unfoldFoldedFullRankings() {
+        stack.setPath([
+            .leaderboards,
+            .fullRankings(instrument: .lead, rankBy: "totalscore"),
+        ], animated: false)
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 951, height: 669),
+            widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+            verticalBarIsLeading: false, hinge: .fullyOpen,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+        ))
+        stack.view.window?.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        stack.layoutDidChange()
+        stack.view.setNeedsLayout()
         stack.view.layoutIfNeeded()
     }
 
@@ -1008,6 +1070,15 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     var listHidesBack: Bool { stack.leading.topViewController?.navigationItem.hidesBackButton == true }
     var detailBackIdentifier: String? {
         stack.trailing?.topViewController?.navigationItem.leftBarButtonItem?.accessibilityIdentifier
+    }
+    var leadingChromeIdentifiers: [String] {
+        guard let page = stack.leading.topViewController else { return [] }
+        let item = page.navigationItem
+        return (item.leadingItemGroups + item.trailingItemGroups)
+            .flatMap(\.barButtonItems)
+            .compactMap(\.accessibilityIdentifier)
+            + (item.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier)
+            + [item.leftBarButtonItem?.accessibilityIdentifier].compactMap { $0 }
     }
 }
 #endif

@@ -150,10 +150,31 @@ enum RootChromeRailItem: CaseIterable, Equatable {
     /// items with standard priority once the vertical bar runs out of room.
     var staysVisibleAheadOfOthers: Bool {
         switch self {
-        case .drawer, .quickLinks, .pageAction: false
-        case .bell, .profile, .primaryPageAction, .songDetailAction: true
+        case .quickLinks, .pageAction: false
+        case .drawer, .bell, .profile, .primaryPageAction, .songDetailAction: true
         }
     }
+}
+
+/// Presentation shape for a vertical-rail item group.
+enum RailGroupShape: Equatable {
+    /// No item, so the group is omitted.
+    case none
+    /// One item, presented directly without an overflow representative.
+    case inline
+    /// Two or more items, presented through the native More representative.
+    case collapsible
+
+    /// Resolves the group shape from its current item count.
+    nonisolated static func forItemCount(_ count: Int) -> RailGroupShape {
+        count <= 0 ? .none : count == 1 ? .inline : .collapsible
+    }
+}
+
+/// Rules for menus whose child count does not justify a menu.
+enum MenuFlattening {
+    /// A one-child menu is its child.
+    nonisolated static func flattens(childCount: Int) -> Bool { childCount == 1 }
 }
 
 // MARK: - Trailing glass groups

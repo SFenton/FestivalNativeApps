@@ -57,11 +57,10 @@ struct UIKitRootChromeInstallationTests {
         let account = groups[0]
         let page = groups[1]
         #expect(!account.alwaysAvailable)
-        #expect(page.alwaysAvailable)
+        #expect(!page.alwaysAvailable)
         #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
-        #expect(page.representativeItem != nil)
-        #expect(page.representativeItem?.accessibilityIdentifier == "fst.shell.rail.page-actions")
+        #expect(page.representativeItem == nil)
         try #require(page.barButtonItems.count == 1)
         #expect(page.barButtonItems[0] === quickLinks)
         #expect(page.barButtonItems.allSatisfy {
@@ -74,13 +73,27 @@ struct UIKitRootChromeInstallationTests {
             #expect(page.barButtonItems.allSatisfy { $0.visibilityPriority == .standard })
             #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
         }
-        #expect(controller.navigationItem.centerItemGroups.count == 1)
-        #expect(!controller.navigationItem.centerItemGroups[0].alwaysAvailable)
-        if #available(iOS 27.0, *) {
-            #expect(controller.navigationItem.centerItemGroups[0]
-                .barButtonItems
-                .allSatisfy { $0.visibilityPriority == .high })
-        }
+        #expect(controller.navigationItem.centerItemGroups.isEmpty)
+        #expect(controller.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.shell.drawer.open")
+
+        let paths = pageItem(identifier: "fst.song-detail.paths", label: "Paths")
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: true,
+            pageItems: [quickLinks, paths], showsNotifications: true
+        )
+        let expanded = try #require(controller.navigationItem.trailingItemGroups.last)
+        #expect(expanded === page)
+        #expect(expanded.alwaysAvailable)
+        #expect(expanded.representativeItem?.accessibilityIdentifier == "fst.shell.rail.page-actions")
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: true,
+            pageItems: [quickLinks], showsNotifications: true
+        )
+        let collapsed = try #require(controller.navigationItem.trailingItemGroups.last)
+        #expect(collapsed === page)
+        #expect(!collapsed.alwaysAvailable)
+        #expect(collapsed.representativeItem == nil)
     }
 
     @Test("Regenerating a page item updates its retained menu anchor")

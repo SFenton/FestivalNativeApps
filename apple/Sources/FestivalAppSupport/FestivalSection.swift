@@ -155,6 +155,43 @@ package enum FestivalTabPolicy {
         return order[..<index].reversed().first(where: visible.contains) ?? visible.first ?? .songs
     }
 
+    /// The tab that owns a page when its own section is not visible.
+    ///
+    /// - Parameter section: The requested top-level page.
+    /// - Returns: Its phone/compact host tab, or nil when the page is already a tab.
+    package static func parent(of section: FestivalSection) -> FestivalSection? {
+        switch section {
+        case .leaderboards, .rivals: .compete
+        case .shop: .songs
+        default: nil
+        }
+    }
+
+    /// Resolves a route's visible host tab on phone and compact windows.
+    ///
+    /// - Parameters:
+    ///   - route: The top-level route to open.
+    ///   - visible: Root sections currently exposed by the shell.
+    /// - Returns: The host when the route's own section is hidden, else nil.
+    package static func hostSection(
+        for route: AppRoute, visible: [FestivalSection]
+    ) -> FestivalSection? {
+        guard let section = routeTopLevelSection(route),
+              !visible.contains(section),
+              let parent = parent(of: section),
+              visible.contains(parent) else { return nil }
+        return parent
+    }
+
+    private static func routeTopLevelSection(_ route: AppRoute) -> FestivalSection? {
+        switch route {
+        case .leaderboards: .leaderboards
+        case .rivals: .rivals
+        case .shop: .shop
+        default: nil
+        }
+    }
+
     /// The section occupying the same tab slot, if visible.
     ///
     /// - Parameters:

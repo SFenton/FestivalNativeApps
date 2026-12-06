@@ -48,6 +48,46 @@ private actor UKArtworkRetryFixtureTransport: HTTPTransport {
     }
 }
 
+private actor UKHoldingPageTransport: HTTPTransport {
+    private var pending: [CheckedContinuation<HTTPResult, Error>] = []
+    private var finished = false
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        if request.url?.path == "/api/publication" {
+            return HTTPResult(
+                status: 200,
+                data: Data(#"{"contractVersion":1,"publicationId":7,"publishedScrapeId":7,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8)
+            )
+        }
+        guard !finished else { throw CancellationError() }
+        return try await withCheckedThrowingContinuation { continuation in
+            pending.append(continuation)
+        }
+    }
+
+    /// Releases all page requests after a test's assertions.
+    func finish() {
+        finished = true
+        let continuations = pending
+        pending.removeAll()
+        continuations.forEach { $0.resume(throwing: CancellationError()) }
+    }
+}
+
+private actor UKFailingShopTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        if request.url?.path == "/api/publication" {
+            return HTTPResult(
+                status: 200,
+                data: Data(#"{"contractVersion":1,"publicationId":7,"publishedScrapeId":7,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8)
+            )
+        }
+        return HTTPResult(
+            status: 503, data: Data(#"{"status":"fixture_unavailable"}"#.utf8)
+        )
+    }
+}
+
 @MainActor
 @Suite("UIKit card surface", .serialized)
 struct UKCardViewTests {
@@ -162,6 +202,87 @@ struct UKCardViewTests {
         list.traitOverrides.accessibilityContrast = .high
         list.updateTraitsIfNeeded()
         #expect(list.topEdgeEffect.style == .hard)
+    }
+
+    @Test("Shop and Band Rankings register a soft top edge from mount")
+    func shopAndBandRankingsUseSoftTopEdgesAtMount() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let origin = try #require(URL(string: "http://127.0.0.1:9"))
+        let transport = UKHoldingPageTransport()
+        defer { Task { await transport.finish() } }
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
+        let session = FestivalSession(factory: { api })
+        let context = UKContext(session: session)
+        let pages: [(UIViewController, String)] = [
+            (UKShopViewController(context: context, pushed: true), "fst.shop.list"),
+            (
+                UKBandRankingsViewController(
+                    context: context, bandType: BandType.duets.rawValue,
+                    rankBy: BandRankingMetric.totalscore.rawValue, page: 1
+                ),
+                "fst.band-rankings.rows"
+            ),
+        ]
+        for page in pages {
+            let (controller, identifier) = page
+            let scene = try #require(
+                UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                    .first { $0.activationState == .foregroundActive }
+            )
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UINavigationController(rootViewController: controller)
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            let list = try #require(
+                descendants(of: controller.view).first {
+                    ($0 as? UICollectionView)?.accessibilityIdentifier == identifier
+                } as? UICollectionView
+            )
+            #expect(controller.contentScrollView(for: .top) === list)
+            #expect(list.topEdgeEffect.style == .soft && !list.topEdgeEffect.isHidden)
+            list.traitOverrides.accessibilityContrast = .high
+            list.updateTraitsIfNeeded()
+            #expect(list.topEdgeEffect.style == .hard)
+            window.isHidden = true
+        }
+        await transport.finish()
+    }
+
+    @Test("Shop moves its soft top edge to a scrolling error state")
+    func shopTopEdgeTracksScrollingErrorState() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let origin = try #require(URL(string: "http://127.0.0.1:9"))
+        let api = try FestivalAPI(baseURL: origin, transport: UKFailingShopTransport())
+        let session = FestivalSession(factory: { api })
+        let page = UKShopViewController(context: UKContext(session: session), pushed: true)
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+        )
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UINavigationController(rootViewController: page)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try #require(await FrameTicker.wait(timeout: 6) {
+            descendants(of: page.view).contains { $0 is UKServiceStatusView }
+        } != nil)
+        let list = try #require(
+            descendants(of: page.view).first {
+                ($0 as? UICollectionView)?.accessibilityIdentifier == "fst.shop.list"
+            } as? UICollectionView
+        )
+        let status = try #require(
+            descendants(of: page.view).compactMap { $0 as? UKServiceStatusView }.first
+        )
+        let scroller = try #require(
+            descendants(of: status).compactMap { $0 as? UIScrollView }.first
+        )
+        #expect(page.contentScrollView(for: .top) === scroller)
+        #expect(page.contentScrollView(for: .top) !== list)
+        #expect(scroller.topEdgeEffect.style == .soft && !scroller.topEdgeEffect.isHidden)
+        scroller.traitOverrides.accessibilityContrast = .high
+        scroller.updateTraitsIfNeeded()
+        #expect(scroller.topEdgeEffect.style == .hard)
     }
 
     @Test("The system top edge softens detail scrolled behind the Suggestions title")

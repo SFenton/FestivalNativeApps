@@ -324,7 +324,7 @@ struct UIKitLayoutReuseTests {
         var layout = flat
         let field = UKBottomSearchField(prompt: "Filter Songs", label: "Filter Songs",
                                         identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear")
-        field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
+        field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: 48)
         field.trailingActionWidth = 160
         field.install(in: owner, layout: { layout })
         field.text = "Fixture"
@@ -372,6 +372,41 @@ struct UIKitLayoutReuseTests {
             #expect(field.field === editor)
             let range = try #require(editor.selectedTextRange)
             #expect(editor.offset(from: editor.beginningOfDocument, to: range.start) == 2)
+        }
+    }
+
+    @Test("The Songs row actions take the companion field's Search-button height")
+    func songsBottomActionsMatchTheFieldHeight() throws {
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let vertical = RailActions().chromeLayout
+        var layout = vertical
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs", label: "Filter Songs",
+            identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear"
+        )
+        let actions = UKSongsFilterActions()
+        field.onControlHeightChange = { actions.setControlHeight($0) }
+        field.install(in: owner, layout: { layout })
+        actions.install(beside: field, in: owner.view, split: false)
+        for candidate in [
+            vertical,
+            DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 669, height: 951), widthClass: .regular,
+                heightClass: .regular, hinge: .fullyOpen
+            )),
+        ] {
+            layout = candidate
+            field.refreshPlacement()
+            owner.view.layoutIfNeeded()
+            let buttons = actions.orderedAccessibilityElements
+            #expect(abs(actions.bounds.height - field.bounds.height) <= 0.5)
+            #expect(buttons.allSatisfy { abs($0.bounds.height - field.bounds.height) <= 0.5 })
+            #expect(buttons.allSatisfy { abs($0.bounds.width - $0.bounds.height) <= 0.5 })
+            #expect(buttons.allSatisfy { $0.bounds.height >= PageToolMetrics.minimumTarget })
         }
     }
 
@@ -569,7 +604,7 @@ struct UIKitLayoutReuseTests {
         #expect(harness.detailControllerWasReleased)
     }
 
-    @Test("A settled pushed-list split keeps both Back roles and releases on close")
+    @Test("A vertical-bar split keeps one rail Back and restores native Back on close")
     func pushedListSplitRestoresNativeBackAndReleasesDetail() async throws {
         let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
         let window = harness.mount(size: CGSize(width: 951, height: 669))
@@ -583,14 +618,16 @@ struct UIKitLayoutReuseTests {
         harness.openListDetail()
         #expect(harness.hasTrailingNavigationResource)
         #expect(harness.animatedPageGroups.last == ["fst.rival-detail.view-profile", "fst.quick-links.open"])
-        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
         try await Task.sleep(for: .milliseconds(450))
         #expect(harness.railOwnerIsDetail)
         #expect(harness.detailBackIdentifier == "fst.split.close")
-        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
         #expect(harness.detailDiffersFromList)
         #expect(harness.splitBackItemCount == 1)
-        #expect(harness.listBackItemCount == 1)
+        #expect(harness.listBackItemCount == 0)
 
         harness.closeDetail()
         #expect(harness.outgoingPaneHasValidSize)
@@ -604,6 +641,41 @@ struct UIKitLayoutReuseTests {
         #expect(harness.splitBackItemCount == 0)
         #expect(harness.listBackItemCount == 0)
         #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("A regular horizontal split keeps its pane-local list Back")
+    func regularPushedListKeepsItsListBack() async throws {
+        let harness = UKSectionStackLifecycleHarness(.regularPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        harness.openListDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == "fst.split.list-back")
+        #expect(harness.listHidesBack)
+        #expect(harness.listBackItemCount == 1)
+
+        harness.closeDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.listBackIdentifier == nil)
+        #expect(!harness.listHidesBack)
+    }
+
+    @Test("Folded Full Rankings unfolds with chrome only on the rail owner")
+    func foldedPushThenUnfoldClearsLeadingChrome() {
+        let harness = UKSectionStackLifecycleHarness(.foldedFullRankings)
+        let window = harness.mount(size: CGSize(width: 466, height: 678))
+        defer { harness.unmount(window) }
+        harness.unfoldFoldedFullRankings()
+        #expect(harness.railOwnerIsDetail)
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
+        #expect(harness.leadingChromeIdentifiers.allSatisfy {
+            !["fst.shell.notifications", "fst.shell.profile", "fst.shell.drawer.open"]
+                .contains($0)
+        })
     }
 
     @Test("Ordinary phone navigation never allocates the split stack or changes Back")

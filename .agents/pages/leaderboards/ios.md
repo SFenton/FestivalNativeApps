@@ -4,6 +4,7 @@
 
 Source: `FortniteFestivalWeb/src/pages/leaderboards/LeaderboardsOverviewPage.tsx`, `.../components/RankingCard.tsx`, `.../components/BandRankingCard.tsx`, `.../helpers/rankingHelpers.ts`, `.../helpers/bandRankingHelpers.ts`. Service: `FSTService/Api/RankingsEndpoints.cs:187` (`/api/rankings/{instrument}`) and `:680` (`/api/rankings/bands/{bandType}`) — both pure, keyless `GET`s (read-only DB query, no writes), confirmed by reading the handler bodies.
 
+- On iPhone and compact iPhone Duo windows, drawer navigation selects the Compete tab and resets it to Compete › Leaderboards; it never leaves the overview on whichever tab happened to be selected (page-tools R36).
 - When only the card width changes, refit the mounted cards without removing
   their row containers. Detaching those containers can collapse the scroll
   range and lose the leading pane's reading position even when the cards

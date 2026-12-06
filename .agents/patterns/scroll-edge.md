@@ -91,7 +91,7 @@ UIKit song-board journeys use `fst.<board>.bottom-chrome` for the scroll viewpor
 **Supersedes (I33):** H2's one-interval `static-press` model when exact signpost M evidence exists. H2 remains the fallback when M cannot be resolved.
 
 Registering the authoritative page scroller for layout reflow also binds that
-preference for pages without a native visual edge (for example Search and Shop).
+preference for pages without a native visual edge (for example Search).
 The independent image and text Paths panes bind their own visible content
 scrollers. A registration must never add a visual edge merely to obtain the
 refresh preference.
@@ -119,6 +119,8 @@ track at its top; only the bottom edge fades when cards extend below it.
 actual scroller under a navigation or sheet bar, or bind the floating bottom
 controls with `UIScrollEdgeElementContainerInteraction`. Choose `.soft` normally
 and `.hard` for R7. A viewport that ends before a control needs no effect.
+Item Shop and Band Rankings register the same top effect from mount; Shop rebinds
+to a scrolling empty/error state and reserves the R35 Duo bottom tool row separately.
 Do not mask the list, observe its offset to draw a gradient, or add a page- or
 split-wide title scrim. Keep the footer inset, last-row reachability and focus
 order independent of the effect. On systems before iOS 26, omit the effect;

@@ -4,6 +4,7 @@
 
 Source: `FortniteFestivalWeb/src/pages/compete/CompetePage.tsx`. This is the phone tab shown once a player is selected (`FestivalSection.compete`, wired up by Lane A's `FestivalRootView`); `CompeteScreen` receives `festivalRootChrome` from `FestivalRootView.tabStack(_:)` externally and must not apply it again itself.
 
+- Compete owns the phone's drawer-opened Leaderboards and Rivals routes (page-tools R36); nested boards and rival details remain in the stack where the user opened them.
 - **UIKit (`UKCompeteViewController`):** Leaderboards precedes Rivals on every window; each section lays out its own cards under a full-width heading ([wide-columns](../../patterns/wide-columns.md) R9). View Full Leaderboard and View All Rivals open in the trailing pane when eligible; their drill-downs stay in that pane and Back retraces the stack ([split-panes](../../patterns/split-panes.md) R8). This supersedes the SwiftUI-only layout and routing below on iOS, iPadOS and Duo.
 - **UIKit loading:** build the ranking and rival cards one at a time behind the existing [load gate](../../patterns/load-transition.md). Do not publish section jumps or start the stagger until both sections are ready. An unchanged load-progress observation must not rebuild a revealed hub during scrolling.
 - **SwiftUI (`CompeteScreen`, `Features/Compete/CompeteScreen.swift`):** two `FestivalSectionHeader` groups:

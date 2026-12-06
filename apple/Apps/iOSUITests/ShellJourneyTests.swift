@@ -213,14 +213,17 @@ final class ShellJourneyTests: XCTestCase {
         XCTAssertTrue(drawer.waitForExistence(timeout: 15))
         XCTAssertTrue(bell.waitForExistence(timeout: 15))
         XCTAssertTrue(profile.waitForExistence(timeout: 10))
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitForNonExistence(timeout: 10))
         let unread = NSPredicate(format: "label == %@", "Notifications, 2 unread")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: unread, evaluatedWith: bell)], timeout: 15), .completed)
         XCTAssertEqual(profile.label, "Profile: Fixture Player 1")
-        XCTAssertTrue(drawer.isHittable && bell.isHittable && profile.isHittable && more.isHittable)
+        XCTAssertTrue(drawer.isHittable && bell.isHittable && profile.isHittable)
+        for control in [drawer, bell, profile] {
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+        }
         XCTAssertLessThan(drawer.frame.midY, bell.frame.midY)
         XCTAssertLessThan(bell.frame.midY, profile.frame.midY)
-        XCTAssertLessThan(profile.frame.midY, more.frame.midY)
 
         bell.tap()
         let close = app.buttons["fst.notifications.close"]

@@ -161,6 +161,14 @@ enum BottomSearchFieldPlacement {
         chrome.isVerticalBar ? railSearchButtonSize : tabBarSearchButtonSize
     }
 
+    /// The vertical center of the system Search button in a Duo vertical bar.
+    ///
+    /// - Parameter windowBottom: The window's bottom edge in global points.
+    /// - Returns: The Search button's center in the same coordinate space.
+    nonisolated static func railSearchButtonCenter(windowBottom: CGFloat) -> CGFloat {
+        windowBottom - railSearchButtonBottomInset - railSearchButtonSize / 2
+    }
+
     /// Whether the software keyboard covers the bottom of the window.
     ///
     /// - Parameters:
@@ -222,7 +230,7 @@ enum BottomSearchFieldPlacement {
         guard chrome.isVerticalBar, rowBottom > 0, windowBottom >= rowBottom, fieldHeight > 0,
               !keyboardCovers(keyboardTop: keyboardTop, windowBottom: windowBottom)
         else { return nil }
-        let centre = windowBottom - railSearchButtonBottomInset - railSearchButtonSize / 2
+        let centre = railSearchButtonCenter(windowBottom: windowBottom)
         return (rowBottom - (centre + fieldHeight / 2)).rounded()
     }
 
@@ -275,6 +283,34 @@ enum BottomSearchFieldPlacement {
     nonisolated static func floatingRowClearance(rowBottom: CGFloat, floatingRowTop: CGFloat?) -> CGFloat {
         guard let floatingRowTop, rowBottom > 0 else { return 0 }
         return max(0, rowBottom - floatingRowTop).rounded(.up)
+    }
+}
+
+// MARK: - Page tool metrics
+
+/// Shared row heights for page tools that sit beside the system Search button.
+enum PageToolMetrics {
+    /// The HIG minimum target for an interactive control.
+    nonisolated static let minimumTarget: CGFloat = 44
+
+    /// The height of a page tool sharing a row with the Search button.
+    ///
+    /// - Parameter chrome: The row's placement chrome.
+    /// - Returns: The system Search button's diameter, never below the minimum target.
+    nonisolated static func rowControlHeight(for chrome: DeviceLayout.SectionChrome) -> CGFloat {
+        max(minimumTarget, BottomSearchFieldPlacement.fieldHeight(for: chrome))
+    }
+
+    /// The row width required by icon-only buttons at the supplied height.
+    ///
+    /// - Parameters:
+    ///   - count: Number of buttons.
+    ///   - height: One button's height and minimum diameter.
+    /// - Returns: The buttons plus their inter-button gaps.
+    nonisolated static func iconRowWidth(count: Int, height: CGFloat) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * height
+            + CGFloat(count - 1) * BottomSearchFieldPlacement.actionGap
     }
 }
 
