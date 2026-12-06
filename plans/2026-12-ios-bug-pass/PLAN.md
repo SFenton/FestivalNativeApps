@@ -1,0 +1,234 @@
+# iOS / iPhone Duo bug pass (December 2026)
+
+Tracking file for the post-#877 bug pass. Section 1 is the owner's original ask, verbatim. **Never edit Section 1.** Sections 2–4 track how the asks are coalesced, researched, implemented and tested.
+
+- Branch/worktree: `t3-53db1640-09d3c3dc96132e47` (base `5a5325722`, #877)
+- Research/design: Claude Opus 5.5 (high) sub-agents → `plans/2026-12-ios-bug-pass/research/R<n>.md`
+- Implementation: MAI-Code-2 (xhigh) sub-agents
+- Testing: GPT-6.1 Terra sub-agents
+- Autonomy: approved for autonomous iteration, related extra work and architecture cleanup.
+
+---
+
+## 1. Original ask (verbatim, 2026-12-06)
+
+> We recently merged up a large iOS pass that featured performance updates. We're now going to focus on a bug pass.
+>
+> SETTINGS:
+> - Selecting a setting highlights the main setting in a weird blue (especially visibile in split view on iPhone Duo). Not neccessary *or* desirable- don't highlight the selected setting at all.
+> - If all Settings content fits in a page (e.g. App Settings, split view, iPhone Duo), it doesn't need to be able to scroll- pages (app-wide) only need to scroll if their content overextends the page they're on.
+>
+> SONGS PAGE:
+> - Folded iPhone Duo: a "..." appears, and all that's behind it is the hamburger button.
+>   - 1) If we only have one button behind more- shouldn't more just be that button? This doesn't make any sense from a UX perspective.
+>   - 2) On every page, we should only show Hamburger *or* Back, and both should *always* appear before the notifications/profile rail on iPhone Duo.
+> - Filter/Sort buttons, as well as Filter Songs textbox, don't appear to have the same vertical height as the search button in the rail. They should (and this will therefore impact the border radius of those controls as well)
+> - When filter/sorts are active, don't need the little checkmark icon anchored to the buttons.
+> - When filtered to an instrument that doesn't have a score, I see "No Lead score for SFentonX" on my song rows. Is that how web behaves? I don't feel like it is.
+>
+> SONGS FILTER MODAL:
+> - Remove "General" and "General Filters..." and "Player Scores" and "Score and..." text/containers. Use sticky headers like the Notifications modal.
+> - "Filter Songs" header has no soft edge/etc. like notifications modal does- content just scrolls under it.
+> - Clicking a row (Year, Duration, etc.) should take you to a modal sub-page instead of expanding/collapsing content.
+>   - Same with Individual charts, All Enabled Charts, etc.
+> - Instrument should use the icon-based selector we use elsewhere in the app.
+> - Do a p99 120Hz pass on Filter modal and sub-pages. Do we have tests for that/did we test before?
+>
+> SONGS SORT MODAL:
+> - Sort Direction: Up/Down toggle should animate like the system toggle does (e.g. a nice little bounce, then the selected option moves to the other). Are there any system APIs we can use? OSS projects/references?
+> - Same header issues as Filter modal. What can be genericized here such that all modals (notifications, sort, filter) all get the same default treatment?
+> - When a profile is selected and we're filtered to a specific instrument, we're missing several sorts (% diff from max score, max score diff from max score, etc.); there's only three filtered instrument sort modes available here.
+>   - In general, check for parity with web app
+> - Do a p99 120Hz pass here too.
+>
+>
+> NOTIFICATIONS:
+> - If I scroll too quickly down notifications, sometimes chips ("New High Score", etc.) overlap, or titles won't render, elements get cut off, etc.
+>   - Why?
+>   - How do we prevent that from happening while retaining p99 120Hz?
+> - I scroll to the bottom and clear notifications (SFentonX). I close notifications. I re-open them. I close them without scrolling. Notifications shows a "1" and then clears.
+>
+> ITEM SHOP
+> - Item Shop still has a frosted header while scrolling instead of the soft-edge that most/all other pages have.
+> - Even when no filters or sorts are active (beyond the default), the icons are blue.
+> - On iPhone Duo, filter/sort should be in a "bottom rail" like they are on Songs List, for UX parity.
+>
+> SUGGESTIONS:
+> - Same Menu complaint as above, but now with a Filter button combined with Menu. To be clear: Menu/Back should *never* be in the same rail as another control.
+> - Filter should be in bottom row here like Songs on iPhone Duo for visual consistency. How do we make this generic and re-usable across pages (like Item Shop and Songs mentioned above)?
+> - While Suggestions is much smother, I feel like I have to get to the bottom of the screen now to load more content. How can we more proactively load suggestions such that the user never feels like they have to make it to the bottom of the screen to load more?
+>   - This is even more evident on iPhone Duo, which runs out of Suggestions much faster when unfolded.
+> - Filter Suggestions has the same header issues.
+> - Reset Filters doesn't use the same destructive red text/options as other Filter/Sort modals- how do we allow reusability there?
+> - p99 120Hz pass here.
+>
+> LEFT-NAV FLYOUT:
+> - "Deselect" is too... tall? I'm not sure, but it looks "bigger" than our username. How can we visually make it so that the username (which it and the icon are fine) appears more "important" than Deselect, while allowing people to deselect?
+> - Can we use a system close button ("X") in the header like our modals?
+>   - In fact, is is Apple-design for us to, on iPhone Duo, have the left-nav flyout appear *as* a modal that we can close from the controls rail, or should we keep it a left-nav flyout?
+>   - If we keep it as-is- corner radiuses should change based on orientation. Folded portrait needs smaller border radii for top left/bottom left, for example, to match the sharper corners; can/would change on rotation/fold orientation.
+>
+> RIVALS:
+> - "Song Rivals" is fine but should be a sticky section header; we should also have "Instrument Rivals" above the Lead/Bass/... sections
+>
+> RIVALS/LEADERBOARDS:
+> - Rivals and Leaderboards pages should be children of the Compete tab, not whatever tab they were navigated from to.
+>
+> LEADERBOARDS:
+> - Potentially generic to multiple pages, may need an overall generic fix:
+>   - Open Leaderboards page
+>   - Click "View All Leaderboards" on Lead
+>   - Observe on unfolded iPhone Duo, back button appears in system rail *and* in left-side page in header. It should only appear in the system rail.
+> - Potentially generic to multiple pages, may need an overall generic fix:
+>   - Fold iPhone Duo
+>   - Open Leaderboards page
+>   - Click "View All Leaderboards" on Lead
+>   - Unfold iPhone Duo
+>   - Observe back, notifications, profile, and quick links in header on left side *and* in system rail
+>     - All of these controls on unfolded iPhone Duo should *only* appear in the system rail.
+> - I am not sure how I did this, but last night I was able to get to "Lead Rankings" without a split view. It showed two columns: 1,3,5,7... on left, 2,4,6,8... on right.
+>   - This is very visually confusing.
+>   - Are we *supposed* to be able to get to this view anywhere in the app? If not, how did I get there?
+>   - If we *are*, would it make more sense for this layout to use "song-row" ish views, where we have individual rows for entries? I think the column split makes sense and the odds-left evens-right could work this way.
+> - Right-side splitview header (Bass Rankings, etc.) does not center its header
+> - "{Instrument} Rankings" should show instrument icon to left of header text
+> - Unknown User rows don't have a chevron and the scores/ {num / num} text becomes misaligned from other rows
+>
+> GENERAL:
+> - If we added an app setting to control card opacity, without doing any p99 testing, how would that impact our app's performance?
+>
+> You are to:
+> - Write this entire initial plan out to markdown that we can track progress on, so as context compacts, we always have the original ask
+> - Analyze all asks, coalesce related asks, and come up with a final research/design tasklist
+> - Delegate subagents for research/design on the tasks you decide to Opus 5.5 high
+> - Based on the results of those subagents, delegate implementation to MAI-Code-2 xhigh
+> - Testing will be done with 6.1 Terra sub-agents.
+> - You are approved for autonomous iteration and implementation as you go- if you see extra work related to our asks, architecture cleanup, etc., you are approved to go for it.
+
+---
+
+## 2. Coalesced research/design tracks
+
+Every owner bullet maps to exactly one item ID. Questions the owner asked ("Why?", "Do we have tests?", "Is that how web behaves?") are answered in the research doc and summarized in §4.
+
+### R1 — Navigation chrome and rails (Duo-first, app-wide)
+
+Owner: shell chrome (`UIKit/App/Chrome`, `UIKit/App/Shell`, `UKRootViewController+*`, per-page chrome hooks).
+
+| ID | Item | Source |
+|---|---|---|
+| R1.1 | Overflow "…" holding a single control must become that control (Songs, folded Duo). Generic rule for every overflow. | Songs |
+| R1.2 | Exactly one of Menu (hamburger) or Back per page; on Duo it always sits before the notifications/profile rail. | Songs |
+| R1.3 | Menu/Back never shares a rail with another control (Suggestions: Menu + Filter). | Suggestions |
+| R1.4 | Generic, reusable **bottom page-tools rail** on Duo (Songs precedent) adopted by Item Shop (Filter/Sort) and Suggestions (Filter). | Shop, Suggestions |
+| R1.5 | Unfolded Duo: pushed page (Leaderboards → View All on Lead) shows Back in the system rail **and** in the left page header; only the system rail. | Leaderboards |
+| R1.6 | Fold → push → unfold leaves Back, notifications, profile and Quick Links in the left header **and** the system rail; on unfolded Duo they appear only in the system rail. Generic chrome re-evaluation on pose change. | Leaderboards |
+| R1.7 | Rivals and Leaderboards pages are children of the Compete tab regardless of the tab they were opened from. | Rivals/Leaderboards |
+
+### R2 — Page-tool controls styling and scroll edges
+
+Owner: `UKPageTools`, `UKFloatingPageTools`, `UKBottomSearchField`, Songs/Shop chrome, `UKEdgeFades`.
+
+| ID | Item | Source |
+|---|---|---|
+| R2.1 | Filter/Sort buttons and the Filter Songs field match the rail search button's height; corner radius follows the height. | Songs |
+| R2.2 | No checkmark badge on active Filter/Sort buttons. | Songs |
+| R2.3 | Item Shop Filter/Sort icons are tinted only when a non-default filter/sort is active (default state is neutral). One shared "active" rule. | Shop |
+| R2.4 | Item Shop header uses the shared soft scroll edge, not a frosted header. | Shop |
+
+### R3 — Shared modal shell + Songs Filter modal redesign
+
+Owner: `UKSheet`, `UKSongsFilterSheet`, `UKSongsForm`, `UKSuggestionsFilterViewController`, `UKNotifications` (header), `UKInstrumentSelector`, `UKSections`.
+
+| ID | Item | Source |
+|---|---|---|
+| R3.1 | One generic modal treatment (Notifications precedent): soft-edge header that content scrolls beneath, sticky section headers. Applied to Notifications, Songs Filter, Songs Sort, Suggestions Filter (and any other sheet). | Filter, Sort, Suggestions |
+| R3.2 | Remove "General"/"General Filters…" and "Player Scores"/"Score and…" containers/subtitles; use sticky section headers. | Filter |
+| R3.3 | Row tap (Year, Duration, Individual charts, All Enabled Charts, …) pushes a modal sub-page instead of expanding inline. | Filter |
+| R3.4 | Instrument filter uses the icon-based instrument selector. | Filter |
+| R3.5 | Reusable destructive "Reset" action used by every filter/sort modal, including Suggestions Filter. | Suggestions |
+
+### R4 — Songs sort and row parity with web
+
+Owner: Songs sort sheet/model (`UKSongsForm`, FestivalCore sort), `UKSongRowView`, `UKSongMetadataViews`.
+
+| ID | Item | Source |
+|---|---|---|
+| R4.1 | Sort Direction toggle animates like a system toggle (bounce, selection moves). Research system APIs and OSS references. | Sort |
+| R4.2 | With a selected profile and a filtered instrument, offer every web sort mode (% diff from max score, max score diff, …). Full sort-mode parity audit with web. | Sort |
+| R4.3 | "No Lead score for SFentonX" on rows when the filtered instrument has no score: confirm web behavior and match it. | Songs |
+
+### R5 — Notifications correctness under fast scroll
+
+Owner: `UKNotifications`, `UKIdentityReuse`, notification badge/read state.
+
+| ID | Item | Source |
+|---|---|---|
+| R5.1 | Fast scroll: chips overlap, titles don't render, elements clipped. Root cause ("Why?") and a fix that keeps p99 120 Hz. | Notifications |
+| R5.2 | Clear at bottom → close → reopen → close without scrolling shows a "1" badge that then clears. Root cause and fix. | Notifications |
+
+### R6 — Leaderboards and Rivals content
+
+Owner: `Features/Leaderboards`, `Features/Rivals/UKRivalsViewController`.
+
+| ID | Item | Source |
+|---|---|---|
+| R6.1 | Single-pane "Lead Rankings" two-column odd/even layout: is it reachable by design, how was it reached, and what should it be (row-based, column split)? | Leaderboards |
+| R6.2 | Right split-pane header ("Bass Rankings") is centered. | Leaderboards |
+| R6.3 | "{Instrument} Rankings" header shows the instrument icon before the text. | Leaderboards |
+| R6.4 | Unknown User rows: chevron/trailing alignment consistent with other rows (score and n/n columns align). | Leaderboards |
+| R6.5 | Rivals: "Song Rivals" becomes a sticky section header; add an "Instrument Rivals" sticky header above Lead/Bass/… | Rivals |
+
+### R7 — Settings, app-wide scrolling and the left-nav flyout
+
+Owner: `Features/Settings`, `UKDrawerViewController`, shared scroll containers.
+
+| ID | Item | Source |
+|---|---|---|
+| R7.1 | Settings: no selected-row highlight (incl. Duo split view). | Settings |
+| R7.2 | App-wide: a page scrolls/bounces only when its content overflows the page. | Settings |
+| R7.3 | Flyout: username reads as more important than Deselect; Deselect stays available. | Flyout |
+| R7.4 | Flyout: system close ("X") button in the header like modals. | Flyout |
+| R7.5 | Flyout on Duo: HIG decision — keep a leading flyout or present as a modal closed from the controls rail. | Flyout |
+| R7.6 | If kept: corner radii follow orientation/fold pose (folded portrait has sharper leading corners). | Flyout |
+
+### R8 — Performance and loading
+
+Owner: perf harness (`UIKit/Perf`, `tools/ios_flick_ab.sh`, `tools/uikit_perf.py`), Suggestions continuation.
+
+| ID | Item | Source |
+|---|---|---|
+| R8.1 | Suggestions loads proactively so the user never reaches the bottom waiting (worse on unfolded Duo). | Suggestions |
+| R8.2 | p99 120 Hz pass: Songs Filter modal and sub-pages, Songs Sort modal, Suggestions Filter, Suggestions. Do tests exist? Were these surfaces measured before? | Filter, Sort, Suggestions |
+| R8.3 | Analysis: performance impact of a user setting for card opacity (no p99 testing yet). | General |
+
+---
+
+## 3. Process and status
+
+1. **Research/design** (Opus 5.5 high): one agent per track writes `research/R<n>.md` with root causes, owning files, the decision (with HIG/web/pattern citations), an implementation spec and a test spec. No source edits.
+2. **Orchestrator review**: resolve cross-track conflicts, fix file-ownership boundaries, order implementation waves.
+3. **Implementation** (MAI-Code-2 xhigh): one agent per wave/track in its own worktree; small cohesive commits.
+4. **Testing** (GPT-6.1 Terra): UX + accessibility tests, simulator verification (Duo poses), perf where applicable.
+5. **Integration** into this branch; PR to `master`.
+
+| Track | Research | Implementation | Testing | Notes |
+|---|---|---|---|---|
+| R1 Nav chrome & rails | pending | pending | pending | |
+| R2 Page-tool styling | pending | pending | pending | |
+| R3 Modal shell + Filter | pending | pending | pending | |
+| R4 Sort + row parity | pending | pending | pending | |
+| R5 Notifications | pending | pending | pending | |
+| R6 Leaderboards/Rivals | pending | pending | pending | |
+| R7 Settings/scroll/flyout | pending | pending | pending | |
+| R8 Perf & loading | pending | pending | pending | |
+
+---
+
+## 4. Answers to the owner's questions
+
+_Filled in from the research docs._
+
+## 5. Log
+
+- 2026-12-06 — Plan written; research wave launched.
