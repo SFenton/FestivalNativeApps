@@ -585,6 +585,22 @@ struct UIKitLayoutReuseTests {
         #expect(!harness.listHidesBack)
     }
 
+    @Test("Folded Full Rankings unfolds with chrome only on the rail owner")
+    func foldedPushThenUnfoldClearsLeadingChrome() {
+        let harness = UKSectionStackLifecycleHarness(.foldedFullRankings)
+        let window = harness.mount(size: CGSize(width: 466, height: 678))
+        defer { harness.unmount(window) }
+        harness.unfoldFoldedFullRankings()
+        #expect(harness.railOwnerIsDetail)
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackIdentifier == nil)
+        #expect(harness.listHidesBack)
+        #expect(harness.leadingChromeIdentifiers.allSatisfy {
+            !["fst.shell.notifications", "fst.shell.profile", "fst.shell.drawer.open"]
+                .contains($0)
+        })
+    }
+
     @Test("Ordinary phone navigation never allocates the split stack or changes Back")
     func ordinaryPhoneKeepsNativeNavigationOnly() async throws {
         let harness = UKSectionStackLifecycleHarness(.ordinaryPhone)

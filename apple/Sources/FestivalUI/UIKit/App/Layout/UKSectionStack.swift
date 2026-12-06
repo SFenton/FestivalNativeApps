@@ -862,6 +862,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         case unfoldedRoot
         case unfoldedPushedList
         case regularPushedList
+        case foldedFullRankings
         case ordinaryPhone
     }
 
@@ -888,6 +889,15 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
                 widthClass: .regular, heightClass: .regular,
                 safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
                 verticalBarIsLeading: false, hinge: .fullyOpen,
+                occlusions: [], divisions: [], hinges: [],
+                usesSidebarShell: scenario == .regularPushedList
+            ))
+        case .foldedFullRankings:
+            chromeLayout = DeviceLayout.resolve(LayoutSignals(
+                uikitSize: CGSize(width: 466, height: 678),
+                widthClass: .compact, heightClass: .compact,
+                safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+                verticalBarIsLeading: false, hinge: .closed,
                 occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
             ))
         case .ordinaryPhone:
@@ -985,6 +995,25 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         stack.view.layoutIfNeeded()
     }
 
+    /// Recreates the folded push-to-detail path, then unfolds it while retaining the owner.
+    func unfoldFoldedFullRankings() {
+        stack.setPath([
+            .leaderboards,
+            .fullRankings(instrument: .lead, rankBy: "totalscore"),
+        ], animated: false)
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 951, height: 669),
+            widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+            verticalBarIsLeading: false, hinge: .fullyOpen,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+        ))
+        stack.view.window?.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        stack.layoutDidChange()
+        stack.view.setNeedsLayout()
+        stack.view.layoutIfNeeded()
+    }
+
     var trailingPaneWidth: CGFloat? { stack.geometry?.trailingWidth }
 
     /// Pushes the ordinary Rivals list page without opening a split item.
@@ -1041,6 +1070,15 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     var listHidesBack: Bool { stack.leading.topViewController?.navigationItem.hidesBackButton == true }
     var detailBackIdentifier: String? {
         stack.trailing?.topViewController?.navigationItem.leftBarButtonItem?.accessibilityIdentifier
+    }
+    var leadingChromeIdentifiers: [String] {
+        guard let page = stack.leading.topViewController else { return [] }
+        let item = page.navigationItem
+        return (item.leadingItemGroups + item.trailingItemGroups)
+            .flatMap(\.barButtonItems)
+            .compactMap(\.accessibilityIdentifier)
+            + (item.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier)
+            + [item.leftBarButtonItem?.accessibilityIdentifier].compactMap { $0 }
     }
 }
 #endif
