@@ -53,6 +53,19 @@ struct UKPaneTitleTests {
         return nil
     }
 
+    @Test("Pane title offers its name to Large Content Viewer at AX5")
+    func offersLargeContentAtAccessibilitySize() {
+        let title = UKPaneTitleView(
+            instrument: .bass, title: "Bass Rankings",
+            identifier: "fst.full-rankings.pane-title"
+        )
+        title.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+
+        #expect(title.showsLargeContentViewer)
+        #expect(title.largeContentTitle == "Bass Rankings")
+        #expect(title.interactions.contains { $0 is UILargeContentViewerInteraction })
+    }
+
     @Test("Pane title clamps beside a reserved leading item")
     func clampsBesideLeadingBarItems() {
         let title = UKPaneTitleView(
