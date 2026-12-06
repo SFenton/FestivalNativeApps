@@ -72,6 +72,29 @@ struct UKSortDirectionControlTests {
         withExtendedLifetime(window) {}
     }
 
+    @Test func reopenedDescendingKeepsTheThumbUnderDescending() throws {
+        let control = UKSortDirectionControl(
+            ascending: false, identifier: "fst.test.sort.direction"
+        )
+        let window = host(control)
+        let descending = try button(in: control, identifier: "fst.test.sort.direction.descending")
+        let thumb = try #require(
+            Mirror(reflecting: control).children.first { $0.label == "thumb" }?.value as? UIView
+        )
+        for pass in 0..<3 {
+            control.setNeedsLayout()
+            control.layoutIfNeeded()
+            let painted = thumb.convert(thumb.bounds, to: control)
+            let target = descending.convert(descending.bounds, to: control)
+            #expect(abs(painted.midX - target.midX) < 0.5, "pass \(pass): thumb \(painted) vs descending \(target)")
+        }
+        control.frame.size.width += 40
+        window.layoutIfNeeded()
+        let painted = thumb.convert(thumb.bounds, to: control)
+        let target = descending.convert(descending.bounds, to: control)
+        #expect(abs(painted.midX - target.midX) < 0.5, "after resize: thumb \(painted) vs descending \(target)")
+    }
+
     @Test func selectedTapDoesNothingAndReduceMotionHasNoSpring() async throws {
         let key = "fst.accessibility.reduceMotion"
         let previous = UserDefaults.standard.object(forKey: key)

@@ -494,9 +494,17 @@ final class UKSortDirectionControl: UIView {
         let base = pill.convert(ascending.bounds, from: ascending)
         let selected = pill.convert((self.ascending ? ascending : descending).bounds,
                                     from: self.ascending ? ascending : descending)
-        thumb.frame = base
-        thumb.layer.cornerRadius = base.height / 2
+        placeThumb(at: base)
         thumb.transform = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+    }
+
+    /// Sizes the untransformed thumb over the ascending segment. Uses `bounds`/`center`
+    /// because `frame` is undefined under the selection's translation transform: assigning it
+    /// on a later layout pass left the thumb under Ascending while Descending was selected.
+    private func placeThumb(at base: CGRect) {
+        thumb.bounds = CGRect(origin: .zero, size: base.size)
+        thumb.center = CGPoint(x: base.midX, y: base.midY)
+        thumb.layer.cornerRadius = base.height / 2
     }
 
     private func updateArrowFonts() {
@@ -559,8 +567,7 @@ final class UKSortDirectionControl: UIView {
         let base = pill.convert(ascending.bounds, from: ascending)
         let selected = pill.convert((self.ascending ? ascending : descending).bounds,
                                     from: self.ascending ? ascending : descending)
-        thumb.frame = base
-        thumb.layer.cornerRadius = base.height / 2
+        placeThumb(at: base)
         let target = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
         if !animated {
             thumb.transform = target
