@@ -191,7 +191,9 @@ class BootExclusiveTests(unittest.TestCase):
     def boot(self, boot_code, outcome):
         def run(cmd, **_kwargs):
             code = boot_code if cmd[:3] == ["xcrun", "simctl", "boot"] else 0
-            return subprocess.CompletedProcess(cmd, code, stdout="", stderr="")
+            # boot_exclusive first checks that the device exists.
+            listed = cmd[:4] == ["xcrun", "simctl", "list", "devices"] and cmd[-1] == UDID
+            return subprocess.CompletedProcess(cmd, code, stdout=UDID if listed else "", stderr="")
         with unittest.mock.patch.object(ios_sim, "_run", side_effect=run) as fake, \
                 unittest.mock.patch.object(ios_sim.sim_slim, "ensure_slim", return_value=outcome) as slim:
             fresh = ios_sim.boot_exclusive(UDID)
@@ -215,6 +217,15 @@ class BootExclusiveTests(unittest.TestCase):
     def test_a_rebooting_slim_makes_a_warm_device_fresh(self):
         fresh, _, _ = self.boot(149, "rebooted")
         self.assertTrue(fresh)
+
+    def test_missing_device_fails_before_booting(self):
+        def run(cmd, **_kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        with unittest.mock.patch.object(ios_sim, "_run", side_effect=run) as fake:
+            with self.assertRaises(SystemExit) as raised:
+                ios_sim.boot_exclusive(UDID)
+        self.assertIn("does not exist", str(raised.exception))
+        self.assertNotIn("boot", [c.args[0][2] for c in fake.call_args_list])
 
 
 if __name__ == "__main__":
