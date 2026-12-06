@@ -22,6 +22,8 @@ struct FestivalLaunch {
     let opensSearch: Bool
     /// `FST_DEBUG_DRAWER=1`: start with the drawer open.
     let opensDrawer: Bool
+    /// The debug sheet to present after the host's first content.
+    let sheet: DebugSheet?
     /// `FST_DEBUG_SHEET=profile`: start with the profile sheet presented.
     let opensProfileSheet: Bool
 
@@ -39,6 +41,7 @@ struct FestivalLaunch {
         var opensSearch = false
         var opensDrawer = false
         var opensProfileSheet = false
+        var sheet: DebugSheet?
         #if DEBUG
         let debug = DebugLaunchRoute(environment: ProcessInfo.processInfo.environment)
         if let tab = debug.section { initialSection = tab }
@@ -46,6 +49,7 @@ struct FestivalLaunch {
         initialRoute = debug.route
         opensDrawer = debug.opensDrawer
         opensProfileSheet = debug.opensProfileSheet
+        sheet = debug.sheet
         // Once per process so creating a new scene cannot erase a selection made since launch.
         if ProcessInfo.processInfo.environment["FST_UI_TEST_CLEAR_PROFILE"] == "1",
            !debugProfileCleared {
@@ -109,7 +113,7 @@ struct FestivalLaunch {
         if let route = windowRoute?.immediateRoute { paths = [resolved: [route]] }
         return FestivalLaunch(
             session: session, selected: resolved, paths: paths, opensSearch: opensSearch,
-            opensDrawer: opensDrawer, opensProfileSheet: opensProfileSheet
+            opensDrawer: opensDrawer, sheet: sheet, opensProfileSheet: opensProfileSheet
         )
     }
 

@@ -123,6 +123,10 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
             scroll.bottomAnchor.constraint(equalTo: scrollBottom),
         ])
         contentLayout = UKFormContentLayout(stack, in: scroll, bottom: 20)
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.formBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         build()
     }
 
@@ -596,6 +600,7 @@ final class UKSongsSortSheetController: UKModalListViewController {
     }
 
     override func build() {
+        scroll.accessibilityIdentifier = "fst.songs.sort.form"
         let choices = modes.filter { showShop || $0 != .shop }
         var rows = choices.map { choice in
             let row = radioRow(

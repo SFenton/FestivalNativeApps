@@ -87,6 +87,9 @@ PAGES = (
     "notifications",
     "song-paths",
     "leaderboards",
+    "songs-filter",
+    "songs-sort",
+    "suggestions-filter",
 )
 
 
@@ -158,7 +161,6 @@ def _gestures(directory: Path) -> dict[str, Any]:
         or version not in {FORMAT_VERSION, GESTURE_FORMAT_VERSION}
         or document.get("page") not in PAGES
         or not isinstance(document.get("gestures"), list)
-        or not document["gestures"]
     ):
         raise EvidenceError("invalid-gestures")
     for index, gesture in enumerate(document["gestures"], 1):
@@ -1803,7 +1805,7 @@ def _pooled_window(
     elif report_only:
         status = "report-only"
     elif len(values) < minimum_intervals:
-        status = "inconclusive" if name == "contact" else "descriptive"
+        status = "inconclusive" if name in {"contact", "transition"} else "descriptive"
     else:
         status = "pass" if p99 <= PRESENTATION_BUDGET_NS else "miss"
     return {
@@ -1948,6 +1950,8 @@ def _score(directory: Path) -> dict:
     page = receipt["page"]
     page_code = PAGES.index(page) + 1
     gestures = receipt["gestures"]
+    if not gestures:
+        return _score_transitions(Path(directory), page)
     (
         contacts,
         coasts,
@@ -2569,7 +2573,163 @@ def _score(directory: Path) -> dict:
     assumptions.append(
         "masked_late_app_frames is a report-only diagnostic; it counts no scored presentation gap"
     )
+    conditions_path = directory / "perf-conditions.json"
+    if conditions_path.is_file():
+        conditions = _read_json(directory, "perf-conditions.json")
+        if (
+            not isinstance(conditions, list)
+            or len(conditions) != len(gestures)
+            or any(
+                not isinstance(value, dict)
+                or type(value.get("thermal")) is not int
+                or type(value.get("low_power")) is not bool
+                for value in conditions
+            )
+        ):
+            raise EvidenceError("invalid-perf-conditions")
+        recorded_rates = [
+            value.get("maximum_frames_per_second") for value in conditions
+        ]
+        if any(rate is not None for rate in recorded_rates):
+            if any(type(rate) is not int or rate < 0 for rate in recorded_rates):
+                raise EvidenceError("invalid-perf-conditions")
+            cadence_target_hz = min(recorded_rates)
+            result["cadence_target_hz"] = cadence_target_hz
+            if cadence_target_hz < 120:
+                result["status"] = "inconclusive"
+                result["issues"].append("display-not-promotion")
     return result
+
+
+def _score_transitions(directory: Path, page: str) -> dict:
+    """Grade sheet/control transitions against target-scoped frame lifetime intervals."""
+    document = _read_json(directory, "page-markers.json")
+    expected = {"version", "contacts", "coasts", "transitions"}
+    if (
+        not isinstance(document, dict)
+        or set(document) != expected
+        or document.get("version") != 5
+        or document.get("contacts") != []
+        or document.get("coasts") != []
+        or not isinstance(document.get("transitions"), list)
+        or not document["transitions"]
+    ):
+        raise EvidenceError("invalid-transition-markers")
+    transitions = document["transitions"]
+    for index, transition in enumerate(transitions, 1):
+        if (
+            not isinstance(transition, dict)
+            or set(transition) != {"index", "start_ns", "end_ns"}
+            or transition.get("index") != index
+            or not _integer(transition.get("start_ns"))
+            or not _integer(transition.get("end_ns"))
+            or transition["start_ns"] < 0
+            or transition["start_ns"] >= transition["end_ns"]
+            or (index > 1 and transitions[index - 2]["end_ns"] > transition["start_ns"])
+        ):
+            raise EvidenceError("invalid-transition-markers")
+
+    frames = _frames(directory)
+    events = _events(directory)
+    signpost_evidence = _optional_signpost_evidence(directory)[3]
+    windows = [
+        _window(
+            f"transition-{transition['index']}",
+            transition["start_ns"],
+            transition["end_ns"],
+            frames,
+            events,
+            0,
+            "not-applicable",
+            transition["start_ns"],
+            gate_role="transition",
+        )
+        for transition in transitions
+    ]
+    pooled = _pooled_window(
+        "transition",
+        [(index, window) for index, window in enumerate(windows, 1)],
+        minimum_intervals=300,
+    )
+    first_frames = []
+    for transition in transitions:
+        first = next(
+            (
+                frame
+                for frame in frames
+                if transition["start_ns"] <= frame["presented_ns"] <= transition["end_ns"]
+            ),
+            None,
+        )
+        latency_ns = (
+            first["presented_ns"] - transition["start_ns"]
+            if first is not None
+            else None
+        )
+        first_frames.append({
+            "index": transition["index"],
+            "latency_ns": latency_ns,
+            "within_two_frames": latency_ns is not None
+                and latency_ns <= 2 * PRESENTATION_BUDGET_NS,
+        })
+    conditions_path = directory / "perf-conditions.json"
+    if conditions_path.is_file():
+        conditions = _read_json(directory, "perf-conditions.json")
+        if (
+            not isinstance(conditions, list)
+            or len(conditions) != len(transitions)
+            or any(
+                not isinstance(value, dict)
+                or type(value.get("maximum_frames_per_second")) is not int
+                or value["maximum_frames_per_second"] < 0
+                for value in conditions
+            )
+        ):
+            raise EvidenceError("invalid-perf-conditions")
+        cadence_target_hz = min(
+            value["maximum_frames_per_second"] for value in conditions
+        )
+    else:
+        cadence_target_hz = None
+
+    issues = [
+        issue
+        for window in windows
+        for issue in window["issues"]
+    ]
+    if cadence_target_hz is not None and cadence_target_hz < 120:
+        status = "inconclusive"
+        issues.append("display-not-promotion")
+        pooled["measurement_status"] = "not-applicable"
+        pooled["gated"] = False
+    else:
+        status = pooled["measurement_status"]
+        if status not in {"pass", "miss", "inconclusive"}:
+            status = "inconclusive"
+    if cadence_target_hz is None:
+        issues.append("display-rate-unrecorded")
+    for window in windows:
+        window.pop("_intervals_ns", None)
+    return {
+        "status": status,
+        "gestures": [],
+        "surface": page,
+        "transitions": windows,
+        "pooled": {"transition": pooled},
+        "transition": pooled,
+        "action_latency": first_frames,
+        "cadence_target_hz": cadence_target_hz,
+        "issues": sorted(set(issues)),
+        "slow_interval_evidence": {
+            "display_swap": "unavailable",
+            "commit_signposts": signpost_evidence,
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "transition windows are action through completion plus one display frame",
+            "action latency is report-only; transition cadence gates pooled frame intervals",
+        ],
+    }
 
 
 def score(directory: Path) -> dict:

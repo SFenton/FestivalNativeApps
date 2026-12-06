@@ -20,18 +20,40 @@ enum SuggestionsLoadState: Equatable {
 /// the claim ledger prevents scroll/prefetch callbacks from requesting the same boundary
 /// more than once.
 enum SuggestionsPaginationPolicy {
-    /// Farthest a touch list prepares ahead of the viewport: three quarters of a viewport,
-    /// bounded so a tall tablet cannot precompute an unnecessarily large number of cards.
-    static let maximumViewportLead: CGFloat = 600
-    static let minimumViewportLead: CGFloat = 240
+    static let idleRunwayFactor: CGFloat = 2.5
+    static let minimumRunway: CGFloat = 1_200
+    static let maximumRunwayFactor: CGFloat = 6
     static let trailingCardCount = 3
 
-    /// The content lead to request before a slow or fast scroll reaches the current end.
+    /// Projects the native deceleration tail from UIKit's points-per-millisecond velocity.
     ///
-    /// - Parameter viewportHeight: Height of the visible collection viewport.
-    /// - Returns: Bounded advance distance in points.
-    static func viewportLead(for viewportHeight: CGFloat) -> CGFloat {
-        min(max(viewportHeight * 0.75, minimumViewportLead), maximumViewportLead)
+    /// - Parameters:
+    ///   - velocityPerMillisecond: Forward release velocity in points per millisecond.
+    ///   - decelerationRate: UIKit deceleration applied per millisecond.
+    /// - Returns: Projected forward coast distance in points.
+    static func projectedCoast(
+        velocityPerMillisecond: CGFloat,
+        decelerationRate: CGFloat
+    ) -> CGFloat {
+        guard velocityPerMillisecond > 0, decelerationRate > 0, decelerationRate < 1 else {
+            return 0
+        }
+        return velocityPerMillisecond * decelerationRate / (1 - decelerationRate)
+    }
+
+    /// Resolves the generated-content runway needed below the visible viewport.
+    ///
+    /// - Parameters:
+    ///   - viewportHeight: Height of the visible collection viewport.
+    ///   - projectedCoast: Native coast distance expected after release.
+    /// - Returns: Bounded runway in points.
+    static func runway(viewportHeight: CGFloat, projectedCoast: CGFloat) -> CGFloat {
+        guard viewportHeight.isFinite, viewportHeight > 0 else { return minimumRunway }
+        let desired = max(
+            max(idleRunwayFactor * viewportHeight, projectedCoast + viewportHeight),
+            minimumRunway
+        )
+        return min(desired, maximumRunwayFactor * viewportHeight)
     }
 
     /// Whether the collection should generate its next local batch.
@@ -39,9 +61,14 @@ enum SuggestionsPaginationPolicy {
     /// - Parameters:
     ///   - remainingHeight: Content remaining below the visible viewport.
     ///   - viewportHeight: Height of the visible collection viewport.
-    /// - Returns: True once the bounded lead reaches the current end.
-    static func shouldContinue(remainingHeight: CGFloat, viewportHeight: CGFloat) -> Bool {
-        remainingHeight <= viewportLead(for: viewportHeight)
+    ///   - projectedCoast: Native coast distance expected after release.
+    /// - Returns: True once the remaining content no longer fills the runway.
+    static func shouldContinue(
+        remainingHeight: CGFloat,
+        viewportHeight: CGFloat,
+        projectedCoast: CGFloat = 0
+    ) -> Bool {
+        remainingHeight <= runway(viewportHeight: viewportHeight, projectedCoast: projectedCoast)
     }
 
     /// Whether UICollectionView's speculative prefetch reached a continuation boundary.
@@ -84,6 +111,41 @@ enum SuggestionsPaginationPolicy {
         /// Forgets the previous boundary for a rebuilt list.
         mutating func reset() {
             latest = nil
+        }
+    }
+
+    /// Bounds rendered continuation episodes so sparse filters cannot spin generation.
+    struct ChainBudget {
+        static let maximumChains = 3
+        static let sparseAppendLimit = 2
+        static let sparseFraction: CGFloat = 0.25
+
+        private var chains = 0
+        private var consecutiveSparseAppends = 0
+
+        /// Whether another bounded continuation may be claimed in this touch episode.
+        var allowsChain: Bool {
+            chains < Self.maximumChains && consecutiveSparseAppends < Self.sparseAppendLimit
+        }
+
+        /// Starts a new user-touch episode.
+        mutating func noteTouchDown() {
+            chains = 0
+            consecutiveSparseAppends = 0
+        }
+
+        /// Records one rendered chain append and its visible-height contribution.
+        ///
+        /// - Parameters:
+        ///   - addedVisibleHeight: Content height added by the installed snapshot.
+        ///   - viewportHeight: Current visible collection height.
+        mutating func noteAppend(addedVisibleHeight: CGFloat, viewportHeight: CGFloat) {
+            chains += 1
+            if addedVisibleHeight < Self.sparseFraction * viewportHeight {
+                consecutiveSparseAppends += 1
+            } else {
+                consecutiveSparseAppends = 0
+            }
         }
     }
 }

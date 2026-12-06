@@ -30,6 +30,47 @@ struct UKPerfTouchPlanTests {
         #expect(!model.ukPerfUsesNetworkSearch)
     }
 
+    @Test func transitionPlansSeparateActionsFromGestures() throws {
+        let sheet = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "sheet-cycle",
+              "action_count": 10,
+              "settle_duration": 0.35
+            }
+            """.utf8
+        ))
+        #expect(sheet.workload == .sheetCycle)
+        #expect(sheet.actionCount == 10 && sheet.gestures.isEmpty)
+        #expect(sheet.settleDuration == 0.35)
+
+        let toggle = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "toggle-cycle",
+              "action_count": 12,
+              "control": "fst.songs.sort.direction.descending"
+            }
+            """.utf8
+        ))
+        #expect(toggle.control == "fst.songs.sort.direction.descending")
+
+        #expect(throws: DecodingError.self) {
+            try UKPerfTouchPlan.decode(Data(
+                """
+                {"workload":"toggle-cycle","action_count":12}
+                """.utf8
+            ))
+        }
+        #expect(throws: DecodingError.self) {
+            try UKPerfTouchPlan.decode(Data(
+                """
+                {"workload":"subpage-cycle","action_count":10}
+                """.utf8
+            ))
+        }
+    }
+
     #if os(iOS)
     @Test @MainActor func perfRegistryExposesTheFourAdditionalPages() throws {
         let registry = Dictionary(uniqueKeysWithValues: UKPerfTouchPage.all.map { ($0.name, $0) })
@@ -51,6 +92,24 @@ struct UKPerfTouchPlanTests {
                 .map(\.name)
                 .sorted() == ["global-search", "search", "song-leaderboard"]
         )
+        #expect(registry["songs-filter"]?.observedPage == .songsFilter)
+        #expect(registry["songs-sort"]?.observedPage == .songsSort)
+        #expect(registry["suggestions-filter"]?.observedPage == .suggestionsFilter)
+        #expect(registry["songs-filter"]?.scrollIdentifier == "fst.songs.filter.form")
+        #expect(registry["songs-sort"]?.scrollIdentifier == "fst.songs.sort.form")
+        #expect(registry["suggestions-filter"]?.scrollIdentifier == "fst.suggestions.filter.form")
+    }
+
+    @Test func displayConditionReceiptIncludesRateAndDuoPose() throws {
+        let condition = UKPerfTouchCondition(
+            thermal: 0, lowPower: false,
+            maximumFramesPerSecond: 120, duoPose: "unfolded"
+        )
+        let value = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(condition)
+        ) as? [String: Any]
+        #expect(value?["maximum_frames_per_second"] as? Int == 120)
+        #expect(value?["duo_pose"] as? String == "unfolded")
     }
     #endif
 

@@ -21,6 +21,7 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 - **R9. Keep Search's deliberate structural rebinding.** Its slot-compatible rows intentionally cross identities; do not add identity IDs or an identity view cache without a new measured decision.
 - **R10. Board rows remain structural.** `UKBoardView` gives only externally owned head/tail views identity-stable host cells. Leaderboard score-row rebinds remain on their cheap shape/kind paths unless a new device measurement identifies row binding as the cause.
 - **R11. A row's measurement and its layout read the same inputs.** Every value that sizes a self-sizing row — content width, safe-area insets, trailing-column visibility and Dynamic Type — is computed by one function that both `preferredLayoutAttributesFitting` and `layoutSubviews` use, or the subview derives its height from its own laid-out width (`intrinsicContentSize` + invalidate on width change). A subview never sizes itself from one width and places children from another. Layout passes write constraints, priorities and line behaviour only when the value changes. Bind fresh cells with the collection's trait collection, not the cell's possibly unresolved traits.
+- **R12. Sheet forms are bounded and modal-owned.** Today's sheet forms build every row up front. Pushed filter sub-pages must build lazily and cache their row views; each sub-page scroller registers through `UKModalScrollProviding` so it holds the passive 120 Hz preference.
 
 ## Canonical implementation
 

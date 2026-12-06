@@ -30,6 +30,8 @@ enum UIKitLayoutCostProbe {
         case songsChromeUpdate
         case songsVisibleRowCheck
         case songsSupplementaryCheck
+        case songsRecompute
+        case formBuild
         case suggestionGeneration
         case suggestionListUpdate
         case suggestionCardBuild
@@ -82,6 +84,10 @@ enum UIKitLayoutCostProbe {
         var songsChromeNanoseconds: UInt64 = 0
         var songsVisibleRowChecks = 0
         var songsSupplementaryChecks = 0
+        var songsRecomputes = 0
+        var songsRecomputeNanoseconds: UInt64 = 0
+        var formBuilds = 0
+        var formBuildNanoseconds: UInt64 = 0
         var suggestionGenerations = 0
         var suggestionGenerationNanoseconds: UInt64 = 0
         var suggestionListUpdates = 0
@@ -180,6 +186,10 @@ enum UIKitLayoutCostProbe {
             "songs_chrome_ms=\(milliseconds(values.songsChromeNanoseconds))",
             "songs_visible_checks=\(values.songsVisibleRowChecks)",
             "songs_supplementary_checks=\(values.songsSupplementaryChecks)",
+            "songs_recomputes=\(values.songsRecomputes)",
+            "songs_recompute_ms=\(milliseconds(values.songsRecomputeNanoseconds))",
+            "form_builds=\(values.formBuilds)",
+            "form_build_ms=\(milliseconds(values.formBuildNanoseconds))",
             "suggestions_generations=\(values.suggestionGenerations)",
             "suggestions_generation_ms=\(milliseconds(values.suggestionGenerationNanoseconds))",
             "suggestions_list_updates=\(values.suggestionListUpdates)",
@@ -266,6 +276,12 @@ enum UIKitLayoutCostProbe {
             values.songsVisibleRowChecks += 1
         case .songsSupplementaryCheck:
             values.songsSupplementaryChecks += 1
+        case .songsRecompute:
+            values.songsRecomputes += 1
+            values.songsRecomputeNanoseconds += nanoseconds
+        case .formBuild:
+            values.formBuilds += 1
+            values.formBuildNanoseconds += nanoseconds
         case .suggestionGeneration:
             values.suggestionGenerations += 1
             values.suggestionGenerationNanoseconds += nanoseconds

@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Use a physical ProMotion iPhone. The default is the authorized iPhone 18 Pro; override it with `FST_PERF_DEVICE_UDID`.
+- Use the authorized physical iPhone 18 Pro for cadence. The authorized iPhone Duo is accepted for Suggestions loading; its cadence gate applies only when the receipt reports `maximumFramesPerSecond >= 120`. Override the target with `FST_PERF_DEVICE_UDID`.
 - Keep the device unlocked, trusted, on Developer Mode and a wired connection. Require nominal thermals and Low Power Mode off.
 - The script pins `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`; signing uses the repository's Apple Development team. Override it with `FST_PERF_DEVELOPMENT_TEAM`.
 - Device runs use the keyless public service. Do not send an API key or selected-profile headers, and do not add blocked reads; follow [service safety](../../platforms/service-safety.md). Search's perf seed is song-only and does not query players or bands.
@@ -24,13 +24,15 @@ tools/ios_flick_ab.sh HEAD smoke-songs --page songs --workload deep-flicks
 python3 tools/live_suggestions_capture.py rescore <capture-dir>
 ```
 
-Page keys are `songs`, `suggestions`, `leaderboards`, `rivals`, `compete`, `shop`, `settings`, `song-detail`, `player-profile`, `search`, `notifications` and `song-leaderboard`; `global-search` is a Search alias. Captures go below `${FST_PERF_OUTPUT_ROOT:-apple/build/perf/flick-ab}/<label>/`. Set `FST_PERF_KEEP_DERIVED_DATA=1` only while debugging a build.
+Page keys are `songs`, `suggestions`, `leaderboards`, `rivals`, `compete`, `shop`, `settings`, `song-detail`, `player-profile`, `search`, `notifications`, `song-leaderboard`, `songs-filter`, `songs-sort` and `suggestions-filter`; `global-search` is a Search alias. Numeric page code 29 (`songs-filter-sub`) remains reserved for R3's sub-page controller, scroll ID and push API. Captures go below `${FST_PERF_OUTPUT_ROOT:-apple/build/perf/flick-ab}/<label>/`. Set `FST_PERF_KEEP_DERIVED_DATA=1` only while debugging a build.
 
 Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/unscored evidence. A CLI usage error can also use `2`; a started capture records its numeric result in `capture.exit`.
 
 ## Workload
 
 `deep-flicks` generates 14 forward contacts and 4 reverse contacts, each covering 87% of the viewport with a 10 ms press and a 300 ms post-release gap. Finite ranges reset to the correct end and in-app plans are capped at 20 gestures.
+
+Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. A sheet that cannot scroll at default size is measured at AX3 and gated on transitions at the default size. `sheet-cycle` presents, settles and dismisses the sheet ten times; `toggle-cycle` accepts a bounded accessibility identifier for twelve actions. `subpage-cycle` and code 29 stay reserved until R3.
 
 | Page | Release velocity | Special geometry |
 |---|---:|---|
@@ -41,6 +43,14 @@ Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/
 
 Choose finite-page endpoints and velocity so contact plus 200 pt of modeled fast-coast runway fits every chrome state. Page readiness requires visible-content proof and a real vertical range. The driver may extend Suggestions through its bounded continuation path; other finite shortages reset.
 
+## Transitions
+
+`sheet-cycle`, `toggle-cycle` and the future `subpage-cycle` grade nearest-rank p99 of target-scoped frame-lifetime intervals inside `PerfTransition` signpost windows, from action through completion plus one frame, with an 8.3833 ms limit and `n ≥ 300` over all cycles. Action-to-first-frame latency and longest interval are report-only. `detent-cycle` is reserved and not yet accepted as a measurement surface.
+
+## Loading
+
+The Suggestions receipt reports successful range waits, timeouts, coast-boundary hits while more content remains, claims by trigger and append-to-boundary timing. A cadence pass with a loading boundary hit is not a Suggestions loading pass.
+
 ## Gates and exclusions
 
 - Both windows grade nearest-rank p99 of target-scoped frame-lifetime presentation intervals (`start + duration`), with a limit of **8.3833 ms** (`1000 / 120 + 0.05`).
@@ -48,6 +58,7 @@ Choose finite-page endpoints and velocity so contact plus 200 pt of modeled fast
 - **Fast coast:** release through the earliest of native settle, the modeled 300 pt/s cutoff and the first coast boundary.
 - Keep strict post-contact evidence separate. Post-boundary, slow tail, release +400 ms and `masked_late_app_frames` are report-only and never turn a contact/fast-coast pass into a miss.
 - The only contact exclusions are static press, touch-down ramp and R16 stationary hold. Add no broader exclusion merely to remove a visible miss.
+- The receipt records `maximumFramesPerSecond` and the Duo pose. Below 120 Hz the cadence gate is not applicable (exit 2, `display-not-promotion`); Suggestions loading evidence still applies.
 - Frame ownership follows Frame Lifetimes `start`; never join a swap by ID to infer presentation time.
 
 Finger-down-only grading is incomplete: it misses the accepted fast-coast regression. Grading release through full stop is also not valid because the slow tail asks less than one 120 Hz presentation per movement increment, and a bare `UIScrollView` fails that metric. Gate contact plus modeled fast coast instead and retain the tail descriptively.
