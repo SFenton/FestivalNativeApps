@@ -98,6 +98,22 @@ class MockServiceTests(unittest.TestCase):
         with urlopen(self.base + "/api/songs?scenario=empty") as response:
             self.assertEqual(json.load(response)["count"], 0)
 
+    def test_refresh_read_counts_are_scoped_to_the_three_targets(self):
+        """Only matching loopback reads increment the refresh journey counters."""
+        for path in (
+            "/api/songs",
+            "/api/rankings/Solo_Guitar?page=1&pageSize=10",
+            "/api/rankings/bands/Band_Duets?teamKey=fixture-team-1&page=1&pageSize=1",
+            "/api/rankings/bands/Band_Duets?page=1&pageSize=10",
+        ):
+            with urlopen(self.base + path) as response:
+                self.assertEqual(response.status, 200)
+        with urlopen(self.base + "/__fixture__/refresh-test-reads") as response:
+            self.assertEqual(json.load(response), {"songs": 1, "lead": 1, "bandDetail": 1})
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.base + "/__fixture__/refresh-test-reads?reset=1")
+        self.assertEqual(error.exception.code, 400)
+
     def test_dense_suggestions_fixture_has_realistic_scored_rows_and_staggered_art(self):
         """The opt-in loopback case has bounded score and artwork arrival variety."""
         profile = dense_suggestions_profile()

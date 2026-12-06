@@ -63,7 +63,7 @@ not the "No score" row used for a validated empty profile.
 | 8776 | `--metadata-edge` (pinned) | Long title, seven-digit score, Shop New offer |
 | 8777 / 8778 | `--rollover-on-command --mismatched-shop-rollover` (pinned) | Old Songs / new Shop + profile / Songs 503 join (8778 = iPad, untested). `TEST_RUNNER_FST_SHOP_ROLLOVER_FIXTURE_PORT=<port>` points a rerun at a fresh listener |
 
-Diagnostics (numeric only, never IDs or payloads): `/__fixture__/last-score-query`, `/__fixture__/last-full-score-query` (only `top=25`), `/__fixture__/publication-join-reads`, `/__fixture__/syncing-profile-reads` (compare the count before and after tapping Songs' Retry; a reappearing HTTP 202 notice alone does not prove a new read).
+Diagnostics (numeric only, never IDs or payloads): `/__fixture__/last-score-query`, `/__fixture__/last-full-score-query` (only `top=25`), `/__fixture__/publication-join-reads`, `/__fixture__/syncing-profile-reads` (compare the count before and after tapping Songs' Retry; a reappearing HTTP 202 notice alone does not prove a new read). `/__fixture__/refresh-test-reads` counts catalogue, Lead rankings and the `fixture-team-1` Duos detail reads separately; compare before and after a pull to prove that refresh actually ran.
 
 Run `SongsJourneyTests/testPublicationRolloverPausesShopDerivedSongs` with a fresh
 listener for each app and device. A paused banner alone is not evidence of a

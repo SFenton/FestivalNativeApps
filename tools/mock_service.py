@@ -1028,6 +1028,7 @@ class FixtureServer(ThreadingHTTPServer):
             "shop": None, "player": None, "failedSongs": None,
         }
         self._lock = threading.Lock()
+        self._refresh_test_reads = {"songs": 0, "lead": 0, "bandDetail": 0}
         self._path_hold = threading.Condition(self._lock)
         self._notification_hold = threading.Condition(self._lock)
         self._notification_phase = "fail"
@@ -1056,6 +1057,13 @@ class FixtureServer(ThreadingHTTPServer):
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
         super().__init__(address, handler)
+
+    def refresh_test_reads(self, key: str | None = None) -> dict[str, int]:
+        """Record a targeted public read, or return counts for local refresh tests."""
+        with self._lock:
+            if key is not None:
+                self._refresh_test_reads[key] += 1
+            return self._refresh_test_reads.copy()
 
     def record_rivals_retry_read(self, scope: str) -> None:
         """Count one read in the failure fixture, independent of the hold."""
@@ -1650,11 +1658,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
         ):
             self._json(400, {"status": "forbidden_client_header"})
             return
+        if path == "/api/songs":
+            self.fixture.refresh_test_reads("songs")
+        elif path == "/api/rankings/Solo_Guitar":
+            self.fixture.refresh_test_reads("lead")
+        elif path == "/api/rankings/bands/Band_Duets" and query.get("teamKey") == ["fixture-team-1"]:
+            self.fixture.refresh_test_reads("bandDetail")
         if path == "/__fixture__/health":
             self._json(200, {
                 "ready": True, "sourceHashes": self.fixture.source_hashes,
                 "options": self.fixture.options,
             })
+        elif path == "/__fixture__/refresh-test-reads":
+            if query:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, self.fixture.refresh_test_reads())
         elif path == "/__fixture__/advance-publication":
             if query:
                 self._json(400, {"status": "invalid_fixture_query"})
