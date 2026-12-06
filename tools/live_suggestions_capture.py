@@ -125,6 +125,8 @@ SHEET_PAGE_NAMES = frozenset((
 TRANSITION_WORKLOADS = frozenset((
     "sheet-cycle", "subpage-cycle", "toggle-cycle",
 ))
+# Must match `UKPerfTouchTrace.transitionKindCode` in the in-app driver.
+TRANSITION_KIND_CODES = {"sheet-cycle": 1, "toggle-cycle": 2, "subpage-cycle": 3}
 
 
 def canonical_page(page):
@@ -479,7 +481,8 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
     """Reconstruct a perf receipt, preferring exact motion start or a bounded plan fallback."""
     if plan is not None and plan.get("workload") in TRANSITION_WORKLOADS:
         transitions, conditions = named_perf_transitions(
-            raw, pid, expected_image, expected_count=plan["action_count"]
+            raw, pid, expected_image, expected_count=plan["action_count"],
+            workload=plan["workload"],
         )
         require(len(transitions) == plan["action_count"],
                 "In-app transition receipt count mismatch.")
@@ -613,8 +616,10 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
     }
 
 
-def named_perf_transitions(raw, pid, expected_image, *, expected_count):
+def named_perf_transitions(raw, pid, expected_image, *, expected_count, workload=None):
     """Pair action windows and expose the display-condition receipt for each action."""
+    expected_kind = TRANSITION_KIND_CODES.get(workload)
+    require(workload is None or expected_kind is not None, "Unknown transition workload.")
     active = {}
     finished = []
     conditions = {}
@@ -627,11 +632,13 @@ def named_perf_transitions(raw, pid, expected_image, *, expected_count):
         message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
         if event_type == "Begin":
             match = re.fullmatch(
-                r"kind=([12]) index=(\d+) thermal=(\d) low_power=([01]) "
+                r"kind=([123]) index=(\d+) thermal=(\d) low_power=([01]) "
                 r"maximum_fps=(\d+) pose=([0-3])",
                 message,
             )
             require(match, "Invalid in-app transition begin marker.")
+            require(expected_kind is None or int(match[1]) == expected_kind,
+                    "In-app transition kind does not match the plan workload.")
             index = int(match[2])
             require(index > 0 and index not in active, "Duplicate transition begin marker.")
             active[index] = (stamp, int(match[1]))
@@ -647,7 +654,7 @@ def named_perf_transitions(raw, pid, expected_image, *, expected_count):
                 }[match[6]],
             }
             continue
-        match = re.fullmatch(r"kind=([12]) index=(\d+)", message)
+        match = re.fullmatch(r"kind=([123]) index=(\d+)", message)
         require(match, "Invalid in-app transition end marker.")
         index = int(match[2])
         started = active.pop(index, None)
@@ -1427,6 +1434,7 @@ def inapp_record(
             transitions, _ = named_perf_transitions(
                 raw, pid, expected_marker_uuid,
                 expected_count=plan["action_count"],
+                workload=plan["workload"],
             )
             page_markers = {
                 "version": 5,

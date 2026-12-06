@@ -951,7 +951,7 @@ class MarkerTests(unittest.TestCase):
         root.append(node)
         return ET.tostring(root)
 
-    def transition_export(self, image):
+    def transition_export(self, image, kind=1):
         cols = (
             "time", "process", "event-type", "name", "subsystem", "category",
             "identifier", "message", "emit-location",
@@ -961,8 +961,8 @@ class MarkerTests(unittest.TestCase):
             ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
         for stamp, event_type, identifier, message in [
             ("10", "Begin", "1",
-             "kind=1 index=1 thermal=0 low_power=0 maximum_fps=120 pose=2"),
-            ("410000000", "End", "1", "kind=1 index=1"),
+             f"kind={kind} index=1 thermal=0 low_power=0 maximum_fps=120 pose=2"),
+            ("410000000", "End", "1", f"kind={kind} index=1"),
         ]:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
                 <process><pid>12</pid></process><event-type>{event_type}</event-type>
@@ -987,6 +987,21 @@ class MarkerTests(unittest.TestCase):
             "maximum_frames_per_second": 120,
             "duo_pose": "unfolded",
         }])
+
+    def test_transition_markers_carry_each_workload_kind(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        for kind, workload in ((1, "sheet-cycle"), (2, "toggle-cycle"), (3, "subpage-cycle")):
+            with self.subTest(workload=workload):
+                transitions, _ = capture.named_perf_transitions(
+                    self.transition_export(image, kind=kind), 12, image,
+                    expected_count=1, workload=workload,
+                )
+                self.assertEqual(len(transitions), 1)
+        with self.assertRaisesRegex(capture.CaptureError, "kind does not match"):
+            capture.named_perf_transitions(
+                self.transition_export(image, kind=1), 12, image,
+                expected_count=1, workload="subpage-cycle",
+            )
 
     def test_suggestions_loading_metrics_are_bounded_and_anonymous(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"

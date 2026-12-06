@@ -1638,6 +1638,7 @@ enum UKPerfTouchTrace {
         switch kind {
         case "sheet-cycle": 1
         case "toggle-cycle": 2
+        case "subpage-cycle": 3
         default: 0
         }
     }
