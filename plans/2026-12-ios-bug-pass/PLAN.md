@@ -214,16 +214,27 @@ Owner: perf harness (`UIKit/Perf`, `tools/ios_flick_ab.sh`, `tools/uikit_perf.py
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| R1 Nav chrome & rails | pending | pending | pending | |
-| R2 Page-tool styling | pending | pending | pending | |
-| R3 Modal shell + Filter | pending | pending | pending | |
-| R4 Sort + row parity | pending | pending | pending | |
-| R5 Notifications | pending | pending | pending | |
-| R6 Leaderboards/Rivals | pending | pending | pending | |
-| R7 Settings/scroll/flyout | pending | pending | pending | |
-| R8 Perf & loading | pending | pending | pending | |
+| R1 Nav chrome & rails | done ([R1](research/R1.md)) | pending | pending | |
+| R2 Page-tool styling | done ([R2](research/R2.md)) | pending | pending | |
+| R3 Modal shell + Filter | done ([R3](research/R3.md)) | pending | pending | |
+| R4 Sort + row parity | done ([R4](research/R4.md)) | pending | pending | |
+| R5 Notifications | done ([R5](research/R5.md)) | pending | pending | |
+| R6 Leaderboards/Rivals | done ([R6](research/R6.md)) | pending | pending | |
+| R7 Settings/scroll/flyout | done ([R7](research/R7.md)) | pending | pending | |
+| R8 Perf & loading | done ([R8](research/R8.md)) | pending | pending | |
 
 ---
+
+### Orchestrator decisions (2026-12-06, after research)
+
+- **Waves:** I1 = R2 then R1 (one agent: shared chrome files); I2 = R3; I3 = R4 (rebases onto R3's shell for the sort `build()`); I4 = R5; I5 = R6; I6 = R7; I7 = R8. Each in its own worktree; orchestrator merges in order R5 → R3 → R4 → R2/R1 → R6 → R7 → R8.
+- **R3 D4:** sub-pages show Back only (HIG Sheets/Modality). **D5:** one "Scores & Full Combos" heading. The owner asked for the word "General" to go: the first sticky heading is **"Song Details"**.
+- **R7.1 widened (pattern first):** no visible selected-row highlight in *any* split master list (Settings, Rivals, Leaderboards, Song Detail via `UKSplitSelection`); keep the `.selected` accessibility trait.
+- **R7.5:** keep the leading flyout on Duo (not a modal).
+- **R4.2-D3:** keep web's missing-scores ordering; fix `pages/songs/spec.md` text.
+- **R8.1:** the post-filter top-up is approved as a documented design decision in `pages/suggestions/ios.md`.
+- **R2.3:** Apple-only change from gold-when-active to neutral default / blue-fill active; Android/Windows follow-up issues to be filed with R4.3's.
+- **R6.1:** keep two columns, one card per row; requires the leaderboards p99 gate.
 
 ## 4. Answers to the owner's questions
 
@@ -232,3 +243,4 @@ _Filled in from the research docs._
 ## 5. Log
 
 - 2026-12-06 — Plan written; research wave launched.
+- 2026-12-06 — All 8 research docs landed; implementation wave launched.
