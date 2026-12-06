@@ -3530,7 +3530,7 @@
       "title": "Row text",
       "status": "current",
       "doc": ".agents/patterns/row-text.md",
-      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27); SwiftUI rows, Android and Windows are unchanged.",
+      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. A stacked title with more-compressible siblings may opt into UKRowLabel.keepsVerticalSize so a short row clips padding, not its title. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27); SwiftUI rows, Android and Windows are unchanged.",
       "keywords": [
         "row text",
         "tail ellipsis",

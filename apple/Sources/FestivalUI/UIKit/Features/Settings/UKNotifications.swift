@@ -466,6 +466,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
         [title, message, flags].forEach(texts.addArrangedSubview)
         texts.axis = .vertical
         texts.spacing = 4
+        title.keepsVerticalSize = true
         message.lineBreakStrategy = []
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false

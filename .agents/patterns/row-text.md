@@ -20,7 +20,9 @@ Status: **current**, 2026-11-27. Provenance: owner performance decision (no issu
    `UKFont.isAccessibilitySize` threshold already used by each row, `UKRowLabel`
    switches to unlimited lines and word wrapping. Layout, estimated height and
    reuse behaviour stay with the row's existing plan, including detached
-   collection-cell measurement.
+   collection-cell measurement. A row whose title shares a vertical stack with
+   compressible siblings sets `UKRowLabel.keepsVerticalSize`, so a short row clips
+   padding instead of its title (Notifications, 2026-12 R5).
 3. **R3. Accessibility receives the whole string.** A visually truncated label
    keeps the complete `accessibilityLabel`; combined row controls continue to
    speak one full name in their reading order. Player names use a tail ellipsis,
@@ -50,6 +52,15 @@ A 30 fps marquee cap reduced the rest GPU figure from 35% to 16% on the physical
 Duo but the owner chose not to ship the cap. Song identity remains one tap away
 through the still-marqueeing song header.
 
+**Agent decision (R5, 2026-12-06): required-priority title height is an
+opt-in.** Options were A, give a `UKRowLabel` opt-in to `.required` vertical
+compression resistance; B, lower sibling compression-resistance per row; or C,
+restore `UKMarqueeLabel` for notification titles. A keeps title legibility,
+clips the row's expendable padding when constraints conflict and leaves every
+other `UKRowLabel` consumer on row-text's existing priority. It follows the HIG
+Layout recommendation to let text grow at larger sizes (**should**) without
+reintroducing marquee compositor work. Owner may override.
+
 ## Canonical implementation
 
 | Platform | Component |
@@ -62,6 +73,9 @@ UIKit consumers: Songs and Shop rows, all ranking/score rows, Global Search,
 Notifications, Rivals and Suggestions, band/member rows, the drawer's selected
 player, and the non-song page/title/gallery examples previously using
 `UKMarqueeLabel`.
+
+`UKRowLabel.keepsVerticalSize` is additive and default-off; only a row-title that
+shares a stack with more compressible content opts in.
 
 ## Guards (`tools/pattern_guard.py`)
 

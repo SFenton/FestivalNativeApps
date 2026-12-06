@@ -1437,6 +1437,42 @@ struct UIKitLayoutReuseTests {
         }
     }
 
+    @Test("Notification title keeps one line in a short row")
+    func notificationTitleKeepsItsLineWhenTheCellIsShort() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
+        cell.configure(
+            notification: notificationChipFixture(chipCount: 6, grouped: false),
+            isUnread: true,
+            session: session
+        ) {}
+        let fittedHeight = fitNotificationCell(cell, width: 320)
+        let title = try #require(descendants(of: UKRowLabel.self, in: cell).first)
+
+        cell.frame.size.height = fittedHeight - 20
+        cell.bounds.size.height = fittedHeight - 20
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        #expect(title.bounds.height + 0.5 >= title.font.lineHeight)
+        #expect(title.contentCompressionResistancePriority(for: .vertical) == .required)
+    }
+
+    @Test("Row-label line behavior is idempotent during layout")
+    func rowLabelLineBehaviorIsIdempotent() {
+        let label = UKRowLabel("A title")
+        label.bounds.size = CGSize(width: 200, height: 24)
+        label.layoutIfNeeded()
+        let writes = label.debugLineBehaviorWriteCount
+
+        label.setNeedsLayout()
+        label.layoutIfNeeded()
+        label.setNeedsLayout()
+        label.layoutIfNeeded()
+
+        #expect(label.debugLineBehaviorWriteCount == writes)
+    }
+
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
     func notificationReuseCollisionsMatchFreshCells() throws {
         var pool = UKIdentityReusePool<String>(identifierPrefix: "UKNotificationCell", capacity: 60)
