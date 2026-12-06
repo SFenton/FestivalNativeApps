@@ -2113,6 +2113,44 @@ struct UIKitLayoutReuseTests {
         #expect(reusedRankConstraintAgain === originalRankConstraint)
     }
 
+    @Test("Anonymous ranking rows reserve an invisible chevron slot")
+    func anonymousRankingRowKeepsColumnsAlignedAndReadOnly() {
+        let frame = CGRect(x: 0, y: 0, width: 360, height: 56)
+        let linked = UKRankingRowView(frame: frame)
+        let anonymous = UKRankingRowView(frame: frame)
+        let columns = rankingColumns(rating: "9,999")
+        let entry = AccountRankingEntry(
+            accountId: "", displayName: nil, songsPlayed: 10, totalChartedSongs: 20,
+            coverage: 0.5, rawSkillRating: 9_999, adjustedSkillRating: 9_999,
+            adjustedSkillRank: 1, weightedRating: 9_999, weightedRank: 1,
+            fcRate: 0.5, fcRateRank: 1, totalScore: 9_999, totalScoreRank: 1,
+            maxScorePercent: 0.9, maxScorePercentRank: 1, avgAccuracy: 990_000,
+            fullComboCount: 4, avgStars: 5, bestRank: 1, avgRank: 1,
+            rawMaxScorePercent: nil, rawWeightedRating: nil
+        )
+        linked.apply(rankingModel(columns: columns))
+        anonymous.apply(UKRankingRowModels.account(
+            entry: entry, metric: .totalscore, isSelected: false, columns: columns
+        ))
+        linked.layoutIfNeeded()
+        anonymous.layoutIfNeeded()
+
+        #expect(abs(
+            linked.debugSongsLabel.convert(linked.debugSongsLabel.bounds, to: linked).maxX
+                - anonymous.debugSongsLabel.convert(anonymous.debugSongsLabel.bounds, to: anonymous).maxX
+        ) <= 0.5)
+        #expect(abs(
+            linked.debugRatingLabel.convert(linked.debugRatingLabel.bounds, to: linked).maxX
+                - anonymous.debugRatingLabel.convert(anonymous.debugRatingLabel.bounds, to: anonymous).maxX
+        ) <= 0.5)
+        #expect(anonymous.debugChevron.superview === anonymous.debugLineViews.last?.superview)
+        #expect(anonymous.debugChevron.alpha == 0)
+        #expect(!anonymous.debugChevron.isHidden)
+        #expect(!anonymous.accessibilityTraits.contains(.button))
+        #expect(anonymous.accessibilityTraits.contains(.staticText))
+        #expect(anonymous.accessibilityHint == "Profile unavailable")
+    }
+
     @Test("A changed songs structure rebuilds once and keeps the hidden songs value")
     func rankingRowChangedStructurePreservesAccessibility() {
         UIKitLayoutCostProbe.beginTesting()

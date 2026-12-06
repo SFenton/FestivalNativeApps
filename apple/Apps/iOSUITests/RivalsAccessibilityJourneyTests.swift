@@ -59,15 +59,22 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
                        "one named page gate opens")
         if spinner.exists, !row.exists {
             XCTAssertEqual(app.activityIndicators.count, 1, "the hub has one busy control")
-            XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "section headings wait for the page gate")
+            XCTAssertFalse(
+                app.descendants(matching: .any)["fst.rivals.section.song-rivals"].exists,
+                "section headings wait for the page gate"
+            )
         }
 
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "Rivals lists a rival")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
-        let songHeading = app.staticTexts["Song Rivals"]
-        let leaderboardHeading = app.staticTexts["Leaderboard Rivals"]
+        let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
+        let instrumentHeading = app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+        let leaderboardHeading = app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
         XCTAssertTrue(songHeading.exists, "Song Rivals heads the first section")
-        XCTAssertTrue(leaderboardHeading.exists, "Leaderboard Rivals follows it")
+        XCTAssertTrue(instrumentHeading.exists, "Instrument Rivals follows common and combo")
+        XCTAssertTrue(leaderboardHeading.exists, "Leaderboard Rivals follows instruments")
+        XCTAssertLessThan(songHeading.frame.minY, instrumentHeading.frame.minY)
+        XCTAssertLessThan(instrumentHeading.frame.minY, leaderboardHeading.frame.minY)
         XCTAssertLessThan(songHeading.frame.maxY, row.frame.minY, "the Song Rivals heading reads before its rows")
         XCTAssertLessThan(
             row.frame.minY, leaderboardHeading.frame.minY,

@@ -18,7 +18,7 @@ class UKRivalsPageViewController:
     /// The context the page was created in.
     let context: UKContext
     /// The page's scroll view; hidden while a full-page state shows.
-    let scrollView = UIScrollView()
+    let scrollView: UIScrollView
     /// The page's vertical content column.
     let column = UIStackView()
     /// Observations that end with the page.
@@ -54,6 +54,13 @@ class UKRivalsPageViewController:
     /// - Parameter context: The context it was created in.
     init(context: UKContext) {
         self.context = context
+        self.scrollView = UIScrollView()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(context: UKContext, scrollView: UIScrollView) {
+        self.context = context
+        self.scrollView = scrollView
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -76,18 +83,20 @@ class UKRivalsPageViewController:
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        column.axis = .vertical
-        column.spacing = columnSpacing
-        column.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(column)
         placeScrollView(in: view)
-        let content = scrollView.contentLayoutGuide
-        NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: content.leadingAnchor), column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            column.topAnchor.constraint(equalTo: content.topAnchor, constant: columnInsets.top),
-            column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -columnInsets.bottom),
-            column.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-        ])
+        if !(scrollView is UICollectionView) {
+            column.axis = .vertical
+            column.spacing = columnSpacing
+            column.translatesAutoresizingMaskIntoConstraints = false
+            scrollView.addSubview(column)
+            let content = scrollView.contentLayoutGuide
+            NSLayoutConstraint.activate([
+                column.leadingAnchor.constraint(equalTo: content.leadingAnchor), column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                column.topAnchor.constraint(equalTo: content.topAnchor, constant: columnInsets.top),
+                column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -columnInsets.bottom),
+                column.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            ])
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = self.session.selectedPlayer?.accountId
@@ -385,7 +394,9 @@ class UKRivalsPageViewController:
 
     private func publishQuickLinks() {
         guard let quickLinks else { return }
-        let ordered = quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }
+        let ordered = scrollView is UICollectionView
+            ? quickLinkEntries
+            : quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }
         quickLinks.discover(ordered.map(\.section))
     }
 

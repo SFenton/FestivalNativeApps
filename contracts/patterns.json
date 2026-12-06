@@ -498,7 +498,7 @@
       "title": "Section headers",
       "status": "current",
       "doc": ".agents/patterns/section-headers.md",
-      "summary": "Section titles are white Title Case level-two headings above material cards; pinned Songs titles block row bleed at the live pin edge, reveal decorative artwork when allowed and become opaque for accessibility settings, take over without a jump and push one-for-one without overlap, the list end lets the last push finish, Songs titles its sections in every sort, A–Z included, and side-by-side card headers share their row's height so titles and cards start on one line.",
+      "summary": "Section titles are white Title Case level-two headings above material cards; pinned Songs titles and the Rivals hub's native collection supplementaries block row bleed at the live pin edge, reveal decorative artwork when allowed and become opaque for accessibility settings, take over without a jump and push one-for-one without overlap, the list end lets the last push finish, Songs titles its sections in every sort, A–Z included, and side-by-side card headers share their row's height so titles and cards start on one line.",
       "keywords": [
         "section header",
         "section title",
@@ -572,6 +572,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
             "symbol": "UKModalSectionHeader"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
+            "symbol": "UKPinnedSectionHeaderView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "symbol": "UKRivalsHubSection"
           }
         ],
         "android": [
@@ -624,10 +632,24 @@
             "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift",
-            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift"
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift"
           ],
           "debt": [],
           "message": "Pinned Songs header rendering belongs to SongsSectionBar (UIKit port: UKSongsSectionBar, owned by UKSongsViewController) (section-headers R4)."
+        },
+        {
+          "id": "apple-uikit-pinned-rivals-header",
+          "glob": "apple/**/*.swift",
+          "regex": "UKPinnedSectionHeaderView",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift"
+          ],
+          "debt": [],
+          "message": "Rivals sticky headings use the shared UKPinnedSectionHeaderView; UKRivalsSectionLayoutTests owns its accessible-heading guard (section-headers R7, R6.5)."
         },
         {
           "id": "android-sticky-header",
@@ -704,7 +726,8 @@
           "profile-selection"
         ],
         "pages": [
-          "songs"
+          "songs",
+          "rivals"
         ]
       },
       "supersedes": [],
@@ -968,7 +991,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations.",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1053,6 +1076,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
             "symbol": "ukRefreshPageTitlePlacement"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "symbol": "UKPaneTitleView"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
@@ -1301,6 +1328,18 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-pane-title",
+          "glob": "apple/**/*.swift",
+          "regex": "UKPaneTitleView",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift",
+            "apple/Tests/FestivalUITests/UKPaneTitleTests.swift"
+          ],
+          "debt": [],
+          "message": "Visible-pane centring lives in UKPaneTitleView and UKPaneTitleTests, replacing rather than duplicating the native title."
+        },
         {
           "id": "apple-tab-accessory",
           "glob": "apple/Sources/**/*.swift",
@@ -1820,7 +1859,7 @@
       "title": "Leaderboard row",
       "status": "current",
       "doc": ".agents/patterns/leaderboard-row.md",
-      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; SwiftUI, Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant retained for SwiftUI/macOS but superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards, Full Rankings, Band Rankings and Song Detail band previews draw a page's rows in one card with separators (the web keeps a card per row), extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (in-card GroupedRows slices, View All inside the card), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594).",
+      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; SwiftUI, Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant retained for SwiftUI/macOS but superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards and one-column Full/Band Rankings draw page rows in one card with separators (wide UIKit boards draw one card per row, R6.1), while anonymous rows reserve an invisible chevron so fixed columns align, extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (in-card GroupedRows slices, View All inside the card), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594).",
       "keywords": [
         "leaderboard",
         "ranking",
@@ -1988,6 +2027,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
             "symbol": "UKBoardMaterialDecorationView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "symbol": "rowsAreCards"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift",
+            "symbol": "UKRankingRowView"
           }
         ],
         "android": [
@@ -2152,6 +2199,18 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-row-card-or-chevron-slot",
+          "glob": "apple/**/*.swift",
+          "regex": "rowsAreCards|debugChevron",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift",
+            "apple/Tests/FestivalUITests/UIKitLayoutReuseTests.swift"
+          ],
+          "debt": [],
+          "message": "Wide boards use UKBoardView.rowsAreCards and read-only fitted rows reserve the chevron slot; UKBoardMaterialTests/UIKitLayoutReuseTests guard R6.1/R6.4."
+        },
         {
           "id": "apple-no-toolbar-pager",
           "glob": "apple/Sources/**/*.swift",
@@ -4765,7 +4824,7 @@
       "title": "Wide columns",
       "status": "current",
       "doc": ".agents/patterns/wide-columns.md",
-      "summary": "Page rows and cards show in two columns only in wide landscape windows (iPad landscape, iPhone Duo unfolded landscape, a wide Mac surface), row-major under full-width headings (pages of unequal section cards such as the Mac Settings window panes flow column by column in balanced columns; the Settings page on iPad, iPhone Duo and Android tablets/foldables is a list/detail split instead, split-panes R6, owner-approved #371), meeting at the Duo hinge in book pose and at the free content area's midpoint when fully unfolded (owner-approved, #361), reflowing without reloading; portrait, compact windows and (for Settings) accessibility text sizes keep one column; the Item Shop list pairs its rows (its card grid keeps its own even-column policy); full-width leaderboards pair rank rows row-major under one full-width pinned row and pager, while split sub-pages stay one column. UIKit Compete puts all Leaderboards cards before the Rivals heading and cards, with each section's grid independently using up to two columns (R9). UIKit Profile and Statistics instrument cards also require their charts to fit the measured column widths at the active text size (R10). Owner-approved Android variant (#581): Android Songs shows two row-major columns in any landscape window or across a vertical fold with room for two 320 dp columns (no height-class gate), one column in portrait, at large text or under TalkBack, and no longer splits list/detail (a tap pushes Song Detail). Windows (#653) uses a width threshold for landscape: two row-major columns when the window is at least 1008 epx (Fluent's large breakpoint) with two 320 epx columns, below 150% text (Profile instrument sections, Suggestions cards), and its Item Shop grid fills wide windows with columns of at least 200 epx.",
+      "summary": "Page rows and cards show in two columns only in wide landscape windows (iPad landscape, iPhone Duo unfolded landscape, a wide Mac surface), row-major under full-width headings (pages of unequal section cards such as the Mac Settings window panes flow column by column in balanced columns; the Settings page on iPad, iPhone Duo and Android tablets/foldables is a list/detail split instead, split-panes R6, owner-approved #371), meeting at the Duo hinge in book pose and at the free content area's midpoint when fully unfolded (owner-approved, #361), reflowing without reloading; portrait, compact windows and (for Settings) accessibility text sizes keep one column; the Item Shop list pairs its rows (its card grid keeps its own even-column policy); full-width leaderboards pair rank rows row-major under one full-width pinned row and pager, and UIKit gives every paired row its own card so the pairs read across while split sub-pages stay one column. UIKit Compete puts all Leaderboards cards before the Rivals heading and cards, with each section's grid independently using up to two columns (R9). UIKit Profile and Statistics instrument cards also require their charts to fit the measured column widths at the active text size (R10). Owner-approved Android variant (#581): Android Songs shows two row-major columns in any landscape window or across a vertical fold with room for two 320 dp columns (no height-class gate), one column in portrait, at large text or under TalkBack, and no longer splits list/detail (a tap pushes Song Detail). Windows (#653) uses a width threshold for landscape: two row-major columns when the window is at least 1008 epx (Fluent's large breakpoint) with two 320 epx columns, below 150% text (Profile instrument sections, Suggestions cards), and its Item Shop grid fills wide windows with columns of at least 200 epx.",
       "keywords": [
         "two column",
         "two-column",
@@ -4831,6 +4890,10 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
             "symbol": "ShopScreen"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "symbol": "rowsAreCards"
           }
         ],
         "android": [
@@ -4898,7 +4961,18 @@
           "shop"
         ]
       },
-      "guards": [],
+      "guards": [
+        {
+          "id": "apple-wide-board-row-cards",
+          "glob": "apple/**/*.swift",
+          "regex": "rowsAreCards",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift"
+          ],
+          "debt": [],
+          "message": "Wide UIKit boards use UKBoardView.rowsAreCards; UKBoardMaterialTests and WideBoardColumnsJourneyTests keep each row-major pair as individual cards."
+        }
+      ],
       "supersedes": [],
       "issues": [
         350,
@@ -4981,6 +5055,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift",
             "symbol": "UKRootChrome"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "symbol": "UKPaneTitleView"
           }
         ],
         "android": [

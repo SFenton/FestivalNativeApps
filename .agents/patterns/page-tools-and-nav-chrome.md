@@ -196,7 +196,17 @@ Agent decision (#602, 2026-10-10; owner may override with `/choose`). R18 keeps 
 
 ### Agent decision: Full Rankings under the native rail
 
-Keep the native pane title in loading, success and error states (R14). A placeholder with a late icon heading leaves the pane unnamed while loading; a native title plus the same in-content heading names it twice. Use only the system title on the rail, keep the current instrument's artwork in its native switcher, and keep a combo's decorative icon row in content (R18). Horizontal chrome keeps the instrument heading and its compact scrolled copy. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) recommends a useful title to confirm location; [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo) recommends preserving hierarchy and access without overriding default bar placement.
+On vertical bars the bar title is `UKPaneTitleView`: the current instrument's
+icon before the title (owner, R6.3), centred on the pane's visible span (owner,
+R6.2). It is the one title element across loading, success and error; the combo
+board stays text only, with its decorative icon row in content. A title view
+that replaces, rather than duplicates, the system title is allowed by R14 and
+R30. Horizontal chrome keeps the instrument heading and its compact scrolled
+copy. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)
+recommends a useful title to confirm location; [HIG Designing for iPhone
+Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+recommends preserving hierarchy and access without overriding default bar
+placement.
 
 ### Agent decision: Android drawer pages open under their tab (#610)
 
@@ -254,6 +264,9 @@ Agent decision (#639, 2026-10-14; owner may override with `/choose`). Question: 
 ## Guards (tools/pattern_guard.py)
 
 - `page-tools-and-nav-chrome/apple-tab-accessory` (R28, #632: no tab-bar accessory anywhere; iPhone page tools float through `FloatingPageToolsBar`)
+- `page-tools-and-nav-chrome/apple-uikit-pane-title`: `UKPaneTitleTests` keeps `UKPaneTitleView` centred on the visible pane,
+  clamped beside bar items and exposed as one header; the XCUITest
+  `DuoSplitPaneTitleJourneyTests` verifies the real rail geometry.
 - `page-tools-and-nav-chrome/apple-menu-bar-page-tools` (R28, #633: menu items only in the Mac and UIKit menu adapters, backed by the front page's command state)
 - `page-tools-and-nav-chrome/apple-title-display-mode` (R28, #632: pages use `festivalTitleDisplayMode(_:)`, so iPhone titles stay leading)
 - `page-tools-and-nav-chrome/android-floating-toolbar`

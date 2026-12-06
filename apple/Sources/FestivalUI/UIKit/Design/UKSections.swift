@@ -68,6 +68,113 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     }
 }
 
+// MARK: - Pinned section header
+
+/// A native collection supplementary that keeps ``UKSectionHeaderView``'s heading
+/// semantics and hinge lane while UIKit performs the sticky handoff.
+@MainActor
+final class UKPinnedSectionHeaderView: UICollectionReusableView {
+    /// Collection reusable-view kind.
+    static let kind = "UKPinnedSectionHeader"
+    private let horizontalInset: CGFloat = 16
+    private let topInset: CGFloat = 8
+    private let bottomInset: CGFloat = 2
+    private var heading: UKSectionHeaderView?
+    private var paintObserver: UKAccessibilityObserver?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        isAccessibilityElement = true
+        accessibilityTraits = .header
+        paintObserver = UKAccessibilityObserver { [weak self] in self?.refreshPaint() }
+        registerForTraitChanges(
+            [UITraitAccessibilityContrast.self, UITraitPreferredContentSizeCategory.self]
+        ) { (self: UKPinnedSectionHeaderView, _) in
+            self.refreshPaint()
+            self.setNeedsLayout()
+        }
+        refreshPaint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Binds a reusable pinned heading.
+    ///
+    /// - Parameters:
+    ///   - title: Heading text.
+    ///   - identifier: Accessibility identifier.
+    ///   - hingeProvider: Active fold in window coordinates.
+    func configure(
+        title: String, identifier: String,
+        hingeProvider: @escaping () -> CGRect?
+    ) {
+        heading?.removeFromSuperview()
+        let next = UKSectionHeaderView(title, identifier: nil, hingeProvider: hingeProvider)
+        next.translatesAutoresizingMaskIntoConstraints = true
+        next.accessibilityElementsHidden = true
+        addSubview(next)
+        heading = next
+        accessibilityLabel = title
+        accessibilityIdentifier = identifier
+        refreshPaint()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let heading else { return }
+        heading.frame = CGRect(
+            x: horizontalInset, y: topInset,
+            width: max(0, bounds.width - horizontalInset * 2),
+            height: max(0, bounds.height - topInset - bottomInset)
+        )
+        heading.prepare(width: heading.bounds.width)
+    }
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let heading else { return super.accessibilityFrame }
+            return UIAccessibility.convertToScreenCoordinates(heading.bounds, in: heading)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        heading?.removeFromSuperview()
+        heading = nil
+        accessibilityLabel = nil
+        accessibilityIdentifier = nil
+    }
+
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
+        let width = max(0, attributes.size.width - horizontalInset * 2)
+        let height = heading?.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height ?? 20
+        attributes.size.height = ceil(height) + topInset + bottomInset
+        return attributes
+    }
+
+    private func refreshPaint() {
+        let opaque = UKSongsSectionBar.usesOpaquePaint(
+            systemReduceTransparency: UKAccessibility.systemReduceTransparency,
+            systemIncreasedContrast: UKAccessibility.systemIncreasedContrast(traitCollection),
+            lessTransparency: UKAccessibility.lessTransparency,
+            moreContrast: UKAccessibility.moreContrast,
+            glassAvailable: FestivalGlassSurface.glassAvailable
+        )
+        backgroundColor = opaque ? BrandUIColors.appBackground : .clear
+    }
+}
+
 // MARK: - View All
 
 /// The trailing "View All" push beside a section title (``SectionViewAllLink``): a 44 x 44
