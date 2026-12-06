@@ -77,6 +77,17 @@ player, and the non-song page/title/gallery examples previously using
 `UKRowLabel.keepsVerticalSize` is additive and default-off; only a row-title that
 shares a stack with more compressible content opts in.
 
+### R5 self-sizing stack audit
+
+| Consumer | Shape | `keepsVerticalSize` |
+|---|---|---|
+| Notifications | Title over a required-height message/flags stack | yes |
+| Global Search song result | Title/subtitle have equal vertical priorities in one card stack | no |
+| Suggestions song row | Compact manual layout; fallback title/subtitle stack has equal vertical priorities | no |
+| Leaderboard ranking row | Manual horizontal columns; accessibility switches to a non-`UKRowLabel` wrapping name | no |
+| Band member rows | Horizontal name/icon line | no |
+| Find Rival result | Horizontal symbol/name line with a 44 pt button minimum | no |
+
 ## Guards (`tools/pattern_guard.py`)
 
 - `row-text/uikit-marquee-song-header-only`: direct `UKMarqueeLabel(` calls are
