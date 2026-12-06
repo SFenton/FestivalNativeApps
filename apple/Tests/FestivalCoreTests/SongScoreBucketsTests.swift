@@ -264,12 +264,12 @@ private func sortBucketSong(max: Int? = 100_000, intensity: Double? = 2) throws 
             latestPlayed: nil, chart: chart, mode: mode, now: now
         )
     }
-    #expect(try bucket(fields: #""sc":100,"acc":100"#, mode: .percentage).key == "100")
-    #expect(try bucket(fields: #""sc":100,"acc":99"#, mode: .percentage).key == "99")
-    #expect(try bucket(fields: #""sc":100,"acc":98"#, mode: .percentage).key == "98")
-    #expect(try bucket(fields: #""sc":100,"acc":95"#, mode: .percentage).key == "95")
-    #expect(try bucket(fields: #""sc":100,"acc":90"#, mode: .percentage).key == "90")
-    #expect(try bucket(fields: #""sc":100,"acc":89.9"#, mode: .percentage).key == "lt90")
+    #expect(try bucket(fields: #""sc":100,"acc":1000"#, mode: .percentage).key == "100")
+    #expect(try bucket(fields: #""sc":100,"acc":990"#, mode: .percentage).key == "99")
+    #expect(try bucket(fields: #""sc":100,"acc":980"#, mode: .percentage).key == "98")
+    #expect(try bucket(fields: #""sc":100,"acc":950"#, mode: .percentage).key == "95")
+    #expect(try bucket(fields: #""sc":100,"acc":900"#, mode: .percentage).key == "90")
+    #expect(try bucket(fields: #""sc":100,"acc":899"#, mode: .percentage).key == "lt90")
     #expect(try bucket(fields: #""sc":100"#, mode: .percentage).key == "no-score")
     #expect(try bucket(fields: #""sc":100,"fc":true"#, mode: .hasFC).spoken == "Full combo")
     #expect(try bucket(fields: #""sc":100,"sn":0"#, mode: .season).key == "no-season")

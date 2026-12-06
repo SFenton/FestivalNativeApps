@@ -262,7 +262,7 @@ public struct SongScoreSection: Identifiable, Sendable {
             guard let accuracy = score?.accuracy, accuracy.isFinite, accuracy > 0 else {
                 return ("no-score", "No Score", "No Score")
             }
-            let percent = accuracy / 1_000
+            let percent = accuracy / 10_000
             switch percent {
             case 100...: return ("100", "100%", "100 percent")
             case 99...: return ("99", "99%", "99 percent")
