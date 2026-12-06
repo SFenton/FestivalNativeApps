@@ -2128,10 +2128,14 @@ struct UIKitLayoutReuseTests {
             fullComboCount: 4, avgStars: 5, bestRank: 1, avgRank: 1,
             rawMaxScorePercent: nil, rawWeightedRating: nil
         )
-        linked.apply(rankingModel(columns: columns))
-        anonymous.apply(UKRankingRowModels.account(
+        let anonymousModel = UKRankingRowModels.account(
             entry: entry, metric: .totalscore, isSelected: false, columns: columns
-        ))
+        )
+        var linkedModel = anonymousModel
+        linkedModel.showsChevron = true
+        linkedModel.opensSomething = true
+        linked.apply(linkedModel)
+        anonymous.apply(anonymousModel)
         linked.layoutIfNeeded()
         anonymous.layoutIfNeeded()
 
