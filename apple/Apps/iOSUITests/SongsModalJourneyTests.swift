@@ -215,6 +215,34 @@ final class SongsModalJourneyTests: XCTestCase {
         try checkSortDirection(size: Self.ax5)
     }
 
+    /// The painted direction thumb still identifies the selected choice after reopening.
+    @MainActor
+    func testSortDirectionThumbAfterReopening() throws {
+        continueAfterFailure = false
+        let app = launchSongs()
+        defer { app.terminate() }
+        ShellUITestSupport.tapToolbarItem("fst.songs.sort", overflowLabels: ["Sort"], in: app)
+        SongsUITestSupport.revealSortReset(in: app).tap()
+        let ascending = app.buttons["fst.songs.sort.direction.ascending"]
+        let descending = app.buttons["fst.songs.sort.direction.descending"]
+        SongsUITestSupport.revealSortControl(descending, in: app)
+        descending.tap()
+        app.buttons["fst.songs.sort.done"].tap()
+        ShellUITestSupport.tapToolbarItem("fst.songs.sort", overflowLabels: ["Sort"], in: app)
+        SongsUITestSupport.revealSortControl(descending, in: app)
+        XCTAssertTrue(descending.isSelected)
+        let window = app.windows.firstMatch
+        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window.frame)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.frame.width))
+        let purple: ButtonFillPixels.Classifier = { red, green, blue in
+            red > 90 && red > green + 40 && blue > green + 60
+        }
+        let selected = try XCTUnwrap(pixels.fraction(in: descending.frame.insetBy(dx: 4, dy: 4), matching: purple))
+        let unselected = try XCTUnwrap(pixels.fraction(in: ascending.frame.insetBy(dx: 4, dy: 4), matching: purple))
+        SongsUITestSupport.record(app, name: "songs-sort-direction-reopened")
+        XCTAssertGreaterThan(selected, unselected + 0.25, "The purple thumb must follow the selected direction")
+    }
+
     /// The Filter and Year remain readable, reachable and auditable at AX5.
     @MainActor
     func testFilterAndYearAtLargestText() throws {
@@ -252,6 +280,39 @@ final class SongsModalJourneyTests: XCTestCase {
         XCTAssertTrue(RecognizedText.showsWhole(toggle.label, in: painted.text), "\(painted)")
         SongsUITestSupport.record(app, name: "songs-individual-charts-ax5")
         try auditSheet(app, form: app.collectionViews["fst.songs.filter.form"], name: "Individual Charts AX5")
+    }
+
+    /// The visible switch stays inside its card when its label wraps at AX5.
+    @MainActor
+    func testIndividualChartsSwitchFitsAtLargestText() throws {
+        continueAfterFailure = false
+        let app = launchSongs(profile: true, size: Self.ax5)
+        defer { app.terminate() }
+        openCleanFilter(app)
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.individual", title: "Individual Charts", in: app
+        )
+        let id = "fst.songs.filter.score.chart.Solo_Guitar.missingScores"
+        let toggle = app.switches[id]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertEqual(toggle.label, "Missing Lead Scores")
+        let cell = app.cells.containing(.switch, identifier: id).firstMatch
+        XCTAssertTrue(cell.exists, "The chart switch must belong to a form card")
+        let window = app.windows.firstMatch
+        let image = try SongsUITestSupport.uprightDuoBitmap(app.screenshot(), window: window.frame)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.frame.width))
+        let edge = CGRect(x: cell.frame.maxX - 5, y: toggle.frame.midY - 5, width: 3, height: 10)
+        let sampleX = Int(edge.midX * pixels.scale)
+        let sampleY = Int((edge.midY + 22) * pixels.scale)
+        XCTAssertTrue((0..<pixels.width).contains(sampleX) && (0..<pixels.height).contains(sampleY))
+        let offset = (sampleY * pixels.width + sampleX) * 4
+        let background = (0..<3).map { Int(pixels.pixels[offset + $0]) }
+        let foreground = try XCTUnwrap(pixels.fraction(in: edge) { red, green, blue in
+            max(abs(red - background[0]), abs(green - background[1]), abs(blue - background[2])) > 25
+        })
+        SongsUITestSupport.record(app, name: "songs-individual-chart-switch-ax5")
+        XCTAssertLessThan(foreground, 0.1, "The switch must not run into the card's right edge")
     }
 
     /// The iPad's sheet keyboard shortcuts return to the root and close a sub-page.
