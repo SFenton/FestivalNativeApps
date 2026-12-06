@@ -42,6 +42,8 @@ struct SongRowPresentation {
     let isShopRow: Bool
     /// Score-field order (``MetadataField/songRowOrder(independent:saved:)``).
     let fieldOrder: [MetadataField]
+    /// Effective, provenance-safe sort; saved paused choices never reorder a row.
+    var sortMode: SongSortMode = .title
     /// Review-only guides use the catalogue and artwork, not the selected identity.
     var showsProfile = true
 
@@ -60,9 +62,12 @@ struct SongRowPresentation {
         guard selectedBand != nil, bandScoreDataCurrent,
               let entry = session.selectedBandScores[song.songId], entry.score > 0,
               let fields = try? SongProfileCardPolicy.bandFields(
-                  for: entry, currentSeason: currentSeason, visibility: metadata
+                    for: entry, currentSeason: currentSeason, visibility: metadata,
+                    sortMode: sortMode
               ), !fields.isEmpty else { return nil }
-        return SongProfileCardPolicy.reordered(fields, by: fieldOrder)
+        return SongRowFieldOrder.order(
+              fields, settingsOrder: fieldOrder, sortMode: sortMode
+        )
     }
 
     /// Whether the row shows per-chart status chips instead of score text.
@@ -102,14 +107,32 @@ struct SongRowPresentation {
 
     /// The structured score's ordered fields (or the projection's failure).
     var structuredFields: Result<[SongMetadataField], Error>? {
-        guard let structuredScore else { return nil }
-        return Result {
-            let fields = try SongProfileCardPolicy.fields(
-                for: structuredScore.score, chart: structuredScore.chart,
-                song: song, currentSeason: currentSeason, visibility: metadata
-            )
-            return SongProfileCardPolicy.reordered(fields, by: fieldOrder)
+        let latest = sortMode == .lastPlayed && instrument == nil && scoreDataCurrent
+            ? SongSortScores(
+                chart: nil,
+                visible: Instrument.allCases.filter(visibleInstruments.contains),
+                index: [song.songId: playerScores.scores]
+            ).latestPlayed(song.songId)
+            : nil
+        if let structuredScore {
+            return Result {
+                let fields = try SongProfileCardPolicy.fields(
+                    for: structuredScore.score, chart: structuredScore.chart,
+                    song: song, currentSeason: currentSeason, visibility: metadata,
+                    sortMode: sortMode, latestPlayed: latest
+                )
+                return SongRowFieldOrder.order(
+                    fields, settingsOrder: fieldOrder, sortMode: sortMode
+                )
+            }
         }
+        guard let latest else { return nil }
+        return .success(SongRowFieldOrder.order(
+            [.lastPlayedChart(
+                SongProfileCardPolicy.lastPlayedText(latest.1), latest.0
+            )],
+            settingsOrder: fieldOrder, sortMode: sortMode
+        ))
     }
 
     /// "artist · year · duration".
@@ -128,6 +151,11 @@ struct SongRowPresentation {
                 return .chips(SongInstrumentStatusPolicy.badges(
                     for: song, visibleInstruments: visibleInstruments, scores: playerScores.scores
                 ))
+            }
+            if session.playerLoadState == .available,
+               let chart = profileChart,
+               (!song.supports(chart) || (playerScores.scores[chart]?.score ?? 0) <= 0) {
+                return .none
             }
             return .summary(
                 player: selected, chart: profileChart, chartAvailable: profileChart.map(song.supports) ?? false,
@@ -175,7 +203,7 @@ enum SongProfileSummaryText {
     static func line(
         player: SelectedPlayerIdentity, chart: Instrument?, chartAvailable: Bool, score: PlayerScore?,
         state: SelectedPlayerLoadState, visibility: SongMetadataVisibility
-    ) -> Line {
+    ) -> Line? {
         switch state {
         case .none:
             return Line(text: "Selected player scores are not loaded", gold: true, symbol: nil)
@@ -186,8 +214,8 @@ enum SongProfileSummaryText {
         case .failed:
             return Line(text: "Player scores unavailable", gold: true, symbol: "exclamationmark.triangle")
         case .available:
-            if let chart, !chartAvailable {
-                return Line(text: "\(chart.label) is not charted for this song", gold: false, symbol: nil)
+            if chart != nil, !chartAvailable {
+                return nil
             } else if let chart, let score, score.score > 0 {
                 do {
                     let values = try SongProfileCardPolicy.labels(for: score, chart: chart, visibility: visibility)
@@ -195,8 +223,8 @@ enum SongProfileSummaryText {
                 } catch {
                     return Line(text: "Player score metadata unavailable: \(error.localizedDescription)", gold: true, symbol: nil)
                 }
-            } else if let chart {
-                return Line(text: "No \(chart.label) score for \(player.displayName)", gold: false, symbol: nil)
+            } else if chart != nil {
+                return nil
             } else {
                 return Line(text: "No visible instrument in Settings", gold: true, symbol: nil)
             }

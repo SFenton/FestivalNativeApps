@@ -396,6 +396,7 @@ private func hostedSongsState(
           pulse["songId"] as? String == "fixture-pulse" else {
         throw FestivalAPIError.invalidShop
     }
+
     oneOffer["songs"] = [pulse]
     oneOffer["count"] = 1
     let transport = HostedShopTransport(
@@ -504,6 +505,41 @@ private func hostedSongsState(
     )
     #expect(!capture.isEmpty)
     withExtendedLifetime(window) {}
+}
+
+/// A current 200 score index with no Bass row is a confirmed empty result, not a
+/// placeholder that should repeat "No Bass score" beneath every Songs title.
+@MainActor
+@Test func confirmedUnscoredRowsPresentSongInfoOnly() async throws {
+    let fixtures = try shopFixtureBytes()
+    let transport = HostedShopTransport(
+        scenario: .populated, offers: fixtures.offers, catalogue: fixtures.catalogue,
+        player: try hostedFilterPlayer()
+    )
+    let client = try FestivalAPI(transport: transport)
+    let session = FestivalSession(factory: { client })
+    let payload = try await session.catalog()
+    let selection = try JSONDecoder().decode(PlayerSearchResult.self, from: Data("""
+    {"accountId":"fixture-player-2","displayName":"Fixture Player 2"}
+    """.utf8))
+    try session.selectPlayer(selection, from: try await session.viewPlayer(selection))
+    let song = try #require(payload.catalog.songs.first { $0.songId == "fixture-pulse" })
+    #expect(song.supports(.bass))
+    #expect(session.selectedPlayerScores[song.songId]?[.bass] == nil)
+    let presentation = SongRowPresentation(
+        song: song, instrument: .bass, session: session, profileChart: .bass,
+        catalogueObservation: payload.observedPublicationId,
+        metadata: SongMetadataVisibility(), invalidScoreLeeway: nil,
+        overThresholdCharts: [], showInstrumentIcons: false,
+        visibleInstruments: [.bass], currentSeason: payload.catalog.currentSeason,
+        isShopRow: false, fieldOrder: MetadataField.defaultSongRowOrder
+    )
+    guard case .none = presentation.profileContent else {
+        Issue.record("Confirmed Bass absence must not draw a profile summary.")
+        return
+    }
+    #expect(presentation.structuredScore == nil)
+    #expect(presentation.structuredFields == nil)
 }
 
 /// Paint a real selected account's score freshness without issuing page-owned GETs.

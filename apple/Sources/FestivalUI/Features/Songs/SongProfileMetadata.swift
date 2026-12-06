@@ -12,6 +12,43 @@ enum SongMetadataKind: String, CaseIterable, Sendable {
     case intensity
     case difficulty
     case lastPlayed
+    case maxScore
+}
+
+/// Web `maxScoreColor`, kept render-independent for the SwiftUI and UIKit pill views.
+struct SongMaxScoreTint: Equatable, Sendable {
+    let red: Int
+    let green: Int
+    let blue: Int
+
+    /// Black foreground clears the green end of the lerp at normal and large text sizes.
+    var usesDarkText: Bool {
+        let rgb = [red, green, blue].map { component -> Double in
+            let value = Double(component) / 255
+            return value <= 0.04045
+                ? value / 12.92
+                : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        return (luminance + 0.05) / 0.05 >= 4.5
+    }
+}
+
+/// The web's red-to-green max-score colour on a zero-to-100 percent scale.
+enum SongMaxScoreColor {
+    /// Blend web endpoints `(220,40,40)` to `(34,139,34)`.
+    ///
+    /// - Parameter percent: Achieved percent, or nil when a maximum is unavailable.
+    /// - Returns: Opaque blend, or nil for the neutral unavailable pill.
+    static func tint(percent: Double?) -> SongMaxScoreTint? {
+        guard let percent, percent.isFinite else { return nil }
+        let fraction = min(max(percent / 100, 0), 1)
+        return SongMaxScoreTint(
+            red: Int((220 * (1 - fraction) + 34 * fraction).rounded()),
+            green: Int((40 * (1 - fraction) + 139 * fraction).rounded()),
+            blue: Int((40 * (1 - fraction) + 34 * fraction).rounded())
+        )
+    }
 }
 
 /// Source percentile bands, not raw cross-profile rank metadata.
@@ -24,6 +61,7 @@ enum SongPercentileTier: Sendable, Equatable {
 /// Only validated, independently switchable Songs card content reaches SwiftUI.
 enum SongMetadataField: Sendable, Equatable, Identifiable {
     case score(Int)
+    case scoreOverMax(score: Int, max: Int?)
     case accuracy(Double?, fullCombo: Bool, percentageVisible: Bool, tint: ScoreAccuracyTint?)
     case percentile(String, tier: SongPercentileTier)
     case stars(count: Int, gold: Bool)
@@ -31,17 +69,20 @@ enum SongMetadataField: Sendable, Equatable, Identifiable {
     case intensity(Double)
     case difficulty(Int)
     case lastPlayed(String)
+    case lastPlayedChart(String, Instrument)
+    case maxScore(text: String, percent: Double?)
 
     var id: SongMetadataKind {
         switch self {
-        case .score: .score
+        case .score, .scoreOverMax: .score
         case .accuracy: .accuracy
         case .percentile: .percentile
         case .stars: .stars
         case .season: .season
         case .intensity: .intensity
         case .difficulty: .difficulty
-        case .lastPlayed: .lastPlayed
+        case .lastPlayed, .lastPlayedChart: .lastPlayed
+        case .maxScore: .maxScore
         }
     }
 
@@ -52,6 +93,9 @@ enum SongMetadataField: Sendable, Equatable, Identifiable {
         switch self {
         case let .score(value):
             "Score \(value.formatted())"
+        case let .scoreOverMax(score, max):
+            max.map { "Score \(score.formatted()) out of \($0.formatted())" }
+                ?? "Score \(score.formatted()), maximum unavailable"
         case let .accuracy(value, fullCombo, percentageVisible, tint):
             if !fullCombo && value != nil && tint == nil {
                 "Accuracy display unavailable"
@@ -84,6 +128,10 @@ enum SongMetadataField: Sendable, Equatable, Identifiable {
             }
         case let .lastPlayed(value):
             value
+        case let .lastPlayedChart(value, chart):
+            "\(chart.label), \(value)"
+        case let .maxScore(text, _):
+            "Max score \(text)"
         }
     }
 
@@ -94,6 +142,8 @@ enum SongMetadataField: Sendable, Equatable, Identifiable {
         switch self {
         case let .score(value):
             "Score \(value.formatted())"
+        case let .scoreOverMax(score, max):
+            "\(score.formatted()) / \(max?.formatted() ?? "—")"
         case let .accuracy(value, fullCombo, percentageVisible, _):
             if percentageVisible, let value {
                 "Accuracy \(ScoreFormatting.accuracy(value))%"
@@ -118,6 +168,10 @@ enum SongMetadataField: Sendable, Equatable, Identifiable {
             }
         case let .lastPlayed(value):
             value
+        case let .lastPlayedChart(value, _):
+            value
+        case let .maxScore(text, _):
+            text
         }
     }
 }
@@ -139,7 +193,9 @@ enum SongProfileCardPolicy {
     static func fields(
         for score: PlayerScore, chart: Instrument,
         song: Song?, currentSeason: Int?,
-        visibility: SongMetadataVisibility
+        visibility: SongMetadataVisibility,
+        sortMode: SongSortMode = .title,
+        latestPlayed: (Instrument, String)? = nil
     ) throws -> [SongMetadataField] {
         try projectedFields(
             score: score.score, accuracy: score.accuracy, fullCombo: score.isFullCombo == true,
@@ -147,7 +203,9 @@ enum SongProfileCardPolicy {
             season: score.season, intensity: song?.difficulty?.chartedValue(for: chart),
             difficulty: score.difficulty,
             lastPlayed: score.validLastPlayedAt ?? score.lastPlayedAt,
-            currentSeason: currentSeason, visibility: visibility
+            maxScore: song?.maxScore(for: chart),
+            currentSeason: currentSeason, visibility: visibility,
+            sortMode: sortMode, latestPlayed: latestPlayed
         )
     }
 
@@ -164,14 +222,16 @@ enum SongProfileCardPolicy {
     /// - Throws: Invalid reported accuracy tint, never replaced with a plausible pill.
     static func bandFields(
         for entry: BandSongPerformanceEntry, currentSeason: Int?,
-        visibility: SongMetadataVisibility
+        visibility: SongMetadataVisibility,
+        sortMode: SongSortMode = .title
     ) throws -> [SongMetadataField] {
         try projectedFields(
             score: entry.score, accuracy: entry.accuracy.map(Double.init),
             fullCombo: entry.isFullCombo == true,
             rank: entry.rank, totalEntries: entry.totalEntries, stars: entry.stars,
             season: entry.season, intensity: nil, difficulty: nil, lastPlayed: entry.endTime,
-            currentSeason: currentSeason, visibility: visibility
+            maxScore: nil, currentSeason: currentSeason, visibility: visibility,
+            sortMode: sortMode, latestPlayed: nil
         )
     }
 
@@ -196,11 +256,14 @@ enum SongProfileCardPolicy {
         score: Int, accuracy rawAccuracy: Double?, fullCombo combo: Bool,
         rank: Int?, totalEntries: Int?, stars: Int?, season: Int?,
         intensity: Double?, difficulty: Double?, lastPlayed: String?,
-        currentSeason: Int?, visibility: SongMetadataVisibility
+        maxScore: Int?, currentSeason: Int?, visibility: SongMetadataVisibility,
+        sortMode: SongSortMode, latestPlayed: (Instrument, String)?
     ) throws -> [SongMetadataField] {
         guard score > 0 else { return [] }
         var fields: [SongMetadataField] = []
-        if visibility.score {
+        if sortMode.isMaxScoreMode {
+            fields.append(.scoreOverMax(score: score, max: maxScore))
+        } else if visibility.score {
             fields.append(.score(score))
         }
         if visibility.percentage || combo {
@@ -238,17 +301,41 @@ enum SongProfileCardPolicy {
            difficulty.rounded() == difficulty, (0...3).contains(difficulty) {
             fields.append(.difficulty(Int(difficulty)))
         }
-        if visibility.lastPlayed, let rawDate = lastPlayed {
-            do {
-                let date = try Date.ISO8601FormatStyle().parse(rawDate)
-                fields.append(.lastPlayed(
-                    "Last played \(date.formatted(date: .abbreviated, time: .omitted))"
+        if sortMode == .lastPlayed {
+            if let latestPlayed {
+                fields.append(.lastPlayedChart(
+                    lastPlayedText(latestPlayed.1), latestPlayed.0
                 ))
-            } catch {
-                fields.append(.lastPlayed("Last played date unavailable"))
+            } else if let lastPlayed {
+                fields.append(.lastPlayed(lastPlayedText(lastPlayed)))
             }
         }
+        if sortMode.isMaxScoreMode {
+            let percent = maxScore.map { Double(score) / Double($0) * 100 }
+            let text: String
+            if let maxScore {
+                if sortMode == .maxDistance {
+                    let value = Double(score) / Double(maxScore) * 100
+                    text = "\(value.formatted(.number.precision(.fractionLength(1))))%"
+                } else {
+                    let difference = score - maxScore
+                    text = difference.formatted(.number.sign(strategy: .always()))
+                }
+            } else {
+                text = "—"
+            }
+            fields.append(.maxScore(text: text, percent: percent))
+        }
         return fields
+    }
+
+    /// Format a Last Played value exactly like the web row's date-only pill.
+    ///
+    /// - Parameter raw: Effective ISO timestamp.
+    /// - Returns: Abbreviated local date, or the raw value when it is malformed.
+    static func lastPlayedText(_ raw: String) -> String {
+        guard let date = try? Date.ISO8601FormatStyle().parse(raw) else { return raw }
+        return date.formatted(date: .abbreviated, time: .omitted)
     }
 
     /// Derive the existing fallback label from the same typed source-ordered fields.
@@ -260,11 +347,13 @@ enum SongProfileCardPolicy {
     /// - Returns: Chart context followed by enabled readable values.
     /// - Throws: The typed projection's explicit invalid-accuracy error.
     static func labels(
-        for score: PlayerScore, chart: Instrument, visibility: SongMetadataVisibility
+        for score: PlayerScore, chart: Instrument,
+        visibility: SongMetadataVisibility,
+        sortMode: SongSortMode = .title
     ) throws -> [String] {
         [chart.label] + (try fields(
             for: score, chart: chart, song: nil,
-            currentSeason: nil, visibility: visibility
+            currentSeason: nil, visibility: visibility, sortMode: sortMode
         )).map(\.plainLabel)
     }
 
@@ -284,6 +373,49 @@ enum SongProfileCardPolicy {
             (field.songMetadataKind, index)
         })
         return fields.sorted { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
+    }
+
+}
+
+/// Web `SongRow` field priority for the effective sort.
+enum SongRowFieldOrder {
+    /// Promote the active sort's metadata, or score/max pair for max-score sorts.
+    ///
+    /// - Parameters:
+    ///   - fields: Renderable row fields.
+    ///   - settingsOrder: Saved Settings field order.
+    ///   - sortMode: Effective, non-paused mode.
+    /// - Returns: Stable row order with the active key first.
+    static func order(
+        _ fields: [SongMetadataField],
+        settingsOrder: [MetadataField],
+        sortMode: SongSortMode
+    ) -> [SongMetadataField] {
+        let settings = SongProfileCardPolicy.reordered(fields, by: settingsOrder)
+        if sortMode.isMaxScoreMode {
+            let leading: [SongMetadataKind] = [.score, .maxScore]
+            return leading.flatMap { kind in settings.filter { $0.id == kind } }
+                + settings.filter { !leading.contains($0.id) }
+        }
+        guard let kind = sortMode.rowMetadataKind else { return settings }
+        return settings.filter { $0.id == kind } + settings.filter { $0.id != kind }
+    }
+}
+
+extension SongSortMode {
+    /// The field a score-aware sort promotes in a Songs row.
+    fileprivate var rowMetadataKind: SongMetadataKind? {
+        switch self {
+        case .score: .score
+        case .percentage: .accuracy
+        case .percentile: .percentile
+        case .stars: .stars
+        case .season: .season
+        case .intensity: .intensity
+        case .difficulty: .difficulty
+        case .lastPlayed: .lastPlayed
+        default: nil
+        }
     }
 }
 

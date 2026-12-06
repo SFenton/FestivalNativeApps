@@ -1,0 +1,93 @@
+#if os(iOS)
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+@Suite("UKSortDirectionControl")
+struct UKSortDirectionControlTests {
+    private func button(
+        in root: UIView, identifier: String
+    ) throws -> UIButton {
+        func descendants(of view: UIView) -> [UIView] {
+            view.subviews + view.subviews.flatMap(descendants(of:))
+        }
+        return try #require(
+            descendants(of: root).compactMap { $0 as? UIButton }
+                .first { $0.accessibilityIdentifier == identifier }
+        )
+    }
+
+    private func host(_ control: UKSortDirectionControl) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
+        window.addSubview(control)
+        control.frame = CGRect(x: 16, y: 80, width: 358, height: 72)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        return window
+    }
+
+    @Test func userChangeDefersCallbackAndProgrammaticChangesDoNotCommit() throws {
+        let control = UKSortDirectionControl(
+            ascending: true, identifier: "fst.test.sort.direction"
+        )
+        let window = host(control)
+        var changes: [Bool] = []
+        control.onChange = { changes.append($0) }
+        let ascending = try button(
+            in: control, identifier: "fst.test.sort.direction.ascending"
+        )
+        let descending = try button(
+            in: control, identifier: "fst.test.sort.direction.descending"
+        )
+        ascending.sendActions(for: .touchUpInside)
+        #expect(changes.isEmpty)
+        descending.sendActions(for: .touchUpInside)
+        #expect(!control.ascending)
+        #expect(changes.isEmpty, "The consumer runs on the next main-loop turn.")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        #expect(changes == [false])
+        #expect(descending.accessibilityTraits.contains(.selected))
+        #expect(!ascending.accessibilityTraits.contains(.selected))
+        control.ascending = true
+        #expect(changes == [false])
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func selectedTapDoesNothingAndReduceMotionHasNoSpring() throws {
+        let key = "fst.accessibility.reduceMotion"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        let control = UKSortDirectionControl(
+            ascending: true, identifier: "fst.test.sort.direction"
+        )
+        let window = host(control)
+        var changeCount = 0
+        control.onChange = { _ in changeCount += 1 }
+        let ascending = try button(
+            in: control, identifier: "fst.test.sort.direction.ascending"
+        )
+        let descending = try button(
+            in: control, identifier: "fst.test.sort.direction.descending"
+        )
+        ascending.sendActions(for: .touchUpInside)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        #expect(changeCount == 0)
+        descending.sendActions(for: .touchUpInside)
+        let thumb = try #require(
+            Mirror(reflecting: control).children.first { $0.label == "thumb" }?.value as? UIView
+        )
+        let animationKeys = thumb.layer.animationKeys() ?? []
+        #expect(!animationKeys.contains("transform"))
+        #expect(!animationKeys.contains("position"))
+        withExtendedLifetime(window) {}
+    }
+}
+#endif

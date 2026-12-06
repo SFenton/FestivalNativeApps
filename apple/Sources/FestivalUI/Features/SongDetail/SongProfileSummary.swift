@@ -43,10 +43,10 @@ struct SongProfileSummary: View {
                 Label("Player scores unavailable", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(BrandTokens.gold)
             case .available:
-                if let chart, !chartAvailable {
-                    Text("\(chart.label) is not charted for this song")
-                        .foregroundStyle(FestivalText.primary)
-                } else if let chart, let score, score.score > 0 {
+                if chart == nil {
+                    Text("No visible instrument in Settings")
+                        .foregroundStyle(BrandTokens.gold)
+                } else if chartAvailable, let chart, let score, score.score > 0 {
                     let labels = Result {
                         try SongProfileCardPolicy.labels(
                             for: score, chart: chart, visibility: visibility
@@ -61,12 +61,6 @@ struct SongProfileSummary: View {
                         Text("Player score metadata unavailable: \(error.localizedDescription)")
                             .foregroundStyle(BrandTokens.gold)
                     }
-                } else if let chart {
-                    Text("No \(chart.label) score for \(player.displayName)")
-                        .foregroundStyle(FestivalText.primary)
-                } else {
-                    Text("No visible instrument in Settings")
-                        .foregroundStyle(BrandTokens.gold)
                 }
             }
         }

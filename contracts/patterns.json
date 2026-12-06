@@ -5081,6 +5081,14 @@
             "symbol": "SongCatalogSort"
           },
           {
+            "path": "apple/Sources/FestivalCore/SongCatalogSort.swift",
+            "symbol": "SongSortScores"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Songs/SongProfileMetadata.swift",
+            "symbol": "SongRowFieldOrder"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Features/Songs/SongsSortSheet.swift",
             "symbol": "SongsSortSheet"
           },

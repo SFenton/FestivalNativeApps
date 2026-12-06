@@ -4,12 +4,31 @@
 
 Source: `FortniteFestivalWeb/src/pages/songs/SongsPage.tsx:554-584,1112-1150`, `src/pages/songs/modals/SortModal.tsx:44-213`, `src/components/modals/Modal.tsx:29-68`, `src/hooks/data/useFilteredSongs.ts:209-323`, `src/pages/songs/songQuickLinks.ts:55-115,205-218`, `src/utils/songSettings.ts:16-50`.
 
-## Ordering
+## Ordering and availability
 
 - Sort runs after query matching and instrument filtering. Ascending default.
 - Title/Artist from the catalogue; missing `year` / `durationSeconds` sort as zero. Catalogue-mode ties use title in both directions (natives add a stable `songId`).
 - Item Shop: requires a validated feed from the **same observed publication** (including a known-empty feed). Ascending puts members first, descending last; ties title → artist → year → `songId`. Never infer empty membership from a failed feed.
-- Web anonymous modes: Title, Artist, Year, Duration, Item Shop, **Has FC**. Contextual modes add score/percentage/season/FC/difficulty/player/band with a metadata priority order.
+- A selected player adds **Has FC** and **Last Played** to Sort Mode. Filtered Instrument Sort Mode follows the web order: **Score, Percentage, Percentile, Stars, Season, Intensity, Difficulty, Max Score %, Max Score Diff**. The first seven are hidden by their Settings metadata toggles; the two max-score modes are always offered with a player and one chart.
+- Has FC uses the explicit chart when filtered, otherwise the first Settings-visible chart. Last Played uses the explicit chart when filtered, otherwise the newest play across visible charts. Missing, 202, 403 or publication-mismatched score inputs pause instead of becoming "no score".
+- Score-family missing values sort last ascending and first descending. Intensity, max-score modes and unfiltered Last Played put measurable values first in both directions.
+- Item Shop ties use the filtered chart's score before title → artist → year; with no chart they use the catalogue tie chain.
+- Single-chart modes reset to Title A–Z when the chart is cleared. Player deselection also resets every player or single-chart mode, including Intensity.
+
+## Sections
+
+| Mode | Quick-link buckets |
+|---|---|
+| Has FC | FC / No FC / No Score |
+| Last Played | Today / This Week / This Month / This Year / Older / Never Played |
+| Percentage | 100% / 99% / 98% / 95–97% / 90–94% / <90% / No Score |
+| Season | `S<n>` / No Season |
+| Intensity | 1…7 / Unknown Intensity |
+| Difficulty | Easy / Medium / Hard / Expert / Unknown Difficulty / No Score |
+| Max Score % | 100% / 99%+ / 98%+ / 95%+ / 90%+ / <90% / Max Score Unavailable / No Score |
+| Max Score Diff | At Max / <1k / <5k / <10k / <25k / <50k / 50k+ / Max Score Unavailable / No Score |
+
+The active sort's row field leads. Max-score sorts show `score / max` and append a percent or signed difference pill; Last Played appears only under Last Played regardless of its metadata toggle.
 
 ## Shop sections
 

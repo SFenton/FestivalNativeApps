@@ -356,10 +356,20 @@ final class UKRadioRow: UIControl {
 final class UKSortDirectionControl: UIView {
     private let title = UKLabel()
     private let detail = UKLabel(style: .footnote)
+    private let pill = UIStackView()
+    private let thumb = UIView()
+    private let selectionFeedback = UISelectionFeedbackGenerator()
     private var choices: [(ascending: Bool, button: UIButton, arrow: UIImageView)] = []
     private let ascendingDetail: String
     private let descendingDetail: String
-    var ascending: Bool { didSet { update() } }
+    private var userInitiatedChange = false
+    var ascending: Bool {
+        didSet {
+            guard ascending != oldValue else { return }
+            apply(animated: window != nil, userInitiated: userInitiatedChange)
+            userInitiatedChange = false
+        }
+    }
     var onChange: ((Bool) -> Void)?
 
     init(ascending: Bool, identifier: String, ascendingDetail: String = "A–Z, low to high", descendingDetail: String = "Z–A, high to low") {
@@ -370,13 +380,16 @@ final class UKSortDirectionControl: UIView {
         let texts = UIStackView(arrangedSubviews: [title, detail])
         texts.axis = .vertical
         texts.spacing = 2
-        let pill = UIStackView()
         pill.spacing = 4
         pill.isLayoutMarginsRelativeArrangement = true
         pill.layoutMargins = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         pill.backgroundColor = BrandUIColors.surfaceMuted
         pill.layer.cornerCurve = .continuous
         pill.layer.cornerRadius = 22
+        thumb.backgroundColor = BrandUIColors.accentPurple
+        thumb.layer.cornerCurve = .continuous
+        thumb.isUserInteractionEnabled = false
+        pill.addSubview(thumb)
         let buttonWidth: CGFloat = 44
         let pillWidth = 2 * buttonWidth + pill.spacing + pill.layoutMargins.left + pill.layoutMargins.right
         pill.widthAnchor.constraint(equalToConstant: pillWidth).isActive = true
@@ -384,9 +397,17 @@ final class UKSortDirectionControl: UIView {
             var configuration = UIButton.Configuration.plain()
             configuration.cornerStyle = .capsule
             let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
-                self?.ascending = up
-                self?.onChange?(up)
+                guard let self, self.ascending != up else { return }
+                self.userInitiatedChange = true
+                self.ascending = up
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.onChange?(up)
+                }
             })
+            button.addAction(UIAction { [weak self] _ in
+                self?.selectionFeedback.prepare()
+            }, for: .touchDown)
             button.accessibilityLabel = up ? "Ascending" : "Descending"
             button.accessibilityIdentifier = "\(identifier).\(up ? "ascending" : "descending")"
             button.widthAnchor.constraint(equalToConstant: buttonWidth).isActive = true
@@ -415,15 +436,30 @@ final class UKSortDirectionControl: UIView {
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
         ])
         accessibilityIdentifier = identifier
+        accessibilityLabel = "Sort Direction"
+        accessibilityContainerType = .semanticGroup
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (control: UKSortDirectionControl, _) in
             control.updateArrowFonts()
         }
         updateArrowFonts()
-        update()
+        apply(animated: false, userInitiated: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        pill.layoutIfNeeded()
+        guard let ascending = choices.first(where: { $0.ascending })?.button,
+              let descending = choices.first(where: { !$0.ascending })?.button else { return }
+        let base = pill.convert(ascending.bounds, from: ascending)
+        let selected = pill.convert((self.ascending ? ascending : descending).bounds,
+                                    from: self.ascending ? ascending : descending)
+        thumb.frame = base
+        thumb.layer.cornerRadius = base.height / 2
+        thumb.transform = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+    }
 
     private func updateArrowFonts() {
         let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -431,22 +467,84 @@ final class UKSortDirectionControl: UIView {
         choices.forEach { $0.arrow.preferredSymbolConfiguration = symbol }
     }
 
-    private func update() {
+    private func apply(animated: Bool, userInitiated: Bool) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.usesDefaultHyphenation = true
-        title.attributedText = NSAttributedString(
-            string: ascending ? "Ascending" : "Descending", attributes: [.paragraphStyle: paragraph]
-        )
-        detail.text = ascending ? ascendingDetail : descendingDetail
+        let updateTitle = {
+            self.title.attributedText = NSAttributedString(
+                string: self.ascending ? "Ascending" : "Descending", attributes: [.paragraphStyle: paragraph]
+            )
+        }
+        let updateDetail = {
+            self.detail.text = self.ascending ? self.ascendingDetail : self.descendingDetail
+        }
+        if animated {
+            UIView.transition(with: title, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                updateTitle()
+            }
+            UIView.transition(with: detail, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                updateDetail()
+            }
+        } else {
+            updateTitle()
+            updateDetail()
+        }
         for (up, button, arrow) in choices {
             let selected = ascending == up
             var configuration = button.configuration
-            configuration?.background.backgroundColor = selected ? BrandUIColors.accentPurple : .clear
+            configuration?.background.backgroundColor = .clear
             button.configuration = configuration
-            arrow.tintColor = selected ? BrandUIColors.textPrimary : BrandUIColors.textMuted
             button.accessibilityTraits = selected ? [.button, .selected] : .button
+            let updateTint = { arrow.tintColor = selected ? BrandUIColors.textPrimary : BrandUIColors.textMuted }
+            if animated {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    updateTint()
+                }
+            } else {
+                updateTint()
+            }
+            if userInitiated, selected, !UKAccessibility.reduceMotion,
+               #available(iOS 17.0, *) {
+                arrow.addSymbolEffect(up ? .bounce.up : .bounce.down, options: .nonRepeating)
+            }
+        }
+        moveThumb(animated: animated)
+        if userInitiated {
+            selectionFeedback.selectionChanged()
         }
     }
+
+    private func moveThumb(animated: Bool) {
+        pill.layoutIfNeeded()
+        guard let ascending = choices.first(where: { $0.ascending })?.button,
+              let descending = choices.first(where: { !$0.ascending })?.button else { return }
+        let base = pill.convert(ascending.bounds, from: ascending)
+        let selected = pill.convert((self.ascending ? ascending : descending).bounds,
+                                    from: self.ascending ? ascending : descending)
+        thumb.frame = base
+        thumb.layer.cornerRadius = base.height / 2
+        let target = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+        if !animated {
+            thumb.transform = target
+            return
+        }
+        if UKAccessibility.reduceMotion {
+            UIView.transition(
+                with: pill, duration: 0.15,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                self.thumb.transform = target
+            }
+            return
+        }
+        UIView.animate(
+            springDuration: 0.35, bounce: 0.22, initialSpringVelocity: 0, delay: 0,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.thumb.transform = target
+        }
+    }
+
 }
 
 // MARK: - Sort sheet
@@ -487,7 +585,7 @@ final class UKSongsSortSheetController: UKModalListViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var isApplicable: Bool {
-        if draftMode.isPlayerChartMode { return playerModes.contains(draftMode) }
+        if draftMode.needsChart { return playerModes.contains(draftMode) }
         guard modes.contains(draftMode) else { return false }
         return draftMode != .shop || (showShop && shopAvailable)
     }
@@ -500,13 +598,15 @@ final class UKSongsSortSheetController: UKModalListViewController {
     override func build() {
         let choices = modes.filter { showShop || $0 != .shop }
         var rows = choices.map { choice in
-            radioRow(
+            let row = radioRow(
                 choice.label, identifier: "\(identifier).mode", selected: { [unowned self] in draftMode == choice },
                 enabled: !(choice == .shop && !shopAvailable)
             ) { [unowned self] in
                 draftMode = choice
                 commit()
             }
+            row.accessibilityLabel = choice.accessibilityLabel
+            return row
         }
         if showShop && !shopAvailable {
             rows.append(UKGroupSectionView.formNote("Item Shop sorting requires matching public Songs and Shop data."))
@@ -516,10 +616,12 @@ final class UKSongsSortSheetController: UKModalListViewController {
         addSection("Sort Mode", rows: rows)
         if !playerModes.isEmpty {
             let playerRows = playerModes.map { choice in
-                radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
+                let row = radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
                     draftMode = choice
                     commit()
                 }
+                row.accessibilityLabel = choice.accessibilityLabel
+                return row
             }
             addSection(
                 "Filtered Instrument Sort Mode", rows: playerRows,

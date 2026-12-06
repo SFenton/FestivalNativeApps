@@ -612,7 +612,7 @@ struct SongsScreen: View, Equatable {
         SongsSortSheet(
             mode: sortMode, ascending: sortAscending,
             showShop: !hideShop, shopAvailable: shopOffersForCurrentSongs != nil,
-            playerModes: playerSortModesOffered
+            instrumentModes: instrumentSortModesOffered, modes: catalogueSortModesOffered
         ) { mode, order in
             sortMode = mode
             sortAscending = order
@@ -663,15 +663,13 @@ struct SongsScreen: View, Equatable {
 
     private var effectiveSortMode: SongSortMode { pipeline.effectiveSortMode }
 
-    private var playerSortModesOffered: [SongSortMode] { pipeline.playerSortModesOffered }
+    private var catalogueSortModesOffered: [SongSortMode] { pipeline.catalogueSortModesOffered }
 
-    private func chartScores(for payload: CatalogPayload) -> [String: PlayerScore]? {
-        pipeline.chartScores(for: payload)
-    }
+    private var instrumentSortModesOffered: [SongSortMode] { pipeline.instrumentSortModesOffered }
 
     /// Reset a player sort to Title A–Z once Songs shows every instrument.
     private func normalizePlayerSort() {
-        guard instrument == nil, sortMode.isPlayerChartMode else { return }
+        guard instrument == nil, sortMode.needsChart else { return }
         sortMode = .title
         sortAscending = true
     }
@@ -907,10 +905,11 @@ struct SongsScreen: View, Equatable {
             ? SongCatalogSort.durationSections(visible) : nil
         let yearSections = effectiveMode == .year
             ? SongCatalogSort.yearSections(visible) : nil
-        let scoreSections = effectiveMode.isPlayerChartMode
-            ? chartScores(for: payload).map {
-                SongCatalogSort.scoreSections(visible, mode: effectiveMode, chartScores: $0)
-            }
+        let scoreSections = effectiveMode.needsScores || effectiveMode == .intensity
+            ? SongCatalogSort.scoreSections(
+                visible, mode: effectiveMode, scores: pipeline.sortScores(for: payload),
+                chart: instrument
+            )
             : nil
         // Stagger only while the rows that just loaded first appear.
         let fadeOrder: [String: Int] = fadeWindowOpen
@@ -1402,7 +1401,8 @@ struct SongsScreen: View, Equatable {
             overThresholdCharts: overThresholdCharts,
             showInstrumentIcons: showInstrumentIcons,
             visibleInstruments: visibleInstruments,
-            currentSeason: currentSeason
+            currentSeason: currentSeason,
+            sortMode: effectiveSortMode
         )
         .environment(\.songRowsAllowProfilePanel, allowsProfilePanel)
         #if os(macOS)
