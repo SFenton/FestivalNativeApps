@@ -276,7 +276,7 @@
       "title": "Scroll indicators: system bars on every page",
       "status": "current",
       "doc": ".agents/patterns/scroll-indicators.md",
-      "summary": "Every page and sheet keeps the platform's own scroll indicators (Apple SwiftUI .automatic: shown while scrolling, macOS follows System Settings' Show scroll bars); no in-app scroll-bar setting (HIG Settings: don't duplicate global scrolling options; #356 agent decision); only paged carousels, the feedback attachment strip and the Paths chart hide theirs, with .hidden so macOS 'Always' still wins.",
+      "summary": "Every page and sheet keeps the platform's own scroll indicators (Apple SwiftUI .automatic: shown while scrolling, macOS follows System Settings' Show scroll bars); no in-app scroll-bar setting (HIG Settings: don't duplicate global scrolling options; #356 agent decision); only paged carousels, the feedback attachment strip and the Paths chart hide theirs, with .hidden so macOS 'Always' still wins. UIKit vertical scrolling is overflow-only through UKScrollOverflow; forced bounce is reserved for installed refresh controls and owned pull gestures, including pull-to-dismiss.",
       "keywords": [
         "scroll bar",
         "scrollbar",
@@ -284,7 +284,10 @@
         "scrollIndicators",
         "showsIndicators",
         "always show scroll bars",
-        "indicator"
+        "indicator",
+        "bounce",
+        "alwaysBounceVertical",
+        "scrollBounceBehavior"
       ],
       "web": [
         {
@@ -301,6 +304,10 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackAttachmentStrip.swift",
             "symbol": "FeedbackAttachmentStrip"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScrollOverflow.swift",
+            "symbol": "UKScrollOverflow"
           }
         ]
       },
@@ -316,6 +323,16 @@
           ],
           "debt": [],
           "message": "Pages keep the system scroll indicators; only paged carousels, the attachment strip and the Paths chart hide theirs (scroll-indicators R1, R3)."
+        },
+        {
+          "id": "apple-forced-bounce",
+          "glob": "apple/Sources/**/*.swift",
+          "regex": "alwaysBounceVertical\\s*=\\s*true",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKScrollOverflow.swift"
+          ],
+          "debt": [],
+          "message": "Vertical scroll views move only when content overflows; use ukScrollsOnlyWhenOverflowing(keepsPullGesture:) (scroll-indicators R5)."
         }
       ],
       "related": {
@@ -1412,7 +1429,7 @@
       "title": "Modal shell",
       "status": "current",
       "doc": ".agents/patterns/modal-shell.md",
-      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565); on Apple the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it; Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
+      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565). Apple UIKit's UKSystemClose factory shares the prominent/plain system appearance between UKSheet bar items and the leading non-modal navigation flyout's custom header (owner request, 2026-12-06); the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it. Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
       "keywords": [
         "modal",
         "sheet",
@@ -1511,6 +1528,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
             "symbol": "UKSheet"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKCloseButton.swift",
+            "symbol": "UKSystemClose"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
@@ -4808,7 +4829,7 @@
       "title": "Split panes",
       "status": "current",
       "doc": ".agents/patterns/split-panes.md",
-      "summary": "The boundary between a list/detail split's panes draws no divider line: the band (a fold only when partially folded, owner-approved #361; otherwise a 1 pt band at the free content area's midpoint plus each pane's full-page margins) separates them, a midpoint draws a 1 pt hairline only under the system's or the app's Increase Contrast (the band is never an accessibility element), and the split's one backdrop and top gradient run unbroken across the band. Owner-approved variant R6 (#371; iPad, iPhone Duo inner landscape and Android tablets/foldables): Settings always splits, showing a vertically centred placeholder (Settings icon, \"Settings\", \"Select a setting to see more options here\") until a chevron row opens its options on the right; plain toggles act in the list. UIKit keeps one shared full-width header and soft edge over the usable display and uses the trailing/display-edge navigation item as the one native owner for account and forwarded contextual groups (including leading Song Detail Paths/Quick Links and Settings Quick Links). Pane titles stay local; split-close Back replaces the drawer while a detail is open; inner navigation-depth Back remains distinct, and navigation actions never join contextual More. The trailing navigation controller is allocated lazily for the first real split and released with its controllers after close settlement. During open/close the present navigation item stages the complete final rail plan: leading owns a normal open and trailing owns a normal close; the leading page's own system/custom Back state is restored before handoff, and the outgoing pane keeps valid full geometry while it moves and fades until detachment. Geometry-only and notification refits do not hand off or clear/install a second owner, and rapid reversal keeps the current transition owner. Vertical bars keep one compact native pane title. Compete opens full rankings and All Rivals beside the hub and retains their drill-down stack (R8). Owner-approved Android variant R7 (#583): Android tablets, foldables and wide windows use the iPhone Duo's on-demand split: Rivals/All Rivals/Compete open Rival Detail, Leaderboards opens Full/Band Rankings and Song Detail opens its boards and Score History in a trailing pane when the window is landscape, regular and leaves 360 dp a pane, or at the fold in book posture; everything else stays one page, and Back closes the pane first. Owner-approved Windows variant (#652): the same pages split into equal star halves of the section content area, each at least 480 epx (x text scale from 130%), through one shell OnDemandSplitHost per section; Songs pushes Song Detail full width, no page hosts its own detail column, a narrowed split shows the pane alone (stacked), and Back pops the pane, then closes it, then the section.",
+      "summary": "The boundary between a list/detail split's panes draws no divider line: the band (a fold only when partially folded, owner-approved #361; otherwise a 1 pt band at the free content area's midpoint plus each pane's full-page margins) separates them, a midpoint draws a 1 pt hairline only under the system's or the app's Increase Contrast (the band is never an accessibility element), and the split's one backdrop and top gradient run unbroken across the band. Owner-approved variant R6 (#371; iPad, iPhone Duo inner landscape and Android tablets/foldables): Settings always splits, showing a vertically centred placeholder (Settings icon, \"Settings\", \"Select a setting to see more options here\") until a chevron row opens its options on the right; plain toggles act in the list. Apple UIKit exposes the open route as selected accessibility state only: Settings links, Rivals, Leaderboards and Song Detail split masters draw no fill or marker (owner request, 2026-12-06). UIKit keeps one shared full-width header and soft edge over the usable display and uses the trailing/display-edge navigation item as the one native owner for account and forwarded contextual groups (including leading Song Detail Paths/Quick Links and Settings Quick Links). Pane titles stay local; split-close Back replaces the drawer while a detail is open; inner navigation-depth Back remains distinct, and navigation actions never join contextual More. The trailing navigation controller is allocated lazily for the first real split and released with its controllers after close settlement. During open/close the present navigation item stages the complete final rail plan: leading owns a normal open and trailing owns a normal close; the leading page's own system/custom Back state is restored before handoff, and the outgoing pane keeps valid full geometry while it moves and fades until detachment. Geometry-only and notification refits do not hand off or clear/install a second owner, and rapid reversal keeps the current transition owner. Vertical bars keep one compact native pane title. Compete opens full rankings and All Rivals beside the hub and retains their drill-down stack (R8). Owner-approved Android variant R7 (#583): Android tablets, foldables and wide windows use the iPhone Duo's on-demand split: Rivals/All Rivals/Compete open Rival Detail, Leaderboards opens Full/Band Rankings and Song Detail opens its boards and Score History in a trailing pane when the window is landscape, regular and leaves 360 dp a pane, or at the fold in book posture; everything else stays one page, and Back closes the pane first. Owner-approved Windows variant (#652): the same pages split into equal star halves of the section content area, each at least 480 epx (x text scale from 130%), through one shell OnDemandSplitHost per section; Songs pushes Song Detail full width, no page hosts its own detail column, a narrowed split shows the pane alone (stacked), and Back pops the pane, then closes it, then the section.",
       "keywords": [
         "split view",
         "split",
@@ -4826,6 +4847,9 @@
         "settings placeholder",
         "settings topic",
         "settings list detail",
+        "selected state",
+        "selection marker",
+        "selected row",
         "select a setting",
         "on-demand split",
         "trailing pane",
@@ -4873,6 +4897,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift",
             "symbol": "UKRootChrome"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift",
+            "symbol": "UKSplitSelection"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsSupport.swift",
+            "symbol": "UKSettingsLinkRow"
           }
         ],
         "android": [
