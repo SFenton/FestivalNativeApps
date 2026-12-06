@@ -39,3 +39,7 @@ Stage: 5 (journeys 1–5)  Next: operator/device only — the split redesign lan
 | Split View (both sides) | superseded by the split redesign (2026-10-04); `systemDrag` driver step added for the Multitasking Dock drag, not run | — |
 | PiP from another app | N/A: no PiP video app on the simulator; our app has no video | — |
 | Earlier (2026-10-02): Reduce Transparency, Increase Contrast, RTL, AX5, software keyboard | pass/fixed | `checks/` |
+## Filter and sort modal lists (owner, December 2026)
+
+- Folded Duo keeps the sheet Back/title at the top on a pushed filter sub-page; the system rail remains outside the sheet body. The sub-page shows Back only and no second Close.
+- A pushed sub-page keeps its navigation stack and draft across fold ↔ unfold, and registers its modal collection as the sheet scroll provider.

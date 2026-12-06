@@ -603,29 +603,46 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.viewFixturePlayer("fixture-player-2", query: "Fixture Player", in: app)
         SongsUITestSupport.selectViewedPlayer(in: app)
         let filter = SongsUITestSupport.openFilterSheet(in: app)
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.global", title: "All Enabled Charts", in: app
+        )
+        #else
         let scoreSections = app.buttons["fst.songs.filter.score-sections"]
         XCTAssertTrue(scoreSections.waitForExistence(timeout: 10))
         scoreSections.tap()
+        #endif
         let global = app.switches["fst.songs.filter.score.global.hasScores"]
         XCTAssertTrue(SongsUITestSupport.revealFilterOption(global, in: app).isEnabled)
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.individual", title: "Individual Charts", in: app
+        )
+        #else
         let drums = app.descendants(matching: .any).matching(
             identifier: "fst.songs.filter.score.instrument.Solo_Drums"
         ).firstMatch
         SongsUITestSupport.revealFilterOption(drums, in: app).tap()
+        #endif
         let hasDrums = app.switches["fst.songs.filter.score.chart.Solo_Drums.hasScores"]
         SongsUITestSupport.setSwitch(SongsUITestSupport.revealFilterOption(hasDrums, in: app), to: "1")
+        try app.performAccessibilityAudit(for: .all)
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.returnToFilterRoot(in: app)
+        #endif
         let apply = app.buttons["fst.songs.filter.done"]
         XCTAssertTrue(apply.isEnabled && apply.isHittable)
         try SongsUITestSupport.assertHeaderContrast(apply, in: app, leadingTextWidth: 160)
         SongsUITestSupport.record(app, name: "songs-score-filter-ax5-draft")
-        try app.performAccessibilityAudit(for: .all)
         apply.tap()
         XCTAssertTrue(pulse.waitForExistence(timeout: 15))
         XCTAssertFalse(orbit.exists)
         SongsUITestSupport.record(app, name: "songs-score-filter-ax5-applied")
 
         _ = SongsUITestSupport.openFilterSheet(in: app)
+        #if !FST_UIKIT_PORT
         XCTAssertEqual(scoreSections.value as? String, "Expanded")
+        #endif
         SongsUITestSupport.revealFilterReset(in: app).tap()
         XCTAssertTrue(apply.isEnabled)
         apply.tap()
@@ -659,18 +676,24 @@ final class SongsJourneyTests: XCTestCase {
         let filter = app.buttons["fst.songs.filter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         // General sits above the score sections; set it before scrolling down to them.
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         let unavailable = app.switches["fst.songs.filter.shop-unavailable"]
         SongsUITestSupport.setSwitch(unavailable, to: "0")
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.individual", title: "Individual Charts", in: app
+        )
+        #else
         let scoreSections = app.buttons["fst.songs.filter.score-sections"]
         SongsUITestSupport.revealFilterOption(scoreSections, in: app).tap()
         let drums = app.descendants(matching: .any).matching(
             identifier: "fst.songs.filter.score.instrument.Solo_Drums"
         ).firstMatch
         SongsUITestSupport.revealFilterOption(drums, in: app).tap()
+        #endif
         let hasDrums = app.switches["fst.songs.filter.score.chart.Solo_Drums.hasScores"]
         SongsUITestSupport.setSwitch(SongsUITestSupport.revealFilterOption(hasDrums, in: app), to: "1")
-        app.buttons["fst.songs.filter.done"].tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertFalse(orbit.exists)
         XCTAssertTrue((filter.value as? String)?.contains("Item Shop filter") == true)
@@ -691,7 +714,9 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertFalse(paused.exists)
         XCTAssertTrue((filter.value as? String)?.contains("1 player score check") == true)
         filter.tap()
+        #if !FST_UIKIT_PORT
         XCTAssertEqual(scoreSections.value as? String, "Expanded")
+        #endif
         let globalHas = SongsUITestSupport.revealFilterOption(
             app.switches["fst.songs.filter.score.global.hasScores"], in: app
         )
@@ -708,7 +733,6 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(globalHas.frame.height, 43)
         XCTAssertGreaterThanOrEqual(globalOver.frame.height, 43)
         SongsUITestSupport.record(app, name: "songs-score-filter-invalid-score-mode-global")
-        SongsUITestSupport.revealFilterOption(drums, in: app).tap()
         let savedDrums = SongsUITestSupport.revealFilterOption(hasDrums, in: app)
         XCTAssertTrue(savedDrums.isEnabled)
         XCTAssertEqual(savedDrums.value as? String, "1")
@@ -723,7 +747,7 @@ final class SongsJourneyTests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", "paused while Filter Invalid Scores")
         ).firstMatch.exists)
         SongsUITestSupport.record(app, name: "songs-score-filter-invalid-score-mode-enabled")
-        app.buttons["fst.songs.filter.done"].tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertFalse(orbit.exists)
 
@@ -882,11 +906,10 @@ final class SongsJourneyTests: XCTestCase {
         SongsUITestSupport.selectViewedPlayer(in: app)
         let filter = app.buttons["fst.songs.filter"]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         let unavailable = app.switches["fst.songs.filter.shop-unavailable"]
-        let done = app.buttons["fst.songs.filter.done"]
         SongsUITestSupport.setSwitch(unavailable, to: "0")
-        done.tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
         let orbit = app.buttons["fst.songs.row.fixture-orbit"]
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
@@ -907,7 +930,7 @@ final class SongsJourneyTests: XCTestCase {
             "Item Shop accordion is hidden with the Shop, like web")
         XCTAssertTrue(app.descendants(matching: .any)
             .matching(identifier: "fst.songs.filter.double-bass").firstMatch.exists)
-        done.tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         SongsUITestSupport.record(app, name: "songs-player-filter-paused-while-shop-hidden")
 
         SongsUITestSupport.rootControl("Settings", app: app).tap()
@@ -934,12 +957,12 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)
             .matching(identifier: "fst.songs.shop-error").firstMatch.exists)
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         XCTAssertEqual(unavailable.value as? String, "0")
         XCTAssertTrue(app.staticTexts[
             "Item Shop filters need matching public Songs and Shop data."
         ].exists)
-        done.tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         SongsUITestSupport.record(app, name: "songs-player-filter-paused-on-shop-error")
 
         app.terminate()
@@ -970,19 +993,19 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
         XCTAssertFalse(paused.exists)
         // General filters still work without a profile.
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         XCTAssertFalse(app.buttons["fst.songs.filter.score-sections"].exists,
                        "Without a profile only General filters are shown")
         XCTAssertEqual(unavailable.value as? String, "1")
         SongsUITestSupport.setSwitch(unavailable, to: "0")
-        done.tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertFalse(orbit.exists)
         XCTAssertEqual(filter.value as? String, "Item Shop filter")
         SongsUITestSupport.openSongsFilter(in: app)
         SongsUITestSupport.record(app, name: "songs-anonymous-general-filter-sheet")
         SongsUITestSupport.revealFilterReset(in: app).tap()
-        done.tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
         XCTAssertTrue(filter.exists, "Filter stays available without a profile")
         XCTAssertEqual(filter.value as? String, "No filters")
@@ -1479,14 +1502,23 @@ final class SongsJourneyTests: XCTestCase {
         _ = SongsUITestSupport.openFilterSheet(in: app)
         let year = app.buttons["fst.songs.filter.year"]
         XCTAssertTrue(year.waitForExistence(timeout: 10))
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(year.value as? String, "All")
+        XCTAssertTrue(year.value as? String == "All")
+        #else
         XCTAssertEqual(year.value as? String, "Collapsed")
+        #endif
         let decades = app.switches.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.filter.year.")
         )
         XCTAssertEqual(decades.count, 0, "Year options showed while collapsed")
 
         year.tap()
+        #if FST_UIKIT_PORT
+        XCTAssertTrue(app.navigationBars["Year"].waitForExistence(timeout: 5))
+        #else
         XCTAssertEqual(year.value as? String, "Expanded")
+        #endif
         let first = decades.firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 5), "Opening Year did not reveal its options")
         XCTAssertTrue(first.isHittable, "The revealed option is not hittable")
@@ -1494,9 +1526,15 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(first.frame.height, 44, "The revealed option's target is too short")
         SongsUITestSupport.record(app, name: "songs-filter-year-expanded")
 
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.returnToFilterRoot(in: app)
+        XCTAssertTrue(year.waitForExistence(timeout: 5))
+        XCTAssertEqual(year.value as? String, "All")
+        #else
         year.tap()
         XCTAssertEqual(year.value as? String, "Collapsed")
         XCTAssertTrue(first.waitForNonExistence(timeout: 5), "Closing Year did not remove its options")
+        #endif
         app.buttons["fst.songs.filter.done"].tap()
     }
 
@@ -1957,10 +1995,10 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertTrue(pulse.exists)
         SongsUITestSupport.viewFixturePlayer("fixture-player-2", query: "Fixture Player", in: app)
         SongsUITestSupport.selectViewedPlayer(in: app)
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         let unavailable = app.switches["fst.songs.filter.shop-unavailable"]
         SongsUITestSupport.setSwitch(unavailable, to: "0")
-        app.buttons["fst.songs.filter.done"].tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         XCTAssertTrue(pulse.exists && orbit.exists)
 
         let sort = app.buttons["fst.songs.sort"]
@@ -2103,12 +2141,12 @@ final class SongsJourneyTests: XCTestCase {
         #endif
         SongsUITestSupport.record(app, name: "songs-player-newer-score-paused-with-icons-off")
 
-        SongsUITestSupport.openSongsFilter(in: app)
+        SongsUITestSupport.openShopFilter(in: app)
         XCTAssertEqual(unavailable.value as? String, "0")
         XCTAssertTrue(app.staticTexts[
             "Item Shop filters need matching public Songs and Shop data."
         ].exists)
-        app.buttons["fst.songs.filter.done"].tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         openSort()
         let shopChoice = app.buttons.matching(
             identifier: "fst.songs.sort.mode"
