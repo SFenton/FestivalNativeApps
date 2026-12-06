@@ -303,6 +303,17 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         }
     }
 
+    /// Removes shell chrome from every managed page except the current owner.
+    ///
+    /// A reshape can keep the owner identity while changing which panes are visible.
+    ///
+    /// - Parameter owner: The page that keeps the window's chrome.
+    func clearChrome(except owner: UIViewController) {
+        for page in chromeManagedPages where page !== owner {
+            UKRootChrome.clear(on: page)
+        }
+    }
+
     /// The page that owns window-level drawer and notification policy in the current shape.
     var chromeWindowPage: UIViewController? {
         if transitionRailOwner != .automatic { return leading.topViewController }
@@ -890,8 +901,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         if owner === stack.trailing?.topViewController { observedDetailController = owner }
         if installedChromeOwner !== owner {
             if let installedChromeOwner { UKRootChrome.clear(on: installedChromeOwner) }
-            for page in stack.chromeManagedPages where page !== owner { UKRootChrome.clear(on: page) }
         }
+        stack.clearChrome(except: owner)
         var toolIDs = ["fst.quick-links.open"]
         if stack.isDetailOpen { toolIDs.insert("fst.rival-detail.view-profile", at: 0) }
         let items = toolIDs.map { id in
