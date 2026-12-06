@@ -121,6 +121,14 @@
             "symbol": "UKPinnedHeaderEdgeFade"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalPinnedRows"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalRowCell"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardSupport.swift",
             "symbol": "UKChromeHitTesting"
           }
@@ -198,7 +206,8 @@
           "allow": [
             "apple/Sources/FestivalUI/Common/Chrome/PageChrome.swift",
             "apple/Sources/FestivalUI/Design/ModalTopEdgeFade.swift",
-            "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift"
+            "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift"
           ],
           "message": "Configure system scroll-edge effects only in the canonical page or modal helper (scroll-edge R1, R6)."
         },
@@ -557,6 +566,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
             "symbol": "UKViewAllButton"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalSectionHeader"
           }
         ],
         "android": [
@@ -1519,6 +1532,26 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
             "symbol": "UKFormContentLayout"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalListViewController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalSectionHeader"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalPinnedRows"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalRowCell"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalStyle"
           }
         ],
         "android": [
@@ -1591,6 +1624,26 @@
         ]
       },
       "guards": [
+        {
+          "id": "uikit-reset-destructive",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "buttonRow\\(.*identifier:.*\\.reset",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift"
+          ],
+          "debt": [],
+          "message": "UIKit filter and sort Reset rows use addResetSection and UKModalStyle.destructive (modal-shell R22)."
+        },
+        {
+          "id": "uikit-form-subclass",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": ":\\s*UKFormViewController",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKFindRivalViewController.swift"
+          ],
+          "debt": [],
+          "message": "UKFormViewController is the keyboard editing form; new list sheets use UKModalListViewController (modal-shell R21)."
+        },
         {
           "id": "windows-content-dialog",
           "glob": "windows/**/*.cs",
@@ -2712,6 +2765,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKAccordion.swift",
             "symbol": "UKDisclosureGroupView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "symbol": "UKModalListViewController"
           }
         ],
         "android": [
