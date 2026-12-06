@@ -27,7 +27,7 @@ enum UKPerfTouchDriver {
             let pageValue = Self.argument("-FSTPerfTouchPage", in: arguments)
             let planValue = Self.argument("-FSTPerfTouchPlan", in: arguments)
             guard let pageValue, let planValue,
-                  let page = UKPerfTouchPage.all.first(where: { $0.name == pageValue.lowercased() })
+                  let page = UKPerfTouchPage.named(pageValue)
             else {
                 throw UKPerfTouchError("activation requires a registered -FSTPerfTouchPage and -FSTPerfTouchPlan")
             }
@@ -74,6 +74,7 @@ struct UKPerfTouchPage {
         case songsFilter
         case songsSort
         case suggestionsFilter
+        case songsFilterSubpage(String)
     }
 
     enum Destination {
@@ -175,6 +176,31 @@ struct UKPerfTouchPage {
         ),
     ]
 
+    static let songsFilterSubpageIdentifiers: Set<String> = [
+        "year", "duration", "shop", "double-bass",
+        "score.global", "score.individual",
+        "season", "percentile", "stars", "intensity",
+    ]
+
+    /// Resolves a fixed page or a validated `songs-filter-sub:<row suffix>` page.
+    ///
+    /// - Parameter rawName: Driver launch argument.
+    /// - Returns: A registered page contract, or `nil` for an unknown name.
+    static func named(_ rawName: String) -> Self? {
+        let name = rawName.lowercased()
+        if let page = all.first(where: { $0.name == name }) { return page }
+        let prefix = "songs-filter-sub:"
+        guard name.hasPrefix(prefix) else { return nil }
+        let identifier = String(name.dropFirst(prefix.count))
+        guard songsFilterSubpageIdentifiers.contains(identifier) else { return nil }
+        return .init(
+            name: name,
+            observedPage: .songsFilterSub,
+            scrollIdentifier: "fst.songs.filter.form",
+            destination: .sheet(.songsFilterSubpage(identifier))
+        )
+    }
+
     func open(on root: UKRootViewController) async throws {
         root.dismiss(animated: false)
         switch destination {
@@ -205,7 +231,7 @@ struct UKPerfTouchPage {
 
     func prepare(_ sheet: Sheet, on root: UKRootViewController) async throws {
         switch sheet {
-        case .songsFilter:
+        case .songsFilter, .songsFilterSubpage:
             root.select(.songs)
             try await waitForHost(
                 observedPage: .songs, scrollIdentifier: "fst.songs.list", on: root
@@ -226,11 +252,20 @@ struct UKPerfTouchPage {
     func openSheet(_ sheet: Sheet, on root: UKRootViewController) async throws {
         try await prepare(sheet, on: root)
         switch sheet {
-        case .songsFilter:
+        case .songsFilter, .songsFilterSubpage:
             guard let songs = root.frontPage as? UKSongsViewController else {
                 throw UKPerfTouchError("songs-filter could not resolve the Songs host")
             }
             songs.presentFilter()
+            if case let .songsFilterSubpage(identifier) = sheet {
+                _ = try await waitForScroll(
+                    observedPage: .songsFilter,
+                    scrollIdentifier: "fst.songs.filter.form",
+                    on: root,
+                    requireScrollable: false
+                )
+                try pushSongsFilterSubpage(identifier, on: root)
+            }
         case .songsSort:
             guard let songs = root.frontPage as? UKSongsViewController else {
                 throw UKPerfTouchError("songs-sort could not resolve the Songs host")
@@ -241,6 +276,50 @@ struct UKPerfTouchPage {
                 throw UKPerfTouchError("suggestions-filter could not resolve the Suggestions host")
             }
             suggestions.ukPerfPresentFilter()
+        }
+    }
+
+    /// Opens the root Filter Songs sheet once before a push/pop cycle plan.
+    ///
+    /// - Parameter root: Active UIKit root.
+    /// - Throws: `UKPerfTouchError` if the Songs filter cannot be populated.
+    func prepareSubpageCycle(on root: UKRootViewController) async throws {
+        guard case .sheet(.songsFilterSubpage) = destination else {
+            throw UKPerfTouchError("subpage-cycle requires songs-filter-sub:<id>")
+        }
+        try await prepare(.songsFilterSubpage(""), on: root)
+        guard let songs = root.frontPage as? UKSongsViewController else {
+            throw UKPerfTouchError("subpage-cycle could not resolve the Songs host")
+        }
+        songs.presentFilter()
+        _ = try await waitForScroll(
+            observedPage: .songsFilter,
+            scrollIdentifier: "fst.songs.filter.form",
+            on: root,
+            requireScrollable: false
+        )
+    }
+
+    /// Activates the requested Filter Songs navigation row in the presented sheet.
+    ///
+    /// - Parameters:
+    ///   - identifier: Sub-page suffix after `fst.songs.filter.`.
+    ///   - root: Active UIKit root.
+    /// - Throws: `UKPerfTouchError` if the row or Songs Filter root is unavailable.
+    func pushSongsFilterSubpage(
+        _ identifier: String, on root: UKRootViewController
+    ) throws {
+        guard let navigation = root.presentedViewController as? UINavigationController,
+              navigation.viewControllers.count == 1,
+              navigation.topViewController === navigation.viewControllers.first,
+              let filter = navigation.viewControllers.first
+                as? UKSongsFilterSheetController,
+              filter.ukPerfActivateNavigationRow(
+                  identifier: "fst.songs.filter.\(identifier)"
+              ) else {
+            throw UKPerfTouchError(
+                "songs-filter-sub could not activate fst.songs.filter.\(identifier)"
+            )
         }
     }
 
@@ -261,6 +340,32 @@ struct UKPerfTouchPage {
             try await Task.sleep(for: .milliseconds(100))
         }
         throw UKPerfTouchError("timed out waiting for \(name)'s host content")
+    }
+
+    private func waitForScroll(
+        observedPage: UKObservedScrollPage,
+        scrollIdentifier: String,
+        on root: UKRootViewController,
+        requireScrollable: Bool
+    ) async throws -> UIScrollView {
+        let deadline = CACurrentMediaTime() + 45
+        while CACurrentMediaTime() < deadline {
+            if let window = root.view.window {
+                let page = UKPerfTouchPage(
+                    name: "transition-host",
+                    observedPage: observedPage,
+                    scrollIdentifier: scrollIdentifier,
+                    destination: .section(.songs)
+                )
+                if let scroll = page.scroll(
+                    in: window, requireScrollable: requireScrollable
+                ) {
+                    return scroll
+                }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw UKPerfTouchError("timed out waiting for \(name)'s scroll content")
     }
 
     private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
@@ -299,7 +404,7 @@ struct UKPerfTouchPage {
         return owner.ukPerfCanExtendContent
     }
 
-    private static func controller(owning view: UIView) -> UIViewController? {
+    static func controller(owning view: UIView) -> UIViewController? {
         var responder: UIResponder? = view
         while let current = responder {
             if let controller = current as? UIViewController { return controller }
@@ -344,6 +449,15 @@ private final class UKPerfTouchRun {
         if root.presentedViewController != nil {
             root.dismiss(animated: false)
             try await Task.sleep(for: .milliseconds(250))
+        }
+        if plan.workload == .subpageCycle,
+           case .sheet(.songsFilterSubpage) = page.destination {
+            // Validated below by prepareSubpageCycle.
+        } else if plan.workload == .subpageCycle {
+            throw UKPerfTouchError("subpage-cycle requires a songs-filter-sub:<id> page")
+        } else if case .sheet(.songsFilterSubpage) = page.destination,
+                  plan.workload.isTransition {
+            throw UKPerfTouchError("a Songs Filter sub-page supports only subpage-cycle")
         }
         if plan.workload.isTransition {
             UKPerfTouchTrace.event(
@@ -430,7 +544,9 @@ private final class UKPerfTouchRun {
     }
 
     private func runTransitionPlan(on root: UKRootViewController) async throws {
-        if case let .sheet(sheet) = page.destination {
+        if plan.workload == .subpageCycle {
+            try await page.prepareSubpageCycle(on: root)
+        } else if case let .sheet(sheet) = page.destination {
             try await page.prepare(sheet, on: root)
         }
         if plan.workload == .toggleCycle {
@@ -450,6 +566,15 @@ private final class UKPerfTouchRun {
                 let scroll = try await readyScroll(timeout: 45)
                 try await settleTransition(of: scroll, on: root)
                 try await dismissPresentation(on: root)
+            case .subpageCycle:
+                guard case let .sheet(.songsFilterSubpage(identifier)) = page.destination
+                else {
+                    preconditionFailure("subpage-cycle requires a named Songs Filter sub-page")
+                }
+                try page.pushSongsFilterSubpage(identifier, on: root)
+                let scroll = try await readyScroll(timeout: 45)
+                try await settleSubpageTransition(of: scroll)
+                try await popSubpage(on: root)
             case .toggleCycle:
                 let scroll = try await readyScroll(timeout: 45)
                 guard let identifier = plan.control,
@@ -465,11 +590,13 @@ private final class UKPerfTouchRun {
             case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
                 preconditionFailure("transition branch received a gesture workload")
             }
-            try await Task.sleep(for: .seconds(plan.settleDuration))
+            if plan.workload != .subpageCycle {
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+            }
             await UKPerfNextFrame.wait()
             UKPerfTouchTrace.transitionEnded(kind: plan.workload.rawValue, index: index)
         }
-        if plan.workload == .toggleCycle {
+        if plan.workload == .toggleCycle || plan.workload == .subpageCycle {
             root.presentedViewController?.dismiss(animated: true)
         }
         let receipt = UKPerfTouchReceipt(
@@ -503,6 +630,43 @@ private final class UKPerfTouchRun {
             root.dismiss(animated: true) {
                 continuation.resume()
             }
+        }
+    }
+
+    private func settleSubpageTransition(of scroll: UIScrollView) async throws {
+        guard let owner = UKPerfTouchPage.controller(owning: scroll),
+              let coordinator = owner.transitionCoordinator else {
+            throw UKPerfTouchError("subpage-cycle push had no transition coordinator")
+        }
+        await withCheckedContinuation { continuation in
+            coordinator.animate(alongsideTransition: nil) { _ in
+                continuation.resume()
+            }
+        }
+        scroll.layoutIfNeeded()
+        try await Task.sleep(for: .seconds(plan.settleDuration))
+    }
+
+    private func popSubpage(on root: UKRootViewController) async throws {
+        guard let navigation = root.presentedViewController as? UINavigationController,
+              navigation.viewControllers.count > 1,
+              let popped = navigation.topViewController as? UKModalSubpage,
+              navigation.viewControllers.first is UKSongsFilterSheetController else {
+            throw UKPerfTouchError("subpage-cycle did not reach a pushed Songs Filter sub-page")
+        }
+        _ = navigation.popViewController(animated: true)
+        guard let coordinator = popped.transitionCoordinator
+            ?? navigation.transitionCoordinator else {
+            throw UKPerfTouchError("subpage-cycle pop had no transition coordinator")
+        }
+        await withCheckedContinuation { continuation in
+            coordinator.animate(alongsideTransition: nil) { _ in
+                continuation.resume()
+            }
+        }
+        guard UKObservedScrollPage.isTopmostSongsFilterSubpage(popped) == false,
+              navigation.topViewController is UKSongsFilterSheetController else {
+            throw UKPerfTouchError("subpage-cycle did not return to the Songs Filter root")
         }
     }
 

@@ -8,13 +8,14 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
     case deepFlicks = "deep-flicks"
     case deepDrags = "deep-drags"
     case sheetCycle = "sheet-cycle"
+    case subpageCycle = "subpage-cycle"
     case toggleCycle = "toggle-cycle"
 
     var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
     var reservesModeledCoast: Bool { self == .deepFlicks }
     var isTransition: Bool {
         switch self {
-        case .sheetCycle, .toggleCycle: true
+        case .sheetCycle, .subpageCycle, .toggleCycle: true
         case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: false
         }
     }

@@ -7,6 +7,7 @@ package enum DebugSheet: Equatable, Sendable {
     case songsFilter
     case songsSort
     case suggestionsFilter
+    case songsFilterSubpage(String)
 
     static func parse(_ raw: String) -> Self? {
         switch raw {
@@ -14,7 +15,17 @@ package enum DebugSheet: Equatable, Sendable {
         case "songs-filter": return .songsFilter
         case "songs-sort": return .songsSort
         case "suggestions-filter": return .suggestionsFilter
-        default: return nil
+        default:
+            let prefix = "songs-filter-sub:"
+            guard raw.hasPrefix(prefix) else { return nil }
+            let identifier = String(raw.dropFirst(prefix.count))
+            let valid = !identifier.isEmpty && identifier.unicodeScalars.allSatisfy {
+                (48...57).contains($0.value)
+                    || (97...122).contains($0.value)
+                    || $0.value == 45
+                    || $0.value == 46
+            }
+            return valid ? .songsFilterSubpage(identifier) : nil
         }
     }
 }
@@ -35,7 +46,8 @@ package enum DebugSheet: Equatable, Sendable {
 /// button is not reachable by XCUITest taps on the inner display; Lane A11Y4).
 ///
 /// Shell extras: `FST_DEBUG_DRAWER=1` opens the hamburger drawer, `FST_DEBUG_SHEET`
-/// opens a registered profile/filter/sort sheet, and `FST_DEBUG_PROFILE=<accountId>:<displayName>` selects a
+/// opens a registered profile/filter/sort sheet or `songs-filter-sub:<id>`, and
+/// `FST_DEBUG_PROFILE=<accountId>:<displayName>` selects a
 /// player **in memory only** before the session loads (so profile-only tabs can be
 /// captured) — it is never written to `UserDefaults`, so it cannot clobber another
 /// lane's real persisted selection on the shared simulator.

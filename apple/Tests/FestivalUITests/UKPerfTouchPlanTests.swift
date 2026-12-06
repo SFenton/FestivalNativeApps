@@ -55,17 +55,23 @@ struct UKPerfTouchPlanTests {
         ))
         #expect(toggle.control == "fst.songs.sort.direction.descending")
 
+        let subpage = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "subpage-cycle",
+              "action_count": 10,
+              "settle_duration": 0.35
+            }
+            """.utf8
+        ))
+        #expect(subpage.workload == .subpageCycle)
+        #expect(subpage.actionCount == 10 && subpage.gestures.isEmpty)
+        #expect(subpage.control == nil)
+
         #expect(throws: DecodingError.self) {
             try UKPerfTouchPlan.decode(Data(
                 """
                 {"workload":"toggle-cycle","action_count":12}
-                """.utf8
-            ))
-        }
-        #expect(throws: DecodingError.self) {
-            try UKPerfTouchPlan.decode(Data(
-                """
-                {"workload":"subpage-cycle","action_count":10}
                 """.utf8
             ))
         }
@@ -98,6 +104,18 @@ struct UKPerfTouchPlanTests {
         #expect(registry["songs-filter"]?.scrollIdentifier == "fst.songs.filter.form")
         #expect(registry["songs-sort"]?.scrollIdentifier == "fst.songs.sort.form")
         #expect(registry["suggestions-filter"]?.scrollIdentifier == "fst.suggestions.filter.form")
+
+        let year = try #require(UKPerfTouchPage.named("songs-filter-sub:year"))
+        #expect(year.name == "songs-filter-sub:year")
+        #expect(year.observedPage == .songsFilterSub)
+        #expect(year.scrollIdentifier == "fst.songs.filter.form")
+        if case let .sheet(.songsFilterSubpage(identifier)) = year.destination {
+            #expect(identifier == "year")
+        } else {
+            Issue.record("Songs Filter sub-page did not resolve to a dynamic sheet destination")
+        }
+        #expect(UKPerfTouchPage.named("songs-filter-sub") == nil)
+        #expect(UKPerfTouchPage.named("songs-filter-sub:unknown") == nil)
     }
 
     @Test func displayConditionReceiptIncludesRateAndDuoPose() throws {

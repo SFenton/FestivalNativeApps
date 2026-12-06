@@ -238,7 +238,7 @@ func selectionKeepsVisibleTabAndPaths(selected: FestivalSection) {
     ).sheet == .suggestionsFilter)
     #expect(DebugLaunchRoute(
         environment: ["FST_DEBUG_SHEET": "songs-filter-sub:year"]
-    ).sheet == nil)
+    ).sheet == .songsFilterSubpage("year"))
 }
 
 /// `FST_DEBUG_PROFILE` selects a validated identity in memory only: building it, and

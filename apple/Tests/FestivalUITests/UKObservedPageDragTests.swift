@@ -119,9 +119,40 @@ struct UKObservedPageDragTests {
         #expect(UKObservedScrollPage.songsFilter.rawValue == 26)
         #expect(UKObservedScrollPage.songsSort.rawValue == 27)
         #expect(UKObservedScrollPage.suggestionsFilter.rawValue == 28)
+        #expect(UKObservedScrollPage.songsFilterSub.rawValue == 29)
         #expect(UKObservedScrollPage.resolve(UKSongsFilterSheetController.self, route: nil) == .songsFilter)
         #expect(UKObservedScrollPage.resolve(UKSongsSortSheetController.self, route: nil) == .songsSort)
         #expect(UKObservedScrollPage.resolve(UKSuggestionsFilterViewController.self, route: nil) == .suggestionsFilter)
+        #expect(UKObservedScrollPage.resolve(UKModalSubpage.self, route: nil) == .songsFilterSub)
+    }
+
+    @Test func songsFilterSubpageProofRequiresThePushedTopController() {
+        let root = UKSongsFilterSheetController(.init(
+            appliedGeneral: SongGeneralFilter(),
+            showShop: true,
+            shopAvailable: false,
+            availableDecades: [2020],
+            availableDurations: [120],
+            appliedPlayerFilter: SongPlayerScoreFilter(),
+            appliedInstrument: nil,
+            visibleInstruments: [.lead],
+            selectedPlayer: false,
+            scoreAvailable: false,
+            invalidScoreFilteringEnabled: false,
+            availableSeasons: []
+        )) { _, _, _ in }
+        let subpage = UKModalSubpage { _ in }
+        let navigation = UINavigationController(rootViewController: root)
+
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(root))
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
+
+        navigation.pushViewController(subpage, animated: false)
+        #expect(UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(root))
+
+        navigation.popViewController(animated: false)
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
     }
 
     @Test func modalSheetProofUsesItsOwningScrollAndRenderedRow() {

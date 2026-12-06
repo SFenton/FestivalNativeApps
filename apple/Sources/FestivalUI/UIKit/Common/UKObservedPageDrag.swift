@@ -10,8 +10,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
     case songs = 1, fullRankings, fullComboRankings, compete, songDetail, songLeaderboard, songBandLeaderboard
     case bandRankings, playerProfile, statistics, rivals, allRivals, rivalDetail, rivalry, suggestions, shop
     case playerBands, bandDetail, playerHistory, settings, globalSearch, privacyPolicy, notifications, songPaths, leaderboards
-    case songsFilter = 26, songsSort, suggestionsFilter
-    // 29 is reserved for songs-filter-sub until R3 supplies its controller and scroll contract.
+    case songsFilter = 26, songsSort, suggestionsFilter, songsFilterSub
 
     @MainActor
     static func resolve(_ controller: UIViewController.Type, route: AppRoute?) -> Self? {
@@ -44,6 +43,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case (is UKSongsFilterSheetController.Type, nil): .songsFilter
         case (is UKSongsSortSheetController.Type, nil): .songsSort
         case (is UKSuggestionsFilterViewController.Type, nil): .suggestionsFilter
+        case (is UKModalSubpage.Type, nil): .songsFilterSub
         default: nil
         }
     }
@@ -75,6 +75,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case .songPaths: ("fst.paths.text.", ["fst.paths.activation."])
         case .leaderboards: ("fst.leaderboards.list", [])
         case .songsFilter: ("fst.songs.filter.form", ["fst.songs.filter."])
+        case .songsFilterSub: ("fst.songs.filter.form", ["fst.songs.filter."])
         case .songsSort: ("fst.songs.sort.form", ["fst.songs.sort."])
         case .suggestionsFilter: ("fst.suggestions.filter.form", ["fst.suggestions.filter.type."])
         }
@@ -93,6 +94,10 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         in controller: UIViewController,
         requireScrollable: Bool = true
     ) -> Bool {
+        if self == .songsFilterSub,
+           !Self.isTopmostSongsFilterSubpage(controller) {
+            return false
+        }
         let inset = scroll.adjustedContentInset
         let minimumOffset = -inset.top
         let maximumOffset = scroll.contentSize.height - scroll.bounds.height + inset.bottom
@@ -129,6 +134,22 @@ enum UKObservedScrollPage: Int32, CaseIterable {
             }
         }
         return false
+    }
+
+    /// Resolves the controller-collision rule for Songs Filter's shared sub-page scroll ID.
+    ///
+    /// - Parameter controller: The scroll-owning candidate controller.
+    /// - Returns: Whether it is the pushed top controller of a Songs Filter navigation stack.
+    @MainActor
+    static func isTopmostSongsFilterSubpage(_ controller: UIViewController) -> Bool {
+        guard controller is UKModalSubpage,
+              let navigation = controller.navigationController,
+              navigation.viewControllers.count > 1,
+              navigation.topViewController === controller,
+              navigation.viewControllers.first is UKSongsFilterSheetController else {
+            return false
+        }
+        return true
     }
 }
 

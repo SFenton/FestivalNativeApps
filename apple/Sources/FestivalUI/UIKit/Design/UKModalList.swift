@@ -756,6 +756,30 @@ class UKModalListViewController:
         return page
     }
 
+    #if DEBUG || FST_PERF_TOUCH_DRIVER
+    /// Activates one of this controller's prebuilt navigation rows without requiring
+    /// its collection cell to be currently visible.
+    ///
+    /// - Parameter identifier: The row's stable accessibility identifier.
+    /// - Returns: Whether an enabled navigation row was found and activated.
+    @discardableResult
+    func ukPerfActivateNavigationRow(identifier: String) -> Bool {
+        loadViewIfNeeded()
+        for section in sections where !section.isHidden {
+            for row in section.rows {
+                let rowIdentifier = ObjectIdentifier(row)
+                guard !section.hiddenRows.contains(rowIdentifier),
+                      row.accessibilityIdentifier == identifier,
+                      let control = row as? UIControl,
+                      control.isEnabled else { continue }
+                control.sendActions(for: .touchUpInside)
+                return true
+            }
+        }
+        return false
+    }
+    #endif
+
     // MARK: Reflow
 
     /// Captures the leading visible prebuilt row after a fold or window change.
