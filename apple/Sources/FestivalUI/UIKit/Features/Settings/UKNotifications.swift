@@ -26,6 +26,7 @@ final class UKNotificationsViewController:
     private var edgeSettings: UKAccessibilityObserver?
     private var opening = false
     private var shownKey: String?
+    private var sessionUnread: Set<String>?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
@@ -197,10 +198,17 @@ final class UKNotificationsViewController:
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            markVisibleNotificationsSeen()
+        }
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
-            center.markSeen(center.notifications.map(\.id))
+            markVisibleNotificationsSeen()
         }
     }
 
@@ -210,7 +218,6 @@ final class UKNotificationsViewController:
         let hasPlayer = session.selectedPlayer != nil
         let state = center.state
         let notifications = center.notifications
-        let unreadIDs = center.unreadIds
         let isGenerated = center.isGenerated
         let issue: ServiceIssue? = { if case let .failed(issue) = state { issue } else { nil } }()
         let key: String
@@ -258,6 +265,9 @@ final class UKNotificationsViewController:
             }
         }
         guard hasPlayer, case .loaded = state, !notifications.isEmpty else { return }
+        if sessionUnread == nil { sessionUnread = center.unreadIds }
+        sessionUnread?.formUnion(center.unreadIds)
+        let unreadIDs = sessionUnread ?? center.unreadIds
         notificationsByID = Dictionary(notifications.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         unread = unreadIDs
         let new = notifications.filter { unreadIDs.contains($0.id) }.map(\.id)
@@ -323,6 +333,11 @@ final class UKNotificationsViewController:
         for (index, cell) in collection.visibleCells.sorted(by: { $0.frame.minY < $1.frame.minY }).enumerated() {
             UKFadeIn.fadeIn(cell, staggerIndex: index)
         }
+    }
+
+    /// Marks the loaded rows seen while the badge can still update during dismissal.
+    private func markVisibleNotificationsSeen() {
+        center.markSeen(center.notifications.map(\.id))
     }
 
     // MARK: Opening
