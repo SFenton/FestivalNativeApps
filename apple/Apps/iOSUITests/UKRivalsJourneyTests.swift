@@ -188,6 +188,11 @@ final class UKRivalsJourneyTests: XCTestCase {
     @MainActor
     func testRivalsHubQuickLinksFollowSongInstrumentThenLeaderboardSections() throws {
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        let scroll = app.collectionViews["fst.rivals.page.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(20)))
+        let songHeading = scroll.descendants(matching: .any)["fst.rivals.section.song-rivals"]
+        XCTAssertTrue(songHeading.waitForExistence(timeout: FestivalApp.budget(20)))
+        let songStart = songHeading.frame.minY
         let open = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(20)))
         open.tap()
@@ -203,8 +208,6 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertTrue(leaderboard.exists)
         XCTAssertLessThan(song.frame.minY, instrument.frame.minY)
         XCTAssertLessThan(instrument.frame.minY, leaderboard.frame.minY)
-        let scroll = app.collectionViews["fst.rivals.page.scroll"]
-        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(10)))
         let leaderHeading = scroll.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
         let leaderboardCard = scroll.descendants(
             matching: .any
@@ -215,9 +218,10 @@ final class UKRivalsJourneyTests: XCTestCase {
         )
         leaderboard.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            guard leaderHeading.exists else { return false }
             let frame = leaderHeading.frame
-            return leaderHeading.exists
-                && frame.minY >= scroll.frame.minY && frame.maxY <= scroll.frame.maxY
+            let moved = !songHeading.exists || abs(songStart - songHeading.frame.minY) > 44
+            return moved && frame.minY >= scroll.frame.minY && frame.maxY <= scroll.frame.maxY
         }, "Quick Links did not bring the Leaderboard Rivals heading into view")
         XCTAssertTrue(
             leaderboardCard.waitForExistence(timeout: FestivalApp.budget(10)),
@@ -261,6 +265,57 @@ final class UKRivalsJourneyTests: XCTestCase {
                     "Rivals cards overlap after scrolling: \(first) / \(second)"
                 )
             }
+        }
+    }
+
+    /// Instrument Rivals remains a single pinned heading while its cards move.
+    @MainActor
+    func testInstrumentRivalsHeadingStaysPinnedAtDefaultAndAX5() throws {
+        for size in [UIContentSizeCategory.large.rawValue, Self.ax5] {
+            let app = launch(["FST_DEBUG_ROUTE": "rivals"], contentSize: size)
+            defer { app.terminate() }
+            let quickLinks = app.buttons["fst.quick-links.open"]
+            XCTAssertTrue(quickLinks.waitForExistence(timeout: FestivalApp.budget(20)))
+            quickLinks.tap()
+            let instrument = FestivalApp.quickLinkRow(
+                "instrument-rivals", label: "Instrument Rivals", in: app
+            )
+            XCTAssertTrue(instrument.waitForExistence(timeout: FestivalApp.budget(10)))
+            instrument.tap()
+            let scroll = app.collectionViews["fst.rivals.page.scroll"]
+            let heading = app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+            XCTAssertTrue(heading.waitForExistence(timeout: FestivalApp.budget(15)))
+            SongsUITestSupport.waitUntilFrameSettles(heading)
+            let landing = XCTAttachment(screenshot: app.screenshot())
+            landing.name = "rivals-instrument-quick-link-\(size)"
+            landing.lifetime = .keepAlways
+            add(landing)
+            XCTAssertTrue(heading.isHittable, "Quick Links must reveal Instrument Rivals at \(size)")
+            let initial = heading.frame
+            let rows = app.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH 'fst.rivals.row.'")
+            ).allElementsBoundByIndex
+            let row = try XCTUnwrap(rows.first { $0.isHittable }, "No visible rival row at \(size)")
+            let rowY = row.frame.minY
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            start.press(forDuration: 0.1, thenDragTo: end)
+            SongsUITestSupport.waitUntilFrameSettles(heading)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "rivals-instrument-pinned-\(size)"
+            capture.lifetime = .keepAlways
+            add(capture)
+            XCTAssertLessThan(row.frame.minY, rowY - 5, "The cards did not scroll at \(size)")
+            XCTAssertEqual(heading.frame.minY, initial.minY, accuracy: 1, "Heading did not pin at \(size)")
+            XCTAssertEqual(heading.label, "Instrument Rivals")
+            XCTAssertEqual(
+                app.descendants(matching: .any).matching(identifier: "fst.rivals.section.instrument-rivals").count,
+                1, "Duplicate Instrument Rivals headings at \(size)"
+            )
+            XCTAssertLessThanOrEqual(
+                app.descendants(matching: .any).matching(identifier: "fst.rivals.section.song-rivals").count,
+                1, "Duplicate Song Rivals headings at \(size)"
+            )
         }
     }
 
