@@ -267,3 +267,4 @@ Short answers; the research docs have the evidence (file:line).
 - 2026-12-06 — Plan written; research wave launched.
 - 2026-12-06 — All 8 research docs landed; implementation wave launched.
 - 2026-12-06 — Filed Android/Windows follow-ups #878 and #879 (R4.3 unscored rows, Last Played, R2.3 trigger fill).
+- 2026-12-06 — Host disk filled (125 MB free); I1–I5 and I7 were interrupted. Freed 817 GB by pruning merged worktrees and branches and stale session build caches. I6 (R7) had finished on t3/8f366722. Resumed the rest in their existing worktrees as I1b (22ccf40b), I2b (d72ab02f), I3b (8b22455f), I4b (c80b5718), I5b (91f2bf81) and I7b (7ae9656b).
