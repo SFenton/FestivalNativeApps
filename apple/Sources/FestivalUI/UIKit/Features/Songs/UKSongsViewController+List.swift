@@ -235,6 +235,7 @@ extension UKSongsViewController {
         var leeway: Double?
         var overThreshold: Set<Instrument>
         var currentSeason: Int?
+        var sortMode: SongSortMode
         var highContrast: Bool
         var allowsPanel: Bool
     }
@@ -244,7 +245,8 @@ extension UKSongsViewController {
             offers: pipeline.shopOffersForCurrentSongs, catalogueObservation: payload.observedPublicationId,
             chart: instrument ?? Instrument.allCases.first(where: visibleInstruments.contains),
             leeway: pipeline.invalidScoreLeeway, overThreshold: pipeline.overThresholdCharts,
-            currentSeason: pipeline.currentSeason, highContrast: UKAccessibility.moreContrast || traitCollection.accessibilityContrast == .high,
+            currentSeason: pipeline.currentSeason, sortMode: pipeline.effectiveSortMode,
+            highContrast: UKAccessibility.moreContrast || traitCollection.accessibilityContrast == .high,
             allowsPanel: allowsProfilePanel
         )
     }
@@ -262,6 +264,7 @@ extension UKSongsViewController {
         input.catalogueObservation = row.catalogueObservation
         input.metadata = settings.metadata
         input.fieldOrder = metadataOrder
+        input.sortMode = row.sortMode
         input.invalidScoreLeeway = row.leeway
         input.overThresholdCharts = row.overThreshold
         input.showInstrumentIcons = settings.showInstrumentIcons

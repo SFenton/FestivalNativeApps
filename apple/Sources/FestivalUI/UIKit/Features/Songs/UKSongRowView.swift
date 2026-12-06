@@ -17,6 +17,7 @@ struct UKSongRowInput {
     var catalogueObservation: Int?
     var metadata = SongMetadataVisibility()
     var fieldOrder = MetadataField.defaultSongRowOrder
+    var sortMode: SongSortMode = .title
     var invalidScoreLeeway: Double?
     var overThresholdCharts: Set<Instrument> = []
     var showInstrumentIcons = true
@@ -35,7 +36,7 @@ struct UKSongRowInput {
             catalogueObservation: catalogueObservation, metadata: metadata, invalidScoreLeeway: invalidScoreLeeway,
             overThresholdCharts: overThresholdCharts, showInstrumentIcons: showInstrumentIcons,
             visibleInstruments: visibleInstruments, currentSeason: currentSeason, isShopRow: shopOffer != nil,
-            fieldOrder: fieldOrder, showsProfile: showsProfile
+            fieldOrder: fieldOrder, sortMode: sortMode, showsProfile: showsProfile
         )
     }
 }
@@ -618,13 +619,14 @@ final class UKSongRowView: UIView {
         if let band {
             tiles = try? SongProfilePanelPolicy.bandTiles(
                 band: band, entry: session.selectedBandScores[input.song.songId],
-                currentSeason: input.currentSeason, visibility: input.metadata, order: order
+                currentSeason: input.currentSeason, visibility: input.metadata,
+                order: order, sortMode: input.sortMode
             )
         } else {
             tiles = try? SongProfilePanelPolicy.tiles(
                 song: input.song, scores: presentation.playerScores.scores, instrumentFilter: input.instrument,
                 visibleInstruments: input.visibleInstruments, currentSeason: input.currentSeason,
-                visibility: input.metadata, order: order
+                visibility: input.metadata, order: order, sortMode: input.sortMode
             )
         }
         let scale = UIFontMetrics(forTextStyle: .body).scaledValue(for: 1)

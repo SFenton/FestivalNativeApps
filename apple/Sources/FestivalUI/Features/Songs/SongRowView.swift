@@ -127,6 +127,7 @@ struct SongRowView: View {
     let showInstrumentIcons: Bool
     let visibleInstruments: Set<Instrument>
     let currentSeason: Int?
+    let sortMode: SongSortMode
     /// Item Shop list decoration; nil on Songs.
     let shopOffer: SongRowShopOffer?
     let isGuidePreview: Bool
@@ -176,6 +177,7 @@ struct SongRowView: View {
         showInstrumentIcons: Bool = true,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases),
         currentSeason: Int? = nil,
+        sortMode: SongSortMode = .title,
         shopOffer: SongRowShopOffer? = nil,
         isGuidePreview: Bool = false
     ) {
@@ -193,6 +195,7 @@ struct SongRowView: View {
         self.showInstrumentIcons = showInstrumentIcons
         self.visibleInstruments = visibleInstruments
         self.currentSeason = currentSeason
+        self.sortMode = sortMode
         self.shopOffer = shopOffer
         self.isGuidePreview = isGuidePreview
     }
@@ -204,7 +207,8 @@ struct SongRowView: View {
             catalogueObservation: catalogueObservation, metadata: metadata,
             invalidScoreLeeway: invalidScoreLeeway, overThresholdCharts: overThresholdCharts,
             showInstrumentIcons: showInstrumentIcons, visibleInstruments: visibleInstruments,
-            currentSeason: currentSeason, isShopRow: shopOffer != nil, fieldOrder: fieldOrder, showsProfile: !isGuidePreview
+            currentSeason: currentSeason, isShopRow: shopOffer != nil,
+            fieldOrder: fieldOrder, sortMode: sortMode, showsProfile: !isGuidePreview
         )
     }
 
@@ -523,13 +527,15 @@ struct SongRowView: View {
         if let band {
             tiles = try? SongProfilePanelPolicy.bandTiles(
                 band: band, entry: session.selectedBandScores[song.songId],
-                currentSeason: currentSeason, visibility: metadata, order: order
+                currentSeason: currentSeason, visibility: metadata, order: order,
+                sortMode: sortMode
             )
         } else {
             tiles = try? SongProfilePanelPolicy.tiles(
                 song: song, scores: playerScores.scores,
                 instrumentFilter: instrument, visibleInstruments: visibleInstruments,
-                currentSeason: currentSeason, visibility: metadata, order: order
+                currentSeason: currentSeason, visibility: metadata, order: order,
+                sortMode: sortMode
             )
         }
         guard let tiles, !tiles.isEmpty,

@@ -191,6 +191,16 @@ struct SongMetadataFieldView: View {
                 .monospacedDigit()
                 .foregroundStyle(FestivalText.primary)
                 .fixedSize(horizontal: false, vertical: true)
+        case let .scoreOverMax(score, max):
+            HStack(spacing: 8) {
+                Text(score.formatted())
+                Text("/")
+                Text(max?.formatted() ?? "—")
+            }
+            .font(.title3.bold())
+            .monospacedDigit()
+            .foregroundStyle(FestivalText.primary)
+            .fixedSize(horizontal: false, vertical: true)
         case let .accuracy(value, combo, percentageVisible, tint):
             let label = accuracyLabel(
                 value: value, fullCombo: combo,
@@ -306,6 +316,37 @@ struct SongMetadataFieldView: View {
                 .padding(.horizontal, horizontalInset)
                 .frame(minWidth: 108, minHeight: badgeHeight)
                 .background(BrandTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+        case let .lastPlayedChart(value, chart):
+            HStack(spacing: 4) {
+                InstrumentIcon(chart, size: 28)
+                Text(value)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.footnote)
+            .foregroundStyle(FestivalText.primary)
+            .padding(.horizontal, horizontalInset)
+            .frame(minWidth: 140, minHeight: badgeHeight)
+            .background(BrandTokens.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6))
+        case let .maxScore(text, percent):
+            let tint = SongMaxScoreColor.tint(percent: percent)
+            Text(text)
+                .font(.callout.bold())
+                .foregroundStyle(
+                    tint?.usesDarkText == true
+                        ? BrandTokens.cardBackground
+                        : FestivalText.primary
+                )
+                .lineLimit(1)
+                .padding(.horizontal, horizontalInset)
+                .frame(minHeight: badgeHeight)
+                .background(
+                    tint.map {
+                        Color(.sRGB, red: Double($0.red) / 255,
+                              green: Double($0.green) / 255,
+                              blue: Double($0.blue) / 255)
+                    } ?? BrandTokens.surfaceMuted,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
         }
     }
 

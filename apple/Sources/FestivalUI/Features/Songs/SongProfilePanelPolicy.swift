@@ -104,6 +104,7 @@ enum SongProfilePanelPolicy {
         case .intensity: 87
         case .difficulty: 32
         case .lastPlayed: 160
+        case .maxScore: 80
         }
     }
 
@@ -114,9 +115,17 @@ enum SongProfilePanelPolicy {
     /// - Parameter field: The field.
     /// - Returns: Estimated width in points.
     static func estimatedWidth(_ field: SongMetadataField) -> CGFloat {
-        guard case let .score(value) = field else { return estimatedWidth(field.id) }
-        let digits = String(abs(value)).count
-        return CGFloat(digits) * 12 + CGFloat((digits - 1) / 3) * 6 + 6
+        switch field {
+        case let .score(value):
+            let digits = String(abs(value)).count
+            return CGFloat(digits) * 12 + CGFloat((digits - 1) / 3) * 6 + 6
+        case let .scoreOverMax(score, max):
+            let scoreDigits = String(abs(score)).count
+            let maxDigits = max.map { String($0).count } ?? 1
+            return CGFloat(scoreDigits + maxDigits) * 12 + 24
+        default:
+            return estimatedWidth(field.id)
+        }
     }
 
     /// Width a card needs to keep its pills on one line.
@@ -238,7 +247,8 @@ enum SongProfilePanelPolicy {
     static func tiles(
         song: Song, scores: [Instrument: PlayerScore], instrumentFilter: Instrument?,
         visibleInstruments: Set<Instrument>, currentSeason: Int?,
-        visibility: SongMetadataVisibility, order: [MetadataField]
+        visibility: SongMetadataVisibility, order: [MetadataField],
+        sortMode: SongSortMode = .title
     ) throws -> [SongProfilePanelTile] {
         let charts = instrumentFilter.map { [$0] }
             ?? Instrument.allCases.filter(visibleInstruments.contains)
@@ -246,13 +256,16 @@ enum SongProfilePanelPolicy {
             guard song.supports(chart), let score = scores[chart], score.score > 0 else { return nil }
             var fields = try SongProfileCardPolicy.fields(
                 for: score, chart: chart, song: song,
-                currentSeason: currentSeason, visibility: visibility
+                currentSeason: currentSeason, visibility: visibility, sortMode: sortMode
             )
             if instrumentFilter == nil {
                 fields = fields.filter { overviewKinds.contains($0.id) }
             }
             return SongProfilePanelTile(
-                subject: .chart(chart), fields: SongProfileCardPolicy.reordered(fields, by: order)
+                subject: .chart(chart),
+                fields: SongRowFieldOrder.order(
+                    fields, settingsOrder: order, sortMode: sortMode
+                )
             )
         }
     }
@@ -269,15 +282,19 @@ enum SongProfilePanelPolicy {
     /// - Throws: The typed projection's invalid-accuracy error (the row falls back).
     static func bandTiles(
         band: SelectedBandIdentity, entry: BandSongPerformanceEntry?, currentSeason: Int?,
-        visibility: SongMetadataVisibility, order: [MetadataField]
+        visibility: SongMetadataVisibility, order: [MetadataField],
+        sortMode: SongSortMode = .title
     ) throws -> [SongProfilePanelTile] {
         guard let entry, entry.score > 0 else { return [] }
         let fields = try SongProfileCardPolicy.bandFields(
-            for: entry, currentSeason: currentSeason, visibility: visibility
+            for: entry, currentSeason: currentSeason, visibility: visibility,
+            sortMode: sortMode
         ).filter { overviewKinds.contains($0.id) }
         return [SongProfilePanelTile(
             subject: .band(band.bandType, name: band.displayName),
-            fields: SongProfileCardPolicy.reordered(fields, by: order)
+            fields: SongRowFieldOrder.order(
+                fields, settingsOrder: order, sortMode: sortMode
+            )
         )]
     }
 

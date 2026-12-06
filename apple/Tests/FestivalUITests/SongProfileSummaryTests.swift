@@ -154,7 +154,7 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
     )
     #expect(fields.map(\.id) == [
         .score, .accuracy, .percentile, .stars, .season,
-        .intensity, .difficulty, .lastPlayed
+        .intensity, .difficulty
     ])
     #expect(fields[0] == .score(1_234_567))
     #expect(fields[1] == .accuracy(nil, fullCombo: true,
@@ -165,7 +165,13 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
     #expect(fields[3].announcement == "5 gold stars")
     #expect(fields[4] == .season(8, current: false))
     #expect(fields[6] == .difficulty(0))
-    #expect(fields[7].announcement.contains("2026"))
+    let lastPlayed = try SongProfileCardPolicy.fields(
+        for: row, chart: .lead, song: context.song,
+        currentSeason: context.season, visibility: SongMetadataVisibility(),
+        sortMode: .lastPlayed
+    )
+    #expect(lastPlayed.last?.id == .lastPlayed)
+    #expect(lastPlayed.last?.announcement.contains("2026") == true)
 
     let first = try #require(selectedFixtureProfiles()["fixture-player-1"])
     let score = try #require(first.scoreIndex(
@@ -217,15 +223,13 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
     let all = try SongProfileCardPolicy.labels(
         for: score, chart: .lead, visibility: SongMetadataVisibility()
     )
-    for required in ["Score ", "Accuracy ", "Top ", "Season ", "Expert", "stars",
-                     "Last played "] {
+    for required in ["Score ", "Accuracy ", "Top ", "Season ", "Expert", "stars"] {
         #expect(all.contains(where: { $0.contains(required) }))
     }
     let switches: [(WritableKeyPath<SongMetadataVisibility, Bool>, String)] = [
         (\.score, "Score "), (\.percentage, "Accuracy "),
         (\.percentile, "Top "), (\.season, "Season "),
         (\.difficulty, "Expert"), (\.stars, "stars"),
-        (\.lastPlayed, "Last played "),
     ]
     for (key, hiddenLabel) in switches {
         var changed = SongMetadataVisibility()
@@ -251,6 +255,12 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
         for: score, chart: .bass, visibility: preference
     )
     #expect(hidden == ["Bass", "Full combo"])
+    var noLastPlayed = SongMetadataVisibility()
+    noLastPlayed.lastPlayed = false
+    let lastPlayed = try SongProfileCardPolicy.labels(
+        for: score, chart: .lead, visibility: noLastPlayed, sortMode: .lastPlayed
+    )
+    #expect(lastPlayed.last?.contains("2026") == true)
     #expect(preference.intensity)
     preference.intensity = false
     #expect(!preference.intensity)
@@ -281,9 +291,10 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
     _ = try response.validate(requestedAccountId: "fixture-date")
     let score = try #require(response.scores.first)
     let labels = try SongProfileCardPolicy.labels(
-        for: score, chart: .lead, visibility: SongMetadataVisibility()
+        for: score, chart: .lead, visibility: SongMetadataVisibility(),
+        sortMode: .lastPlayed
     )
-    let date = try #require(labels.first(where: { $0.hasPrefix("Last played ") }))
+    let date = try #require(labels.last)
     #expect(date.contains("2026"))
     #expect(!date.contains("2024"))
     #expect(!date.contains("unavailable"))

@@ -1402,7 +1402,8 @@ struct SongsScreen: View, Equatable {
             overThresholdCharts: overThresholdCharts,
             showInstrumentIcons: showInstrumentIcons,
             visibleInstruments: visibleInstruments,
-            currentSeason: currentSeason
+            currentSeason: currentSeason,
+            sortMode: effectiveSortMode
         )
         .environment(\.songRowsAllowProfilePanel, allowsProfilePanel)
         #if os(macOS)
