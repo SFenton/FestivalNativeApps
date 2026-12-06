@@ -204,6 +204,39 @@ struct UKCardViewTests {
         #expect(list.topEdgeEffect.style == .hard)
     }
 
+    @Test("Songs and Settings configure a soft navigation edge on their scrollers")
+    func songsAndSettingsUseSoftTopEdges() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let transport = UKHoldingPageTransport()
+        defer { Task { await transport.finish() } }
+        let origin = try #require(URL(string: "http://127.0.0.1:9"))
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
+        let context = UKContext(session: FestivalSession(factory: { api }))
+        let pages: [(UIViewController, String)] = [
+            (UKSongsViewController(context: context), "fst.songs.list"),
+            (UKSettingsViewController(context: context), "fst.settings.page.scroll"),
+        ]
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+        )
+        for (page, identifier) in pages {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UINavigationController(rootViewController: page)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
+            let scroll = try #require(descendants(of: page.view).first {
+                $0.accessibilityIdentifier == identifier
+            } as? UIScrollView)
+            #expect(scroll.topEdgeEffect.style == .soft && !scroll.topEdgeEffect.isHidden)
+            scroll.traitOverrides.accessibilityContrast = .high
+            scroll.updateTraitsIfNeeded()
+            #expect(scroll.topEdgeEffect.style == .hard)
+            window.isHidden = true
+        }
+    }
+
     @Test("Shop and Band Rankings register a soft top edge from mount")
     func shopAndBandRankingsUseSoftTopEdgesAtMount() async throws {
         guard #available(iOS 26.0, *) else { return }

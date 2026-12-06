@@ -379,6 +379,59 @@ final class ShellJourneyTests: XCTestCase {
         XCTAssertEqual(issues, [], "Folded rail audit")
     }
 
+    /// Audit the folded rail at AX5 and retain every issue for page-level attribution.
+    @MainActor
+    func testFoldedRailAccessibilityAuditAtAX5() throws {
+        try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                          "Needs the actual folded Duo vertical bar")
+        continueAfterFailure = false
+        let ids = ["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"]
+        for tab in ["songs", "settings"] {
+            let app = fixtureApp(profile: true)
+            app.launchEnvironment["FST_DEBUG_TAB"] = tab
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+            ]
+            app.launch()
+            defer { app.terminate() }
+            XCTAssertEqual(app.windows.firstMatch.frame.width, 466, accuracy: 1, "Requires folded portrait")
+            let controls = ids.map { app.buttons[$0] }
+            for control in controls {
+                XCTAssertTrue(control.waitForExistence(timeout: 20) && control.isHittable,
+                              "\(tab): \(control.identifier) missing")
+                XCTAssertFalse(control.label.isEmpty)
+            }
+            XCTAssertLessThan(controls[0].frame.midY, controls[1].frame.midY)
+            XCTAssertLessThan(controls[1].frame.midY, controls[2].frame.midY)
+            XCTAssertFalse(app.buttons["BottomOverflowBarButtonItem"].exists)
+            var railIssues: [String] = []
+            var details: [String] = []
+            try app.performAccessibilityAudit(for: .all) { issue in
+                let element = issue.element
+                let description = """
+                detailed: \(issue.detailedDescription)
+                compact: \(issue.compactDescription)
+                element: \(element?.debugDescription ?? "nil")
+                """
+                details.append(description)
+                if let element, ids.contains(element.identifier) {
+                    railIssues.append(description)
+                }
+                return true
+            }
+            let report = XCTAttachment(string: details.isEmpty ? "No audit issues" : details.joined(separator: "\n---\n"))
+            report.name = "folded-ax5-\(tab)-audit-details"
+            report.lifetime = .keepAlways
+            add(report)
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "folded-ax5-\(tab)"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            XCTAssertEqual(railIssues, [], "\(tab): folded rail audit")
+            app.terminate()
+        }
+    }
+
     /// The native rail's Menu responds throughout a 44 pt hit region.
     @MainActor
     func testFoldedRailMenuHitRegion() throws {
