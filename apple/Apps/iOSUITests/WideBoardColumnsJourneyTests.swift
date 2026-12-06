@@ -89,6 +89,12 @@ final class WideBoardColumnsJourneyTests: XCTestCase {
             XCTAssertEqual(third.minX, first.minX, accuracy: 1, "Rank 3 does not start a line: \(third)")
             XCTAssertGreaterThanOrEqual(third.minY, first.maxY - 0.5, "Rank 3 does not start a line: \(third)")
         }
+        let material = app.descendants(matching: .any)["fst.debug.board-materials"]
+        XCTAssertTrue(material.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            let parts = ((material.value as? String) ?? "").split(separator: "/").compactMap { Int($0) }
+            return parts.count == 4 && parts[0] == 2 && parts[1] == 0 && parts[2] >= 2
+        }, "Wide board must have individual row cards and no group materials: \(String(describing: material.value))")
 
         // Text grew to AX5: a stacked row holds at least two body lines.
         let bodyLine = UIFont.preferredFont(
@@ -156,6 +162,7 @@ final class WideBoardColumnsJourneyTests: XCTestCase {
         let app = FestivalApp.makeApp([
             "FST_API_BASE_URL": base,
             "FST_DEBUG_ROUTE": board.route,
+            "FST_DEBUG_BOARD_MATERIALS": "1",
         ])
         let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", ax5.rawValue]
