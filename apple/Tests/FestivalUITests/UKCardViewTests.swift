@@ -306,7 +306,12 @@ struct UKCardViewTests {
         let target = batch.cards[6].convert(batch.cards[6].bounds, to: list)
         let landing = target.minY + 40 - list.bounds.height + list.adjustedContentInset.bottom
         let lower = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
-        try #require(lower - landing > SuggestionsPaginationPolicy.viewportLead(for: list.bounds.height))
+        try #require(
+            lower - landing
+                > SuggestionsPaginationPolicy.runway(
+                    viewportHeight: list.bounds.height, projectedCoast: 0
+                )
+        )
         let early = batch.cards[4].convert(batch.cards[4].bounds, to: list)
         page.scrollViewWillBeginDragging(list)
         list.contentOffset.y = early.minY + 40 - list.bounds.height + list.adjustedContentInset.bottom

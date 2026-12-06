@@ -213,7 +213,7 @@ final class UKSuggestionsViewController:
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
 
-    private enum ContinuationReason: String {
+    enum ContinuationReason: String {
         case scroll, prefetch, settle, fling, chain, fill
 
         var perfCode: Int32 {
@@ -1203,21 +1203,20 @@ final class UKSuggestionsViewController:
     func scrollViewWillEndDragging(
         _ scrollView: UIScrollView,
         withVelocity velocity: CGPoint,
-        targetContentOffset: UnsafeMutablePointer<CGPoint>
+        targetContentOffset _: UnsafeMutablePointer<CGPoint>
     ) {
         guard scrollView === collection, mode == .list else { return }
-        let projected = SuggestionsPaginationPolicy.projectedCoast(
-            velocityPerMillisecond: abs(velocity.y),
-            decelerationRate: UIScrollView.DecelerationRate.normal.rawValue
-        )
-        let target = targetContentOffset.pointee.y
-        guard target > scrollView.contentOffset.y + 0.5 else {
+        guard velocity.y > 0 else {
             lastProjectedCoast = 0
             lastReleaseVelocityPointsPerSecond = 0
             return
         }
+        let projected = SuggestionsPaginationPolicy.projectedCoast(
+            velocityPerMillisecond: velocity.y,
+            decelerationRate: UIScrollView.DecelerationRate.normal.rawValue
+        )
         lastProjectedCoast = projected
-        lastReleaseVelocityPointsPerSecond = abs(velocity.y) * 1_000
+        lastReleaseVelocityPointsPerSecond = velocity.y * 1_000
         if continuationShouldRun(
             remainingHeight: continuationRemainingHeight,
             viewportHeight: scrollView.bounds.height,
@@ -1471,7 +1470,7 @@ final class UKSuggestionsViewController:
     /// Generates the next category batch once for the current rendered list boundary.
     ///
     /// - Parameter reason: Trigger responsible for this claim.
-    private func requestContinuation(reason: ContinuationReason) {
+    func requestContinuation(reason: ContinuationReason = .scroll) {
         guard canRequestContinuation() else { return }
         let token = SuggestionsPaginationPolicy.Token(
             mixGeneration: viewModel.mixGeneration,
