@@ -70,6 +70,8 @@ If Device Hub cannot set the pose, the opt-in `UKLeaderboardsJourneyTests/testMe
 
 Use the [device perf runbook](device-perf.md) for the physical ProMotion gates, in-app driver commands, A/B rules, accepted candidates and code map. Simulator autoruns below remain attribution and UI-cost probes; they do not qualify physical display cadence.
 
+The perf driver records a `PerfDriverReadinessSatisfied` marker only after a presented sheet's transition, topmost target ownership, layout, first content proof and required scroll range are stable. The bounded 45-second failure is `PerfDriverReadinessTimeout` with its named stage. After `PerfPlanComplete`, the perf app stays alive until the host's after screenshot and recorder time limit, so the retained capture includes the post-plan surface instead of ending at the receipt.
+
 ### Attributing work to code
 
 - **CPU:** run an optimized build with debug symbols. Attach Time Profiler to the **app PID**, not the Simulator window or every host process. Mark the navigation, reveal and scroll intervals with Points of Interest. Keep the linked binary and matching-UUID dSYM. Use the trace table of contents to verify the target and available schemas before exporting:

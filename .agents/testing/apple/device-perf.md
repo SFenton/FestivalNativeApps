@@ -34,6 +34,8 @@ Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/
 
 Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A sheet that cannot scroll at default size is measured at AX3 and gated on transitions at the default size. `sheet-cycle` presents, settles and dismisses the sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` accepts a bounded accessibility identifier for twelve actions.
 
+The driver waits after initial presentation and after every sheet re-presentation before it injects a gesture or starts a transition interval. Readiness requires the sheet presentation transition to finish, the page-owned target to be in the key window and topmost, laid-out finite geometry, the first visible content proof and, for scroll workloads, a real vertical range. The wait is bounded at 45 seconds. `PerfDriverReadinessSatisfied` records the wait and `scrollable=0|1`; transition-only pages may explicitly finish populated but non-scrollable. `PerfDriverReadinessTimeout` records a distinct `presentation`, `target`, `topmost`, `layout`, `content`, `range` or `stable` failure and ends the plan before any touch. A timeout remains an inconclusive `driver-readiness-timeout:<stage>` result, never an empty or zero-travel success.
+
 | Page | Release velocity | Special geometry |
 |---|---:|---|
 | Default | 4,500 pt/s | 14 forward + 4 reverse |
@@ -58,6 +60,7 @@ The Suggestions receipt reports successful range waits, timeouts, coast-boundary
 - **Fast coast:** release through the earliest of native settle, the modeled 300 pt/s cutoff and the first coast boundary.
 - Keep strict post-contact evidence separate. Post-boundary, slow tail, release +400 ms and `masked_late_app_frames` are report-only and never turn a contact/fast-coast pass into a miss.
 - The only contact exclusions are static press, touch-down ramp and R16 stationary hold. Add no broader exclusion merely to remove a visible miss.
+- A single leading incomplete zero-travel contact is a counted pre-readiness warm-up only when a UUID-attributed, non-timed-out `PerfDriverReset` immediately before it was also a no-op. It is excluded from the contact pool and listed by gesture. Pooled contact still requires **n >= 300**, and the p99 limit is unchanged. A zero-travel contact without that exact reset evidence remains inconclusive.
 - The receipt records `maximumFramesPerSecond` and the Duo pose. Below 120 Hz the cadence gate is not applicable (exit 2, `display-not-promotion`); Suggestions loading evidence still applies.
 - Frame ownership follows Frame Lifetimes `start`; never join a swap by ID to infer presentation time.
 
@@ -79,7 +82,7 @@ Finger-down-only grading is incomplete: it misses the accepted fast-coast regres
 | ProMotion preference | `UKNativeDragRate`, `UKNativeDragRateFastCoastPolicy`; bound by `UKScrollReflowCoordinator`, `UKEdgeFades.UKScrollEdge` or a direct `UKNativeDragRate.bind` | Change cadence here, never per page |
 | Contact/coast/boundary evidence | `UKObservedPageDrag`: `UKObservedScrollPage`, `UKObservedPageDrag`, `UKObservedPageCoast` | Extend signposts and `live_flick_score.py` together |
 | Recycled identity | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`; [list-cell reuse](../../patterns/list-cell-reuse.md) | Use bounded identity pools only for small finite heterogeneous lists; large lists stay structural plus binding keys |
-| Perf-only touch stream | `UKPerfTouchDriver`, `UKPerfTouchPlan`, `UKPerfTouchPageDefaults`; compiled only with `FST_PERF_TOUCH_DRIVER` | Add a page registration, visible proof, finite-range policy and velocity |
+| Perf-only touch stream | `UKPerfTouchDriver`, `UKPerfTouchPlan`, `UKPerfTouchPageDefaults`; compiled only with `FST_PERF_TOUCH_DRIVER` | Add a page registration, visible proof, readiness state, finite-range policy and velocity |
 | Perf launch/search/content hooks | `UKApp.startIfRequested`, `GlobalSearchModel.ukPerfPopulateSongSearch`, `UKGlobalSearchViewController.ukPerfPopulateSongResults`, `UKPerfTouchContentExtending` in Suggestions | Keep the hooks behind `FST_PERF_TOUCH_DRIVER` and service-safe |
 | Capture/scoring | `tools/ios_flick_ab.sh`, `tools/live_suggestions_capture.py`, `tools/live_flick_score.py`, `tools/apple_perf.py` | Keep capture metadata self-contained so offline `rescore` remains valid |
 | Focused tests | `UKNativeDragRateFastCoastTests`, `UIKitNativeScrollEdgeTests`, `UKObservedPageDragTests`, `UKPerfTouchPlanTests`, `UIKitLayoutReuseTests`, `test_live_flick_score.py`, `test_live_suggestions_capture.py`, `test_apple_perf.py` | Add pure policy cases with each new gate or ownership rule |
