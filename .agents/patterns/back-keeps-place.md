@@ -48,6 +48,8 @@ Grounds, by strength: `winui-design` (**must** for custom navigation): "Build cu
 | Split Back closes the pane first (R6) | `apple/Sources/FestivalUI/App/Layout/OnDemandSplitPolicy.swift` `OnDemandSplitPolicy.pathAfterListBack`, `OnDemandSplit.swift` `SplitListBackButton` (iOS leading pane and Mac `MacListDetailStack` toolbar) | `android/app/src/main/java/com/festivalscoretracker/android/ui/common/OnDemandSplit.kt` `SplitBackRegistry`, `OnDemandSplit` (#583) | `windows/Festival.App/Controls/OnDemandSplitHost.cs` `OnDemandSplitHost.TryGoBack`; `windows/Festival.App/MainWindow.xaml.cs` `GoBack` (#652) |
 | No movement, focus return (R3, R4) | `NavigationStack` (system) | Navigation back stack (system) | `windows/Festival.App/Services/CachedPageScroll.cs` `CachedPageScroll`, attached to every section `Frame` in `MainWindow`; its `HoldAnchoring`/`ReleaseAnchoring` also serve in-page content swaps (Score History, load-transition R8, #423), so every anchoring pause stays in one place |
 
+**UIKit Full Rankings (R3).** On the folded Duo, opening a row or selected-player footer captures the board's scroll offset. Back restores it before the first visible layout if the same board page and viewport return. The rail can otherwise shift the returning rows by a bar height as UIKit changes the scroll inset. When the viewport or board page changes, use the normal layout; don't replay an offset from the previous geometry.
+
 ### Windows consumers (#276 sweep)
 
 | Cached root | Pushed page | Journey | Pinned container (R5) | Status |

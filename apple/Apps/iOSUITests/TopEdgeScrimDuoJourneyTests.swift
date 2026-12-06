@@ -6,17 +6,17 @@ import XCTest
 /// #335 spread `TopEdgeScrim` under the horizontal safe areas, so on the folded Duo the
 /// art under the trailing vertical bar is dimmed like the page beside it. On the real
 /// folded Duo at AX5 the gradient's band holds the page title beside the bar and the
-/// system status area at the bar's top; the bar's own items (the page tools, then the
-/// sections) stack below it. This journey checks the region the gradient covers (the top
+/// system status area at the bar's top; the bar's sections stack below it, and Songs'
+/// Sort and Filter sit beside the bottom field (page tools R31). This journey checks the region the gradient covers (the top
 /// `scrimBand` points of the window, page and bar) and the bar items next to it:
 ///
 /// - the page title is a readable heading, read before the first row, hittable and at
 ///   least 4.5:1 rendered contrast over the darkened art;
-/// - the page tools and the sections in the bar are named buttons that the gradient never
-///   covers (each is hittable, so a touch at its centre reaches it), the tools in the bar
-///   below its status area;
-/// - `performAccessibilityAudit` (all types) reports nothing on an element in the band or
-///   on the bar's page tools; its contrast estimate on band text counts only when the text's
+/// - the sections in the bar are named buttons that the gradient never covers (each is
+///   hittable, so a touch at its centre reaches it); Sort and Filter are named, hittable
+///   and outside the bar and the band;
+/// - `performAccessibilityAudit` (all types) reports nothing on an element in the band;
+///   its contrast estimate on band text counts only when the text's
 ///   rendered contrast, measured after the audit, is below 4.5:1.
 ///
 /// The hosted `TopEdgeScrimAccessibilityTests` prove the gradient is decoration (same tree
@@ -38,14 +38,15 @@ import XCTest
 final class TopEdgeScrimDuoJourneyTests: XCTestCase {
     /// `TopEdgeScrim.maxHeight`: the tallest the gradient gets, from the window's top.
     private static let scrimBand: CGFloat = 150
-    /// The page tools Songs puts in the navigation bar (the vertical bar, under its status
-    /// area, on the folded Duo).
+    /// Songs' list actions: on the Duo they sit beside the bottom Filter Songs field
+    /// (page tools R31), not in the vertical bar over the gradient.
     private static let tools: [(id: String, label: String)] = [
         ("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs"),
     ]
 
-    /// Songs on the folded Duo at AX5: title, page tools and sections over the gradient
-    /// stay named, hittable and readable, and the audit finds nothing in the band.
+    /// Songs on the folded Duo at AX5: title and sections over the gradient stay named,
+    /// hittable and readable, Sort and Filter stay out of the bar, and the audit finds
+    /// nothing in the band.
     @MainActor
     func testScrimUnderTheVerticalBarKeepsTheTopAccessibleAtAX5() throws {
         continueAfterFailure = false
@@ -77,17 +78,18 @@ final class TopEdgeScrimDuoJourneyTests: XCTestCase {
         let rowIndex = try XCTUnwrap(order.firstIndex { $0.identifier.hasPrefix("fst.songs.row.") })
         XCTAssertLessThan(titleIndex, rowIndex, "the title reads before the first row")
 
-        // The bar's items over the gradient: named buttons a touch reaches.
-        var band: Set<String> = []
+        // R31: Sort and Filter are named, reachable buttons beside the bottom field, clear
+        // of the vertical bar and of the gradient.
+        let band: Set<String> = []
         for tool in Self.tools {
             let button = app.buttons[tool.id]
             XCTAssertTrue(button.waitForExistence(timeout: FestivalApp.budget(10)), "\(tool.id) exists")
             // Sort also reads its current order ("Sort, Title, ascending").
             XCTAssertTrue(button.label.hasPrefix(tool.label), "\(tool.id) is named: '\(button.label)'")
-            XCTAssertTrue(button.isHittable, "\(tool.id) is reachable over the gradient: \(button.frame)")
-            XCTAssertGreaterThanOrEqual(button.frame.minX, barEdge - 0.5, "\(tool.id) is in the vertical bar")
-            XCTAssertLessThan(button.frame.maxY, sections[0].frame.minY, "\(tool.id) sits above the sections")
-            band.insert(tool.id)
+            XCTAssertTrue(button.isHittable, "\(tool.id) is reachable: \(button.frame)")
+            XCTAssertLessThanOrEqual(button.frame.maxX, barEdge + 0.5, "\(tool.id) is in the vertical bar")
+            XCTAssertGreaterThanOrEqual(button.frame.minY - window.minY, Self.scrimBand,
+                                        "\(tool.id) sits in the gradient: \(button.frame)")
         }
         for section in sections {
             XCTAssertTrue(section.isHittable, "section \(section.label) is reachable: \(section.frame)")

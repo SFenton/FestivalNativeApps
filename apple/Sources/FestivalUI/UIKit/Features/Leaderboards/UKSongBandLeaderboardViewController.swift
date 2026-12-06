@@ -262,7 +262,8 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                     let route = SongBandRowNavigation.bandRoute(entry)
                     let model = UKSongBandCardView.Model(
                         entry: entry, highlighted: highlighted, identifier: "fst.song-band-leaderboard.row.\(entry.id)",
-                        route: route, wrapsMembers: columns.stacksName, footerLayout: footerLayout
+                        route: route,
+                        footerLayout: footerLayout
                     )
                     rows.append((entry.id, UKLeaderboardRow(
                         kind: .songBand, make: { UKSongBandCardView() }, apply: { ($0 as? UKSongBandCardView)?.apply(model) },

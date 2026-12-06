@@ -216,7 +216,13 @@ final class UKLoadingView: UIView {
     typealias Placement = FestivalLoadingView.Placement
 
     private let arc: UKArcView
+    /// Prefers display-rate motion only while this arc replaces a scrolling result.
+    var prefersDisplayRate: Bool {
+        get { arc.prefersDisplayRate }
+        set { arc.prefersDisplayRate = newValue }
+    }
     private let placement: Placement
+    private let usesPageRegion: Bool
     /// Hinge provider for `fill` placement.
     var hingeProvider: (() -> CGRect?)?
 
@@ -228,11 +234,15 @@ final class UKLoadingView: UIView {
     ///   - status: Optional text beside the spinner.
     ///   - identifier: Accessibility identifier of the named busy indicator.
     ///   - size: An explicit arc size, or nil for the size implied by placement and status.
+    ///   - usesPageRegion: Intersect the host with its safe area and active fold. False
+    ///     preserves a result viewer that has already supplied the exact region.
     init(
         accessibilityLabel: String = "Loading", placement: Placement = .inline,
-        status: String? = nil, identifier: String? = nil, size: Size? = nil
+        status: String? = nil, identifier: String? = nil, size: Size? = nil,
+        usesPageRegion: Bool = true
     ) {
         self.placement = placement
+        self.usesPageRegion = usesPageRegion
         arc = UKArcView(size: size ?? (placement == .fill ? .large : (status == nil ? .medium : .small)))
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -272,28 +282,68 @@ final class UKLoadingView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard placement == .fill, arc.superview === self else { return }
-        let region = FoldAvoidingPlacement.region(
-            container: window == nil ? CGRect(origin: .zero, size: bounds.size) : convert(bounds, to: nil),
-            fold: hingeProvider?()
-        )
+        let viewport = window == nil
+            ? CGRect(origin: .zero, size: bounds.size)
+            : convert(bounds, to: nil)
+        let region: CGRect
+        if usesPageRegion {
+            let usable = window == nil
+                ? viewport
+                : convert(safeAreaLayoutGuide.layoutFrame, to: nil)
+            region = LoadingRegionPolicy.region(
+                viewport: viewport, usable: usable, fold: resolvedHinge()
+            )
+        } else {
+            region = FoldAvoidingPlacement.region(container: viewport, fold: hingeProvider?())
+        }
         arc.center = CGPoint(x: region.midX, y: region.midY)
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    private func resolvedHinge() -> CGRect? {
+        if let hingeProvider { return hingeProvider() }
+        var responder: UIResponder? = self
+        while let current = responder?.next {
+            if let controller = current as? UIViewController { return controller.ukLayout.splitHinge }
+            responder = current
+        }
+        return nil
     }
 }
 
 /// The spinning arc.
 final class UKArcView: UIView {
+    var prefersDisplayRate = false {
+        didSet { if prefersDisplayRate != oldValue { refreshAnimation() } }
+    }
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private let metrics: FestivalArcMetrics.Size
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates an arc of a size.
-    init(size: UKLoadingView.Size) {
+    ///
+    /// - Parameters:
+    ///   - size: The shared track and diameter.
+    ///   - frameSized: The host positions the fixed-size arc without Auto Layout.
+    init(size: UKLoadingView.Size, frameSized: Bool = false) {
         metrics = size.metrics
         super.init(frame: CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter))
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
-        ])
+        translatesAutoresizingMaskIntoConstraints = frameSized
+        if !frameSized {
+            NSLayoutConstraint.activate([
+                widthAnchor.constraint(equalToConstant: metrics.diameter), heightAnchor.constraint(equalToConstant: metrics.diameter),
+            ])
+        }
         let inset = metrics.lineWidth / 2
         let rect = CGRect(x: 0, y: 0, width: metrics.diameter, height: metrics.diameter).insetBy(dx: inset, dy: inset)
         let circle = UIBezierPath(ovalIn: rect)
@@ -309,12 +359,28 @@ final class UKArcView: UIView {
         arc.strokeEnd = CGFloat(FestivalArcMetrics.sweep)
         arc.strokeColor = UIColor.white.cgColor
         arc.lineCap = .butt
+        arc.transform = CATransform3DMakeRotation(Self.restingAngle, 0, 0, 1)
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKArcView, _) in self.applyTrack() }
         applyTrack()
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let changedSceneID = (note.object as? UIScene).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let ownScene = self.window?.windowScene,
+                          let changedSceneID,
+                          ObjectIdentifier(ownScene) == changedSceneID
+                    else { return }
+                    self.refreshAnimation(sceneActive: name == UIScene.didActivateNotification)
+                }
+            }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { sceneObservers.forEach { NotificationCenter.default.removeObserver($0) } }
 
     /// Speaks the arc as a busy indicator named `label`. XCUITest types an element by its
     /// class, and only a `UIActivityIndicatorView` is an `activityIndicator` (SwiftUI's
@@ -348,13 +414,33 @@ final class UKArcView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        refreshAnimation()
+    }
+
+    /// Refreshes the repeating animation from the shared wall clock.
+    ///
+    /// Visibility changes never call this: a hidden arc keeps its animation and the
+    /// render server simply has nothing to draw. Window and scene transitions call it.
+    ///
+    /// - Parameter sceneActive: An explicit scene state, or nil to read the owning window.
+    func refreshAnimation(sceneActive: Bool? = nil) {
         arc.removeAnimation(forKey: "spin")
-        guard window != nil, !DebugAnimationOverride.stillBackground else { return }
-        let start = -135.0 * .pi / 180
+        arc.transform = CATransform3DMakeRotation(Self.restingAngle, 0, 0, 1)
+        let active = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+                || window?.windowScene == nil
+        )
+        guard window != nil, active, FestivalArcMetrics.turns(
+            still: DebugAnimationOverride.stillBackground
+        ) else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = start
-        spin.toValue = start + 2 * .pi
+        spin.fromValue = Self.restingAngle
+        spin.toValue = Self.restingAngle + 2 * .pi
         spin.duration = FestivalArcMetrics.period
+        if prefersDisplayRate, !UKAccessibility.reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+           let maximum = window?.windowScene?.screen.maximumFramesPerSecond, maximum > 60 {
+            spin.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(maximum), preferred: Float(maximum))
+        }
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
         // Anchor the layer timeline to the phase used by SwiftUI's wall clock.
         let fraction = FestivalArcMetrics.angle(at: Date.timeIntervalSinceReferenceDate) / 360
@@ -363,6 +449,8 @@ final class UKArcView: UIView {
         spin.isRemovedOnCompletion = false
         arc.add(spin, forKey: "spin")
     }
+
+    private static let restingAngle = -135.0 * .pi / 180
 }
 
 // MARK: - Service status

@@ -9,6 +9,8 @@ import XCTest
 ///
 /// Run with `python3 tools/ios_sim.py uitest --app uikit --only UKSongDetailJourneyTests`.
 final class UKSongDetailJourneyTests: XCTestCase {
+    private static let safeAreaProbeID = "fst.song-detail.debug.safe-area"
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -50,7 +52,257 @@ final class UKSongDetailJourneyTests: XCTestCase {
         })
     }
 
+    /// Arms or releases the plain Shop fixture used by the Song Detail first-load journey.
+    ///
+    /// - Parameter phase: `hold` before launch or `release` once the loading geometry is recorded.
+    private static func setShopHold(_ phase: String) async throws {
+        var url = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        guard url.scheme == "http", url.host == "127.0.0.1" || url.host == "localhost" else {
+            throw XCTSkip("The Shop hold requires a loopback fixture")
+        }
+        url.path = "/__fixture__/hold-shop"
+        url.queryItems = [URLQueryItem(name: "phase", value: phase)]
+        let request = URLRequest(url: try XCTUnwrap(url.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+    }
+
     // MARK: - Journeys
+
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    @MainActor
+    private func debugRectValue(_ value: String?) throws -> CGRect {
+        let pairs = try XCTUnwrap(value).split(separator: ";").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }
+        let values = Dictionary(uniqueKeysWithValues: pairs)
+        return CGRect(
+            x: try XCTUnwrap(Double(values["x"] ?? "")),
+            y: try XCTUnwrap(Double(values["y"] ?? "")),
+            width: try XCTUnwrap(Double(values["width"] ?? "")),
+            height: try XCTUnwrap(Double(values["height"] ?? ""))
+        )
+    }
+
+    /// The unfolded Duo keeps its held first load inside the physical inner page region.
+    @MainActor
+    func testFirstLoadSpinnerUsesPhysicalUnfoldedDuoPageRegion() async throws {
+        try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+            angle: .pi, size: CGSize(width: 951, height: 669), phase: "inner-landscape",
+            requiresAsymmetricVerticalInsets: true
+        )
+    }
+
+    /// The folded Duo keeps its held first load inside the physical cover page region.
+    @MainActor
+    func testFirstLoadSpinnerUsesPhysicalFoldedDuoPageRegion() async throws {
+        try await assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+            angle: 0, size: CGSize(width: 466, height: 678), phase: "cover",
+            requiresAsymmetricVerticalInsets: false
+        )
+    }
+
+    /// Rotating a loaded Song Detail page must use the same card and score-row widths as
+    /// starting in portrait, without leaving the page or losing the named score row.
+    @MainActor
+    func testPhysicalDuoSongDetailRowsRefitAfterRotation() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        let fixture = ["FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_DEBUG_STILL_BACKGROUND": "1"]
+        let contentSize = UIContentSizeCategory.large.rawValue
+
+        func measure(_ app: XCUIApplication, size: CGSize, phase: String) throws -> [CGRect] {
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                abs(window.frame.width - size.width) < 1 && abs(window.frame.height - size.height) < 1
+                    && abs(hinge.angle - .pi) < 0.05
+            }, "\(phase): expected the physical \(size) inner display, got \(window.frame) at \(hinge.angle)")
+
+            let elements = app.descendants(matching: .any)
+            let lead = elements["fst.song-detail.card-header.Solo_Guitar"]
+            let bass = elements["fst.song-detail.card-header.Solo_Bass"]
+            let row = app.buttons["fst.song-detail.preview-row.Solo_Guitar.fixture-player-1"]
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            let scroll = app.scrollViews["fst.song-detail.scroll"]
+            for _ in 0..<2 where !row.isHittable { scroll.swipeUp(velocity: .slow) }
+            SongsUITestSupport.waitUntilFrameSettles(row)
+            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(lead.exists && bass.exists)
+            XCTAssertTrue(lead.label.contains("Lead") && bass.label.contains("Bass"))
+            XCTAssertTrue(row.label.contains("Fixture Player 1"))
+            let expectedOrder = [lead.identifier, row.identifier, bass.identifier]
+            var order: [String] = []
+            func walk(_ node: XCUIElementSnapshot) {
+                if expectedOrder.contains(node.identifier) { order.append(node.identifier) }
+                node.children.forEach(walk)
+            }
+            walk(try app.snapshot())
+            XCTAssertEqual(order, expectedOrder)
+            let frames = [lead.frame, bass.frame, row.frame]
+            let evidence = XCTAttachment(string: "\(phase): window=\(window.frame); lead/bass/score=\(frames)")
+            evidence.name = "song-detail-duo-\(phase)-geometry"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            SongsUITestSupport.record(app, name: "song-detail-duo-\(phase)")
+            return frames
+        }
+
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let rotating = try openSongDetail(fixture, contentSize: contentSize)
+        defer { rotating.terminate() }
+        let landscape = try measure(rotating, size: CGSize(width: 951, height: 669), phase: "landscape")
+        XCTAssertEqual(landscape[0].minY, landscape[1].minY, accuracy: 1)
+        XCTAssertLessThanOrEqual(landscape[0].maxX, landscape[1].minX)
+        device.orientation = .landscapeLeft
+        let portraitSize = CGSize(width: 669, height: 951)
+        let rotated = try measure(rotating, size: portraitSize, phase: "rotated-portrait")
+        rotating.terminate()
+
+        let fresh = try openSongDetail(fixture, contentSize: contentSize)
+        defer { fresh.terminate() }
+        let portrait = try measure(fresh, size: portraitSize, phase: "fresh-portrait")
+        XCTAssertLessThan(portrait[0].maxY, portrait[1].minY, "The two instrument cards must stack in portrait")
+        XCTAssertGreaterThan(portrait[2].width, landscape[2].width)
+        for (rotatedFrame, freshFrame) in zip(rotated, portrait) {
+            XCTAssertEqual(rotatedFrame.minX, freshFrame.minX, accuracy: 1)
+            XCTAssertEqual(rotatedFrame.width, freshFrame.width, accuracy: 1)
+            XCTAssertEqual(rotatedFrame.height, freshFrame.height, accuracy: 1)
+        }
+        XCTAssertLessThan(rotated[0].maxY, rotated[1].minY, "Rotation must stack the same instrument cards")
+    }
+
+    /// Checks one held first load against the named page chrome on a physical Duo display.
+    ///
+    /// - Parameters:
+    ///   - angle: Physical hinge angle in radians.
+    ///   - size: Expected live window in points.
+    ///   - phase: Result-bundle attachment label.
+    ///   - requiresAsymmetricVerticalInsets: Whether this physical window must prove
+    ///     that top and bottom safe-area treatment differ.
+    @MainActor
+    private func assertFirstLoadSpinnerUsesPhysicalDuoPageRegion(
+        angle: CGFloat, size: CGSize, phase: String, requiresAsymmetricVerticalInsets: Bool
+    ) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        try await Self.setShopHold("hold")
+        addTeardownBlock { try await Self.setShopHold("release") }
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_UIKIT_DEBUG_SONGDETAIL": "fixture-pulse",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+            "FST_DEBUG_SONG_DETAIL_SAFE_AREA": "1",
+        ])
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+
+        device.orientation = .portrait
+        hinge.angle = angle
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - angle) < 0.05
+                && abs(window.frame.width - size.width) < 1
+                && abs(window.frame.height - size.height) < 1
+        }, "Expected the physical \(size.width)x\(size.height) window, got \(window.frame) at \(hinge.angle) rad")
+
+        let loading = app.activityIndicators.matching(identifier: "fst.song-detail.loading")
+        let spinner = loading.firstMatch
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(loading.count, 1, "Song Detail exposes one busy indicator")
+        let snapshot = try spinner.snapshot()
+        XCTAssertEqual(snapshot.elementType, .activityIndicator)
+        XCTAssertEqual(snapshot.label, "Loading Fixture Pulse")
+        XCTAssertEqual(snapshot.frame.width, 48, accuracy: 1)
+        XCTAssertEqual(snapshot.frame.height, 48, accuracy: 1)
+
+        let heldSpinnerFrame = snapshot.frame
+        let probes = app.descendants(matching: .any)
+            .matching(identifier: Self.safeAreaProbeID)
+        XCTAssertEqual(probes.count, 1, "Song Detail exposes one held-load safe-area probe")
+        let probe = probes.firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "The page safe-area probe is missing")
+        let safeRegion = probe.frame
+        let reportedRegion = try debugRectValue(probe.value as? String)
+        XCTAssertEqual(safeRegion.minX, reportedRegion.minX, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.minY, reportedRegion.minY, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.width, reportedRegion.width, accuracy: 0.001)
+        XCTAssertEqual(safeRegion.height, reportedRegion.height, accuracy: 0.001)
+        XCTAssertFalse(safeRegion.isEmpty, "The page controller did not yield a safe area")
+        XCTAssertLessThan(safeRegion.width, window.frame.width, "The page safe area includes the native rail")
+        let topInset = safeRegion.minY - window.frame.minY
+        let bottomInset = window.frame.maxY - safeRegion.maxY
+        if requiresAsymmetricVerticalInsets {
+            XCTAssertGreaterThan(
+                abs(topInset - bottomInset), 1,
+                "The physical inner window must exercise asymmetric vertical safe-area insets"
+            )
+        }
+        for identifier in ["fst.shell.notifications", "fst.shell.profile"] {
+            let railControl = app.buttons.matching(identifier: identifier).firstMatch
+            XCTAssertTrue(railControl.waitForExistence(timeout: 5), "\(identifier) is missing from the rail")
+            XCTAssertFalse(
+                safeRegion.intersects(railControl.frame),
+                "The measured page region intersects \(identifier): \(safeRegion) / \(railControl.frame)"
+            )
+        }
+        XCTAssertEqual(heldSpinnerFrame.midX, safeRegion.midX, accuracy: 0.01)
+        XCTAssertEqual(heldSpinnerFrame.midY, safeRegion.midY, accuracy: 0.01)
+        let held = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        held.name = "song-detail-first-load-\(phase)-held"
+        held.lifetime = .keepAlways
+        add(held)
+
+        try await Self.setShopHold("release")
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertTrue(hero.waitForExistence(timeout: FestivalApp.budget(20)), "Song Detail did not load after release")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 10), "The held first-load indicator remained after release")
+        try assertHeroStartsAtPageTop(hero, in: app)
+        let geometry = XCTAttachment(string:
+            "\(phase): angle \(hinge.angle); window \(window.frame); safe-area \(safeRegion); "
+                + "reported \(reportedRegion); held-spinner \(heldSpinnerFrame)"
+        )
+        geometry.name = "song-detail-first-load-\(phase)-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        let released = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        released.name = "song-detail-first-load-\(phase)-released"
+        released.lifetime = .keepAlways
+        add(released)
+    }
+    #endif
 
     /// Pushing a song takes its cover as the backdrop; popping returns to the carousel, which
     /// resumes without the loader or the backdrop view being rebuilt.
@@ -179,11 +431,53 @@ final class UKSongDetailJourneyTests: XCTestCase {
     /// grow instead of clipping; the scoped audit finds no hit-area or clipping problems.
     @MainActor
     func testAccessibilityTextSizeGrowthAndAudit() throws {
-        let app = try openSongDetail(contentSize: "UICTContentSizeCategoryAccessibilityXXXL")
+        let app = try openSongDetail(
+            ["FST_DEBUG_SONG_DETAIL_SAFE_AREA": "1"],
+            contentSize: "UICTContentSizeCategoryAccessibilityXXXL"
+        )
+        let scroll = app.scrollViews["fst.song-detail.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5), "Song Detail did not register its page scroller")
+        let hero = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertFalse(app.descendants(matching: .any)["fst.song-detail.pinned-title"].exists)
         let row = app.buttons["fst.song-detail.preview-row.Solo_Guitar.fixture-player-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let quad = app.descendants(matching: .any)["fst.song-detail.band-header.Band_Quad"]
+        XCTAssertTrue(quad.exists, "The last preview stays reachable to accessibility before scrolling it into view")
         XCTAssertGreaterThan(row.frame.height, 80, "the row did not grow at AX5")
         XCTAssertLessThanOrEqual(row.frame.maxX, app.windows.firstMatch.frame.maxX + 1)
-        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription])
+        try assertHeroStartsAtPageTop(hero, in: app)
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription]) { issue in
+            issue.element?.identifier == Self.safeAreaProbeID
+        }
+
+        for _ in 0..<5 where !app.descendants(matching: .any)["fst.song-detail.pinned-title"].exists {
+            scroll.swipeUp(velocity: .slow)
+        }
+        let pinned = app.descendants(matching: .any)["fst.song-detail.pinned-title"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5), "The song identity did not pin after the hero")
+        XCTAssertEqual(pinned.label, "Fixture Pulse, Synthetic Quartet · 2026")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(pinned.frame))
+        try app.performAccessibilityAudit(for: [.hitRegion, .textClipped, .sufficientElementDescription]) { issue in
+            issue.element?.identifier == Self.safeAreaProbeID
+        }
+    }
+
+    /// The hero starts one stack margin below the page's own safe area in any pose.
+    ///
+    /// - Parameters:
+    ///   - hero: The loaded hero containing the artwork and title.
+    ///   - app: The app with the opt-in page safe-area probe.
+    @MainActor
+    private func assertHeroStartsAtPageTop(_ hero: XCUIElement, in app: XCUIApplication) throws {
+        let probe = app.descendants(matching: .any)
+            .matching(identifier: Self.safeAreaProbeID).firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "The Song Detail safe-area probe is missing")
+        let safeArea = try probe.snapshot().frame
+        let heroFrame = try hero.snapshot().frame
+        XCTAssertFalse(safeArea.isEmpty || heroFrame.isEmpty, "Measure the loaded hero and current safe area")
+        XCTAssertEqual(
+            heroFrame.minY - safeArea.minY, 16, accuracy: 2,
+            "The hero must follow the page safe area by one margin: \(heroFrame) vs \(safeArea)"
+        )
     }
 }

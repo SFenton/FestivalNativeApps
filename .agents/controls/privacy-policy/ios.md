@@ -30,6 +30,7 @@
   [HIG Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
   recommends showing partial content at the edge to indicate that more content is available.
 - The Contact address opens the system browser; no in-app web view and no network call.
+- The UIKit sheet builds its visible viewport before display and prepares subsequent sections during the native sheet transition. All sections must be present when presentation finishes; scrolling never creates text views. VoiceOver and Reduce Motion use the complete document immediately. The inline Settings pane continues to build the full document.
 
 ## Tests
 

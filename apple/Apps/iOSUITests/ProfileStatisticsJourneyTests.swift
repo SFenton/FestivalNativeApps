@@ -54,6 +54,17 @@ final class ProfileStatisticsJourneyTests: XCTestCase {
         wait(for: [restored], timeout: FestivalApp.budget(10))
         SongsUITestSupport.record(app, name: "profile-restored")
 
+        #if FST_UIKIT_PORT
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
+            let close = app.buttons["fst.shell.drawer.close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["fst.shell.drawer.statistics"].exists, "The drawer duplicates Profile")
+            close.tap()
+            XCTAssertTrue(profile.waitForExistence(timeout: 5))
+            XCTAssertTrue(profile.isHittable, "Statistics must remain reachable from Profile")
+        }
+        #endif
         SongsUITestSupport.openStatistics(in: app)
         XCTAssertTrue(
             SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 15),
@@ -69,7 +80,7 @@ final class ProfileStatisticsJourneyTests: XCTestCase {
         if back.exists, back.isHittable { back.tap() }
         try SongsUITestSupport.deselectFixturePlayer(in: app)
         SongsUITestSupport.record(app, name: "profile-deselected")
-        // The drawer hides Statistics again once no player is selected.
+        // No player-specific destination remains after deselection.
         ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
         XCTAssertFalse(app.buttons["fst.shell.drawer.statistics"].exists)
         app.buttons["fst.shell.drawer.close"].tap()

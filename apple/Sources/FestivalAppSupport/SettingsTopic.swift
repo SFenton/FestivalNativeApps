@@ -3,15 +3,16 @@ import FestivalCore
 
 // MARK: - Settings topics
 
-/// A Settings group with more than one option, a reorder list or its own page, which the
-/// list/detail Settings (iPad, unfolded iPhone Duo in landscape; issue #371, owner-approved
-/// `split-panes` variant) shows as a chevron row opening on the right
-/// (`AppRoute.settingsTopic`). Plain toggles stay in the list and act in place.
-///
-/// iPhone, portrait and folded layouts keep the single long page, and the Mac keeps its
-/// Settings window panes (``SettingsPane``); none of them use these routes. Licenses keeps
-/// its own `AppRoute.licenses` page.
+/// A Settings group with its own `AppRoute.settingsTopic` page. UIKit topic rows push in
+/// compact windows and select detail in a split. The SwiftUI Settings window keeps its
+/// own toolbar panes. Licenses keeps its `AppRoute.licenses` page.
 package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendable {
+    /// General app preferences and feedback.
+    case appSettings
+    /// CHOpt display, column order and invalid-score filtering.
+    case scoreAndPath
+    /// Ranking options for Leaderboards.
+    case leaderboard
     /// Song Row Visual Order (drag to reorder); listed while Independent Visual Order is on.
     case songRowOrder
     /// CHOpt Path Default View and the draggable text-path column order.
@@ -38,6 +39,9 @@ package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendab
     /// The chevron row's title: the section title of the single long page.
     package var rowTitle: String {
         switch self {
+        case .appSettings: "App Settings"
+        case .scoreAndPath: "Score and Path"
+        case .leaderboard: "Leaderboard"
         case .songRowOrder: "Song Row Visual Order"
         case .paths: "CHOpt Paths"
         case .accessibility: "Accessibility"
@@ -65,6 +69,9 @@ package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendab
     /// above the card.
     package var subtitle: String {
         switch self {
+        case .appSettings: "General Festival Score Tracker app settings."
+        case .scoreAndPath: "Choose how CHOpt paths open and how invalid scores are filtered."
+        case .leaderboard: "Ranking options for the Leaderboards pages."
         case .songRowOrder:
             "When filtering to a single instrument in the song list, extra metadata is "
                 + "displayed. Choose the order it appears in on the bottom row."

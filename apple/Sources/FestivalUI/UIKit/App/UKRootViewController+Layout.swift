@@ -85,6 +85,10 @@ extension UKRootViewController {
         HingePresence.shared.record(hinge: signals.hinge, verticalBarEdge: signals.verticalBarEdge)
         let next = DeviceLayout.resolve(signals.applyingDebugOverrides())
         if next != layout {
+            scrollReflow.begin(
+                visiblePages: scrollReflowPages(), from: layout, to: next,
+                revision: { [weak self] in self?.session.publicationRevision ?? -1 }
+            )
             layout = next
             shellState.layout = next
             layoutDidChange()
@@ -100,7 +104,8 @@ extension UKRootViewController {
     /// safe area omits: read from the frontmost page.
     private func windowSafeArea() -> UIEdgeInsets {
         var insets = view.safeAreaInsets
-        if let page = tabs.selectedViewController?.view {
+        let selectedView = searchActive ? searchNavigation?.view : stacks[selected]?.viewIfLoaded
+        if let page = selectedView {
             insets.left = max(insets.left, page.safeAreaInsets.left)
             insets.right = max(insets.right, page.safeAreaInsets.right)
         }
@@ -132,6 +137,15 @@ extension UKRootViewController {
         drawer?.view.setNeedsLayout()
     }
 
+    /// Only the pages actually visible in the selected section participate in a
+    /// reflow capture. Both panes of an on-demand split are included independently.
+    private func scrollReflowPages() -> [UIViewController] {
+        if searchActive, let searchController { return [searchController] }
+        guard let stack = stacks[selected] else { return [] }
+        if stack.chromePages.isEmpty { return [] }
+        return stack.chromePages
+    }
+
     // MARK: Section set
 
     /// Rebuilds the tab set when the selected profile, window or Settings change which
@@ -142,7 +156,9 @@ extension UKRootViewController {
         presentation = applied
         if shellState.presentation != applied { shellState.presentation = applied }
         let hideShop = UKSettings.bool("fst.settings.hideShop", default: false)
-        let next = applied.sections(profile: profileKind, hideShop: hideShop)
+        // Item Shop is a Songs subpage on every UIKit size, including the regular iPad
+        // flyout. Mac keeps its own sidebar destination through ShellPresentation.
+        let next = applied.sections(profile: profileKind, hideShop: hideShop).filter { $0 != .shop }
         let flyout = applied.navigation == .flyout
         guard next != sections || tabsHidden != flyout || tabsSearchAsTab != !flyout else {
             return

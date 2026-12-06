@@ -4,77 +4,6 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
-// MARK: - Loading section
-
-/// One independently loaded card on the Rivals hub: it shows the card for its current
-/// ``RivalsLoadState`` (the spinner, the failure with Retry, the rows, or nothing when the
-/// result is empty and the page hides it), reads once when started and again on Retry, and
-/// fades loaded rows in as they arrive. One slow or failed section never blocks its siblings.
-@MainActor
-final class UKRivalLoadingSection<Value>: UIView {
-    private let load: @MainActor () async throws -> Value
-    private let present: (RivalsLoadState<Value>, @escaping () -> Void) -> UIView?
-    private var current: UIView?
-    private nonisolated(unsafe) var task: Task<Void, Never>?
-    /// Called with whether the section currently shows a loaded card (Quick Links follow it).
-    var onLoadedChange: ((Bool) -> Void)?
-
-    /// Creates a section.
-    ///
-    /// - Parameters:
-    ///   - load: Reads the section's data.
-    ///   - present: Builds the card for a state (and its retry action); nil hides the section.
-    init(
-        load: @escaping @MainActor () async throws -> Value,
-        present: @escaping (RivalsLoadState<Value>, @escaping () -> Void) -> UIView?
-    ) {
-        self.load = load
-        self.present = present
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        render(.loading, animated: false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    deinit { task?.cancel() }
-
-    /// Reads the data and shows the result.
-    func start() {
-        task?.cancel()
-        render(.loading, animated: false)
-        task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let value = try await self.load()
-                guard !Task.isCancelled else { return }
-                self.render(.loaded(value), animated: true)
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.render(.failed(ServiceIssue(error)), animated: false)
-            }
-        }
-    }
-
-    private func render(_ state: RivalsLoadState<Value>, animated: Bool) {
-        current?.removeFromSuperview()
-        current = nil
-        let card = present(state) { [weak self] in self?.start() }
-        isHidden = card == nil
-        var loaded = false
-        if case .loaded = state { loaded = card != nil }
-        onLoadedChange?(loaded)
-        guard let card else { return }
-        card.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(card)
-        card.ukPin(to: self)
-        current = card
-        if animated { UKFadeIn.fadeIn(card) }
-    }
-}
-
 // MARK: - Card builders
 
 /// Builds the rivals cards the hub, Compete and the Duo panes share: one material card of
@@ -156,9 +85,19 @@ enum UKRivalCards {
     }
 
     /// "View All Rivals" for a preview card.
-    static func viewAll(route: AppRoute, identifier: String, card: String, context: UKContext) -> UIView {
+    ///
+    /// - Parameters:
+    ///   - route: The all-rivals route the action opens.
+    ///   - identifier: Accessibility identifier.
+    ///   - card: Spoken card name.
+    ///   - context: The page context.
+    ///   - selectsDetail: Whether a list page should ask the canonical split stack to select
+    ///     the route; false preserves an ordinary full-page push for existing consumers.
+    static func viewAll(
+        route: AppRoute, identifier: String, card: String, context: UKContext, selectsDetail: Bool = false
+    ) -> UIView {
         UKPurpleActionButton(title: "View All Rivals", card: card, identifier: identifier) { [weak navigator = context.navigator] in
-            navigator?.push(route)
+            if selectsDetail { navigator?.selectDetail(route) } else { navigator?.push(route) }
         }
     }
 
@@ -170,11 +109,13 @@ enum UKRivalCards {
     ///   - detailScope: Scope a tapped rival opens with; nil opens the card's own.
     ///   - emptyMessage: Copy for an empty result; nil hides the card.
     ///   - context: The page's context.
+    ///   - viewAllSelectsDetail: Whether View All opts into the page's canonical detail selection.
     ///   - retry: Reads the rivals again.
     /// - Returns: The card, or nil when it hides.
     static func songCard(
         scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil,
-        emptyMessage: String? = nil, context: UKContext, retry: @escaping () -> Void
+        emptyMessage: String? = nil, context: UKContext, viewAllSelectsDetail: Bool = false,
+        retry: @escaping () -> Void
     ) -> UIView? {
         let title = "\(scope.label) Rivals"
         let header = UKInstrumentSectionHeaderView(scope: scope, title: title)
@@ -202,7 +143,10 @@ enum UKRivalCards {
             }
             return section(
                 header: header, rows: rows,
-                action: viewAll(route: .allRivals(scope: ownScope), identifier: "\(stem).view-all", card: title, context: context)
+                action: viewAll(
+                    route: .allRivals(scope: ownScope), identifier: "\(stem).view-all", card: title,
+                    context: context, selectsDetail: viewAllSelectsDetail
+                )
             )
         }
     }

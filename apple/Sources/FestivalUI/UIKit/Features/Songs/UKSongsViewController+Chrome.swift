@@ -13,6 +13,8 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.placeholder = "Filter Songs"
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.overrideUserInterfaceStyle = .dark
+        searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
+        searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true
@@ -22,26 +24,31 @@ extension UKSongsViewController: UISearchResultsUpdating {
         addChild(searchDrawerTransition)
         view.addSubview(searchDrawerTransition.view)
         searchDrawerTransition.didMove(toParent: self)
-        searchDrawerAccessibility = UKAccessibilityObserver { [weak self] in self?.updateSearchDrawerBacking() }
+        searchDrawerAccessibility = UKAccessibilityObserver { [weak self] in
+            self?.updateSearchDrawerBacking()
+            self?.updateScrollChrome()
+        }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKSongsViewController, _) in
             self.updateSearchDrawerBacking()
+            self.updateScrollChrome()
         }
         updateSearchDrawerBacking()
     }
 
     /// Keep the system drawer in sync with both app and system accessibility settings.
     private func updateSearchDrawerBacking() {
-        searchDrawerTransition.updateBacking(SearchFieldBacking.resolve(
+        let backing = SearchFieldBacking.resolve(
             UKAccessibility.glassSurface(traitCollection), glassAvailable: FestivalGlassSurface.glassAvailable
-        ))
+        )
+        searchDrawerTransition.updateBacking(backing)
     }
 
     func updateSearchResults(for searchController: UISearchController) {
         setSearch(searchController.searchBar.text ?? "")
     }
 
-    /// The system Filter Songs field everywhere but iPhone Duo, which has its own at the bottom
-    /// of the page (issues #333, #349).
+    /// Keeps Filter Songs in the horizontal search chrome or at the bottom on iPhone Duo
+    /// (issues #333, #349).
     func installFilterPlacement() {
         let layout = context.shell?.layout ?? ukWindowLayout
         updateStatusHinge(layout.splitHinge)
@@ -61,17 +68,36 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 )
                 field.onChange = { [weak self] text in self?.setSearch(text) }
                 field.onTopChange = { [weak self] _ in self?.layoutChrome() }
-                field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
+                let actions = UKSongsFilterActions()
+                actions.onSort = { [weak self] in self?.presentSort() }
+                actions.onFilter = { [weak self] in self?.presentFilter() }
+                bottomFilterActions = actions
                 bottomField = field
-                bottomFade = UKBottomChromeFade(maskedView: bottomContainer, scrollView: collectionView)
+                field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
+                let updateActions: (CGFloat?) -> Void = { [weak self] _ in
+                    guard let self else { return }
+                    self.updateTools(pipeline: self.makePipeline())
+                }
+                field.onFieldWidthChange = updateActions
+                field.onBookActionWidthChange = updateActions
+                field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
+                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
+                actions.install(beside: field, in: view, split: false)
+            }
+            if bottomEdge == nil, let bottomField, let bottomFilterActions {
+                bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: bottomField, bottomFilterActions)
             }
             bottomField?.isHidden = false
+            bottomFilterActions?.isHidden = false
             bottomField?.refreshPlacement()
         } else {
             bottomField?.isHidden = true
-            bottomFade?.chromeTop = nil
+            bottomFilterActions?.isHidden = true
+            bottomEdge = nil
             if navigationItem.searchController == nil { navigationItem.searchController = searchController }
         }
+        toolsToken = []
+        ukPageToolsDidChange()
         searchDrawerTransition.installBacking()
         constrainStatusAboveFilterField()
     }
@@ -360,16 +386,43 @@ extension UKSongsViewController {
 // MARK: - Scroll chrome
 
 extension UKSongsViewController {
+    /// Gives a Songs boundary supplementary the registered section-bar pin policy.
+    func pinSongsSectionHeader(_ header: NSCollectionLayoutBoundarySupplementaryItem) {
+        UKSongsSectionBar.pin(header)
+    }
+
+    /// The collection viewport's origin in page coordinates, independent of its scroll offset.
+    private var collectionViewportTop: CGFloat {
+        guard let superview = collectionView.superview else { return gate.frame.minY }
+        return view.convert(collectionView.frame.origin, from: superview).y
+    }
+
+    /// The drawn navigation edge in collection viewport coordinates.
+    private var drawnNavigationBottom: CGFloat? {
+        guard let bar = navigationController?.navigationBar,
+              bar.window != nil, !bar.isHidden else { return nil }
+        let bottom = bar.convert(CGPoint(x: bar.bounds.midX, y: bar.bounds.maxY), to: view).y
+        return bottom - collectionViewportTop
+    }
+
+    /// The live unobscured top used by section landing, pin tracking and row fades.
+    private var sectionPinInset: CGFloat {
+        // On Duo's vertical rail UIKit slides the bar's content without moving its frame.
+        // The adjusted inset follows that motion and is also the collection's native pin line.
+        if ukWindowLayout.sectionChrome.isVerticalBar {
+            return max(0, collectionView.adjustedContentInset.top)
+        }
+        return SongsScrollChrome.pinInset(
+            adjustedContentInset: collectionView.adjustedContentInset.top,
+            drawnNavigationBottom: drawnNavigationBottom
+        )
+    }
+
     /// The top of the collection view's unobscured region, in page coordinates.
-    private var barTop: CGFloat { gate.frame.minY + collectionView.adjustedContentInset.top }
+    private var barTop: CGFloat { collectionViewportTop + sectionPinInset }
 
     func layoutChrome() {
-        let top = barTop
-        sectionBar.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, view.bounds.height - top))
-        barBlocker.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: sectionBar.barHeight)
         if let field = bottomField, !field.isHidden {
-            let fadeTop = bottomContainer.convert(field.bounds, from: field).minY
-            if bottomFade?.chromeTop != fadeTop { bottomFade?.chromeTop = fadeTop }
             let inset = max(0, view.bounds.maxY - view.convert(field.bounds, from: field).minY - view.safeAreaInsets.bottom)
             if collectionView.contentInset.bottom != inset {
                 collectionView.contentInset.bottom = inset
@@ -384,88 +437,155 @@ extension UKSongsViewController {
 
     func sectionBarNeedsUpdate() { updateScrollChrome() }
 
-    /// Rows wholly under the section bar leave the accessibility tree (scroll-edge R7);
-    /// `nil` restores every row.
+    /// Applies the latest pinned-heading mask state to a newly visible or reused row.
+    func applyRowSectionFade(to cell: UICollectionViewCell) {
+        guard let row = cell as? UKSongRowCell else { return }
+        row.updateSectionFade(
+            frame: cell.frame, edge: sectionFadeEdge, visibleTop: sectionFadeVisibleTop,
+            fadeDepth: sectionFadeDepth
+        )
+    }
+
+    /// Updates visible Songs rows through their one pinned-heading mask owner.
     ///
-    /// - Parameter barBottom: The bar's bottom in content coordinates.
-    func hideCutRows(barBottom: CGFloat?) {
-        cutRowsBottom = barBottom
-        for cell in collectionView.visibleCells { hideIfCut(cell) }
+    /// - Parameters:
+    ///   - cells: Cells currently visible in the collection view.
+    ///   - edge: The pinned heading's bottom in content coordinates, or nil to clear the mask.
+    ///   - visibleTop: The collection view's visible top in content coordinates.
+    ///   - scrollOffset: Distance scrolled from the resting top.
+    static func updateRowSectionFades(
+        in cells: [UICollectionViewCell], edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat
+    ) {
+        for cell in cells {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsVisibleRowCheck)
+            #endif
+            guard let row = cell as? UKSongRowCell else { continue }
+            row.updateSectionFade(
+                frame: cell.frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
+            )
+        }
     }
 
-    /// Applies the last ``hideCutRows(barBottom:)`` to one cell, so a reused cell entering the
-    /// list after the scroll callback does not keep the hidden state of its previous position.
-    func hideIfCut(_ cell: UICollectionViewCell) {
-        cell.accessibilityElementsHidden = cutRowsBottom.map { cell.frame.maxY <= $0 && cell is UKSongRowCell } ?? false
-    }
-
-    /// Updates the section bar, the row fade under it, Quick Links and the rail position.
+    /// Updates the native pinned heading, row fades, Quick Links and the rail position.
     func updateScrollChrome() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songsChromeUpdate)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         quickLinks?.scrollViewDidScroll()
         titleRest.record(
             offsetY: collectionView.contentOffset.y, topInset: collectionView.adjustedContentInset.top,
             width: collectionView.bounds.width
         )
-        guard presented.isList, let groups else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
-            hideCutRows(barBottom: nil)
+        guard presented.isList, groups != nil else {
+            sectionLandingAnchor = nil
+            updatePinnedHeading(section: nil)
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
             return
         }
-        let inset = collectionView.adjustedContentInset.top
-        let scrolled = collectionView.contentOffset.y + inset > 1
+        preserveSectionLandingDuringCollapse()
+        let adjustedInset = collectionView.adjustedContentInset.top
+        let scrolled = collectionView.contentOffset.y + adjustedInset > 1
         guard scrolled else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
-            hideCutRows(barBottom: nil)
+            updatePinnedHeading(section: nil)
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
             return
         }
-        let visibleTop = collectionView.contentOffset.y + inset
-        let ids = dataSource.snapshot().sectionIdentifiers
-        var tops: [CGFloat] = []
-        var order: [Int] = []
-        for (index, id) in ids.enumerated() {
-            guard case .group = id,
-                  let attributes = collectionView.layoutAttributesForSupplementaryElement(
-                      ofKind: UKSongsSectionHeaderView.kind, at: IndexPath(item: 0, section: index)
-                  ) else { continue }
-            tops.append(attributes.frame.minY)
-            order.append(index)
-        }
-        guard let current = tops.lastIndex(where: { $0 <= visibleTop + 0.5 }), groups.indices.contains(current) else {
-            sectionBar.isHidden = true
-            barBlocker.isHidden = true
-            edgeFade?.update(edge: nil, scrollOffset: 0)
-            hideCutRows(barBottom: nil)
-            return
-        }
-        let group = groups[current]
-        sectionBar.trailingReserve = scrubberExtraInset
-        let barHeight = sectionBar.height(for: group.label, width: view.bounds.width)
-        var currentY: CGFloat = 0
-        var incoming: String?
-        var incomingY: CGFloat = 0
-        var outgoing: String?
-        if current + 1 < tops.count, groups.indices.contains(current + 1) {
-            let relative = tops[current + 1] - visibleTop
-            if relative < barHeight {
-                currentY = relative - barHeight
-                incoming = groups[current + 1].label
-                incomingY = relative
+        let visibleTop = collectionView.contentOffset.y + sectionPinInset
+        let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
+        // The compositional layout pins boundary headers at the adjusted inset, which can
+        // differ from a navigation bar whose bounds stay tall after a Dynamic Type change.
+        let pinTop = collectionView.contentOffset.y + max(0, adjustedInset)
+        let kind = UKSongsSectionHeaderView.kind
+        let supplementaries = collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
+        var pinned: UICollectionViewLayoutAttributes?
+        for indexPath in supplementaries {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
+            #endif
+            guard let candidate = collectionView.layoutAttributesForSupplementaryElement(
+                ofKind: kind, at: indexPath
+            ),
+                candidate.frame.minY <= pinTop + 0.5,
+                candidate.frame.maxY > pinTop else { continue }
+            if pinned.map({ candidate.indexPath.section > $0.indexPath.section }) ?? true {
+                pinned = candidate
             }
         }
-        _ = outgoing
-        outgoing = nil
-        sectionBar.update(
-            current: (group.label, group.spokenLabel ?? group.label), currentY: currentY, outgoing: outgoing, outgoingY: 0,
-            incoming: incoming, incomingY: incomingY
+        guard let pinned else {
+            updatePinnedHeading(section: nil, visibleTop: clipTop, supplementaries: supplementaries)
+            updateRowSectionFades(edge: nil, visibleTop: 0, fadeDepth: 0)
+            return
+        }
+        updatePinnedHeading(
+            section: pinned.indexPath.section, visibleTop: clipTop, supplementaries: supplementaries
         )
-        barBlocker.frame.size.height = barHeight
-        barBlocker.isHidden = false
-        edgeFade?.update(edge: inset + barHeight, scrollOffset: visibleTop)
-        hideCutRows(barBottom: visibleTop + barHeight)
+        let edge = pinned.frame.maxY
+        let fade = PinnedHeaderEdgeFade.height(hardEdge: scrollChromeUsesHardEdge)
+        updateRowSectionFades(
+            edge: edge, visibleTop: visibleTop,
+            fadeDepth: PinnedHeaderEdgeFade.depth(scrollOffset: visibleTop, fade: fade)
+        )
+    }
+
+    private func updateRowSectionFades(edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        sectionFadeEdge = edge
+        sectionFadeVisibleTop = visibleTop
+        sectionFadeDepth = fadeDepth
+        Self.updateRowSectionFades(
+            in: collectionView.visibleCells, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
+        )
+    }
+
+    /// Marks only the boundary supplementary currently at the pin line as the
+    /// established pinned heading while the compositional layout moves both titles.
+    private func updatePinnedHeading(
+        section: Int?, visibleTop: CGFloat? = nil, supplementaries: [IndexPath]? = nil
+    ) {
+        let paths = supplementaries ?? collectionView.indexPathsForVisibleSupplementaryElements(
+            ofKind: UKSongsSectionHeaderView.kind
+        )
+        for indexPath in paths {
+            #if DEBUG
+            UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
+            #endif
+            guard let header = collectionView.supplementaryView(
+                forElementKind: UKSongsSectionHeaderView.kind, at: indexPath
+            ) as? UKSongsSectionHeaderView else { continue }
+            let pinned = indexPath.section == section
+            let obscured = visibleTop.map { header.frame.maxY <= $0 + 0.5 } ?? false
+            header.setPinned(pinned, obscured: !pinned && obscured)
+        }
+    }
+
+    func refreshScrollChromePolicy() {
+        let next = UKAccessibility.hardEdge(collectionView.traitCollection)
+        guard next != scrollChromeUsesHardEdge else { return }
+        scrollChromeUsesHardEdge = next
+        updateScrollChrome()
+    }
+
+    /// A forward drag can contract Duo chrome faster than the list advances. Do not reveal
+    /// the previous section solely because that newly exposed viewport grew upwards.
+    private func preserveSectionLandingDuringCollapse() {
+        guard let anchor = sectionLandingAnchor else { return }
+        let inset = sectionPinInset
+        let offset = collectionView.contentOffset.y
+        let visibleTop = offset + inset
+        let reversing = collectionView.isDragging
+            && collectionView.panGestureRecognizer.velocity(in: collectionView).y > 0
+        guard ukWindowLayout.sectionChrome.isVerticalBar, !reversing,
+              inset <= anchor.inset + 0.5, offset + anchor.inset >= anchor.headerTop - 0.5,
+              visibleTop < anchor.headerTop + anchor.inset else {
+            sectionLandingAnchor = nil
+            return
+        }
+        guard inset < anchor.inset else { return }
+        sectionLandingAnchor?.inset = inset
+        if visibleTop < anchor.headerTop - 0.5 {
+            collectionView.contentOffset.y = anchor.headerTop - inset
+        }
     }
 
     // MARK: Rail and Quick Links
@@ -479,7 +599,11 @@ extension UKSongsViewController {
             quickLinks?.willDisappear()
             let binding = UKQuickLinks(controller: quickLinksController, title: title, sections: sections, activationOffset: 0)
             binding.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-            binding.attach(to: collectionView, rect: { [weak self] id in self?.headerFrame(forQuickLink: id) })
+            binding.attach(
+                to: collectionView,
+                rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) },
+                viewportTopInset: { [weak self] in self?.sectionPinInset ?? 0 }
+            )
             quickLinks = binding
             if isVisible { binding.didAppear() }
             ukPageToolsDidChange()
@@ -488,17 +612,30 @@ extension UKSongsViewController {
         layoutIndex()
     }
 
-    private func headerFrame(forQuickLink id: String) -> CGRect? {
+    private func navigationHeaderFrame(forQuickLink id: String) -> CGRect? {
         guard let groups, let index = groups.firstIndex(where: { $0.quickLink?.id == id }) else { return nil }
-        return headerFrame(forGroup: index)
+        return navigationHeaderFrame(forGroup: index)
     }
 
-    /// A group's header frame in content coordinates.
-    func headerFrame(forGroup index: Int) -> CGRect? {
+    /// A group's unpinned header frame in content coordinates for section navigation.
+    /// Pinning changes the supplementary's viewport-relative frame, never its first row's position.
+    func navigationHeaderFrame(forGroup index: Int) -> CGRect? {
         guard let section = sectionIndex(forGroup: index) else { return nil }
-        return collectionView.layoutAttributesForSupplementaryElement(
-            ofKind: UKSongsSectionHeaderView.kind, at: IndexPath(item: 0, section: section)
-        )?.frame
+        let headerPath = IndexPath(item: 0, section: section)
+        guard let header = collectionView.layoutAttributesForSupplementaryElement(
+            ofKind: UKSongsSectionHeaderView.kind, at: headerPath
+        ), let firstRow = collectionView.layoutAttributesForItem(at: headerPath) else { return nil }
+        let liveHeader = collectionView.supplementaryView(
+            forElementKind: UKSongsSectionHeaderView.kind, at: headerPath
+        )
+        let measuredHeight = liveHeader?.bounds.height ?? 0
+        let height = measuredHeight > 0 ? measuredHeight : header.size.height
+        return SongsScrollChrome.unpinnedHeaderFrame(
+            headerFrame: header.frame,
+            firstRowFrame: firstRow.frame,
+            rowTopInset: songSectionTopInset,
+            headerHeight: height
+        )
     }
 
     private func sectionIndex(forGroup index: Int) -> Int? {
@@ -532,16 +669,10 @@ extension UKSongsViewController {
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
     func jumpToSection(id: AnyHashable) {
         guard let groups, let index = groups.firstIndex(where: { $0.id == id }) else { return }
-        jumpGeneration += 1
+        collectionView.ukScrollReflowIntentDidChange()
+        sectionLandingAnchor = nil
+        jumpGeneration &+= 1
         let generation = jumpGeneration
-        let move: @MainActor () -> Void = { [weak self] in
-            guard let self, let frame = self.headerFrame(forGroup: index) else { return }
-            let minimum = -self.collectionView.adjustedContentInset.top
-            let maximum = max(minimum, self.collectionView.contentSize.height - self.collectionView.bounds.height + self.collectionView.adjustedContentInset.bottom)
-            let y = min(max(frame.minY - self.collectionView.adjustedContentInset.top, minimum), maximum)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
-            self.updateScrollChrome()
-        }
         let viewport = collectionView.bounds.height
         let rowsBefore = groups.prefix(index).reduce(0) { $0 + $1.songs.count }
         let visibleFirst = collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) }
@@ -552,16 +683,74 @@ extension UKSongsViewController {
         if UKListJump.isFar(rowDistance: abs(rowsBefore - visibleFirst), viewportHeight: viewport), !teleporting {
             teleporting = true
             Task { @MainActor [weak self] in
-                await UKListJump.teleport(self?.collectionView ?? UIView(), scroll: move)
-                self?.teleporting = false
+                guard let self else { return }
+                await UKListJump.teleport(self.collectionView) { [weak self] in
+                    _ = self?.moveToSection(index: index, generation: generation)
+                }
+                self.teleporting = false
+                await self.settleSectionLanding(index: index, generation: generation)
             }
         } else {
-            UIView.performWithoutAnimation { move() }
+            UIView.performWithoutAnimation { _ = moveToSection(index: index, generation: generation) }
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, self.jumpGeneration == generation else { return }
-                UIView.performWithoutAnimation { move() }
+                await self?.settleSectionLanding(index: index, generation: generation)
             }
+        }
+    }
+
+    /// Moves one section's natural title to the live pin line.
+    ///
+    /// - Parameters:
+    ///   - index: The target group index.
+    ///   - generation: The newest jump allowed to move the list.
+    /// - Returns: Whether the target and live geometry were available.
+    @discardableResult
+    private func moveToSection(index: Int, generation: Int) -> Bool {
+        guard jumpGeneration == generation,
+              let frame = navigationHeaderFrame(forGroup: index) else { return false }
+        let minimum = -collectionView.adjustedContentInset.top
+        let maximum = max(
+            minimum,
+            collectionView.contentSize.height - collectionView.bounds.height
+                + collectionView.adjustedContentInset.bottom
+        )
+        let inset = sectionPinInset
+        guard let y = SongsScrollChrome.landingContentOffset(
+            headerMinY: frame.minY,
+            pinInset: inset,
+            landingOffset: SongsScrollChrome.landingOffset,
+            minimumOffset: minimum,
+            maximumOffset: maximum
+        ) else { return false }
+        if ukWindowLayout.sectionChrome.isVerticalBar, y > minimum,
+           abs(y + inset - frame.minY) <= 0.5 {
+            sectionLandingAnchor = (frame.minY, inset)
+        }
+        collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        updateScrollChrome()
+        return true
+    }
+
+    /// Re-measures a lazy target and the live chrome until their pin line is stable.
+    ///
+    /// - Parameters:
+    ///   - index: The target group index.
+    ///   - generation: The jump generation that owns correction.
+    private func settleSectionLanding(index: Int, generation: Int) async {
+        var stable = 0
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(40))
+            guard jumpGeneration == generation else { return }
+            let beforeOffset = collectionView.contentOffset.y
+            let beforeInset = sectionPinInset
+            guard moveToSection(index: index, generation: generation) else {
+                stable = 0
+                continue
+            }
+            let offsetMoved = abs(collectionView.contentOffset.y - beforeOffset) >= 0.5
+            let insetMoved = abs(sectionPinInset - beforeInset) >= 0.5
+            stable = offsetMoved || insetMoved ? 0 : stable + 1
+            if stable >= 2 { return }
         }
     }
 }
@@ -578,11 +767,43 @@ extension UKSongsViewController {
         return width > 0 && width < SongsToolbarFold.minimumUnfoldedWidth
     }
 
-    func pageTools() -> [UKPageTool] { tools + [quickLinks?.tool].compactMap { $0 } }
+    private var canLabelFilterActions: Bool {
+        guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
+        let layout = ukWindowLayout
+        return layout.orientation == .landscape
+            && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
+    }
+
+    func pageTools() -> [UKPageTool] {
+        (lastPlacement == .bottom ? [] : tools) + [quickLinks?.tool].compactMap { $0 }
+    }
 
     func updateTools(pipeline: SongsPipeline) {
         let filterActive = pipeline.generalFilterActive || pipeline.appliedPlayerScoreFilter?.isActive == true
         let canFilter = pipeline.canPresentFilter
+        let sortValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
+            + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
+        let labels = canLabelFilterActions
+        if lastPlacement == .bottom {
+            if let bottomFilterActions, let bottomField {
+                bottomFilterActions.install(
+                    beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+                )
+                updateFilterActions(
+                    bottomFilterActions, preferLabels: labels,
+                    canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
+                    sortActive: sortCustomized, filterActive: filterActive,
+                    bookWidth: bottomField.bookActionWidth, companionField: bottomField
+                )
+            }
+            if !tools.isEmpty {
+                tools = []
+                toolsToken = []
+                ukPageToolsDidChange()
+            }
+            return
+        }
+
         let floating = ukShell?.floatsPageTools ?? false
         let folds: Bool
         if floating {
@@ -595,6 +816,7 @@ extension UKSongsViewController {
         let token = [
             settings.sortMode.label, String(settings.sortAscending), pipeline.sortPausedMessage ?? "",
             pipeline.filterAccessibilityValue, String(filterActive), String(canFilter), String(folds), String(floating),
+            String(describing: lastPlacement),
         ]
         guard token != toolsToken else { return }
         toolsToken = token
@@ -641,13 +863,34 @@ extension UKSongsViewController {
         ukPageToolsDidChange()
     }
 
+    private func updateFilterActions(
+        _ actions: UKSongsFilterActions, preferLabels: Bool,
+        canFilter: Bool, sortValue: String, filterValue: String,
+        sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil,
+        companionField: UKBottomSearchField
+    ) {
+        var showLabels = false
+        if preferLabels {
+            let width = actions.labelledWidth(canFilter: canFilter)
+            if let bookWidth {
+                showLabels = width <= bookWidth
+            } else {
+                let editable = companionField.editableWidth(reserving: width)
+                showLabels = editable >= UKSongsFilterActions.minimumFieldWidth
+            }
+        }
+        actions.update(showLabels: showLabels, canFilter: canFilter, sortValue: sortValue,
+                       filterValue: filterValue, sortActive: sortActive, filterActive: filterActive)
+        companionField.trailingActionWidth = actions.intrinsicContentSize.width
+        actions.refreshPresentation()
+    }
+
     // MARK: Debug
 
     #if DEBUG
     /// `FST_DEBUG_SONG=<title or songId>` pushes that song's page once the catalogue loads.
     /// `FST_DEBUG_SONGS_PARK_TOP=<points>[@<seconds>|@<trigger path>]`: once the list
-    /// shows, moves it up programmatically, as a landing correction does, to park it
-    /// part-way through the large title's collapse (issue #560).
+    /// shows, parks it part-way through the large title's collapse (issue #560).
     func startDebugPark() {
         guard !debugParked, let park = SongsScrollStress.parkRequest else { return }
         debugParked = true
@@ -656,7 +899,7 @@ extension UKSongsViewController {
             for _ in 0..<200 {
                 guard let self else { return }
                 if self.presented.isList, self.collectionView.window != nil {
-                    self.titleNudger.moveContent(by: -park.points)
+                    self.indexScrollChrome.listNudger.moveContent(by: -park.points)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))

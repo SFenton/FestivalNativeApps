@@ -278,6 +278,7 @@ final class SongDetailJourneyTests: XCTestCase {
         let setting = app.descendants(matching: .any).matching(
             identifier: "fst.settings.path-default-view"
         ).firstMatch
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: setting, in: app)
         XCTAssertTrue(setting.waitForExistence(timeout: 10))
         SongsUITestSupport.reveal(setting, in: app, scrollingUp: false)
         // Inline accordion: the header speaks "<choice>, Collapsed|Expanded" and expands
@@ -299,7 +300,7 @@ final class SongDetailJourneyTests: XCTestCase {
         option.tap()
         XCTAssertEqual(setting.value as? String, "\(changed), Expanded")
         XCTAssertTrue(option.isSelected)
-        XCTAssertTrue(app.navigationBars["Settings"].exists, "Choosing must not navigate away")
+        XCTAssertTrue(setting.exists, "Choosing must not navigate away")
 
         SongsUITestSupport.rootControl("Songs", app: app).tap()
         let song = app.buttons["fst.songs.row.fixture-pulse"]
@@ -330,6 +331,7 @@ final class SongDetailJourneyTests: XCTestCase {
             sidebar.tap()
         }
         SongsUITestSupport.rootControl("Settings", app: app).tap()
+        ShellUITestSupport.openSettingsTopic("scoreAndPath", showing: setting, in: app)
         SongsUITestSupport.reveal(setting, in: app, scrollingUp: false)
         if (setting.value as? String)?.hasSuffix(", Collapsed") == true { setting.tap() }
         app.buttons["fst.settings.path-default-view.\(original.lowercased())"].tap()
@@ -562,8 +564,9 @@ final class SongDetailJourneyTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = SongsUITestSupport.fixtureApp()
-        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:8765"
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launch()
+        defer { app.terminate() }
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(song.waitForExistence(timeout: 15))
         song.tap()
@@ -589,9 +592,14 @@ final class SongDetailJourneyTests: XCTestCase {
 
         let pinned = app.descendants(matching: .any)
             .matching(identifier: "fst.song-detail.pinned-title").firstMatch
-        let pinnedShown = NSPredicate(format: "exists == true AND label == %@", "Fixture Pulse")
+        #if FST_UIKIT_PORT
+        let pinnedName = "Fixture Pulse, Synthetic Quartet · 2026"
+        #else
+        let pinnedName = "Fixture Pulse"
+        #endif
+        let pinnedShown = NSPredicate(format: "exists == true AND label == %@", pinnedName)
         XCTAssertFalse(
-            pinned.exists && pinned.label == "Fixture Pulse" && pinned.isHittable,
+            pinned.exists && pinned.isHittable,
             "Pinned title announced while the hero title is visible"
         )
         SongsUITestSupport.record(app, name: "song-detail-pinned-title-hidden")
@@ -609,11 +617,17 @@ final class SongDetailJourneyTests: XCTestCase {
             pinned.frame.minY, app.windows.firstMatch.frame.height * 0.2,
             "Pinned title is not in the navigation bar"
         )
+        #if FST_UIKIT_PORT
+        let caption = "Synthetic Quartet · 2026"
+        let painted = RecognizedText.recognize(pinned, label: caption, frame: pinned.frame)
+        XCTAssertTrue(RecognizedText.showsWhole(caption, in: painted.text),
+                      "The pinned header must paint the whole artist and year: \(painted)")
+        #endif
         SongsUITestSupport.record(app, name: "song-detail-pinned-title-shown")
 
         let viewFull = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]
         XCTAssertTrue(viewFull.waitForExistence(timeout: 10))
-        XCTAssertEqual(viewFull.label, "View full Lead leaderboard")
+        XCTAssertEqual(viewFull.label, "View Full Leaderboard, Lead")
         XCTAssertGreaterThan(
             viewFull.frame.minY, tenth.frame.maxY,
             "View full leaderboard must sit under the ten preview rows"
@@ -761,7 +775,7 @@ final class SongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(selected.label.hasPrefix("Your band, Rank 29, "), selected.label)
         let viewFull = app.buttons["fst.song-detail.band-leaderboard.Band_Duets"]
         for _ in 0..<4 where !viewFull.isHittable { app.swipeUp() }
-        XCTAssertEqual(viewFull.label, "View full Duos leaderboard")
+        XCTAssertEqual(viewFull.label, "View Full Leaderboard, Duos")
         if UIDevice.current.userInterfaceIdiom == .phone {
             // Text scrolled under a bar's scroll-edge fade is intentionally dimmed. The
             // auditor also flags wrapped text on translucent glass cards that renders
@@ -1206,6 +1220,28 @@ final class SongDetailJourneyTests: XCTestCase {
     }
 
     // MARK: - Song header while paging (issue #316)
+
+    /// Two scores realized in the same compact block must keep separate actions and spoken values.
+    @MainActor
+    func testCompactSoloScoresOpenTheTappedPlayer() throws {
+        continueAfterFailure = false
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_SONG": "fixture-pulse", "FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        let first = element("fst.song-leaderboard.row.fixture-player-1", in: app)
+        let second = element("fst.song-leaderboard.row.fixture-player-2", in: app)
+        XCTAssertTrue(second.waitForExistence(timeout: 15))
+        XCTAssertTrue(first.staticTexts["Fixture Player 1"].exists)
+        XCTAssertTrue(second.staticTexts["Fixture Player 2"].exists)
+        XCTAssertGreaterThanOrEqual(second.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(second.frame.minY, first.frame.maxY - 0.5)
+        second.tap()
+        XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 10))
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 2", in: app)
+    }
 
     /// Origin of the `--song-leaderboard-paging` fixture: `fixture-pulse` Lead has four
     /// pages, pages after the first take 3 s and page 4 fails with 500.

@@ -2,6 +2,7 @@
 import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
+import Observation
 import UIKit
 
 // MARK: - Visible instruments
@@ -19,6 +20,267 @@ enum UKRivalsInstruments {
         ]
         let visible = UKSettings.visibleInstruments()
         return order.filter(visible.contains)
+    }
+}
+
+// MARK: - Hub load
+
+/// Every input that changes the Rivals hub's initial page.
+struct UKRivalsHubLoadKey: Hashable, Sendable {
+    let instruments: [Instrument]
+    let accountId: String?
+    let publicationRevision: Int
+    let rankBy: RivalRankMetric
+
+    /// Creates a key from the selected account, publication and current controls.
+    ///
+    /// - Parameters:
+    ///   - instruments: The Settings-visible charts in page order.
+    ///   - rankBy: The Leaderboard Rivals metric in effect.
+    ///   - session: The shared session that supplies the account and publication.
+    @MainActor
+    init(instruments: [Instrument], rankBy: RivalRankMetric, session: FestivalSession) {
+        self.instruments = instruments
+        self.rankBy = rankBy
+        accountId = session.selectedPlayer?.accountId
+        publicationRevision = session.publicationRevision
+    }
+}
+
+/// Loads the Rivals hub behind one page gate while retaining independent card failures.
+///
+/// Song requests are shared by Common Rivals and each instrument card; the model never
+/// refetches an instrument solely to build Common Rivals. A scoped Retry restarts only the
+/// failed read(s) behind that card.
+@MainActor
+@Observable
+final class UKRivalsHubModel {
+    private enum ReadID: Hashable {
+        case song(Instrument)
+        case combo(String)
+        case leaderboard(Instrument)
+    }
+
+    private enum Read: Sendable {
+        case song(Instrument, Result<RivalsListResponse, any Error>)
+        case combo(String, Result<RivalsListResponse, any Error>)
+        case leaderboard(Instrument, Result<LeaderboardRivalsListResponse, any Error>)
+    }
+
+    /// The key the state belongs to.
+    private(set) var key: UKRivalsHubLoadKey?
+    /// Shared-song rivals for each visible instrument.
+    private(set) var songs: [Instrument: RivalsLoadState<RivalsListResponse>] = [:]
+    /// The optional cross-instrument rivals list.
+    private(set) var combo: RivalsLoadState<RivalsListResponse>?
+    /// Global-leaderboard neighbors for each visible instrument.
+    private(set) var leaderboards: [Instrument: RivalsLoadState<LeaderboardRivalsListResponse>] = [:]
+    @ObservationIgnored private var reappearance = ReappearanceLoadGate<UKRivalsHubLoadKey>()
+    @ObservationIgnored private var inFlight: Set<ReadID> = []
+
+    /// Whether the page gate still waits for eligible reads to settle.
+    ///
+    /// - Parameter key: The requested page inputs.
+    /// - Returns: `true` until every eligible song, combo and leaderboard read answers.
+    func isLoading(for key: UKRivalsHubLoadKey) -> Bool {
+        guard self.key == key else { return !key.instruments.isEmpty }
+        for instrument in key.instruments {
+            if !settled(songs[instrument]) || !settled(leaderboards[instrument]) { return true }
+        }
+        if RivalCombo.deriveScope(visible: key.instruments) != nil, !settled(combo) { return true }
+        return false
+    }
+
+    /// Common Rivals derived from the same instrument reads the instrument cards use.
+    ///
+    /// - Parameter key: The current page inputs.
+    /// - Returns: A shared common-list state, or `nil` with fewer than two visible charts.
+    func commonState(
+        for key: UKRivalsHubLoadKey
+    ) -> RivalsLoadState<(above: [RivalSummary], below: [RivalSummary])>? {
+        guard key.instruments.count >= 2 else { return nil }
+        var responses: [RivalsListResponse] = []
+        for instrument in key.instruments {
+            switch songs[instrument] {
+            case let .failed(issue):
+                return .failed(issue)
+            case let .loaded(response):
+                responses.append(response)
+            case .loading, nil:
+                return .loading
+            }
+        }
+        return .loaded(RivalCommonRivals.intersect(responses))
+    }
+
+    /// Reads everything the key still needs.
+    ///
+    /// - Parameters:
+    ///   - key: The requested page inputs.
+    ///   - session: The session used for the existing Rivals endpoints.
+    func load(_ key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        guard reappearance.needsLoad(for: key) else { return }
+        if self.key != key {
+            self.key = key
+            songs = [:]
+            combo = nil
+            leaderboards = [:]
+            inFlight = []
+        }
+        let reads = eligibleReads(for: key).filter { !inFlight.contains($0) && !isLoaded($0) }
+        await read(reads, key: key, session: session)
+        if isComplete(for: key) { reappearance.markLoaded(key) }
+    }
+
+    /// Retries only Common Rivals' failed underlying instrument reads.
+    func retryCommon(_ key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        let reads = key.instruments.compactMap { instrument -> ReadID? in
+            isLoaded(.song(instrument)) ? nil : .song(instrument)
+        }
+        await read(reads, key: key, session: session)
+    }
+
+    /// Retries one shared-song instrument card.
+    func retrySong(_ instrument: Instrument, key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        await read([.song(instrument)], key: key, session: session)
+    }
+
+    /// Retries the optional cross-instrument card.
+    func retryCombo(_ key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        guard let scope = RivalCombo.deriveScope(visible: key.instruments) else { return }
+        await read([.combo(scope.token)], key: key, session: session)
+    }
+
+    /// Retries one global-leaderboard card.
+    func retryLeaderboard(_ instrument: Instrument, key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        await read([.leaderboard(instrument)], key: key, session: session)
+    }
+
+    private func eligibleReads(for key: UKRivalsHubLoadKey) -> [ReadID] {
+        var reads: [ReadID] = []
+        for instrument in key.instruments {
+            reads.append(.song(instrument))
+            reads.append(.leaderboard(instrument))
+        }
+        if let scope = RivalCombo.deriveScope(visible: key.instruments) {
+            reads.append(.combo(scope.token))
+        }
+        return reads
+    }
+
+    private func read(_ requested: [ReadID], key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        guard self.key == key else { return }
+        var reads: [ReadID] = []
+        for read in requested where !reads.contains(read) && !inFlight.contains(read) && isEligible(read, for: key) {
+            reads.append(read)
+        }
+        guard !reads.isEmpty else { return }
+        for read in reads {
+            inFlight.insert(read)
+            switch read {
+            case let .song(instrument): songs[instrument] = .loading
+            case .combo: combo = .loading
+            case let .leaderboard(instrument): leaderboards[instrument] = .loading
+            }
+        }
+        await withTaskGroup(of: Read.self) { group in
+            for read in reads {
+                switch read {
+                case let .song(instrument):
+                    group.addTask {
+                        do { return .song(instrument, .success(try await session.rivalsList(instrument: instrument))) }
+                        catch { return .song(instrument, .failure(error)) }
+                    }
+                case let .combo(token):
+                    group.addTask {
+                        do { return .combo(token, .success(try await session.rivalsComboList(token: token))) }
+                        catch { return .combo(token, .failure(error)) }
+                    }
+                case let .leaderboard(instrument):
+                    group.addTask {
+                        do {
+                            return .leaderboard(
+                                instrument,
+                                .success(try await session.leaderboardRivals(instrument: instrument, rankBy: key.rankBy))
+                            )
+                        } catch {
+                            return .leaderboard(instrument, .failure(error))
+                        }
+                    }
+                }
+            }
+            for await result in group where self.key == key { apply(result) }
+        }
+        if isComplete(for: key) { reappearance.markLoaded(key) }
+    }
+
+    private func apply(_ read: Read) {
+        switch read {
+        case let .song(instrument, result):
+            inFlight.remove(.song(instrument))
+            switch result {
+            case let .success(response): songs[instrument] = .loaded(response)
+            case let .failure(error) where Self.isCancellation(error): songs[instrument] = nil
+            case let .failure(error): songs[instrument] = .failed(ServiceIssue(error))
+            }
+        case let .combo(token, result):
+            inFlight.remove(.combo(token))
+            switch result {
+            case let .success(response): combo = .loaded(response)
+            case let .failure(error) where Self.isCancellation(error): combo = nil
+            case let .failure(error): combo = .failed(ServiceIssue(error))
+            }
+        case let .leaderboard(instrument, result):
+            inFlight.remove(.leaderboard(instrument))
+            switch result {
+            case let .success(response): leaderboards[instrument] = .loaded(response)
+            case let .failure(error) where Self.isCancellation(error): leaderboards[instrument] = nil
+            case let .failure(error): leaderboards[instrument] = .failed(ServiceIssue(error))
+            }
+        }
+    }
+
+    private func settled<Value>(_ state: RivalsLoadState<Value>?) -> Bool {
+        switch state {
+        case .loaded, .failed: true
+        case .loading, nil: false
+        }
+    }
+
+    private func isComplete(for key: UKRivalsHubLoadKey) -> Bool {
+        for instrument in key.instruments {
+            guard isLoaded(.song(instrument)), isLoaded(.leaderboard(instrument)) else { return false }
+        }
+        if let scope = RivalCombo.deriveScope(visible: key.instruments) {
+            guard isLoaded(.combo(scope.token)) else { return false }
+        }
+        return true
+    }
+
+    private func isLoaded(_ read: ReadID) -> Bool {
+        switch read {
+        case let .song(instrument):
+            if case .loaded = songs[instrument] { true } else { false }
+        case .combo:
+            if case .loaded = combo { true } else { false }
+        case let .leaderboard(instrument):
+            if case .loaded = leaderboards[instrument] { true } else { false }
+        }
+    }
+
+    private func isEligible(_ read: ReadID, for key: UKRivalsHubLoadKey) -> Bool {
+        switch read {
+        case let .song(instrument), let .leaderboard(instrument):
+            key.instruments.contains(instrument)
+        case let .combo(token):
+            RivalCombo.deriveScope(visible: key.instruments)?.token == token
+        }
+    }
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 }
 
@@ -74,7 +336,7 @@ final class UKProminentButton: UIButton {
 /// The red or green capsule every Rivals card draws its standing in (``RivalStatusPill``):
 /// the text always carries the meaning, red text uses the lighter readable red.
 final class UKRivalStatusPill: UIView {
-    private let label = UILabel()
+    private let label = UKRowLabel()
 
     /// Creates a pill.
     ///
@@ -85,11 +347,11 @@ final class UKRivalStatusPill: UIView {
     init(_ text: String, tint: UIColor, singleLine: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        label.wrapsAtAccessibilitySizes = !singleLine
+        label.tracksLayoutWidth = false
         label.text = text
         label.font = UKFont.font(.caption2, weight: .semibold)
-        label.adjustsFontForContentSizeCategory = true
         label.textColor = Self.readable(tint)
-        label.numberOfLines = singleLine ? 1 : 0
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         backgroundColor = tint.withAlphaComponent(0.16)
@@ -104,7 +366,7 @@ final class UKRivalStatusPill: UIView {
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
         ])
         setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)
@@ -150,8 +412,8 @@ final class UKFittingStack: UIStackView {
 
 // MARK: - Rival row (hub, All Rivals)
 
-/// One rival in a hub or All Rivals card (``RivalRowContent``): a direction dot, the name
-/// as a marquee, the "N ahead" and "N behind" pills (stacked at accessibility sizes) and a
+/// One rival in a hub or All Rivals card (``RivalRowContent``): a direction dot, the
+/// name, the "N ahead" and "N behind" pills (stacked at accessibility sizes) and a
 /// chevron. One button element with the combined label.
 final class UKRivalRowView: UIControl {
     private let pills = UIStackView()
@@ -178,7 +440,7 @@ final class UKRivalRowView: UIControl {
         dot.layer.cornerRadius = 4
         dot.isUserInteractionEnabled = false
         dot.translatesAutoresizingMaskIntoConstraints = false
-        let name = UKMarqueeLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
+        let name = UKRowLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
         name.isUserInteractionEnabled = false
         pills.addArrangedSubview(UKRivalStatusPill(copy.aheadPill, tint: BrandUIColors.statusGreen))
         pills.addArrangedSubview(UKRivalStatusPill(copy.behindPill, tint: BrandUIColors.statusRed))
@@ -242,7 +504,7 @@ final class UKRivalRowView: UIControl {
 // MARK: - Rival song row (Rival Detail, Rivalry)
 
 /// One shared song compared between the player and a rival (``RivalSongRowContent``):
-/// art above the instrument icon, the title and artist as marquees, both "#rank Name"
+/// art above the instrument icon, the title and artist, both "#rank Name"
 /// pills and the rank-delta badge. One element with the combined label; a button when the
 /// song is in the catalogue.
 final class UKRivalSongRowView: UIControl {
@@ -275,13 +537,15 @@ final class UKRivalSongRowView: UIControl {
             leading.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
         }
         leading.widthAnchor.constraint(equalToConstant: Self.artSize).isActive = true
-        let title = UKMarqueeLabel(song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold))
+        let title = UKRowLabel(
+            song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
+        )
         let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.spacing = 4
         column.alignment = .fill
         if let artist = song.artist {
-            column.addArrangedSubview(UKMarqueeLabel(artist, font: UKFont.font(.caption1)))
+            column.addArrangedSubview(UKRowLabel(artist, font: UKFont.font(.caption1)))
         }
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let player = UKRivalStatusPill(
@@ -310,6 +574,10 @@ final class UKRivalSongRowView: UIControl {
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        // The text column claims the free width (above UKRowLabel's 250 hugging) so its labels wrap at the row's width.
+        let fill = column.widthAnchor.constraint(equalTo: row.widthAnchor)
+        fill.priority = .defaultLow + 1
+        fill.isActive = true
         isAccessibilityElement = true
         accessibilityLabel = RivalSongRowContent.accessibilityLabel(for: song, rivalName: rivalName)
         accessibilityTraits = opensSong ? .button : .staticText

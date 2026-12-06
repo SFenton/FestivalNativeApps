@@ -100,6 +100,44 @@ struct InstrumentMenuImageTests {
         #endif
     }
 
+    #if os(iOS)
+    /// Full Rankings' native picker grows only the artwork: the system item and menu
+    /// keep their existing labels, values, identifiers and selection semantics.
+    @MainActor @Test func boardInstrumentMenuEnlargesOnlyItsArtwork() throws {
+        let item = UKBoardMenus.instrumentItem(
+            selected: .lead, choices: [.lead, .bass],
+            identifier: "fst.full-rankings.instrument-menu", onSelect: { _ in }
+        )
+        let image = try #require(item.image)
+        #expect(image.size == CGSize(
+            width: UKBoardMenus.instrumentPickerIconSide,
+            height: UKBoardMenus.instrumentPickerIconSide
+        ))
+        #expect(UKBoardMenus.instrumentPickerIconSide == 24)
+        #expect(UKBoardMenus.instrumentDropdownIconSide == 20)
+        #expect(UKBoardMenus.instrumentPickerIconSide < 44)
+        #expect(item.accessibilityIdentifier == "fst.full-rankings.instrument-menu")
+        #expect(item.accessibilityLabel == "Instrument")
+        #expect(item.accessibilityValue == "Lead")
+
+        let children = try #require(item.menu?.children)
+        let actions = children.compactMap { $0 as? UIAction }
+        try #require(actions.count == children.count)
+        try #require(actions.count == 2)
+        #expect(actions.map(\.title) == ["Lead", "Bass"])
+        #expect(actions.map(\.state) == [.on, .off])
+        #expect(actions[0].accessibilityIdentifier == "fst.full-rankings.instrument.Solo_Guitar")
+        #expect(actions[1].accessibilityIdentifier == "fst.full-rankings.instrument.Solo_Bass")
+        for action in actions {
+            let image = try #require(action.image)
+            #expect(image.size == CGSize(
+                width: UKBoardMenus.instrumentDropdownIconSide,
+                height: UKBoardMenus.instrumentDropdownIconSide
+            ))
+        }
+    }
+    #endif
+
     /// Width of the artwork's light (visible on dark) pixels as a fraction of its side.
     ///
     /// - Parameters:

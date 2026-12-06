@@ -19,10 +19,32 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     private static let origin = "http://127.0.0.1:18363"
     /// Every fixture title of `fixture-pulse` (plain and `--long-titles`) starts so.
     private static let titlePrefix = "Fixture Pulse"
+    private static let splitAnimationTraceID = "fst.debug.split-animation-trace"
+
+    private struct PresentedPaneFrames: Equatable {
+        let leading: CGRect
+        let trailing: CGRect
+    }
+
+    private struct PresentedPaneSample {
+        let elapsedMilliseconds: Int
+        let frames: PresentedPaneFrames
+        let trailingOpacity: Float?
+    }
+
+    private struct SplitAnimationTrace {
+        let generation: Int
+        let state: String
+        let target: PresentedPaneFrames?
+        let targetTrailingOpacity: Float?
+        let samples: [PresentedPaneSample]
+        let raw: String
+    }
 
     @MainActor
     func testSongDetailTitleWaitsForTheHeader() throws {
         let app = try launch([:])
+        defer { app.terminate() }
         try assertTitleFollowsTheHeader(
             in: app, header: "fst.song-detail.hero-title", pinned: "fst.song-detail.pinned-title"
         )
@@ -44,9 +66,10 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         )
     }
 
-    /// A pushed board keeps Band Size on the cover rail and both account actions in More.
+    /// A pushed board keeps Band Size in the page group while Notifications and Profile
+    /// stay independently visible in the account group.
     @MainActor
-    func testSelectedBandBoardKeepsBandSizeOnTheFoldedRail() throws {
+    func testSelectedBandBoardKeepsBandSizeAndAccountOnTheFoldedRail() throws {
         try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
                           "Needs a folded iPhone Duo")
         let origin = try loopbackOrigin()
@@ -65,16 +88,20 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             try XCTSkipUnless(abs(window.frame.width - 466) < 1 && abs(window.frame.height - 678) < 1,
                               "Needs the portrait cover window")
             let bandSize = app.buttons["fst.song-band-leaderboard.band-type-menu"]
+            let notifications = app.buttons["fst.shell.notifications"]
+            let profile = app.buttons["fst.shell.profile"]
             let more = app.buttons["BottomOverflowBarButtonItem"]
             let row = app.buttons["fst.song-band-leaderboard.row.fixture-band-1:1"]
             XCTAssertTrue(row.waitForExistence(timeout: 15), "Expected the selected session's Duos board")
             SongsUITestSupport.record(app, name: "band-selected-rail-\(size)")
             XCTAssertTrue(bandSize.exists && bandSize.isHittable, "Band Size is hidden in More")
             XCTAssertEqual(bandSize.label, "Band size: Duos")
+            XCTAssertTrue(notifications.exists && notifications.isHittable, "Notifications left the rail")
+            XCTAssertTrue(profile.exists && profile.isHittable, "Profile left the rail")
             XCTAssertTrue(more.exists && more.isHittable)
+            XCTAssertLessThan(notifications.frame.midY, profile.frame.midY)
+            XCTAssertLessThan(profile.frame.midY, bandSize.frame.midY)
             XCTAssertLessThan(bandSize.frame.midY, more.frame.midY)
-            XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
-            XCTAssertFalse(app.buttons["fst.shell.profile"].exists)
 
             // The system may report the artwork's bounds instead of the full rail hit region.
             bandSize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -84,22 +111,15 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             trios.tap()
             XCTAssertTrue(FeedbackJourney.waitUntil { bandSize.exists && bandSize.label == "Band size: Trios" })
 
-            more.tap()
-            SongsUITestSupport.record(app, name: "band-selected-more-\(size)")
-            let notifications = app.buttons.matching(NSPredicate(
-                format: "identifier == %@ OR label BEGINSWITH %@", "fst.shell.notifications", "Notifications"
-            )).firstMatch
-            XCTAssertTrue(notifications.exists && notifications.isHittable)
             notifications.tap()
+            SongsUITestSupport.record(app, name: "band-selected-account-\(size)")
             let close = app.buttons["fst.notifications.close"]
             XCTAssertTrue(close.waitForExistence(timeout: 10))
             close.tap()
             XCTAssertTrue(close.waitForNonExistence(timeout: 10))
             XCTAssertTrue(FeedbackJourney.waitUntil { bandSize.exists && bandSize.label == "Band size: Trios" })
 
-            ShellUITestSupport.tapToolbarItem(
-                "fst.shell.profile", overflowLabels: ["Profile: Fixture Player 1", "Fixture Player 1", "FP"], in: app
-            )
+            profile.tap()
             XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 15))
             SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
         }
@@ -281,11 +301,15 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
         let originalAngle = hinge.angle
         let originalOrientation = device.orientation
-        let app = FestivalApp.makeApp([
+        var launchEnvironment = [
             "FST_API_BASE_URL": origin,
             "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
-        ])
+        ]
+        #if FST_UIKIT_PORT
+        launchEnvironment["FST_DEBUG_SPLIT_ANIMATION_TRACE"] = "1"
+        #endif
+        let app = FestivalApp.makeApp(launchEnvironment)
         if largestStandardText {
             app.launchArguments += [
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraExtraExtraLarge.rawValue,
@@ -324,6 +348,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(open.exists && open.isHittable, "No hittable Duos leaderboard action")
         XCTAssertTrue(open.label.localizedCaseInsensitiveContains("Duos"), open.label)
         XCTAssertGreaterThanOrEqual(open.frame.height, 43.5)
+        #if FST_UIKIT_PORT
+        let openingTraceGeneration = try splitTraceGeneration(in: app)
+        #endif
         open.tap()
 
         let titleID = "fst.song-band-leaderboard.board-title"
@@ -336,16 +363,20 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(opened, "Duos must open in a trailing pane, not push a full page")
         XCTAssertTrue(loaded, "The fixture's first Duos row did not load")
         let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+        #if FST_UIKIT_PORT
+        let openingTrace = try waitForSplitTrace(in: app, after: openingTraceGeneration, phase: "open")
+        assertSplitAnimation(openingTrace, settledPane: pane, phase: "open")
+        #endif
         XCTAssertEqual(titles.count, 1)
         XCTAssertTrue(title.label.hasPrefix("Duos"), title.label)
         XCTAssertTrue(pane.contains(title.frame), "The title is outside the trailing pane")
         XCTAssertFalse(element("fst.song-band-leaderboard.header", in: app).exists)
         XCTAssertTrue(open.isSelected, "Song Detail must keep the open Duos board selected")
-        let close = app.buttons.matching(identifier: SplitBandUITestSupport.closeID)
-        XCTAssertEqual(close.count, 1)
-        XCTAssertTrue(close.firstMatch.isHittable)
-        XCTAssertEqual(close.firstMatch.label, "Close")
-        XCTAssertTrue(pane.contains(CGPoint(x: close.firstMatch.frame.midX, y: close.firstMatch.frame.midY)))
+        let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
+        XCTAssertEqual(rootBack.count, 1)
+        XCTAssertTrue(rootBack.firstMatch.isHittable)
+        XCTAssertEqual(rootBack.firstMatch.label, "Back")
+        XCTAssertTrue(pane.contains(CGPoint(x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY)))
         #if FST_UIKIT_PORT
         let bandSize = app.buttons.matching(identifier: "fst.song-band-leaderboard.band-type-menu")
         func assertBandSizeRail(in pane: CGRect) {
@@ -354,7 +385,17 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertTrue(action.isHittable)
             XCTAssertEqual(action.label, "Band size: Duos")
             XCTAssertTrue(pane.contains(CGPoint(x: action.frame.midX, y: action.frame.midY)))
-            XCTAssertLessThan(close.firstMatch.frame.midY, action.frame.midY, "Close leads the Duo rail")
+            XCTAssertLessThan(rootBack.firstMatch.frame.midY, action.frame.midY, "Back leads the Duo rail")
+            let notifications = app.buttons["fst.shell.notifications"]
+            let profile = app.buttons["fst.shell.profile"]
+            XCTAssertTrue(notifications.isHittable && profile.isHittable,
+                          "The split detail lost its account group")
+            XCTAssertLessThan(rootBack.firstMatch.frame.midY, min(notifications.frame.minY, profile.frame.minY),
+                              "Back must lead the split detail's account group")
+            XCTAssertLessThan(max(notifications.frame.maxY, profile.frame.maxY), action.frame.minY,
+                              "The detail's contextual group must follow the account group")
+            XCTAssertFalse(app.buttons["fst.shell.drawer.open"].isHittable,
+                           "The pushed detail paired the shell drawer with its tool group")
         }
         assertBandSizeRail(in: pane)
         #endif
@@ -395,7 +436,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             recordDuosSplit(in: app, hinge: hinge, phase: "flat-focused")
             func moveHinge(
                 to angle: CGFloat, phase: String, paneMatches: @escaping (CGRect, CGRect) -> Bool
-            ) -> XCUIScreenshot {
+            ) throws -> XCUIScreenshot {
+                let before = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+                #if FST_UIKIT_PORT
+                let traceGeneration = try splitTraceGeneration(in: app)
+                #endif
                 hinge.angle = angle
                 let settled = FeedbackJourney.waitUntil(timeout: 15) {
                     guard abs(hinge.angle - angle) < 0.05 else { return false }
@@ -406,6 +451,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 }
                 let screenshot = recordDuosSplit(in: app, hinge: hinge, phase: phase)
                 XCTAssertTrue(settled, "\(phase): unexpected split at angle \(hinge.angle), window \(window.frame)")
+                let after = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+                #if FST_UIKIT_PORT
+                let trace = try waitForSplitTrace(in: app, after: traceGeneration, phase: phase)
+                assertSplitAnimation(trace, from: before, settledPane: after, phase: phase)
+                #endif
                 return screenshot
             }
 
@@ -424,7 +474,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 abs(frame.minX - window.midX) < 30 && frame.minX > pane.minX + 30
             }
 
-            _ = moveHinge(to: .pi / 2, phase: "book", paneMatches: isBookPane)
+            _ = try moveHinge(to: .pi / 2, phase: "book", paneMatches: isBookPane)
             try checkHighlightedRow(phase: "book")
             if largestStandardText {
                 try assertPaintedBandScore(in: band, phase: "book")
@@ -432,7 +482,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 XCTAssertEqual(selectedFooter.frame.height, flatFooterHeight, accuracy: 1,
                                "This roster fits on one line in both panes; the rank and score keep their own line")
             }
-            XCTAssertEqual(close.count, 1)
+            XCTAssertEqual(rootBack.count, 1)
             #if FST_UIKIT_PORT
             assertBandSizeRail(in: try XCTUnwrap(SplitBandUITestSupport.trailingPane(app)))
             #endif
@@ -442,14 +492,27 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             let paneIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == SplitBandUITestSupport.paneID })
             XCTAssertLessThan(selectionIndex, paneIndex, "The selected Song Detail action reads before its board")
 
-            let flatReturn = moveHinge(to: .pi, phase: "flat-return") { frame, _ in abs(frame.minX - pane.minX) < 1 }
+            let flatReturn = try moveHinge(to: .pi, phase: "flat-return") {
+                frame, _ in abs(frame.minX - pane.minX) < 1
+            }
             if !largestStandardText {
                 let bitmap = try XCTUnwrap(flatReturn.image.cgImage)
                 let lines = RecognizedText.lines(in: flatReturn, orientation: bitmap.width < bitmap.height ? .right : .up)
                     .map(\.text)
-                for name in ["Band 26 Member A", "Band 26 Member B", "Fixture Player 1 + Band 29 Member B"] {
-                    XCTAssertTrue(lines.contains(name), "Flat layout clips '\(name)' after accessibility has settled: \(lines)")
+                for name in ["Band 26 Member A", "Band 26 Member B"] {
+                    XCTAssertTrue(
+                        lines.contains(name),
+                        "Flat layout clips '\(name)' after accessibility has settled: \(lines)"
+                    )
                 }
+                let combined = "Fixture Player 1 + Band 29 Member B"
+                let roster = RecognizedText.recognize(
+                    selectedFooter, label: combined, frame: selectedFooter.frame
+                ).text
+                XCTAssertTrue(
+                    RecognizedText.showsWhole(combined, in: roster),
+                    "The selected band's footer clips '\(combined)' after accessibility has settled: \(roster ?? "nil")"
+                )
             }
             try checkHighlightedRow(phase: "flat-return")
             func titleClearsChrome() -> Bool {
@@ -465,24 +528,33 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 }
                 XCTAssertTrue(titleClearsChrome(), "The user must be able to scroll away from the last row")
             }
-            _ = moveHinge(to: .pi / 2, phase: "book-before-close", paneMatches: isBookPane)
+            _ = try moveHinge(to: .pi / 2, phase: "book-before-close", paneMatches: isBookPane)
             if largestStandardText {
                 XCTAssertTrue(titleClearsChrome(), "Book reflow must not jump back to the last row")
                 assertPagerStaysCenteredInPane()
             }
-            SplitBandUITestSupport.assertCloseHitRegion(app, "Duos, physical book pose") {
+            SplitBandUITestSupport.assertRootBackHitRegion(app, "Duos, physical book pose") {
                 for _ in 0..<6 where !(open.exists && open.isHittable) {
                     lower.press(forDuration: 0.05, thenDragTo: upper)
                 }
                 return SplitBandUITestSupport.reopen(app, row: openID)
             }
         } else {
-            close.firstMatch.tap()
+            #if FST_UIKIT_PORT
+            let closeTraceGeneration = try splitTraceGeneration(in: app)
+            #endif
+            rootBack.firstMatch.tap()
+            #if FST_UIKIT_PORT
+            let closeTrace = try waitForSplitTrace(
+                in: app, after: closeTraceGeneration, phase: "close"
+            )
+            assertSplitCloseAnimation(closeTrace, phase: "close")
+            #endif
         }
 
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertFalse(title.exists)
-        XCTAssertFalse(close.firstMatch.exists)
+        XCTAssertFalse(rootBack.firstMatch.exists)
         XCTAssertTrue(open.exists && !open.isSelected, "Closing must clear the selection, not leave Song Detail")
         recordDuosSplit(in: app, hinge: hinge, phase: "closed")
         for _ in 0..<10 where !(hero.exists && hero.isHittable) {
@@ -537,6 +609,172 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         hierarchy.lifetime = .keepAlways
         add(hierarchy)
         return screenshot
+    }
+
+    /// The trace probe must exist before a pane action. A missing Debug hook is a test
+    /// failure, not an opportunity to fall back to accessibility-model frames.
+    @MainActor
+    private func splitTraceProbe(in app: XCUIApplication) throws -> XCUIElement {
+        let probe = app.descendants(matching: .any)[Self.splitAnimationTraceID].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "The opt-in pane presentation probe is absent")
+        return try XCTUnwrap(probe.exists ? probe : nil)
+    }
+
+    /// Reads the latest trace generation before an action so a stale settled trace cannot
+    /// satisfy the action that follows.
+    @MainActor
+    private func splitTraceGeneration(in app: XCUIApplication) throws -> Int {
+        let probe = try splitTraceProbe(in: app)
+        let trace = try XCTUnwrap(Self.parseSplitTrace(probe.value as? String))
+        return trace.generation
+    }
+
+    /// Waits for the canonical animated reshape to publish a new, terminal presentation trace.
+    @MainActor
+    private func waitForSplitTrace(
+        in app: XCUIApplication, after generation: Int, phase: String
+    ) throws -> SplitAnimationTrace {
+        let probe = try splitTraceProbe(in: app)
+        var result: SplitAnimationTrace?
+        let settled = FeedbackJourney.waitUntil(timeout: 15) {
+            guard let trace = Self.parseSplitTrace(probe.value as? String),
+                  trace.generation > generation, trace.state != "running" else { return false }
+            result = trace
+            return true
+        }
+        let raw = probe.value as? String ?? "missing"
+        let attachment = XCTAttachment(string: raw)
+        attachment.name = "split-presentation-\(phase)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(settled, "\(phase): no terminal presentation trace after generation \(generation): \(raw)")
+        return try XCTUnwrap(result, "\(phase): split presentation trace did not parse: \(raw)")
+    }
+
+    /// Requires real in-between compositor frames and the exact settled model target.
+    @MainActor
+    private func assertSplitAnimation(
+        _ trace: SplitAnimationTrace,
+        from previousPane: CGRect? = nil,
+        settledPane: CGRect,
+        phase: String
+    ) {
+        XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
+        guard let target = trace.target,
+              let first = trace.samples.first,
+              let last = trace.samples.last else {
+            XCTFail("\(phase): trace has no complete target or presented frames: \(trace.raw)")
+            return
+        }
+        XCTAssertEqual(last.frames, target, "\(phase): the final presentation did not settle exactly")
+        assertFrame(target.trailing, equals: settledPane,
+                    "\(phase): compositor target differs from the settled pane")
+        XCTAssertNotEqual(first.frames, target, "\(phase): pane movement had no presented start")
+        if let previousPane {
+            assertFrame(first.frames.trailing, equals: previousPane,
+                        "\(phase): presentation did not start at the previous settled pane")
+        }
+
+        let middle = trace.samples.dropFirst().dropLast().map(\.frames)
+        let leadingIntermediate = middle.filter {
+            $0.leading != first.frames.leading && $0.leading != target.leading
+        }
+        let trailingIntermediate = middle.filter {
+            $0.trailing != first.frames.trailing && $0.trailing != target.trailing
+        }
+        XCTAssertGreaterThanOrEqual(
+            leadingIntermediate.count, 2,
+            "\(phase): leading layer has no distinct in-between presented frames: \(trace.raw)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            trailingIntermediate.count, 2,
+            "\(phase): trailing layer has no distinct in-between presented frames: \(trace.raw)"
+        )
+    }
+
+    /// Back fades and moves the retained navigation owner to its full-width target
+    /// before UIKit hands the rail back to the leading pane.
+    @MainActor
+    private func assertSplitCloseAnimation(_ trace: SplitAnimationTrace, phase: String) {
+        XCTAssertEqual(trace.state, "settled", "\(phase): terminal trace failed: \(trace.raw)")
+        guard let target = trace.target, target.trailing.width > 0, target.trailing.height > 0,
+              trace.targetTrailingOpacity == 0,
+              let first = trace.samples.first,
+              let last = trace.samples.last else {
+            XCTFail("\(phase): close did not keep the outgoing pane's valid geometry at zero opacity: \(trace.raw)")
+            return
+        }
+        XCTAssertEqual(last.frames, target)
+        XCTAssertNotEqual(first.frames, target, "\(phase): close had no pane movement: \(trace.raw)")
+        let fading = trace.samples.compactMap(\.trailingOpacity).filter { $0 > 0 && $0 < 1 }
+        XCTAssertGreaterThanOrEqual(
+            fading.count, 2,
+            "\(phase): the outgoing navigation/rail opacity had no intermediate compositor frames: \(trace.raw)"
+        )
+    }
+
+    /// Assert each coordinate exactly within the probe's six-decimal encoding precision.
+    @MainActor
+    private func assertFrame(
+        _ actual: CGRect, equals expected: CGRect, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, accuracy: 0.001, message, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, accuracy: 0.001, message, file: file, line: line)
+    }
+
+    /// Parse the probe's bounded, line-free value without relying on localized XCTest frames.
+    private static func parseSplitTrace(_ raw: String?) -> SplitAnimationTrace? {
+        guard let raw else { return nil }
+        let fields = Dictionary(uniqueKeysWithValues: raw.split(
+            separator: ";", omittingEmptySubsequences: true
+        ).compactMap { field -> (String, String)? in
+            let pair = field.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard pair.count == 2 else { return nil }
+            return (String(pair[0]), String(pair[1]))
+        })
+        guard ["split-presentation-v1", "split-presentation-v2"].contains(fields["format"] ?? ""),
+              let generation = Int(fields["generation"] ?? ""),
+              let state = fields["state"] else { return nil }
+        let target = parsePresentedFrames(fields["target"])
+        let targetTrailingOpacity = fields["target-trailing-opacity"].flatMap(Float.init)
+        var opacities: [Int: Float] = [:]
+        for value in (fields["trailing-opacity-samples"] ?? "").split(separator: "|") {
+            let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard sample.count == 2, let elapsed = Int(sample[0]), let opacity = Float(sample[1]) else { continue }
+            opacities[elapsed] = opacity
+        }
+        let samples = (fields["samples"] ?? "").split(separator: "|").compactMap { value -> PresentedPaneSample? in
+            let sample = value.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
+            guard sample.count == 2, let elapsed = Int(sample[0]),
+                  let frames = parsePresentedFrames(String(sample[1])) else { return nil }
+            return PresentedPaneSample(
+                elapsedMilliseconds: elapsed, frames: frames, trailingOpacity: opacities[elapsed]
+            )
+        }
+        return SplitAnimationTrace(
+            generation: generation, state: state, target: target,
+            targetTrailingOpacity: targetTrailingOpacity, samples: samples, raw: raw
+        )
+    }
+
+    /// Parse one leading/trailing pair of compositor frames.
+    private static func parsePresentedFrames(_ raw: String?) -> PresentedPaneFrames? {
+        guard let raw, raw != "none" else { return nil }
+        let frames = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard frames.count == 2,
+              let leading = parsePresentedFrame(String(frames[0])),
+              let trailing = parsePresentedFrame(String(frames[1])) else { return nil }
+        return PresentedPaneFrames(leading: leading, trailing: trailing)
+    }
+
+    /// Parse `minX,minY,width,height` from one trace frame.
+    private static func parsePresentedFrame(_ raw: String) -> CGRect? {
+        let values = raw.split(separator: ",", omittingEmptySubsequences: false).compactMap(Double.init)
+        guard values.count == 4 else { return nil }
+        return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
     }
     #endif
 
@@ -664,6 +902,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         } while !(title.exists && title.isHittable) && attempts < 5
         XCTAssertTrue(title.waitForExistence(timeout: 10), "The title never appeared once \(header) scrolled away")
         XCTAssertTrue(title.label.hasPrefix(Self.titlePrefix), title.label)
+        #if FST_UIKIT_PORT
+        if pinned == "fst.song-detail.pinned-title" {
+            XCTAssertTrue(title.label.hasSuffix(", Synthetic Quartet · 2026"), title.label)
+        }
+        #endif
         let window = app.windows.firstMatch.frame
         XCTAssertLessThan(title.frame.minY, window.minY + window.height / 4, "The title is not at the top: \(title.frame)")
         XCTAssertTrue(window.contains(title.frame), "The title leaves the window: \(title.frame)")

@@ -7,7 +7,38 @@ import UIKit
 
 /// One Item Shop grid card (`gridOffer`): square cover art under a bottom scrim with the
 /// title and artist, a status border and the Leaving Tomorrow badge; opens the official Shop.
-final class UKShopGridCell: UICollectionViewCell {
+final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
+    struct BindingKey: Equatable {
+        let songID: String
+        let title: String
+        let artist: String
+        let year: Int?
+        let albumArt: String?
+        let shopURL: URL
+        let leavingTomorrow: Bool
+        let isNew: Bool
+        let highlight: ShopHighlight?
+        let session: ObjectIdentifier
+        let publicationRevision: Int
+        let traits: UKRenderedTraitInputs
+
+        @MainActor
+        init(offer: ShopSong, highlight: ShopHighlight?, session: FestivalSession, traits: UITraitCollection) {
+            songID = offer.songId
+            title = offer.title
+            artist = offer.artist
+            year = offer.year
+            albumArt = offer.albumArt
+            shopURL = offer.shopUrl
+            leavingTomorrow = offer.leavingTomorrow
+            isNew = offer.isNew
+            self.highlight = highlight
+            self.session = ObjectIdentifier(session)
+            publicationRevision = session.publicationRevision
+            self.traits = UKRenderedTraitInputs(traits)
+        }
+    }
+
     private let image = UIImageView()
     private let scrim = CAGradientLayer()
     private let titleLabel = UILabel()
@@ -18,6 +49,10 @@ final class UKShopGridCell: UICollectionViewCell {
     private var task: Task<Void, Never>?
     private var offer: ShopSong?
     private var highlight: ShopHighlight?
+    var ukLastBindingKey: BindingKey?
+#if DEBUG
+    private(set) var debugFullConfigureCount = 0
+#endif
     private let mainProxy = UKRowAccessibilityView()
     private let badgeProxy = UKRowAccessibilityView()
     /// Opens the official Shop page.
@@ -60,38 +95,46 @@ final class UKShopGridCell: UICollectionViewCell {
 
     /// Fills the card.
     func configure(offer: ShopSong, highlight: ShopHighlight?, session: FestivalSession) {
+        let key = BindingKey(
+            offer: offer, highlight: highlight, session: session, traits: traitCollection
+        )
         self.offer = offer
         self.highlight = highlight
-        titleLabel.text = offer.title
-        artistLabel.text = offer.artist
-        let color: UIColor
-        switch highlight {
-        case .leavingTomorrow: color = BrandUIColors.statusRed
-        case .new: color = BrandUIColors.gold
-        case nil: color = BrandUIColors.glassBorder
-        }
-        border.borderColor = color.cgColor
-        badge.subviews.forEach { $0.removeFromSuperview() }
-        badge.backgroundColor = .clear
-        if highlight == .leavingTomorrow {
-            let content = UIStackView()
-            content.spacing = 4
-            content.alignment = .center
-            let icon = UIImageView(image: UIImage(systemName: "clock"))
-            icon.tintColor = BrandUIColors.textPrimary
-            let text = UKLabel(ShopHighlight.leavingTomorrow.label, style: .caption1, weight: .bold, lines: 1)
-            content.addArrangedSubview(icon)
-            content.addArrangedSubview(text)
-            content.isLayoutMarginsRelativeArrangement = true
-            content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-            content.backgroundColor = BrandUIColors.statusRed
-            content.layer.cornerRadius = 14
-            content.layer.masksToBounds = true
-            content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
-            badge.addSubview(content)
-            badge.bounds.size = content.frame.size
-        } else {
-            badge.bounds.size = CGSize(width: 1, height: 1)
+        if ukBindingDidChange(key) {
+            #if DEBUG
+            debugFullConfigureCount += 1
+            #endif
+            titleLabel.text = offer.title
+            artistLabel.text = offer.artist
+            let color: UIColor
+            switch highlight {
+            case .leavingTomorrow: color = BrandUIColors.statusRed
+            case .new: color = BrandUIColors.gold
+            case nil: color = BrandUIColors.glassBorder
+            }
+            border.borderColor = color.cgColor
+            badge.subviews.forEach { $0.removeFromSuperview() }
+            badge.backgroundColor = .clear
+            if highlight == .leavingTomorrow {
+                let content = UIStackView()
+                content.spacing = 4
+                content.alignment = .center
+                let icon = UIImageView(image: UIImage(systemName: "clock"))
+                icon.tintColor = BrandUIColors.textPrimary
+                let text = UKLabel(ShopHighlight.leavingTomorrow.label, style: .caption1, weight: .bold, lines: 1)
+                content.addArrangedSubview(icon)
+                content.addArrangedSubview(text)
+                content.isLayoutMarginsRelativeArrangement = true
+                content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+                content.backgroundColor = BrandUIColors.statusRed
+                content.layer.cornerRadius = 14
+                content.layer.masksToBounds = true
+                content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
+                badge.addSubview(content)
+                badge.bounds.size = content.frame.size
+            } else {
+                badge.bounds.size = CGSize(width: 1, height: 1)
+            }
         }
         loadImage(raw: offer.albumArt, session: session)
         setNeedsLayout()
@@ -206,7 +249,8 @@ final class UKShopFilterSheetController: UKFormViewController {
 /// The Item Shop page (``ShopScreen``): public Shop offers as song rows or a cover grid, with
 /// Sort, Filter and the List/Grid switch, the loading, failed, empty and paused states, and the
 /// official bag link on every offer.
-final class UKShopViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKPageMenuProviding {
+final class UKShopViewController:
+    UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKPageMenuProviding, UKScrollReflowSource {
     private let context: UKContext
     private let pushed: Bool
     private var session: FestivalSession { context.session }
@@ -257,7 +301,10 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
-    private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    private lazy var collectionView = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: makeLayout()
+    )
+    private let rowHeightMeasurer = UKSongRowHeightMeasurer()
     private var dataSource: UICollectionViewDiffableDataSource<ShopSection, ShopItem>!
     private var gate: UKReloadGate!
 
@@ -324,8 +371,9 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         collectionView.alwaysBounceVertical = true
         collectionView.accessibilityIdentifier = "fst.shop.list"
         setContentScrollView(collectionView)
+        ukRegisterScrollReflow(collectionView, source: self)
         configureDataSource()
-        gate = UKReloadGate(key: viewMode, isLoading: true, spinnerLabel: "Loading Item Shop")
+        gate = UKReloadGate(key: "offers", isLoading: true, spinnerLabel: "Loading Item Shop")
         gate.onReveal = { [weak self] in self?.revealOffers() }
         gate.spinnerHingeProvider = { [weak self] in self?.ukLayout.splitHinge }
         gate.translatesAutoresizingMaskIntoConstraints = false
@@ -376,6 +424,48 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if lastOfferLayout != offerLayout { recompute() }
+        updateScrollRoomProbe()
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let item = dataSource?.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            let identifier = switch item {
+            case let .notice(index): "notice:\(index)"
+            case let .offer(id): "offer:\(id)"
+            }
+            return (identifier, frame)
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 { return $0.1.minX < $1.1.minX }
+            return $0.1.minY < $1.1.minY
+        }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView,
+              let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  switch $0 {
+                  case let .notice(index): anchor.identifier == "notice:\(index)"
+                  case let .offer(id): anchor.identifier == "offer:\(id)"
+                  }
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     // MARK: Load
@@ -485,7 +575,9 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
             }
             let layout = self.offerLayout
             let grid = layout.mode == .grid
-            let height: NSCollectionLayoutDimension = grid ? .fractionalWidth(1 / CGFloat(layout.columns)) : .estimated(72)
+            let height: NSCollectionLayoutDimension = grid
+                ? .fractionalWidth(1 / CGFloat(layout.columns))
+                : .estimated(self.estimatedOfferHeight(layout))
             let gutter = grid ? ShopGridPolicy.spacing : WideColumns.spacing
             let group: NSCollectionLayoutGroup
             if let fold = layout.fold, grid {
@@ -546,6 +638,27 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
 
     private var snapshotValue: Snapshot? { if case let .loaded(snapshot) = state { snapshot } else { nil } }
 
+    private func estimatedOfferHeight(_ layout: OfferLayout) -> CGFloat {
+        guard let snapshot = snapshotValue, let offer = offers.first else { return 72 }
+        let row = ShopRowPolicy.row(
+            for: offer, catalogue: snapshot.songsById,
+            hidden: hideShop, highlightingDisabled: disableHighlights, reservesBag: !isAX
+        )
+        var input = UKSongRowInput(song: row.song, instrument: nil, session: session)
+        input.highContrast = UKAccessibility.moreContrast || traitCollection.accessibilityContrast == .high
+        input.shopOffer = row.decoration
+        input.fieldOrder = UKSettings.songRowMetadataOrder()
+        let columns = CGFloat(layout.columns)
+        let widths = layout.fold?.widths
+            ?? [(layout.width - (columns - 1) * WideColumns.spacing) / columns]
+        let heights = widths.filter { $0 > 0 }.map {
+            rowHeightMeasurer.height(
+                input: input, width: $0, traits: traitCollection, shopLinkBelow: isAX
+            )
+        }
+        return heights.max() ?? 72
+    }
+
     private func configureRow(_ cell: UKSongRowCell, songId: String, index: Int) {
         guard let snapshot = snapshotValue, let offer = offers.first(where: { $0.songId == songId }) else { return }
         let large = isAX
@@ -568,7 +681,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let url = offer.shopUrl
         cell.shopLink = UKSongRowCell.ShopLink(
             label: "\(offer.title), Open Official Item Shop", identifier: "fst.shop.external.\(offer.songId)",
-            action: { UIApplication.shared.open(url) }, below: large
+            action: { [weak self] in self?.presentShop(url) }, below: large
         )
     }
 
@@ -577,7 +690,11 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let highlight = ShopPresentationPolicy.highlight(for: offer, hidden: hideShop, highlightingDisabled: disableHighlights)
         cell.configure(offer: offer, highlight: highlight, session: session)
         let url = offer.shopUrl
-        cell.onOpen = { UIApplication.shared.open(url) }
+        cell.onOpen = { [weak self] in self?.presentShop(url) }
+    }
+
+    private func presentShop(_ url: URL) {
+        UKOfficialShopBrowser.present(url, from: self)
     }
 
     // MARK: Offer entrances
@@ -631,8 +748,35 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateScrollRoomProbe()
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         entranceScope.noteContentOffset(scrollView.contentOffset.y)
+    }
+
+    /// Gives the short Shop fixture a measured scroll range for mode-reset journeys.
+    private func updateScrollRoomProbe() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["FST_UI_TEST_SHOP_SCROLL_ROOM"] == "1" else { return }
+        let minimumRange: CGFloat = 320
+        let bottom = max(640, collectionView.bounds.height + minimumRange)
+        if abs(collectionView.contentInset.bottom - bottom) > 0.5 {
+            collectionView.contentInset.bottom = bottom
+        }
+        let inset = collectionView.adjustedContentInset.top
+        let minimum = -inset
+        let maximum = max(
+            minimum,
+            collectionView.contentSize.height - collectionView.bounds.height
+                + collectionView.adjustedContentInset.bottom
+        )
+        let rawOffset = collectionView.contentOffset.y
+        let offset = rawOffset - minimum
+        let range = maximum - minimum
+        collectionView.accessibilityValue = String(
+            format: "inset=%.1f;rawOffset=%.1f;offset=%.1f;max=%.1f;range=%.1f;mode=%@",
+            inset, rawOffset, offset, range, range, viewMode.rawValue
+        )
+        #endif
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -640,7 +784,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         guard case let .offer(id)? = dataSource.itemIdentifier(for: indexPath), let offer = offers.first(where: { $0.songId == id }),
               let snapshot = snapshotValue else { return }
         if viewMode == .grid {
-            UIApplication.shared.open(offer.shopUrl)
+            presentShop(offer.shopUrl)
         } else if let song = snapshot.songsById[offer.songId] {
             context.navigator?.push(.songDetail(song))
         }
@@ -658,7 +802,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
                 })
             }
             actions.append(UIAction(title: "Open Official Item Shop", image: UIImage(systemName: "bag")) { _ in
-                UIApplication.shared.open(offer.shopUrl)
+                self?.presentShop(offer.shopUrl)
             })
             return UIMenu(children: actions)
         }
@@ -734,6 +878,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
         let items = snapshot.itemIdentifiers.map { "\($0)" } + disclosureItems.map(\.0)
         if layout != lastOfferLayout || items != lastItems {
             let reordered = items != lastItems
+            if modeChanged || reordered { collectionView.ukScrollReflowIntentDidChange() }
             if modeChanged {
                 // The same offer uses a different cell and action when List becomes Grid.
                 let retained = Set(dataSource.snapshot().itemIdentifiers)
@@ -742,11 +887,18 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
                     return false
                 })
             }
+            let refitsHinge = !reordered && !modeChanged && lastOfferLayout?.columns == layout.columns
+                && lastOfferLayout?.fold != layout.fold
             lastOfferLayout = layout
             lastItems = items
-            collectionView.collectionViewLayout.invalidateLayout()
-            dataSource.apply(snapshot, animatingDifferences: false)
-            if reordered, collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
+            if refitsHinge {
+                collectionView.refitHorizontalColumns(animated: true)
+            } else {
+                collectionView.collectionViewLayout.invalidateLayout()
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+            if modeChanged || reordered,
+               collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
                 UIView.performWithoutAnimation {
                     collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
                 }
@@ -757,7 +909,7 @@ final class UKShopViewController: UIViewController, UICollectionViewDelegate, UK
             current.reconfigureItems(current.itemIdentifiers)
             dataSource.apply(current, animatingDifferences: false)
         }
-        gate.update(key: viewMode, isLoading: state.isLoading)
+        gate.update(key: "offers", isLoading: state.isLoading)
         updateTools()
     }
 

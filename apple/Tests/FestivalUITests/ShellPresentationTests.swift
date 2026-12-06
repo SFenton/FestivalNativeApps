@@ -155,7 +155,7 @@ func duoFoldAndUnfoldKeepTheSelectedSection(inner: DeviceLayout) {
     )
     #expect(action == .navigate(.push(.statistics)))
     let row = DrawerMenu.browse(profile: .player, visibleSections: visible, hideShop: false)
-    #expect(row.contains { $0.intent == .push(.statistics) })
+    #expect(!row.contains { $0.id == FestivalSection.statistics.rawValue })
     #expect(row.contains { $0.intent == .push(.rivals) })
     #expect(row.contains { $0.intent == .push(.leaderboards) })
 }
@@ -237,9 +237,10 @@ func phoneDrawerIsTheOnlyRouteToItsDestinations(layout: DeviceLayout, profile: F
     let drawer = Set(drawerRows.compactMap { drawerDestination($0.intent) })
     let destinations = SidebarMenu.sections(profile: profile, hideShop: false)
 
-    for destination in destinations {
+    for destination in destinations where destination != profileButtonDestination {
         #expect(drawer.contains(destination), "\(destination) is missing from the drawer")
     }
+    if let profileButtonDestination { #expect(!drawer.contains(profileButtonDestination)) }
     let drawerOnly = destinations.filter { !tabs.contains($0) && $0 != profileButtonDestination }
     #expect(drawerOnly == (profile == .player ? [.rivals, .leaderboards, .shop] : [.shop]))
 }
@@ -479,10 +480,10 @@ func drawerCutoutSitsOnThePanel(layout: DeviceLayout) {
     }
 }
 
-/// A dropped section stays in the drawer, which pushes it on the current stack.
-@Test func droppedStatisticsOpensFromDrawer() {
-    let visible = ShellPresentation(navigation: .tabs, usesRegularSectionSet: false).sections(profile: .player)
-    let row = DrawerMenu.browse(profile: .player, visibleSections: visible, hideShop: false)
+/// The player-only Profile action is not a substitute for the drawer's band route.
+@Test func droppedBandStatisticsStaysInDrawer() {
+    let visible = ShellPresentation(navigation: .tabs, usesRegularSectionSet: false).sections(profile: .band)
+    let row = DrawerMenu.browse(profile: .band, visibleSections: visible, hideShop: false)
         .first { $0.id == FestivalSection.statistics.rawValue }
     #expect(row?.intent == .push(.statistics))
 }

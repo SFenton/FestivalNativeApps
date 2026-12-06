@@ -14,12 +14,74 @@ final class NotificationsJourneyTests: XCTestCase {
         ?? "http://127.0.0.1:8765"
 
     @MainActor
-    private func fixtureApp(profile: String = "fixture-player-1:Fixture Player 1") -> XCUIApplication {
+    private func fixtureApp(
+        profile: String = "fixture-player-1:Fixture Player 1", origin: String = NotificationsJourneyTests.origin
+    ) -> XCUIApplication {
         FestivalApp.makeApp([
-            "FST_API_BASE_URL": Self.origin,
+            "FST_API_BASE_URL": origin,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_PROFILE": profile,
         ])
+    }
+
+    /// A resumed scene revalidates the bell even when live updates are unavailable.
+    @MainActor
+    func testBellRefreshesWhenTheSceneReturns() async throws {
+        try await verifyBellRefreshes(
+            port: ProcessInfo.processInfo.environment["FST_NOTIFICATION_RESUME_PORT"].flatMap(Int.init) ?? 8787,
+            liveUpdates: false
+        )
+    }
+
+    /// The existing live publication signal updates the bell without opening the sheet.
+    @MainActor
+    func testBellRefreshesWhenANewPublicationArrives() async throws {
+        try await verifyBellRefreshes(
+            port: ProcessInfo.processInfo.environment["FST_NOTIFICATION_PUBLICATION_PORT"].flatMap(Int.init) ?? 8788,
+            liveUpdates: true
+        )
+    }
+
+    /// Exercise the real button and its announced count before and after the fixture publication changes.
+    ///
+    /// - Parameters:
+    ///   - port: Fresh `--unpinned --rollover-on-command` loopback listener.
+    ///   - liveUpdates: Advance while the app is active, or while it is backgrounded with live updates off.
+    @MainActor
+    private func verifyBellRefreshes(port: Int, liveUpdates: Bool) async throws {
+        continueAfterFailure = false
+        let app = fixtureApp(
+            profile: "fixture-notify-publication:Notifications Fixture", origin: "http://127.0.0.1:\(port)"
+        )
+        app.launchEnvironment["FST_LIVE_PUBLICATION_UPDATES"] = liveUpdates ? "1" : "0"
+        app.launch()
+        defer { app.terminate() }
+        let bell = app.buttons["fst.shell.notifications"].firstMatch
+        XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(bell.wait(for: \.label, toEqual: "Notifications, 1 unread", timeout: FestivalApp.budget(15)))
+
+        if !liveUpdates {
+            // Pressing Home on Duo can leave the scene live in the app switcher.
+            let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+            settings.activate()
+            XCTAssertTrue(
+                settings.wait(for: .runningForeground, timeout: FestivalApp.budget(5)),
+                "Another app must take the foreground before the fixture advances"
+            )
+        }
+        try await SongsUITestSupport.advanceFixturePublication(port: port)
+        if !liveUpdates { app.activate() }
+
+        XCTAssertTrue(bell.wait(for: \.label, toEqual: "Notifications, 2 unread", timeout: FestivalApp.budget(45)))
+        XCTAssertTrue(FestivalApp.isAllowedBellValue(bell.value, label: bell.label))
+        XCTAssertTrue(bell.isHittable)
+        XCTAssertFalse(app.buttons["fst.notifications.close"].exists, "The count updates before opening the sheet")
+        bell.tap()
+        let first = app.buttons["fst.notifications.row.fixture-notif-1"]
+        let second = app.buttons["fst.notifications.row.fixture-notif-2"]
+        XCTAssertTrue(first.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(second.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
     }
 
     /// The bell shows the unread count and opens the sheet; a row with a song destination
@@ -78,6 +140,11 @@ final class NotificationsJourneyTests: XCTestCase {
         )
         bell.tap()
         XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 15))
+        let unreadRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.notifications.row."))
+        XCTAssertTrue(unreadRows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(unreadRows.count, 2)
+        XCTAssertTrue(app.staticTexts["New"].firstMatch.exists, "Preparing the first viewport must not mark the feed seen")
+        XCTAssertFalse(app.staticTexts["Older"].firstMatch.exists)
         app.buttons["fst.notifications.close"].tap()
         XCTAssertTrue(bell.waitForExistence(timeout: 10))
         XCTAssertEqual(bell.label, "Notifications", "Viewing the sheet must mark rows seen")

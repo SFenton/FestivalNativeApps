@@ -9,8 +9,8 @@ import XCTest
 /// against its card and each enabled arrow's chevron at least 3:1 against its capsule,
 /// while the disabled arrows (First and Previous on page 1) are visibly dimmer than the
 /// enabled ones yet still drawn. It holds on the translucent material (iOS composites
-/// the backdrop blur, which macOS hosted capture skips), on the opaque card the app's
-/// Reduce Transparency setting draws, and with its Increase Contrast setting.
+/// the translucent tint), on the opaque card the app's Reduce Transparency setting
+/// draws, and with its Increase Contrast setting.
 ///
 /// Names, roles, states, reading order, 44 pt targets and AX5 for the same pager and
 /// rows are `BoardFooterFadeJourneyTests`; the macOS hosted

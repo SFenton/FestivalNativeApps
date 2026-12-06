@@ -6,7 +6,7 @@ import XCTest
 /// The UIKit port's design primitives (`UKDesignGalleryViewController`, opened with
 /// `FST_UIKIT_GALLERY=design`): identifiers, labels, selected state, 44 pt targets and
 /// AX5 text scaling for the section header, star rating, difficulty meter, instrument
-/// icons and selector, marquee, accordion, disclosure group, empty and service states,
+/// icons and selector, row text, song header, accordion, disclosure group, empty and service states,
 /// carousel and sheet chrome.
 ///
 /// The SwiftUI app has no gallery: it ignores the variable, the gallery's scroll view
@@ -242,13 +242,24 @@ final class UKDesignGalleryJourneyTests: XCTestCase {
         }
     }
 
-    /// Marquee text is one static text with its full string, even while it overflows.
+    /// Row text keeps its full accessibility string, and the song header keeps its marquee.
     @MainActor
-    func testMarqueeIsSpokenInFull() throws {
+    func testRowTextAndSongHeaderAreSpokenInFull() throws {
         let app = try openGallery("marquee")
-        let marquee = app.staticTexts["fst.uikit.gallery.marquee.long"]
-        reveal(marquee, in: app)
-        XCTAssertEqual(marquee.label, "A very long song title that does not fit on one line at all, so it scrolls")
+        let rowText = app.staticTexts["fst.uikit.gallery.marquee.long"]
+        reveal(rowText, in: app)
+        XCTAssertEqual(rowText.label, "A very long song title that does not fit on one line at all, so it scrolls")
+        let standardHeight = rowText.frame.height
+        let headerTitle = app.staticTexts["fst.uikit.gallery.song-header.title"]
+        reveal(headerTitle, in: app)
+        XCTAssertEqual(headerTitle.label, "Song Title That Is Long Enough To Scroll Across The Row")
+        app.terminate()
+
+        let large = try openGallery("marquee", size: Self.ax5)
+        let wrappingRow = large.staticTexts["fst.uikit.gallery.marquee.long"]
+        reveal(wrappingRow, in: large)
+        XCTAssertGreaterThan(wrappingRow.frame.height, standardHeight * 1.35)
+        try large.performAccessibilityAudit(for: [.dynamicType, .textClipped]) { _ in false }
     }
 
     /// Page titles combine title and subtitle into one element.
@@ -313,9 +324,6 @@ final class UKDesignGalleryJourneyTests: XCTestCase {
         let toggle = large.buttons["fst.uikit.gallery.accordion.toggle"]
         reveal(toggle, in: large)
         assertTarget(toggle, "accordion toggle at AX5")
-        try large.performAccessibilityAudit(for: [.dynamicType, .textClipped]) { issue in
-            // The marquee rows scroll instead of wrapping, by design (MarqueeText).
-            issue.element?.identifier.contains("marquee") == true
-        }
+        try large.performAccessibilityAudit(for: [.dynamicType, .textClipped]) { _ in false }
     }
 }

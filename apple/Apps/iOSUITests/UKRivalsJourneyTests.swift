@@ -7,6 +7,13 @@ import XCTest
 ///
 /// Run with `python3 tools/ios_sim.py uitest --app uikit --only UKRivalsJourneyTests`.
 final class UKRivalsJourneyTests: XCTestCase {
+    private static let instrumentKeys = [
+        "fst.settings.showLead", "fst.settings.showBass", "fst.settings.showDrums",
+        "fst.settings.showVocals", "fst.settings.showProLead", "fst.settings.showProBass",
+        "fst.settings.showKaraoke", "fst.settings.showProCymbals", "fst.settings.showProDrums",
+    ]
+    private static let shownKeys: Set<String> = ["fst.settings.showLead", "fst.settings.showBass"]
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -14,16 +21,25 @@ final class UKRivalsJourneyTests: XCTestCase {
     // MARK: - Helpers
 
     @MainActor
-    private func launch(_ env: [String: String], contentSize: String? = nil) -> XCUIApplication {
+    private func launch(
+        _ env: [String: String], contentSize: String? = nil, duoWindow: String? = nil
+    ) -> XCUIApplication {
         var environment = [
             "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765",
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_PROFILE": "fixture-riv:Fixture Riv",
         ]
         environment.merge(env) { $1 }
+        if let duoWindow {
+            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            environment["FST_DEBUG_DUO_WINDOW"] = duoWindow
+        }
         let app = FestivalApp.makeApp(environment)
         if let contentSize {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
+        }
+        for key in Self.instrumentKeys {
+            app.launchArguments += ["-\(key)", Self.shownKeys.contains(key) ? "YES" : "NO"]
         }
         app.launch()
         return app
@@ -33,13 +49,16 @@ final class UKRivalsJourneyTests: XCTestCase {
 
     // MARK: - Hub
 
-    /// The hub's Song/Leaderboard picker is a segmented control, every rival row is one
-    /// button of at least 44 pt that speaks its name and both counts, and each card's View All
-    /// Rivals is a button naming its card.
+    /// Every rival row is one button of at least 44 pt that speaks its name and both
+    /// counts, and each card's View All Rivals is a button naming its card.
     @MainActor
     func testRivalsHubRowsAreButtonsWithSpokenCounts() throws {
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
-        XCTAssertTrue(app.segmentedControls["fst.rivals.tab"].waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(
+            app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)),
+            "Song Rivals is the first page section"
+        )
+        XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists, "both hub sections share the page")
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row.")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "rival rows are buttons")
         XCTAssertTrue(row.label.contains(" songs ahead, "), "a row speaks both counts: \(row.label)")
@@ -59,17 +78,124 @@ final class UKRivalsJourneyTests: XCTestCase {
         }
     }
 
-    /// Switching to the Leaderboard tab shows the leaderboard rivals cards.
+    /// One page spinner owns the initial eligible reads; no section, card or Quick Links
+    /// appears early, and no card spinner replaces it.
     @MainActor
-    func testRivalsHubLeaderboardTabShowsLeaderboardCards() throws {
+    func testRivalsHubInitialLoadUsesOnePageGate() async throws {
+        try await Self.setSongRivalsHold("hold")
+        addTeardownBlock { try await Self.setSongRivalsHold("release") }
         let app = launch(["FST_DEBUG_ROUTE": "rivals"])
-        let picker = app.segmentedControls["fst.rivals.tab"]
-        XCTAssertTrue(picker.waitForExistence(timeout: FestivalApp.budget(20)))
-        picker.buttons["Leaderboard"].tap()
-        let viewAll = app.buttons.matching(
+        let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(5)), "the named page spinner opens")
+        XCTAssertEqual(app.activityIndicators.count, 1, "one loading control owns the page")
+        XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "sections wait for the first settle")
+        XCTAssertFalse(app.staticTexts["Leaderboard Rivals"].exists)
+        XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Quick Links waits with the cards")
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row."))
+        XCTAssertFalse(rows.firstMatch.exists, "The covered hub must not expose a partially mounted row")
+
+        try await Self.setSongRivalsHold("release")
+        XCTAssertTrue(app.staticTexts["Song Rivals"].waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(app.staticTexts["Leaderboard Rivals"].exists)
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(app.activityIndicators.count, 0, "cards never replace the page spinner with local spinners")
+        XCTAssertTrue(rows.firstMatch.exists)
+        XCTAssertTrue(rows.firstMatch.label.contains(" songs ahead, "))
+        XCTAssertTrue(app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.leaderboard.")
-        ).firstMatch
-        XCTAssertTrue(viewAll.waitForExistence(timeout: FestivalApp.budget(20)), "leaderboard rivals cards load")
+        ).firstMatch.waitForExistence(timeout: FestivalApp.budget(10)))
+    }
+
+    private static func fixtureEndpoint(_ path: String, query: [URLQueryItem] = []) throws -> URL {
+        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
+                          "The Rivals hold needs an owned loopback fixture")
+        control.path = path
+        control.queryItems = query.isEmpty ? nil : query
+        return try XCTUnwrap(control.url)
+    }
+
+    private static func fixtureResponse<Value: Decodable>(
+        _ type: Value.Type, path: String, query: [URLQueryItem] = []
+    ) async throws -> Value {
+        let request = URLRequest(url: try fixtureEndpoint(path, query: query), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private static func setSongRivalsHold(_ phase: String, target: String = "initial") async throws {
+        let result = try await fixtureResponse(
+            [String: String].self, path: "/__fixture__/hold-song-rivals",
+            query: [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
+        )
+        XCTAssertEqual(result["phase"], phase)
+    }
+
+    /// One failed scope keeps an inline Retry; retrying it uses the page gate instead of
+    /// putting a spinner inside the card.
+    @MainActor
+    func testRivalsHubFailureRetryStaysScopedBehindThePageGate() async throws {
+        let countsPath = "/__fixture__/rivals-retry-reads"
+        let initial = try await Self.fixtureResponse([String: Int].self, path: countsPath)
+        let app = launch([
+            "FST_DEBUG_ROUTE": "rivals",
+            "FST_DEBUG_PROFILE": "fixture-riv-503:Fixture Riv",
+        ])
+        let card = app.descendants(matching: .any)["fst.rivals.song-card.Solo_Guitar"]
+        let retry = card.buttons["fst.service-status.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertGreaterThanOrEqual(
+            app.descendants(matching: .any).matching(identifier: "fst.service-status.inline").count, 2
+        )
+        var expected = try await Self.fixtureResponse([String: Int].self, path: countsPath)
+        XCTAssertEqual(expected["song:Solo_Guitar", default: 0], initial["song:Solo_Guitar", default: 0] + 1)
+        expected["song:Solo_Guitar", default: 0] += 1
+        try await Self.setSongRivalsHold("hold", target: "retry")
+        addTeardownBlock { try await Self.setSongRivalsHold("release", target: "retry") }
+        retry.tap()
+        let spinner = app.descendants(matching: .any)["fst.rivals.loading"]
+        XCTAssertTrue(
+            spinner.waitForExistence(timeout: FestivalApp.budget(5)),
+            "scoped Retry uses the canonical page gate"
+        )
+        XCTAssertEqual(app.activityIndicators.count, 1)
+        XCTAssertFalse(retry.isHittable, "the failed card is not interactive behind the spinner")
+        try await Self.setSongRivalsHold("release", target: "retry")
+        XCTAssertTrue(
+            retry.waitForExistence(timeout: FestivalApp.budget(20)),
+            "the same failure returns as an inline card error"
+        )
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(app.activityIndicators.count, 0, "the failed cards still have no local spinners")
+        let actual = try await Self.fixtureResponse([String: Int].self, path: countsPath)
+        XCTAssertEqual(actual, expected, "Retry must not reissue Combo, Bass or Leaderboard reads")
+    }
+
+    /// The two section headings define Quick Links order after the gate reveals.
+    @MainActor
+    func testRivalsHubQuickLinksFollowSongThenLeaderboardSections() throws {
+        let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        let open = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(20)))
+        open.tap()
+        let song = FestivalApp.quickLinkRow("song-rivals", label: "Song Rivals", in: app)
+        let leaderboard = FestivalApp.quickLinkRow(
+            "leaderboard-rivals", label: "Leaderboard Rivals", in: app
+        )
+        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(leaderboard.exists)
+        XCTAssertLessThan(song.frame.minY, leaderboard.frame.minY)
+        let scroll = app.scrollViews.firstMatch
+        let leaderHeading = scroll.staticTexts["Leaderboard Rivals"]
+        XCTAssertLessThan(scroll.staticTexts["Song Rivals"].frame.minY, leaderHeading.frame.minY)
+        let headingBeforeJump = leaderHeading.frame.minY
+        leaderboard.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            let frame = leaderHeading.frame
+            return headingBeforeJump - frame.minY > 44
+                && frame.minY >= scroll.frame.minY && frame.maxY <= scroll.frame.maxY
+        }, "Quick Links did not bring the Leaderboard Rivals heading into view")
     }
 
     // MARK: - Find Rival
@@ -81,12 +207,14 @@ final class UKRivalsJourneyTests: XCTestCase {
         let find = app.buttons["fst.rivals.findRival"]
         XCTAssertTrue(find.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertEqual(find.label, "Find Rival")
-        find.tap()
+        // Native rail controls report their glass, not their touch region.
+        find.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -20)).tap()
         let field = app.textFields["fst.rivals.findRival.search"]
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertEqual(field.label, "Find Rival")
-        let close = app.navigationBars.buttons["fst.rivals.findRival.close"]
-        XCTAssertTrue(close.exists, "Close is a navigation-bar button")
+        let close = app.buttons["fst.rivals.findRival.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(10)), "Close remains a system bar button")
         XCTAssertEqual(close.label, "Close")
         XCTAssertTrue(app.staticTexts["Enter at least two characters to search for a rival."].exists)
     }
@@ -117,6 +245,142 @@ final class UKRivalsJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(row.frame.maxX, rail.frame.minX)
         }
     }
+
+#if FST_UIKIT_PORT
+    /// Wide landscape pairs the same cards under full-width Song and Leaderboard headings;
+    /// AX5 uses one readable column without changing their order.
+    @MainActor
+    func testWideRivalsCardsReflowAtAX5() throws {
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = originalOrientation }
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let regular = launch(
+            ["FST_DEBUG_ROUTE": "rivals"],
+            contentSize: UIContentSizeCategory.large.rawValue,
+            duoWindow: "unfolded-landscape"
+        )
+        XCTAssertGreaterThan(regular.windows.firstMatch.frame.width, 850)
+        assertCardColumns(regular, expected: 2, phase: "wide")
+        regular.terminate()
+
+        let accessible = launch(
+            ["FST_DEBUG_ROUTE": "rivals"], contentSize: Self.ax5,
+            duoWindow: "unfolded-landscape"
+        )
+        assertCardColumns(accessible, expected: 1, phase: "wide AX5")
+    }
+
+    /// The physical book fold keeps the AX5 card wholly on one display and restores the
+    /// same one-column card when the hinge opens flat again.
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    @MainActor
+    func testPhysicalDuoRivalsCardsReflowAcrossHingeBothWaysAtAX5() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["FST_DUO_RIVALS_TEST"] == "1" else {
+            throw XCTSkip("Opt in with TEST_RUNNER_FST_DUO_RIVALS_TEST=1 on a physical Duo model")
+        }
+        guard (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") else {
+            throw XCTSkip("The Rivals hinge journey requires an iPhone Duo simulator")
+        }
+        guard #available(iOS 27.3, *) else {
+            throw XCTSkip("The Rivals hinge journey requires iOS 27.3")
+        }
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            hinge.angle = originalAngle
+            device.orientation = originalOrientation
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+
+        let app = launch(
+            ["FST_DEBUG_ROUTE": "rivals"], contentSize: Self.ax5
+        )
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(15)) {
+            abs(hinge.angle - .pi) < 0.05 && window.frame.width > 900
+                && app.staticTexts["Song Rivals"].exists
+        })
+        let card = app.descendants(matching: .any)["fst.rivals.song-card.common"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(15)))
+        SongsUITestSupport.waitUntilFrameSettles(card)
+        let flat = card.frame
+
+        hinge.angle = .pi / 2
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            abs(hinge.angle - .pi / 2) < 0.05
+                && card.frame.width < flat.width * 0.7
+        }, "AX5 card reflows from the flat page into one hinge side: \(card.frame)")
+        let book = card.frame
+        XCTAssertLessThan(book.width, flat.width * 0.7)
+        XCTAssertTrue(
+            book.maxX < window.frame.midX - 10 || book.minX > window.frame.midX + 10,
+            "The AX5 card clears the active fold: \(book), window \(window.frame)"
+        )
+        try auditRivals(app, phase: "book")
+
+        hinge.angle = .pi
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(card.frame.width - flat.width) < 1
+        }, "AX5 card returns to its flat width: \(card.frame), expected \(flat)")
+        XCTAssertEqual(card.frame.minX, flat.minX, accuracy: 1)
+        try auditRivals(app, phase: "flat return")
+    }
+
+    @MainActor
+    private func auditRivals(_ app: XCUIApplication, phase: String) throws {
+        var issues: [String] = []
+        try app.performAccessibilityAudit(
+            for: [.dynamicType, .textClipped, .hitRegion, .sufficientElementDescription, .contrast]
+        ) { issue in
+            guard let element = issue.element,
+                  element.identifier.hasPrefix("fst.rivals.")
+                    || element.label == "Song Rivals"
+                    || element.label == "Leaderboard Rivals" else {
+                return true
+            }
+            issues.append("\(element.identifier) '\(element.label)': \(issue.compactDescription)")
+            return true
+        }
+        XCTAssertEqual(issues, [], "Rivals \(phase) accessibility")
+    }
+    #endif
+
+    /// Assert the first row-major group and the independent second section.
+    @MainActor
+    private func assertCardColumns(_ app: XCUIApplication, expected: Int, phase: String) {
+        let songCards = ["common", "combo", "Solo_Guitar", "Solo_Bass"].map {
+            app.descendants(matching: .any)["fst.rivals.song-card.\($0)"].firstMatch
+        }
+        XCTAssertTrue(songCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
+                      "\(phase): Song Rivals cards loaded")
+        let songHeading = app.staticTexts["Song Rivals"].firstMatch
+        let leaderboardHeading = app.staticTexts["Leaderboard Rivals"].firstMatch
+        XCTAssertTrue(leaderboardHeading.waitForExistence(timeout: FestivalApp.budget(10)))
+        let frames = songCards.map(\.frame)
+        XCTAssertLessThanOrEqual(songHeading.frame.maxY, frames.map(\.minY).min()! + 1)
+        XCTAssertGreaterThanOrEqual(
+            leaderboardHeading.frame.minY + 1, frames.map(\.maxY).max()!,
+            "\(phase): Leaderboard Rivals follows the full Song Rivals group"
+        )
+        if expected == 2 {
+            XCTAssertEqual(frames[0].minY, frames[1].minY, accuracy: 1)
+            XCTAssertLessThan(frames[0].maxX, frames[1].minX)
+            XCTAssertEqual(frames[2].minY, frames[3].minY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(frames[2].minY, max(frames[0].maxY, frames[1].maxY) - 1)
+        } else {
+            XCTAssertGreaterThanOrEqual(frames[1].minY, frames[0].maxY - 1)
+            XCTAssertGreaterThanOrEqual(frames[2].minY, frames[1].maxY - 1)
+            XCTAssertGreaterThanOrEqual(frames[3].minY, frames[2].maxY - 1)
+        }
+    }
+#endif
 
     // MARK: - Suggestions
 

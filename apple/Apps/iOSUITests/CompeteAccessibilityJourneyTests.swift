@@ -99,7 +99,7 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
                 for row in rows {
                     items.append(Item(
                         kind: .row, label: "#\(row.rank)",
-                        drawn: "#\(row.rank) \(row.name) \(row.songs) \(row.score)", occurrence: board
+                        drawn: "#\(row.rank) \(row.name)", occurrence: board, also: [row.songs, row.score]
                     ))
                 }
             }
@@ -174,6 +174,314 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
             app.terminate()
         }
     }
+
+#if FST_UIKIT_PORT
+    /// Full-width section headings lead into row-major two-column card grids in wide
+    /// landscape, while the largest text size keeps the same cards in one readable column.
+    @MainActor
+    func testWideCompeteCardsReflowUnderFullWidthHeadings() throws {
+        continueAfterFailure = false
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = originalOrientation }
+        XCUIDevice.shared.orientation = .landscapeLeft
+
+        let standard = launch(
+            contentSize: UIContentSizeCategory.large.rawValue, duoWindow: "unfolded-landscape"
+        )
+        let standardWindow = standard.windows.firstMatch.frame
+        guard standardWindow.width > 850, standardWindow.width > standardWindow.height else {
+            standard.terminate()
+            throw XCTSkip("Wide Compete columns require the landscape iPad or Duo inner display")
+        }
+        assertColumns(standard, expected: 2, phase: "wide")
+        assertReadingOrder(standard, size: "wide")
+        try auditCompete(standard, size: "wide")
+        record(standard, name: "compete-wide-columns")
+        standard.terminate()
+
+        let accessible = launch(
+            contentSize: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            duoWindow: "unfolded-landscape"
+        )
+        assertColumns(accessible, expected: 1, phase: "wide AX5")
+        assertReadingOrder(accessible, size: "wide AX5")
+        try auditCompete(accessible, size: "wide AX5")
+        record(accessible, name: "compete-wide-ax5-single-column")
+    }
+
+    /// Assert row-major card groups under full-width headings at either two columns
+    /// or the AX5 readable one-column policy.
+    @MainActor
+    private func assertColumns(_ app: XCUIApplication, expected: Int, phase: String) {
+        let scopeIDs = ["03", "Solo_Guitar", "Solo_Bass"]
+        let rivalHeadings = ["Lead + Bass Rivals", "Lead Rivals", "Bass Rivals"]
+        let boardCards = scopeIDs.map {
+            app.descendants(matching: .any)["fst.compete.leaderboard-card.\($0)"].firstMatch
+        }
+        let rivalCards = scopeIDs.map {
+            app.descendants(matching: .any)["fst.compete.rival-card.\($0)"].firstMatch
+        }
+        let rivalHeadingLabels = rivalHeadings.map { app.staticTexts[$0].firstMatch }
+        XCTAssertTrue(boardCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(15)) },
+                      "\(phase): Leaderboard card containers loaded: \(boardCards.map(\.frame))")
+        XCTAssertTrue(rivalCards.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                      "\(phase): Rival card containers loaded: \(rivalCards.map(\.frame))")
+        XCTAssertTrue(rivalHeadingLabels.allSatisfy { $0.waitForExistence(timeout: FestivalApp.budget(10)) },
+                      "\(phase): Rival headings loaded")
+        let leaderboardHeading = app.staticTexts["Leaderboards"].firstMatch
+        let rivalsHeading = app.staticTexts["Rivals"].firstMatch
+        let boardFrames = boardCards.map(\.frame)
+        let rivalFrames = rivalCards.map(\.frame)
+        let frameTolerance: CGFloat = 1
+        XCTAssertGreaterThan(leaderboardHeading.frame.width, 0, "\(phase): Leaderboards heading is measurable")
+        XCTAssertGreaterThan(rivalsHeading.frame.width, 0, "\(phase): Rivals heading is measurable")
+        XCTAssertLessThanOrEqual(
+            leaderboardHeading.frame.maxY, boardFrames.map(\.minY).min()! + frameTolerance,
+            "\(phase): Leaderboards heading spans the row above its cards"
+        )
+        XCTAssertLessThanOrEqual(
+            rivalsHeading.frame.maxY, rivalFrames.map(\.minY).min()! + frameTolerance,
+            "\(phase): Rivals heading spans the row above its cards"
+        )
+        XCTAssertGreaterThanOrEqual(
+            rivalsHeading.frame.minY + frameTolerance, boardFrames.map(\.maxY).max()!,
+            "\(phase): Rivals starts below the full Leaderboards group: "
+                + "boards=\(boardFrames), Rivals heading=\(rivalsHeading.frame)"
+        )
+        if expected == 2 {
+            XCTAssertEqual(boardFrames[0].minY, boardFrames[1].minY, accuracy: frameTolerance,
+                           "\(phase): first Leaderboards row is paired: \(boardFrames)")
+            XCTAssertLessThan(boardFrames[0].maxX, boardFrames[1].minX)
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[2].minY, max(boardFrames[0].maxY, boardFrames[1].maxY) - frameTolerance,
+                "\(phase): third Leaderboards card starts after the paired row"
+            )
+            XCTAssertEqual(rivalFrames[0].minY, rivalFrames[1].minY, accuracy: frameTolerance,
+                           "\(phase): first Rivals row is paired: \(rivalFrames)")
+            XCTAssertLessThan(rivalFrames[0].maxX, rivalFrames[1].minX)
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[2].minY, max(rivalFrames[0].maxY, rivalFrames[1].maxY) - frameTolerance,
+                "\(phase): third Rivals card starts after the paired row"
+            )
+        } else {
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[1].minY, boardFrames[0].maxY - frameTolerance,
+                "\(phase): second Leaderboards card follows the first: \(boardFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                boardFrames[2].minY, boardFrames[1].maxY - frameTolerance,
+                "\(phase): third Leaderboards card follows the second: \(boardFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[1].minY, rivalFrames[0].maxY - frameTolerance,
+                "\(phase): second Rivals card follows the first: \(rivalFrames)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                rivalFrames[2].minY, rivalFrames[1].maxY - frameTolerance,
+                "\(phase): third Rivals card follows the second: \(rivalFrames)"
+            )
+        }
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The real flat inner landscape proves Compete's two-column groups, AX5 stack,
+    /// reading order and audits plus both View All trailing-pane routes without
+    /// `FST_DEBUG_DUO_WINDOW`.
+    @MainActor
+    func testPhysicalDuoCompeteWideGeometryAndViewAllStacks() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["FST_DUO_COMPETE_TEST"] == "1" else {
+            throw XCTSkip("Opt in with TEST_RUNNER_FST_DUO_COMPETE_TEST=1 on a physical Duo model")
+        }
+        let deviceName = environment["SIMULATOR_DEVICE_NAME"] ?? ""
+        guard deviceName.contains("Duo") else {
+            throw physicalDuoCompetePrerequisite(
+                "FST_DUO_COMPETE_TEST=1 requires an iPhone Duo simulator, got '\(deviceName)'"
+            )
+        }
+        guard #available(iOS 27.3, *) else {
+            throw physicalDuoCompetePrerequisite("The physical Duo Compete journey requires iOS 27.3")
+        }
+        guard let fixture = URLComponents(string: Self.fixtureService),
+              fixture.scheme == "http", fixture.host == "127.0.0.1", fixture.port != nil else {
+            throw physicalDuoCompetePrerequisite(
+                "The physical Duo Compete journey requires a plain owned loopback fixture URL, got "
+                    + Self.fixtureService
+            )
+        }
+
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+
+        let standard = launch(contentSize: UIContentSizeCategory.large.rawValue)
+        defer { standard.terminate() }
+        assertPhysicalDuoInterior(standard, hinge: hinge)
+        XCTAssertNil(
+            standard.launchEnvironment["FST_DEBUG_DUO_WINDOW"],
+            "The physical path must not use the synthetic Duo window"
+        )
+        XCTAssertNil(
+            standard.launchEnvironment["FST_DEBUG_DUO_WINDOW_REMOTE"],
+            "The physical path must not use the synthetic Duo window controller"
+        )
+        assertColumns(standard, expected: 2, phase: "physical Duo wide")
+        assertReadingOrder(standard, size: "physical Duo wide")
+        try auditCompete(standard, size: "physical Duo wide")
+        recordPhysicalDuoCompete(standard, hinge: hinge, phase: "wide-large")
+
+        try SplitBandUITestSupport.assertCompeteViewAllKeepsHubAndNestedRivals(
+            in: standard, checkLeadingPane: { trailing in
+                let card = standard.descendants(matching: .any)["fst.compete.leaderboard-card.Solo_Guitar"].firstMatch
+                let window = standard.windows.firstMatch.frame
+                XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                    card.exists && abs(card.frame.minX - window.minX) <= 1
+                        && abs(card.frame.maxX - trailing.minX) <= 1
+                }, "Opening Full Rankings must fill Compete's measured pane before any pose change: card \(card.frame), board \(trailing)")
+                self.recordPhysicalDuoCompete(standard, hinge: hinge, phase: "cold-leading-pane")
+            }
+        ) { _ in
+            let back = standard.buttons["BackButton"].firstMatch
+            return back.waitForExistence(timeout: FestivalApp.budget(5)) ? back : nil
+        }
+        recordPhysicalDuoCompete(standard, hinge: hinge, phase: "wide-routes-restored")
+        standard.terminate()
+
+        let accessible = launch(
+            contentSize: UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        )
+        defer { accessible.terminate() }
+        assertPhysicalDuoInterior(accessible, hinge: hinge)
+        assertColumns(accessible, expected: 1, phase: "physical Duo wide AX5")
+        assertReadingOrder(accessible, size: "physical Duo wide AX5")
+        try auditCompete(accessible, size: "physical Duo wide AX5")
+        recordPhysicalDuoCompete(accessible, hinge: hinge, phase: "wide-ax5-single-column")
+    }
+
+    /// On the physical cover Back restores the same scrolled Full Rankings, without opening a split.
+    @MainActor
+    func testPhysicalDuoCoverCompeteRestoresTheSameRankings() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_COMPETE_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        device.orientation = .portrait
+        hinge.angle = 0
+        let app = launch(contentSize: UIContentSizeCategory.large.rawValue)
+        defer {
+            app.terminate()
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            app.windows.firstMatch.frame.size == CGSize(width: 466, height: 678) && abs(hinge.angle) < 0.05
+        })
+        let action = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+        XCTAssertTrue(action.waitForExistence(timeout: 15))
+        SongsUITestSupport.reveal(action, in: app, scrollingUp: true)
+        action.tap()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'fst.rankings.row.'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
+        let pane = SplitBandUITestSupport.element(app, SplitBandUITestSupport.paneID)
+        XCTAssertFalse(pane.exists)
+        app.swipeUp()
+        let contentTop = max(try FestivalApp.navigationBarContentBottom(in: app), app.navigationBars.firstMatch.frame.maxY)
+        let row = try XCTUnwrap(rows.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minY > contentTop && $0.frame.maxY < app.windows.firstMatch.frame.midY
+        }, "Choose a scrolled row fully clear of the title and the board footer")
+        let identifier = row.identifier
+        let label = row.label
+        let restored = app.buttons[identifier]
+        SongsUITestSupport.waitUntilFrameSettles(restored)
+        let original = restored.frame
+        let pager = app.descendants(matching: .any)["fst.full-rankings.page-info"].firstMatch
+        let page = try XCTUnwrap(pager.value as? String)
+        SongsUITestSupport.record(app, name: "duo-cover-compete-rankings-before-profile")
+        restored.tap()
+        let profile = app.scrollViews["fst.player.available"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15), "Tapping \(label) must open its Profile")
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !profile.exists && restored.isHittable })
+        func assertRestored() {
+            XCTAssertEqual(restored.label, label)
+            XCTAssertEqual(restored.frame.minX, original.minX, accuracy: 1)
+            XCTAssertEqual(restored.frame.minY, original.minY, accuracy: 1)
+            XCTAssertEqual(restored.frame.width, original.width, accuracy: 1)
+            XCTAssertEqual(pager.value as? String, page)
+            XCTAssertFalse(pane.exists)
+        }
+        assertRestored()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        assertRestored()
+        SongsUITestSupport.record(app, name: "duo-cover-compete-rankings-restored")
+    }
+
+    /// Fail an opted-in physical run with a prerequisite error rather than silently
+    /// treating a different model or remote fixture as a skipped journey.
+    @MainActor
+    private func physicalDuoCompetePrerequisite(_ message: String) -> NSError {
+        NSError(
+            domain: "CompeteAccessibilityJourneyTests.PhysicalDuo",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: message]
+        )
+    }
+
+    /// Wait for the live 951 × 669 pt inner display at a flat physical hinge.
+    @MainActor
+    private func assertPhysicalDuoInterior(_ app: XCUIApplication, hinge: XCUIHinge) {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(hinge.angle - .pi) < 0.05
+                && abs(window.frame.width - 951) < 1
+                && abs(window.frame.height - 669) < 1
+        }, "Expected the live 951x669 inner window, got \(window.frame) at \(hinge.angle) rad")
+    }
+
+    /// Capture the active inner-display framebuffer and the fresh accessibility tree.
+    @available(iOS 27.3, *)
+    @MainActor
+    private func recordPhysicalDuoCompete(
+        _ app: XCUIApplication,
+        hinge: XCUIHinge,
+        phase: String
+    ) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let size = screenshot.image.size
+        XCTAssertEqual(
+            min(size.width, size.height) / max(size.width, size.height),
+            669.0 / 951.0,
+            accuracy: 0.002,
+            "The active panel must be the inner display"
+        )
+        let image = XCTAttachment(screenshot: screenshot)
+        image.name = "physical-duo-compete-\(phase)-inner-framebuffer"
+        image.lifetime = .keepAlways
+        add(image)
+        let hierarchy = XCTAttachment(
+            string: "angle=\(hinge.angle); window=\(app.windows.firstMatch.frame)\n\(app.debugDescription)"
+        )
+        hierarchy.name = "physical-duo-compete-\(phase)-accessibility"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+    }
+    #endif
+#endif
 
     /// Headings, rows and View Full Leaderboard buttons grow, stay whole, in order and
     /// reachable above the bottom chrome at AX5.
@@ -482,20 +790,35 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - contentSize: `UIContentSizeCategory` raw value.
     ///   - profile: The selected player, `accountId:displayName`.
+    ///   - duoWindow: Optional wide-layout case: fill the real iPad window or select this Duo window.
     /// - Returns: The loaded app.
     @MainActor
-    private func launch(contentSize: String, profile: String = "fixture-riv:Fixture Riv") -> XCUIApplication {
-        let app = FestivalApp.makeApp([
+    private func launch(
+        contentSize: String, profile: String = "fixture-riv:Fixture Riv", duoWindow: String? = nil
+    ) -> XCUIApplication {
+        var environment = [
             "FST_API_BASE_URL": Self.fixtureService,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_PROFILE": profile,
             "FST_DEBUG_TAB": "compete",
-        ])
+        ]
+        let fillsIPad = duoWindow != nil && UIDevice.current.userInterfaceIdiom == .pad
+        if fillsIPad {
+            environment.removeValue(forKey: "FST_DEBUG_TAB")
+            environment["FST_DEBUG_ROUTE"] = "compete"
+        } else if let duoWindow {
+            environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
+            environment["FST_DEBUG_DUO_WINDOW"] = duoWindow
+        }
+        let app = FestivalApp.makeApp(environment)
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
         for key in Self.instrumentKeys {
             app.launchArguments += ["-\(key)", Self.shownKeys.contains(key) ? "YES" : "NO"]
         }
         app.launch()
+        if fillsIPad {
+            XCTAssertTrue(WindowResize.fill(app), "Wide Compete needs a filled iPad window: \(app.windows.firstMatch.frame)")
+        }
         XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: FestivalApp.budget(30)), "Compete opened")
         let last = app.buttons["View Full Leaderboard, Bass"]
         XCTAssertTrue(last.waitForExistence(timeout: FestivalApp.budget(30)),

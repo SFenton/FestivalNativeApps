@@ -102,6 +102,32 @@ targets:
         TEST_TARGET_NAME: FestivalMobile
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FST_UIKIT_PORT"
         CODE_SIGNING_ALLOWED: NO
+  FestivalMobileUnitTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
+      - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
+      - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
+      - path: Tests/FestivalUITests/UKCardViewTests.swift
+      - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+      - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
+      - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
+      - path: Tests/FestivalUITests/PerfProbeTests.swift
+      - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
+    dependencies:
+      - target: FestivalMobile
+      - package: FestivalApple
+        product: FestivalUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sfenton.festivalscoretracker.nativeunittests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/FestivalMobile.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FestivalMobile
+        BUNDLE_LOADER: $(TEST_HOST)
+        CODE_SIGNING_ALLOWED: NO
   FestivalMobileIPadUITests:
     # iPad-only journeys against the universal FestivalMobile app (scheme FestivalMobileIPad),
     # kept out of the iPhone scheme so iPhone test runs are unchanged.
@@ -129,6 +155,10 @@ targets:
       - path: Apps/iOSUITests/RivalDetailFrozenAccessibilityJourneyTests.swift
       - path: Apps/iOSUITests/SongsUITestSupport.swift
       - path: Apps/iOSUITests/FeedbackUITestSupport.swift
+      # Shared pinned-heading row-mask and Notifications accessibility journeys.
+      - path: Apps/iOSUITests/SongsChromeJourneyTests.swift
+      - path: Apps/iOSUITests/ScrollEdgeFadeAccessibilityJourneyTests.swift
+      - path: Apps/iOSUITests/NotificationsAccessibilityJourneyTests.swift
       # Issue #565: a filed report closes its form, then the sent alert shows.
       - path: Apps/iOSUITests/FeedbackSentJourneyTests.swift
       # Issue #432 Songs Filter accessibility journey (no profile), run on iPad too.
@@ -141,6 +171,8 @@ targets:
       - path: Apps/iOSUITests/BoardFooterFadeJourneyTests.swift
       # Issue #480: the split band and Close's 44 pt hit region, shared with the Duo journey.
       - path: Apps/iOSUITests/SplitBandUITestSupport.swift
+      # D16/D17: reflow and accessibility beside the Rankings split.
+      - path: Apps/iOSUITests/LeaderboardsJourneyTests.swift
       # Issue #649: the Paths audit checks the Karaoke notice follows the loaded chart.
       - path: Apps/iOSUITests/PathsUITestSupport.swift
     dependencies:
@@ -177,6 +209,7 @@ schemes:
     test:
       gatherCoverageData: true
       targets:
+        - name: FestivalMobileUnitTests
         - name: FestivalMobileUITests
   FestivalMobileIPad:
     build:

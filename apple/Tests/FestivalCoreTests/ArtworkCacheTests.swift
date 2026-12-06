@@ -71,3 +71,22 @@ private actor DelayedArtworkTransport: HTTPTransport {
     #expect((try await cache.load(url)).fromMemory)
     #expect(await transport.requestCount() == 2)
 }
+
+/// Cancelling the last consumer does not throw away nearly completed bytes.
+@Test func cancelledArtworkWaiterKeepsTheEphemeralDownload() async throws {
+    let transport = DelayedArtworkTransport()
+    let cache = ArtworkCache(transport: transport)
+    let url = URL(string: "https://cdn2.unrealengine.com/fixture.png")!
+    let original = Task { try await cache.load(url) }
+    await transport.waitForFirst()
+    original.cancel()
+    await transport.releaseOriginal()
+
+    await #expect(throws: CancellationError.self) {
+        try await original.value
+    }
+    let cached = try await cache.load(url)
+    #expect(String(decoding: cached.data, as: UTF8.self) == "obsolete")
+    #expect(cached.fromMemory)
+    #expect(await transport.requestCount() == 1)
+}

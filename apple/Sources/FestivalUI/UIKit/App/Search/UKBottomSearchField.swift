@@ -4,7 +4,7 @@ import UIKit
 
 // MARK: - Bottom search field
 
-/// The iPhone Duo bottom search field: a full-width (or trailing-page) Liquid Glass capsule
+/// The iPhone Duo bottom search field: a hinge-aware Liquid Glass capsule
 /// above the keyboard, shared by Songs' Filter and the Search tab (issues #333, #349). The
 /// UIKit counterpart of ``BottomSearchField``; placement comes from
 /// ``BottomSearchFieldPlacement``.
@@ -22,6 +22,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onSubmit: (() -> Void)?
     /// Called when the field's top edge moves (host window coordinates).
     var onTopChange: ((CGFloat) -> Void)?
+    /// Called after the native editable field lays out a new nonzero width.
+    var onFieldWidthChange: ((CGFloat) -> Void)?
+    /// Smallest width of a companion action group, when it can occupy the other book pane.
+    var bookActionMinimumWidth: CGFloat?
+    /// Measured width reserved after the field for standalone companion actions.
+    var trailingActionWidth: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - trailingActionWidth) > 0.5 else { return }
+            refreshPlacement()
+        }
+    }
+    /// Called with the measured trailing pane budget, or nil when the row is not split.
+    var onBookActionWidthChange: ((CGFloat?) -> Void)?
+    private(set) var bookActionWidth: CGFloat?
 
     /// `festivalGlassCapsule(.control, interactive: true)`, as the SwiftUI field.
     private let glass = UKGlassView(.control, capsule: true, interactive: true)
@@ -36,6 +50,17 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var clearWidth: NSLayoutConstraint?
     private weak var host: UIViewController?
     private var layoutProvider: (() -> DeviceLayout)?
+    private var reportedTop: CGFloat?
+    private var keyboardActive = false
+    private static let horizontalReflowKey = "festival.bottom-search-horizontal-reflow"
+    private let movingContents = NSHashTable<UIView>.weakObjects()
+    private struct PaintedSpans {
+        let capsule: CGRect
+        let editor: CGRect?
+        let clear: CGRect?
+    }
+    private var lastLayout: DeviceLayout?
+    private var accessibilityObserver: UKAccessibilityObserver?
 
     /// Creates a field.
     ///
@@ -50,7 +75,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
         icon.tintColor = BrandUIColors.textMuted
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        refreshIconSymbol()
         icon.adjustsImageSizeForAccessibilityContentSizeCategory = true
         icon.contentMode = .center
         icon.setContentHuggingPriority(.required, for: .horizontal)
@@ -67,6 +92,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         field.accessibilityIdentifier = identifier
         field.accessibilityTraits.insert(.searchField)
         textField.capsule = self
+        textField.onWidthChange = { [weak self] width in self?.onFieldWidthChange?(width) }
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.addAction(UIAction { [weak self] _ in
@@ -76,9 +102,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         }, for: .editingChanged)
         clearButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         clearButton.tintColor = BrandUIColors.textMuted
-        clearButton.setContentHuggingPriority(.required, for: .horizontal)
         clearButton.accessibilityLabel = "Clear Search"
         clearButton.accessibilityIdentifier = clearIdentifier
+        refreshClearSymbol()
         clearButton.isHidden = true
         clearButton.addAction(UIAction { [weak self] _ in
             self?.text = ""
@@ -91,7 +117,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         glass.contentView.addSubview(stack)
         let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12)
         self.contentTrailing = contentTrailing
-        clearWidth = clearButton.widthAnchor.constraint(greaterThanOrEqualToConstant: GlobalSearchField.clearTarget)
+        clearWidth = clearButton.widthAnchor.constraint(equalToConstant: GlobalSearchField.clearTarget)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -108,12 +134,27 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
         let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-        center.addObserver(self, selector: #selector(keyboardDidHide), name: UIResponder.keyboardDidHideNotification, object: nil)
+        center.addObserver(
+            self, selector: #selector(keyboardWillHide),
+            name: UIResponder.keyboardWillHideNotification, object: nil
+        )
+        center.addObserver(
+            self, selector: #selector(keyboardDidHide),
+            name: UIResponder.keyboardDidHideNotification, object: nil
+        )
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (field: UKBottomSearchField, _) in
+            field.refreshIconSymbol()
+            field.refreshClearSymbol()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     /// The current text.
     var text: String {
@@ -131,6 +172,22 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         clearButton.isHidden = empty
         if !empty { clearWidth?.isActive = true }
         contentTrailing?.constant = empty ? -12 : -4
+    }
+
+    private func refreshIconSymbol() {
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+        )
+        icon.invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    /// Keep the Clear glyph inside its target without borrowing native editing width.
+    private func refreshClearSymbol() {
+        clearButton.setPreferredSymbolConfiguration(
+            UIImage.SymbolConfiguration(pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)),
+            forImageIn: .normal
+        )
     }
 
     /// Updates the placeholder when the scope changes.
@@ -165,55 +222,177 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     /// Re-reads the hinge and section chrome and moves the field's edges and height.
+    func refreshPlacement() {
+        refreshPlacement(keyboardActive: keyboardActive)
+    }
+
+    /// Projects the editable width for a companion action group without laying out the page.
+    func editableWidth(reserving actions: CGFloat) -> CGFloat {
+        guard let view = host?.viewIfLoaded, let window = view.window, let layout = layoutProvider?(),
+              bounds.width > 0, field.bounds.width > 0 else { return 0 }
+        let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
+        let padding = BottomSearchFieldPlacement.actionPadding(
+            container: container, hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
+            actionWidth: actions, layoutDirection: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+                ? .rightToLeft : .leftToRight
+        )
+        return max(0, container.width - padding.leading - padding.trailing - (bounds.width - field.bounds.width))
+    }
+
+    /// The chrome the row sits against. A horizontal tab bar still on screen (the phone's
+    /// own bar while a Debug Duo window simulates the vertical bar) owns the bottom edge, so
+    /// the row stays above it instead of centring on a rail Search button that is not there.
+    /// Only a bar wider than tall counts, as for the floating tools (#710).
     ///
-    /// A keyboard dismissal moves the field without resizing it, so `layoutSubviews`
-    /// does not run again; the keyboard notifications re-place it instead (#710).
-    ///
-    /// - Parameter keyboardHidden: Places the field as if the keyboard were already
-    ///   hidden, for the keyboard's will-hide animation.
-    func refreshPlacement(keyboardHidden: Bool = false) {
+    /// - Parameters:
+    ///   - chrome: The layout's section chrome.
+    ///   - tabBar: The host's tab bar, if any.
+    /// - Returns: `.tabBar` under a visible horizontal tab bar, else `chrome`.
+    static func placementChrome(_ chrome: DeviceLayout.SectionChrome, tabBar: UITabBar?) -> DeviceLayout.SectionChrome {
+        guard chrome.isVerticalBar, let tabBar, tabBar.window != nil, !tabBar.isHidden, tabBar.alpha > 0.01,
+              tabBar.bounds.width > tabBar.bounds.height else { return chrome }
+        return .tabBar
+    }
+
+    private func refreshPlacement(keyboardActive: Bool) {
         guard let host, let layout = layoutProvider?() else { return }
-        let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)
-        if height?.constant != minimumHeight { height?.constant = minimumHeight }
         let view = host.view!
         guard let window = view.window else { return }
+        let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
+        let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
+        if height?.constant != minimumHeight { height?.constant = minimumHeight }
         let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
-        let padding = BottomSearchFieldPlacement.horizontalPadding(
-            container: container, hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
-            layoutDirection: view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .rightToLeft : .leftToRight
+        let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
+        let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let split = bookActionMinimumWidth.flatMap {
+            BottomSearchFieldPlacement.bookActionSplit(
+                container: container, hinge: hinge, minimumActionWidth: $0,
+                layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+            )
+        }
+        let padding = split.map {
+            (leading: BottomSearchFieldPlacement.margin, trailing: $0.fieldTrailing)
+        } ?? BottomSearchFieldPlacement.actionPadding(
+            container: container, hinge: hinge, actionWidth: trailingActionWidth,
+            layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
         )
+        let before: PaintedSpans?
+        if bookActionMinimumWidth != nil, let previous = lastLayout, previous.size == layout.size,
+           previous.splitHinge != layout.splitHinge, DuoScrollReflowPolicy.tracks(from: previous, to: layout),
+           let capsule = layer.presentation()?.frame, !capsule.isEmpty {
+            before = PaintedSpans(capsule: capsule, editor: field.layer.presentation()?.frame,
+                                  clear: clearButton.isHidden ? nil : clearButton.layer.presentation()?.frame)
+        } else { before = nil }
+        lastLayout = layout
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
-        let keyboardTop = !keyboardHidden && keyboard.minY < container.maxY - 1 ? keyboard.minY : nil
+        let keyboardTop = BottomSearchFieldPlacement.activeKeyboardTop(
+            keyboard.minY < container.maxY - 1 ? keyboard.minY : nil,
+            keyboardActive: keyboardActive
+        )
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
-            chrome: layout.sectionChrome, rowBottom: keyboardTop ?? container.maxY,
+            chrome: chrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
         )
         if bottom?.constant != -bottomPadding { bottom?.constant = -bottomPadding }
+        if bookActionWidth != split?.actionWidth {
+            bookActionWidth = split?.actionWidth
+            onBookActionWidthChange?(bookActionWidth)
+        }
+        if let before, let leading, let trailing {
+            let safe = view.safeAreaLayoutGuide.layoutFrame
+            let width = safe.width - leading.constant + trailing.constant
+            guard width > 0 else { return }
+            // Fit only our horizontal slice. Laying out the host without animation would
+            // also suppress the list reflow; inheriting its transaction can move this field twice.
+            UIView.performWithoutAnimation {
+                frame.origin.x = safe.minX + (rightToLeft ? -trailing.constant : leading.constant)
+                frame.size.width = width
+                setNeedsLayout()
+                layoutIfNeeded()
+            }
+            playHorizontalReflow(from: before)
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         refreshPlacement()
-        onTopChange?(convert(bounds, to: nil).minY)
+        guard window != nil else { return }
+        let top = convert(bounds, to: nil).minY
+        if reportedTop.map({ abs($0 - top) > 0.01 }) ?? true {
+            reportedTop = top
+            onTopChange?(top)
+        }
     }
 
-    @objc private func keyboardWillHide() {
-        refreshPlacement(keyboardHidden: true)
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, accessibilityObserver == nil {
+            accessibilityObserver = UKAccessibilityObserver { [weak self] in
+                if UKAccessibility.reduceMotion { self?.cancelHorizontalReflow() }
+            }
+        } else if window == nil {
+            lastLayout = nil
+            cancelHorizontalReflow()
+            accessibilityObserver = nil
+        }
     }
 
-    @objc private func keyboardDidHide() {
-        refreshPlacement()
+    /// Glides the retained capsule and fitted native controls to their modelled endpoint.
+    private func playHorizontalReflow(from spans: PaintedSpans) {
+        guard !UKAccessibility.reduceMotion else {
+            cancelHorizontalReflow()
+            return
+        }
+        let to = frame
+        guard UKHorizontalReflow.animate(
+            self, from: spans.capsule, to: to, key: Self.horizontalReflowKey
+        ) else { return }
+        if abs(spans.capsule.width - to.width) > 0.5 {
+            glass.layoutIfNeeded()
+            glass.contentView.layoutIfNeeded()
+            field.superview?.layoutIfNeeded()
+            UKHorizontalReflow.animateFittedContents(
+                of: self, key: Self.horizontalReflowKey, tracking: movingContents
+            )
+            for (control, start) in [(field as UIView, spans.editor), (clearButton, spans.clear)] {
+                if let start, !control.isHidden, UKHorizontalReflow.animate(
+                    control, from: start, to: control.frame, key: Self.horizontalReflowKey
+                ) { movingContents.add(control) }
+            }
+        }
+    }
+
+    /// Lands immediately when motion becomes unavailable or the field leaves the window.
+    private func cancelHorizontalReflow() {
+        layer.removeAnimation(forKey: Self.horizontalReflowKey)
+        movingContents.allObjects.forEach {
+            $0.layer.removeAnimation(forKey: Self.horizontalReflowKey)
+        }
+        movingContents.removeAllObjects()
     }
 
     @objc private func focusField() {
         field.becomeFirstResponder()
     }
 
+    @objc private func keyboardWillHide(_ notification: Notification) {
+        keyboardActive = false
+        refreshPlacement(keyboardActive: false)
+    }
+
+    @objc private func keyboardDidHide(_ notification: Notification) {
+        keyboardActive = textField.isFirstResponder
+        refreshPlacement(keyboardActive: keyboardActive)
+    }
+
     /// The empty field exposes the full capsule; entered text keeps its native editing bounds.
     private final class CapsuleTextField: UITextField {
         weak var capsule: UKBottomSearchField?
+        var onWidthChange: ((CGFloat) -> Void)?
+        private var reportedWidth: CGFloat?
 
         override var accessibilityFrame: CGRect {
             get {
@@ -223,6 +402,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
                 return UIAccessibility.convertToScreenCoordinates(capsule.bounds, in: capsule)
             }
             set { super.accessibilityFrame = newValue }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, reportedWidth != bounds.width else { return }
+            reportedWidth = bounds.width
+            onWidthChange?(bounds.width)
         }
     }
 
@@ -237,9 +423,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         onSubmit?()
-        // Return ends editing and lowers the keyboard, as the system search field does.
         textField.resignFirstResponder()
         return true
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        keyboardActive = true
+        refreshPlacement(keyboardActive: true)
     }
 }
 #endif

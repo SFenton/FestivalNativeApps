@@ -42,12 +42,15 @@ Examples::
     python3 tools/apple_perf.py mac --trace 'Time Profiler' --top 25
     python3 tools/apple_perf.py ipad --tab songs --stress
     python3 tools/apple_perf.py ipad --device iphone27 --probe --fling --tab leaderboards
+    python3 tools/apple_perf.py frame-lifetimes lifetimes.xml --swaps swaps.xml --per-second 70
+    python3 tools/apple_perf.py sealed-scroll CAPTURE --page song-paths --controller UKSongPathsViewController
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import statistics
@@ -57,6 +60,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
+from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -72,6 +76,8 @@ DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
 DEFAULT_OUT = APPLE_DIR / "DerivedData" / "perf"
 #: Stalls at or above this many milliseconds count as failures.
 STALL_THRESHOLD_MS = 100.0
+#: One refresh period of the 120 Hz retail scroll target, in ms.
+FRAME_BUDGET_120_MS = 1000 / 120
 #: ``MainThreadStallMonitor`` counters written by ``SongsScrollStress``.
 STRESS_START = "songs.stress.start"
 STRESS_END = "songs.stress.end"
@@ -276,62 +282,397 @@ def build_argv(target: str, configuration: str, probe: bool) -> list[str]:
     return argv + (PROBE_SETTINGS if probe else [])
 
 
-def parse_time_profile(xml_text: str) -> list[tuple[str, list[tuple[str, str]]]]:
-    """Samples of an ``xctrace export`` time-profile table.
+def _profile_rows(xml_text: str, *, one_table: bool = False) -> Iterator[tuple[dict[str, ET.Element], list[tuple[str, str]]]]:
+    """Resolve the IDs of an Instruments CPU table; share decoded stacks across samples."""
+    root = ET.fromstring(xml_text)
+    if one_table and len(root.findall("node")) != 1:
+        raise ValueError("Export one time-profile table from one trace run.")
+    ids = {e.attrib["id"]: e for e in root.iter() if "id" in e.attrib}
+    stacks: dict[ET.Element, list[tuple[str, str]]] = {}
 
-    Each ``<row>`` is one sample with a thread and a ``<backtrace>`` or
-    ``<tagged-backtrace>`` listing frames leaf first. Threads, backtraces, frames and
-    binaries after their first appearance are back-references (``ref=``) to an ``id``.
+    def resolve(e: ET.Element) -> ET.Element:
+        ref = e.get("ref")
+        if ref is None:
+            return e
+        if ref not in ids:
+            raise ValueError(f"Unknown Instruments XML reference: {ref}")
+        return ids[ref]
+
+    for row in root.iter("row"):
+        fields = {e.tag: resolve(e) for e in row}
+        stack = fields.get("tagged-backtrace", fields.get("backtrace"))
+        if stack is None:
+            continue
+        if stack not in stacks:
+            frames = []
+            for entry in stack.iter("frame"):
+                frame = resolve(entry)
+                binary = frame.find("binary")
+                frames.append((frame.get("name") or frame.get("addr") or "?",
+                               resolve(binary).get("name", "") if binary is not None else ""))
+            stacks[stack] = frames
+        process = fields.get("process")
+        if process is not None:
+            pid = process.find("pid")
+            if pid is not None:
+                fields["pid"] = resolve(pid)
+        yield fields, stacks[stack]
+
+
+def parse_time_profile(xml_text: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Return ``(thread, [(symbol, binary), ...])`` per sample, frames leaf first."""
+    return [(fields["thread"].get("fmt", "") if "thread" in fields else "", stack)
+            for fields, stack in _profile_rows(xml_text)]
+
+
+def profile_window(xml_text: str, pid: int, start_ns: int, end_ns: int,
+                   main_only: bool, limit: int) -> dict:
+    """Rank self and inclusive on-CPU sample weights for one trace-relative interval."""
+    if pid <= 0 or not 0 <= start_ns < end_ns or limit < 1:
+        raise ValueError("Require a positive PID and limit, and 0 <= start-ns < end-ns.")
+    leaf: Counter = Counter()
+    inclusive: Counter = Counter()
+    samples = 0
+    for fields, stack in _profile_rows(xml_text, one_table=True):
+        required = {"pid", "sample-time", "weight", "thread-state", "thread"}
+        if not required.issubset(fields):
+            raise ValueError(f"Missing Time Profiler fields: {sorted(required - fields.keys())}")
+        if (int(fields["pid"].text) != pid or fields["thread-state"].text != "Running"
+                or not start_ns <= int(fields["sample-time"].text) < end_ns
+                or (main_only and not fields["thread"].get("fmt", "").startswith("Main Thread"))):
+            continue
+        weight = int(fields["weight"].text)
+        if weight <= 0 or not stack:
+            raise ValueError("Running sample has no measurable weight or stack.")
+        samples += 1
+        leaf[stack[0]] += weight
+        for frame in set(stack):
+            inclusive[frame] += weight
+    if not samples:
+        raise ValueError("No running samples in that PID, thread scope and time window.")
+
+    def ranking(counter: Counter) -> list[dict]:
+        entries = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+        return [{"symbol": symbol, "binary": binary, "sampled_ms": ns / 1e6}
+                for (symbol, binary), ns in entries[:limit]]
+
+    return {"pid": pid, "start_ns": start_ns, "end_ns": end_ns, "main_only": main_only,
+            "samples": samples, "sampled_cpu_ms": sum(leaf.values()) / 1e6,
+            "self": ranking(leaf), "inclusive": ranking(inclusive)}
+
+
+def cmd_profile_window(args: argparse.Namespace) -> int:
+    """Read one exported CPU table and print phase-specific weighted rankings as JSON."""
+    print(json.dumps(profile_window(args.xml.read_text(), args.pid, args.start_ns,
+                                    args.end_ns, args.main_only, args.top), indent=2))
+    return 0
+
+
+def read_trace_table(xml_text: str) -> list[dict[str, str | None]]:
+    """Rows of one exported Instruments table as ``{column mnemonic: value}``.
+
+    Instruments writes a value once and refers to it afterwards (``id`` / ``ref``); an empty column is a
+    ``sentinel``. A value is the element's text, or its ``fmt`` attribute for a formatted label.
 
     Args:
-        xml_text: Export of ``/trace-toc/run/data/table[@schema="time-profile"]``.
+        xml_text: ``xctrace export --xpath`` output holding one table.
 
     Returns:
-        ``(thread, [(symbol, binary), ...])`` per sample, frames leaf first.
+        One dict per row; an empty column is None.
+
+    Raises:
+        ValueError: No schema, or a reference to an unknown id.
     """
     root = ET.fromstring(xml_text)
-    binaries: dict[str, str] = {}
-    frames: dict[str, tuple[str, str]] = {}
-    stacks: dict[str, list[tuple[str, str]]] = {}
-    threads: dict[str, str] = {}
+    columns = [node.text for node in root.findall(".//schema/col/mnemonic")]
+    if not columns:
+        raise ValueError("No Instruments table schema in the export.")
+    ids = {e.attrib["id"]: e for e in root.iter() if "id" in e.attrib}
 
-    def frame_value(frame: ET.Element) -> tuple[str, str]:
-        if frame.get("ref"):
-            return frames.get(frame.get("ref"), ("?", ""))
-        binary = frame.find("binary")
-        name = ""
-        if binary is not None:
-            if binary.get("ref"):
-                name = binaries.get(binary.get("ref"), "")
-            else:
-                name = binary.get("name", "")
-                binaries[binary.get("id", "")] = name
-        value = (frame.get("name") or frame.get("addr") or "?", name)
-        frames[frame.get("id", "")] = value
-        return value
+    def value(e: ET.Element) -> str | None:
+        ref = e.get("ref")
+        if ref is not None:
+            if ref not in ids:
+                raise ValueError(f"Unknown Instruments XML reference: {ref}")
+            e = ids[ref]
+        if e.tag == "sentinel":
+            return None
+        return (e.text or "").strip() or e.get("fmt")
 
-    samples = []
-    for row in root.iter("row"):
-        thread_el = row.find("thread")
-        thread = ""
-        if thread_el is not None:
-            if thread_el.get("ref"):
-                thread = threads.get(thread_el.get("ref"), "")
-            else:
-                thread = thread_el.get("fmt", "")
-                threads[thread_el.get("id", "")] = thread
-        stack_el = row.find("tagged-backtrace")
-        if stack_el is None:
-            stack_el = row.find("backtrace")
-        if stack_el is None:
+    return [dict(zip(columns, (value(e) for e in row))) for row in root.iter("row")]
+
+
+def frame_presentations(lifetimes: list[dict[str, str | None]]) -> list[dict]:
+    """Displayed app frames of a ``coreanimation-lifetime-interval`` table, in presentation order.
+
+    A frame's lifetime ends when it reaches the display, so ``start + duration`` is its presentation time.
+    Use this instead of joining ``display-surface-swap`` by swap ID: that export drops rows in bursts (about
+    2% of frames on the physical Duo captures), and each dropped burst reads as a 33-108 ms gap that never
+    happened.
+
+    Args:
+        lifetimes: ``read_trace_table`` rows of the lifetime table.
+
+    Returns:
+        ``{"presented_ns", "lifetime_start_ns", "render_start_ns", "swap_id", "render_ms", "hitch_ms",
+        "hitch_type", "note"}`` per frame that has a swap ID, one per distinct presentation time, sorted by it.
+        ``render_start_ns`` and ``render_ms`` are None where the render server reported none.
+    """
+    frames = {}
+    for row in lifetimes:
+        if not row.get("swap-id") or row.get("start") is None or row.get("duration") is None:
             continue
-        if stack_el.get("ref"):
-            stack = stacks.get(stack_el.get("ref"), [])
+        lifetime_start = int(row["start"])
+        presented = lifetime_start + int(row["duration"])
+        frames[presented] = {
+            "presented_ns": presented,
+            "lifetime_start_ns": lifetime_start,
+            "render_start_ns": int(row["render-start"]) if row.get("render-start") else None,
+            "swap_id": row["swap-id"],
+            "render_ms": int(row["render-duration"]) / 1e6 if row.get("render-duration") else None,
+            "hitch_ms": int(row["hitch-duration"]) / 1e6 if row.get("hitch-duration") else 0.0,
+            "hitch_type": row.get("type-label"), "note": row.get("narrative"),
+        }
+    return [frames[key] for key in sorted(frames)]
+
+
+def mach_window_ns(time_info: list[dict[str, str | None]], start: int, end: int) -> tuple[int, int]:
+    """Convert device mach_absolute_time bounds to nanoseconds from the same trace's epoch.
+
+    Requires a single run-start calibration and a nonempty window. Do not mix the
+    continuous and absolute clock epochs, or round either through a wall clock.
+    """
+    if len(time_info) != 1 or time_info[0].get("update-time") != "0":
+        raise ValueError("Expected one run-start time-info calibration.")
+    clock = time_info[0]
+    ratio = (clock.get("timebase-info") or "").split("/")
+    epoch = clock.get("mabs-epoch") or ""
+    if not epoch.isdecimal() or len(ratio) != 2 or not all(v.isdecimal() and int(v) > 0 for v in ratio):
+        raise ValueError("Invalid absolute epoch or Mach timebase in time-info.")
+    origin = int(epoch)
+    if not origin <= start < end:
+        raise ValueError("Mach window must start inside the trace and end after its start.")
+    num, den = map(int, ratio)
+    return (start - origin) * num // den, (end - origin) * num // den
+
+
+def missing_swap_rows(lifetimes: list[dict[str, str | None]], swaps: list[dict[str, str | None]]) -> dict:
+    """How many frame lifetimes have no row in the ``display-surface-swap`` export.
+
+    Args:
+        lifetimes: Lifetime table rows.
+        swaps: Swap table rows.
+
+    Returns:
+        ``{"frames", "missing", "longest_burst"}``; bursts are runs of consecutive swap IDs.
+    """
+    known = {row.get("swap-id") for row in swaps}
+    ordered = sorted((int(row["swap-id"]) for row in lifetimes if row.get("swap-id")))
+    missing = longest = run = 0
+    for swap_id in ordered:
+        if str(swap_id) in known:
+            run = 0
         else:
-            stack = [frame_value(f) for f in stack_el.iter("frame")]
-            stacks[stack_el.get("id", "")] = stack
-        samples.append((thread, stack))
-    return samples
+            missing += 1
+            run += 1
+            longest = max(longest, run)
+    return {"frames": len(ordered), "missing": missing, "longest_burst": longest}
+
+
+def _nearest_rank(values: list[float], fraction: float) -> float:
+    """Nearest-rank percentile of a non-empty sorted list."""
+    return values[max(0, -(-int(fraction * len(values) * 1000) // 1000) - 1)]
+
+
+def summarize_frames(frames: list[dict], start_ns: int | None = None, end_ns: int | None = None,
+                     budget_ms: float = FRAME_BUDGET_120_MS) -> dict:
+    """Presentation cadence, render-server cost and hitches of the frames in one window.
+
+    Intervals are between consecutive presented frames inside the window, never across its edges. The
+    cadence histogram keys each interval by the nearest multiple of a 240 Hz tick, so 8.3 / 12.5 / 16.7 ms
+    read as the panel's 120 / 80 / 60 Hz modes. A slower cadence is the system's choice unless frames also
+    carry hitch time; render time over the budget says the render server could not finish a 120 Hz frame.
+
+    Args:
+        frames: ``frame_presentations`` output.
+        start_ns: Inclusive trace-relative start; None is the first frame.
+        end_ns: Exclusive trace-relative end; None is after the last frame.
+        budget_ms: One refresh period of the target rate.
+
+    Returns:
+        Counts, interval and render percentiles in ms, the cadence histogram and every hitch row.
+    """
+    window = [f for f in frames if (start_ns is None or f["presented_ns"] >= start_ns)
+              and (end_ns is None or f["presented_ns"] < end_ns)]
+    gaps = sorted((b["presented_ns"] - a["presented_ns"]) / 1e6 for a, b in zip(window, window[1:]))
+    render = sorted(f["render_ms"] for f in window if f["render_ms"] is not None)
+    tick = 1000 / 240
+    cadence = Counter(f"{round(gap / tick) * tick:.1f}" for gap in gaps)
+    result: dict = {"frames": len(window), "intervals": len(gaps), "budget_ms": round(budget_ms, 3)}
+    if gaps:
+        seconds = (window[-1]["presented_ns"] - window[0]["presented_ns"]) / 1e9
+        result.update({
+            "frames_per_s": round(len(gaps) / seconds, 1) if seconds else None,
+            "interval_p50_ms": round(_nearest_rank(gaps, 0.5), 2),
+            "interval_p95_ms": round(_nearest_rank(gaps, 0.95), 2),
+            "interval_p99_ms": round(_nearest_rank(gaps, 0.99), 2), "interval_max_ms": round(gaps[-1], 2),
+            "intervals_over_budget": sum(gap > budget_ms + 0.05 for gap in gaps),
+            "cadence_ms": dict(sorted(cadence.items(), key=lambda item: float(item[0]))),
+        })
+    if render:
+        result.update({
+            "render_p50_ms": round(_nearest_rank(render, 0.5), 2),
+            "render_p95_ms": round(_nearest_rank(render, 0.95), 2), "render_max_ms": round(render[-1], 2),
+            "render_over_budget": sum(value > budget_ms for value in render), "render_frames": len(render),
+        })
+    hitches = [f for f in window if f["hitch_ms"] > 0 or f["hitch_type"]]
+    result["hitch_ms"] = round(sum(f["hitch_ms"] for f in hitches), 2)
+    result["hitches"] = [{"at_ns": f["presented_ns"], "hitch_ms": round(f["hitch_ms"], 2), "type": f["hitch_type"],
+                          "render_ms": None if f["render_ms"] is None else round(f["render_ms"], 2)}
+                         for f in hitches]
+    return result
+
+
+def cmd_frame_lifetimes(args: argparse.Namespace) -> int:
+    """Print presentation, render and hitch summaries of an exported frame-lifetime table as JSON."""
+    lifetimes = read_trace_table(args.xml.read_text())
+    frames = frame_presentations(lifetimes)
+    if not frames:
+        raise ValueError("No displayed frames (rows with a swap ID) in that table.")
+    report: dict = {}
+    if args.swaps:
+        report["swap_export"] = missing_swap_rows(lifetimes, read_trace_table(args.swaps.read_text()))
+    if args.time_info and not args.window:
+        raise ValueError("--time-info requires --window LABEL MACH_T0 MACH_T1.")
+    if args.window:
+        clock = read_trace_table(args.time_info.read_text()) if args.time_info else None
+        report["windows"] = {}
+        for label, start, end in args.window:
+            bounds = int(start), int(end)
+            if clock is not None:
+                bounds = mach_window_ns(clock, *bounds)
+            report["windows"][label] = summarize_frames(frames, *bounds)
+    else:
+        report["trace"] = summarize_frames(frames)
+    if args.per_second:
+        first, last = frames[0]["presented_ns"] // 10**9, frames[-1]["presented_ns"] // 10**9
+        report["seconds"] = {}
+        for second in range(first, last + 1):
+            summary = summarize_frames(frames, second * 10**9, (second + 1) * 10**9)
+            if summary["frames"] >= args.per_second:
+                summary.pop("hitches")
+                report["seconds"][str(second)] = summary
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def sealed_scroll_passes(receipt: str, clock: list[dict], frames: list[dict], page: str,
+                         controller: str, expected_counters: dict[str, int]) -> list[dict]:
+    """Grade both complete Pro journey scrolls from the same run's receipt, Mach clock and displayed frames.
+
+    An admission counter counts attempted upstream work, not successful replies. Extra scope-specific
+    counters must be present at the seal and unchanged in motion. This offline check does not attest
+    to the executable's pre-seal transport policy or replace verification of the signed app and PID.
+    """
+    records = [line.split("\t") for line in receipt.splitlines()]
+
+    def boundary(tag: str) -> tuple[int, int, list[str]]:
+        hits = [(i, row) for i, row in enumerate(records) if row[0] == tag]
+        if len(hits) != 1 or len(hits[0][1]) < 2 or not hits[0][1][1].isdecimal():
+            raise ValueError(f"Expected one timestamped {tag} receipt.")
+        i, row = hits[0]
+        return i, int(row[1]), row
+
+    def fields(parts: list[str]) -> dict[str, str]:
+        values = {}
+        for field in parts:
+            name, sep, value = field.partition("=")
+            if not sep or name in values:
+                raise ValueError("Malformed or duplicate journey receipt field.")
+            values[name] = value
+        return values
+
+    def counter(values: dict[str, str], key: str) -> int:
+        value = values.get(key, "")
+        if not value.isascii() or not value.isdecimal():
+            raise ValueError(f"Missing or invalid counter: {key}")
+        return int(value)
+
+    if any(row[0] == "render-invalid" for row in records):
+        raise ValueError("The recorder marked the journey invalid.")
+    seal_index, previous_end, raw_seal = boundary("render-sealed")
+    end_index, ended, _ = boundary("journey-end")
+    seal = fields(raw_seal[2:])
+    if seal.get("sealed") != "true" or counter(seal, "inflight") or counter(seal, "policy_denials"):
+        raise ValueError("The transport did not drain and seal without policy denials.")
+    counts = {key: counter(seal, key) for key in ("admitted", "service_reads", "image_reads", "service_bytes", "image_bytes")}
+    if not all(counts.values()):
+        raise ValueError("Missing real service data or artwork.")
+    counts.update(inflight=0, policy_denials=0)
+    if page in ("global-search", "global-search-songs"):
+        searches = 0 if page == "global-search-songs" else 2
+        counts.update(search_admissions=searches, search_replies=searches)
+    for key, value in expected_counters.items():
+        if value < 0 or value != counts.get(key, value):
+            raise ValueError(f"Conflicting counter expectation: {key}")
+        counts[key] = value
+    if any(counter(seal, key) != value for key, value in counts.items()):
+        raise ValueError("Seal does not prove the requested read scope.")
+    report = []
+    for index, row in enumerate(records):
+        if row[0] != "journey-motion":
+            continue
+        motion = fields(row[1:])
+        if motion.get("page") != page:
+            continue
+        if not seal_index < index < end_index or motion.get("sealed") != "true" or any(
+            counter(motion, key) != value for key, value in counts.items()
+        ):
+            raise ValueError("Motion occurred outside the seal or upstream counters changed.")
+        travel, distance = (float(motion.get(key, "0")) for key in ("travelled", "range_y"))
+        if (motion.get("controller") != controller or motion.get("qualified_art") != "true"
+                or not counter(motion, "rows") or motion.get("no_op") != "0"
+                or not math.isfinite(distance) or distance <= 0 or not math.isfinite(travel) or travel < 2500):
+            raise ValueError("Missing loaded viewport, real artwork or sufficient motion.")
+        start, end = counter(motion, "mach_t0"), counter(motion, "mach_t1")
+        if not previous_end <= start < end <= ended or counter(motion, "pass") != len(report) + 1:
+            raise ValueError("Overlapping, repeated or out-of-order motion windows.")
+        previous_end = end
+        left, right = mach_window_ns(clock, start, end)
+        if not 5 * 10**9 <= right - left <= 7 * 10**9:
+            raise ValueError("Expected a complete nominal six-second journey scroll.")
+        displayed = [f for f in frames if left <= f["presented_ns"] < right]
+        gaps = sorted(b["presented_ns"] - a["presented_ns"] for a, b in zip(displayed, displayed[1:]))
+        if len(gaps) < 300 or gaps[0] <= 0:
+            raise ValueError("Insufficient ordered frame presentations.")
+        p99 = gaps[(99 * len(gaps) + 99) // 100 - 1]
+        limit = 10**9 // 120 + 50_000
+        report.append({"pass": len(report) + 1, "intervals": len(gaps), "p99_ns": p99,
+                       "within_budget": p99 <= limit, "late": sum(g > limit for g in gaps),
+                       "max_gap_ms": gaps[-1] / 1e6, "max_hitch_ms": max(f["hitch_ms"] for f in displayed),
+                       "range_pt": distance, "travel_pt": travel})
+    if len(report) != 2:
+        raise ValueError("Expected two complete scrolls of the requested page.")
+    return report
+
+
+def cmd_sealed_scroll(args: argparse.Namespace) -> int:
+    """Verify an exported public journey without a device or network; return 1 for a measured miss."""
+    expected = {}
+    for item in args.expect_counter:
+        key, sep, value = item.partition("=")
+        if not sep or not key or key in expected or not value.isdecimal():
+            raise ValueError("--expect-counter requires unique NAME=COUNT arguments.")
+        expected[key] = int(value)
+    try:
+        clock = read_trace_table((args.directory / "time-info.xml").read_text())
+        frames = frame_presentations(read_trace_table((args.directory / "coreanimation-lifetime-interval.xml").read_text()))
+        receipt = (args.directory / "app.tsv").read_text()
+    except OSError as error:
+        raise ValueError(f"Cannot read the exported journey: {error}") from error
+    results = sealed_scroll_passes(receipt, clock, frames, args.page, args.controller, expected)
+    print(json.dumps(results, indent=2))
+    return 0 if all(p["within_budget"] for p in results) else 1
 
 
 def top_symbols(samples: list[tuple[str, list[tuple[str, str]]]], limit: int = 25,
@@ -730,6 +1071,36 @@ def _add_measure_args(parser: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
+
+    window = sub.add_parser("profile-window", help="Rank sampled CPU in a single run's exported time-profile XML")
+    window.add_argument("xml", type=Path)
+    window.add_argument("--pid", type=int, required=True)
+    window.add_argument("--start-ns", type=int, required=True, help="Inclusive trace-relative start")
+    window.add_argument("--end-ns", type=int, required=True, help="Exclusive trace-relative end")
+    window.add_argument("--main-only", action="store_true")
+    window.add_argument("--top", type=int, default=20)
+    window.set_defaults(func=cmd_profile_window)
+
+    lifetimes = sub.add_parser(
+        "frame-lifetimes",
+        help="Presentation cadence, render-server time and hitches from an exported coreanimation-lifetime-interval XML")
+    lifetimes.add_argument("xml", type=Path)
+    lifetimes.add_argument("--swaps", type=Path, help="display-surface-swap XML: report rows the export dropped")
+    lifetimes.add_argument("--time-info", type=Path,
+                           help="same-run time-info XML; interpret --window bounds as device mach_absolute_time ticks")
+    lifetimes.add_argument("--window", nargs=3, action="append", metavar=("LABEL", "START", "END"),
+                           help="Trace-relative nanoseconds, or raw Mach ticks with --time-info (repeatable)")
+    lifetimes.add_argument("--per-second", type=int, metavar="MIN_FRAMES",
+                           help="Also summarize each second that presented at least this many frames")
+    lifetimes.set_defaults(func=cmd_frame_lifetimes)
+
+    sealed = sub.add_parser("sealed-scroll", help="Grade two post-seal device scrolls from exported journey evidence")
+    sealed.add_argument("directory", type=Path, help="Contains app.tsv, time-info.xml and coreanimation-lifetime-interval.xml")
+    sealed.add_argument("--page", required=True, help="Expected journey-motion page")
+    sealed.add_argument("--controller", required=True, help="Expected native controller")
+    sealed.add_argument("--expect-counter", action="append", default=[], metavar="NAME=COUNT",
+                        help="Require a scope-specific admission or response receipt (repeatable)")
+    sealed.set_defaults(func=cmd_sealed_scroll)
 
     build = sub.add_parser("build", help="Build a target in a flavour")
     build.add_argument("target", choices=["mac", "ipad"])

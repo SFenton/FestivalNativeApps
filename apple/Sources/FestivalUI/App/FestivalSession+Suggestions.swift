@@ -13,7 +13,114 @@ enum SuggestionsLoadState: Equatable {
     case failed(ServiceIssue)
 }
 
-/// Owns one `SuggestionGenerator` for the current (selected player, catalogue publication)
+/// Render-independent continuation rules shared by Suggestions' native list consumers.
+///
+/// Generating a continuation is local work, not a service page read. The token keeps a
+/// scheduled continuation attached to the mix, batch and filter that produced it, while
+/// the claim ledger prevents scroll/prefetch callbacks from requesting the same boundary
+/// more than once.
+enum SuggestionsPaginationPolicy {
+    /// Farthest a touch list prepares ahead of the viewport: three quarters of a viewport,
+    /// bounded so a tall tablet cannot precompute an unnecessarily large number of cards.
+    static let maximumViewportLead: CGFloat = 600
+    static let minimumViewportLead: CGFloat = 240
+    static let trailingCardCount = 3
+
+    /// The content lead to request before a slow or fast scroll reaches the current end.
+    ///
+    /// - Parameter viewportHeight: Height of the visible collection viewport.
+    /// - Returns: Bounded advance distance in points.
+    static func viewportLead(for viewportHeight: CGFloat) -> CGFloat {
+        min(max(viewportHeight * 0.75, minimumViewportLead), maximumViewportLead)
+    }
+
+    /// Whether the collection should generate its next local batch.
+    ///
+    /// - Parameters:
+    ///   - remainingHeight: Content remaining below the visible viewport.
+    ///   - viewportHeight: Height of the visible collection viewport.
+    /// - Returns: True once the bounded lead reaches the current end.
+    static func shouldContinue(remainingHeight: CGFloat, viewportHeight: CGFloat) -> Bool {
+        remainingHeight <= viewportLead(for: viewportHeight)
+    }
+
+    /// Whether UICollectionView's speculative prefetch reached a continuation boundary.
+    ///
+    /// - Parameters:
+    ///   - prefetchedIndex: Largest card index UIKit asked to prepare.
+    ///   - itemCount: Number of currently rendered cards.
+    /// - Returns: True when the prefetch intersects the trailing-card lead.
+    static func shouldContinue(prefetchedIndex: Int, itemCount: Int) -> Bool {
+        guard itemCount > 0 else { return false }
+        return prefetchedIndex >= max(0, itemCount - trailingCardCount)
+    }
+
+    /// Identity of one scheduled local continuation request.
+    struct Token: Equatable, Sendable {
+        let mixGeneration: Int
+        let batchGeneration: Int
+        let filter: SuggestionFilterSettings
+        let visibleInstruments: Set<Instrument>
+    }
+
+    /// Claims each generated boundary once; a new batch, filter, chart set or mix creates
+    /// a new token, while repeated prefetch and scroll callbacks do not.
+    struct Claims {
+        private(set) var latest: Token?
+
+        /// Claims a token if no identical request has already been scheduled.
+        ///
+        /// - Parameters:
+        ///   - token: Latest model boundary.
+        ///   - rendered: Boundary in the installed collection snapshot that requested more content.
+        ///   - canContinue: Whether more categories are currently available.
+        /// - Returns: True for the one request that should run.
+        mutating func claim(_ token: Token, rendered: Token?, canContinue: Bool) -> Bool {
+            guard canContinue, rendered == token, latest != token else { return false }
+            latest = token
+            return true
+        }
+
+        /// Forgets the previous boundary for a rebuilt list.
+        mutating func reset() {
+            latest = nil
+        }
+    }
+}
+
+/// Serializes a source's mutable RNG and pipeline queue away from the UI actor.
+actor SuggestionPageSource {
+    private let generator: SuggestionGenerator
+    private var generation: Int
+
+    /// Starts at the mix generation belonging to this player and catalogue.
+    init(season: Int, generation: Int) {
+        generator = SuggestionGenerator(options: .init(currentSeason: season))
+        self.generation = generation
+    }
+
+    /// Builds catalogue and rival indexes from the same immutable source snapshot.
+    func prepare(
+        songs: [Song], candidates: Set<String>?,
+        scores: [String: [Instrument: PlayerScore]], rivals: RivalsAllResponse?
+    ) {
+        generator.setSource(songs: candidates.map { ids in songs.filter { ids.contains($0.songId) } } ?? songs,
+                            scoresIndex: scores)
+        if let rivals { generator.setRivalData(RivalDataIndex.build(from: rivals)) }
+    }
+
+    /// Advances the seeded mix; a delayed request from a superseded mix consumes nothing.
+    func next(_ count: Int, generation requested: Int) -> [SuggestionCategory]? {
+        guard requested >= generation else { return nil }
+        while generation < requested {
+            generator.resetForEndless()
+            generation += 1
+        }
+        return generator.getNext(count)
+    }
+}
+
+/// Owns one `SuggestionPageSource` for the current (selected player, catalogue publication)
 /// pair, the incrementally-loaded category list, and the persisted filter draft.
 ///
 /// A fresh `SuggestionsViewModel` belongs to one `SuggestionsScreen` instance (created as
@@ -33,6 +140,8 @@ final class SuggestionsViewModel {
     private(set) var hasMore = true
     /// Counts generated pages; each new page fades in once (issue #30).
     private(set) var batchGeneration = 0
+    /// Advances whenever the generator's emitted mix can be replaced.
+    private(set) var mixGeneration = 0
     /// IDs of the newest generated page: the only categories that may fade in.
     @ObservationIgnored
     private(set) var latestBatchIds: Set<String> = []
@@ -52,9 +161,11 @@ final class SuggestionsViewModel {
     /// nothing is generated until they match again (paused, never re-labelled).
     private(set) var candidatesPaused = false
     @ObservationIgnored
-    private var generator: SuggestionGenerator?
+    private var generator: SuggestionPageSource?
     @ObservationIgnored
     private var sourceIdentity: String?
+    @ObservationIgnored
+    private weak var sourceSession: FestivalSession?
 
     /// Start with a previously saved (or default) filter draft.
     ///
@@ -117,10 +228,14 @@ final class SuggestionsViewModel {
         if categories.isEmpty, loadState != .loading { loadState = .loading }
         do {
             let payload = try await session.catalog()
+            guard session.selectedPlayer?.accountId == player.accountId, session.playerLoadState == .available else { return }
             if let required = candidatePublicationId, required != payload.observedPublicationId {
                 generator = nil
                 sourceIdentity = nil
                 categories = []
+                latestBatchIds = []
+                mixGeneration += 1
+                isLoadingMore = false
                 candidatesPaused = true
                 loadState = .loaded
                 return
@@ -131,20 +246,28 @@ final class SuggestionsViewModel {
             )
             if identity != sourceIdentity {
                 sourceIdentity = identity
+                mixGeneration += 1
+                isLoadingMore = false
+                let requestedMixGeneration = mixGeneration
+                generator = nil
+                categories = []
+                latestBatchIds = []
+                hasMore = true
+                loadState = .loading
                 let season = SuggestionSeason.effective(
                     currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
                 )
                 currentSeason = season
-                let engine = SuggestionGenerator(options: .init(currentSeason: season))
-                let songs = candidateSongIds.map { ids in payload.catalog.songs.filter { ids.contains($0.songId) } }
-                    ?? payload.catalog.songs
-                engine.setSource(songs: songs, scoresIndex: session.selectedPlayerScores)
-                if let rivalsAll = await rivalsAll(session: session, accountId: player.accountId) {
-                    engine.setRivalData(RivalDataIndex.build(from: rivalsAll))
-                }
+                let engine = SuggestionPageSource(season: season, generation: requestedMixGeneration)
+                let scores = session.selectedPlayerScores, candidates = candidateSongIds
+                let rivals = await rivalsAll(session: session, accountId: player.accountId)
+                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                await engine.prepare(songs: payload.catalog.songs, candidates: candidates, scores: scores, rivals: rivals)
+                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                guard session.selectedPlayer?.accountId == player.accountId,
+                      session.publicationId == payload.observedPublicationId else { invalidate(); return }
+                sourceSession = session
                 generator = engine
-                categories = []
-                hasMore = true
             }
             if categories.isEmpty {
                 await loadMore()
@@ -159,10 +282,26 @@ final class SuggestionsViewModel {
 
     /// Generate and append one more page of categories.
     func loadMore() async {
-        guard let generator, hasMore, !isLoadingMore else { return }
+        await loadMore(expectedMixGeneration: mixGeneration)
+    }
+
+    /// Generate one more page only if the mix that requested it is still current.
+    ///
+    /// - Parameter expectedMixGeneration: Mix generation captured by the native
+    ///   prefetch or viewport callback.
+    func loadMore(expectedMixGeneration: Int) async {
+        guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
-        defer { isLoadingMore = false }
-        let next = generator.getNext(Self.pageSize)
+        defer { if expectedMixGeneration == mixGeneration { isLoadingMore = false } }
+        #if DEBUG && os(iOS)
+        let measurement = UIKitLayoutCostProbe.begin(.suggestionGeneration)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        guard let next = await generator.next(Self.pageSize, generation: expectedMixGeneration),
+              mixGeneration == expectedMixGeneration, self.generator === generator else { return }
+        guard let session = sourceSession, let player = session.selectedPlayer, let publication = session.publicationId,
+              sourceIdentity == Self.identity(accountId: player.accountId, observedPublicationId: publication)
+        else { invalidate(); return }
         if next.isEmpty {
             hasMore = false
         } else {
@@ -175,17 +314,28 @@ final class SuggestionsViewModel {
 
     /// Discard emitted-category history and start over with the same source ("Start New Mix").
     func startNewMix() {
-        guard let generator else { return }
-        generator.resetForEndless()
+        let isBuildingInitialGenerator = generator == nil
+            && categories.isEmpty
+            && sourceIdentity != nil
+            && loadState == .loading
+        guard !isBuildingInitialGenerator else { return }
+        mixGeneration += 1
+        isLoadingMore = false
+        latestBatchIds = []
+        guard generator != nil else { return }
         categories = []
         hasMore = true
     }
 
     /// Force a full reload on the next `ensureLoaded` (e.g. after a profile change).
     func invalidate() {
+        mixGeneration += 1
+        isLoadingMore = false
         generator = nil
         sourceIdentity = nil
+        sourceSession = nil
         categories = []
+        latestBatchIds = []
         hasMore = true
         loadState = .idle
     }

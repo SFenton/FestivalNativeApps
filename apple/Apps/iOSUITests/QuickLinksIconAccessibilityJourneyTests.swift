@@ -49,10 +49,12 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let gap: CGFloat
         /// Height of the title's first word.
         let textHeight: CGFloat
+        /// Number of horizontal ink runs on the first line.
+        let runCount: Int
 
         var description: String {
-            String(format: "icon %.1f×%.1f at x %.1f, gap %.1f, text %.1f, first ink x %.1f h %.1f, leftmost x %.1f",
-                   iconWidth, iconHeight, iconMidX, gap, textHeight, firstInkX, firstRunHeight, leftmostInkX)
+            String(format: "icon %.1f×%.1f at x %.1f, gap %.1f, text %.1f, %d runs, first ink x %.1f h %.1f, leftmost x %.1f",
+                   iconWidth, iconHeight, iconMidX, gap, textHeight, runCount, firstInkX, firstRunHeight, leftmostInkX)
         }
     }
 
@@ -119,17 +121,74 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = try launchProfile(category: category, duoWindow: duoWindow)
         let open = app.buttons["fst.quick-links.open"]
-        XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(20)), "No Quick Links button")
-        open.tap()
+        // Under the Duo rail the page group may compress into its native representative
+        // ("More page actions", page-tools-and-nav-chrome); a phone-sized simulated bar always does.
+        let representative = app.buttons["fst.shell.rail.page-actions"]
+        let reachable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            open.exists || representative.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: FestivalApp.budget(20)), .completed,
+                       "No Quick Links button")
+        func openChooser() {
+            if open.exists {
+                XCTAssertTrue(open.isHittable, "Quick Links is not reachable: \(open.frame)")
+                open.tap()
+                return
+            }
+            XCTAssertTrue(representative.isHittable, "More page actions is not reachable: \(representative.frame)")
+            representative.tap()
+            let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Quick Links")).firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: FestivalApp.budget(5)),
+                          "More page actions has no Quick Links action")
+            action.tap()
+        }
+        openChooser()
         let leadQuery = rows(app, id: Self.lead, label: "Lead")
         let symbolQuery = rows(app, id: Self.symbol, label: "Lead Rank History")
         let lead = leadQuery.firstMatch
         let symbol = symbolQuery.firstMatch
         XCTAssertTrue(lead.waitForExistence(timeout: FestivalApp.budget(10)), "The chooser did not open")
-        // At AX5 the rows are tall: scroll the chooser until both rows are on screen.
         let list = app.collectionViews.containing(Self.rowPredicate(id: Self.lead, label: "Lead")).firstMatch
-        for _ in 0..<4 where !(lead.isHittable && symbol.exists && symbol.isHittable) && list.exists {
-            list.swipeUp(velocity: .slow)
+        if !open.exists, category != nil {
+            // The nested Duo platter is clipped to the parent menu even though its collection
+            // view reports a much taller frame. Align Lead inside the visible top portion with
+            // short, held drags so the slow accessibility rows do not inherit swipe momentum.
+            // A drag shorter than the pan slop lands as a tap and chooses the row under it, and
+            // the list's content inset can keep Lead a few points below the top, so stop
+            // within `slack`: Lead and Rank History still fit the clipped platter.
+            XCTAssertTrue(list.exists, "Quick Links did not expose Lead's collection view")
+            let listFrame = list.frame
+            let top = listFrame.minY + 40
+            let bottom = listFrame.minY + 300
+            let slack: CGFloat = 24
+            for _ in 0..<8 {
+                let dragUp: Bool
+                let distance: CGFloat
+                if lead.exists {
+                    let offset = lead.frame.minY - listFrame.minY
+                    if abs(offset) <= slack { break }
+                    dragUp = offset > 0
+                    distance = min(200, abs(offset))
+                } else {
+                    dragUp = false
+                    distance = 200
+                }
+                let startY = dragUp ? bottom : top
+                let endY = startY + (dragUp ? -distance : distance)
+                let start = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: listFrame.midX, dy: startY))
+                let end = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: listFrame.midX, dy: endY))
+                start.press(forDuration: 0.05, thenDragTo: end,
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertEqual(lead.frame.minY, listFrame.minY, accuracy: slack,
+                           "Lead did not align with the nested menu's visible top")
+        } else {
+            // At AX5 the rows are tall: scroll the chooser until both rows are on screen.
+            for _ in 0..<4 where !(lead.isHittable && symbol.exists && symbol.isHittable) && list.exists {
+                list.swipeUp(velocity: .slow)
+            }
         }
         sleep(UInt32(FestivalApp.budget(1)))
         SongsUITestSupport.record(app, name: name)
@@ -158,7 +217,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(lead.frame.height, symbol.frame.height + 2, "Lead \(lead.frame), symbol \(symbol.frame)")
         }
 
-        let leadGlyphs = try measure(lead, name: "\(name)-lead")
+        let leadGlyphs = try measure(lead, name: "\(name)-lead", textOnly: menu && category != nil)
         let symbolGlyphs = try measure(symbol, name: "\(name)-symbol")
         let context = "Lead \(leadGlyphs); symbol \(symbolGlyphs)"
         if menu && category != nil {
@@ -203,8 +262,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             XCTAssertTrue(global.isSelected, "The menu names the current section as selected")
             symbol.tap()
             XCTAssertTrue(symbol.waitForNonExistence(timeout: FestivalApp.budget(10)), "Choosing Rank History closes the menu")
-            XCTAssertTrue(open.isHittable)
-            open.tap()
+            openChooser()
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: symbol)
             XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: FestivalApp.budget(10)), .completed,
                            "The nested section remains selected when the menu reopens")
@@ -224,7 +282,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         FestivalApp.quickLinkRowPredicate(id: id, label: label)
     }
 
-    /// The buttons matching ``rowPredicate(id:label:)``; the journey requires exactly one.
+    /// The button or menu-key rows matching ``rowPredicate(id:label:)``; the journey requires
+    /// exactly one.
     ///
     /// - Parameters:
     ///   - app: The running app with the chooser open.
@@ -233,7 +292,7 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// - Returns: The query.
     @MainActor
     private func rows(_ app: XCUIApplication, id: String, label: String) -> XCUIElementQuery {
-        app.buttons.matching(Self.rowPredicate(id: id, label: label))
+        app.descendants(matching: .any).matching(Self.rowPredicate(id: id, label: label))
     }
 
     /// Launch the fixture player's profile with nested sections.
@@ -283,9 +342,10 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     /// - Parameters:
     ///   - row: The row's button.
     ///   - name: Attachment name for the captured row.
+    ///   - textOnly: The system menu omits its instrument artwork at accessibility sizes.
     /// - Returns: The row's glyph measurements.
     @MainActor
-    private func measure(_ row: XCUIElement, name: String) throws -> RowGlyphs {
+    private func measure(_ row: XCUIElement, name: String, textOnly: Bool = false) throws -> RowGlyphs {
         let shot = row.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
@@ -295,7 +355,9 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
         let scale = CGFloat(image.width) / max(row.frame.width, 1)
         let pixels = try SongsUITestSupport.bitmapPixels(image)
         let glyphs = try XCTUnwrap(
-            Self.rowGlyphs(pixels, width: image.width, height: image.height, scale: scale), "No glyphs in \(name)"
+            Self.rowGlyphs(
+                pixels, width: image.width, height: image.height, scale: scale, textOnly: textOnly
+            ), "No glyphs in \(name)"
         )
         XCTContext.runActivity(named: "\(name): \(glyphs)") { _ in }
         return glyphs
@@ -303,11 +365,11 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
 
     /// Find a row's icon and the title word beside it.
     ///
-    /// Ink is any pixel that differs clearly from the row's background (sampled at its
-    /// vertical middle, just inside the leading edge), so a coloured disc, a tinted symbol
+    /// Ink is any pixel that differs clearly from the row's background (sampled at the
+    /// same scan line, just inside the leading edge), so a coloured disc, a tinted symbol
     /// and the title all count whatever the chooser's material. Only the first line of ink
-    /// counts (rows separated by more than 2 pt end it): at AX5 a wrapped title's second
-    /// line starts under the icon. Columns of ink are grouped
+    /// counts (rows separated by more than 2 pt end it; a text-only row uses its tallest
+    /// line): at AX5 a wrapped title's second line starts under the icon. Columns of ink are grouped
     /// into runs separated by more than half a point, so a letter's antialiasing never
     /// splits a word and a word space never joins two. The icon is the squarer of the two
     /// end runs (leading in the sheet; a menu may draw it trailing), and the title word is
@@ -318,22 +380,39 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
     ///   - width: Image width in pixels.
     ///   - height: Image height in pixels.
     ///   - scale: Pixels per point.
-    /// - Returns: The measurements in points, or nil when the row has fewer than two runs.
-    static func rowGlyphs(_ pixels: [UInt8], width: Int, height: Int, scale: CGFloat) -> RowGlyphs? {
+    ///   - textOnly: Return a title-only menu row without an icon run.
+    /// - Returns: The measurements in points, or nil when required glyph runs are absent.
+    static func rowGlyphs(
+        _ pixels: [UInt8], width: Int, height: Int, scale: CGFloat, textOnly: Bool = false
+    ) -> RowGlyphs? {
         let sampleX = min(width - 1, Int(scale * 3))
-        let background = (0..<3).map { Int(pixels[((height / 2) * width + sampleX) * 4 + $0]) }
+        let background = (0..<height).flatMap { y in
+            let offset = (y * width + sampleX) * 4
+            return (0..<3).map { Int(pixels[offset + $0]) }
+        }
         func ink(_ x: Int, _ y: Int) -> Bool {
             let offset = (y * width + x) * 4
-            return (0..<3).contains { abs(Int(pixels[offset + $0]) - background[$0]) > 60 }
+            return (0..<3).contains { abs(Int(pixels[offset + $0]) - background[y * 3 + $0]) > 60 }
         }
         // Skip the outer 2 pt: a grouped row's rounded corners and separators are not ink.
         let inset = Int(scale * 2)
         let inner = inset..<max(inset + 1, height - inset)
         let inkRows = inner.filter { y in (inset..<max(inset + 1, width - inset)).contains { ink($0, y) } }
-        guard let top = inkRows.first else { return nil }
-        var bottom = top
-        for y in inkRows where y - bottom <= Int(scale * 2) { bottom = y }
-        let ys = top..<(bottom + 1)
+        // Bands of ink rows. A text-only row's title is its tallest band: a nested menu's
+        // first row sits flush with the platter, whose glass edge is a shorter band above it.
+        var bands: [ClosedRange<Int>] = []
+        for y in inkRows {
+            if let last = bands.last, y - last.upperBound <= Int(scale * 2) {
+                bands[bands.count - 1] = last.lowerBound...y
+            } else {
+                bands.append(y...y)
+            }
+        }
+        let tallest = bands.enumerated().max { a, b in
+            a.element.count != b.element.count ? a.element.count < b.element.count : a.offset > b.offset
+        }?.element
+        guard let line = textOnly ? tallest : bands.first else { return nil }
+        let ys = line.lowerBound..<(line.upperBound + 1)
         let columns = (0..<width).map { x in x >= inset && x < width - inset && ys.contains { ink(x, $0) } }
         let tolerance = max(1, Int((scale * 0.7).rounded()))
         var runs: [ClosedRange<Int>] = []
@@ -349,8 +428,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             runs.append(x...end)
             x = end + 1
         }
-        guard runs.count >= 2 else { return nil }
-        let leftmost = (inset..<max(inset + 1, width - inset)).first { x in inner.contains { ink(x, $0) } } ?? runs[0].lowerBound
+        guard let firstRun = runs.first else { return nil }
+        let leftmost = (inset..<max(inset + 1, width - inset)).first { x in inner.contains { ink(x, $0) } } ?? firstRun.lowerBound
         func extent(_ xs: ClosedRange<Int>) -> Int {
             let rows = ys.filter { y in xs.contains { ink($0, y) } }
             return (rows.max() ?? 0) - (rows.min() ?? 0) + 1
@@ -359,6 +438,20 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             let w = CGFloat(xs.count), h = CGFloat(extent(xs))
             return abs(w - h) / max(w, h)
         }
+        if textOnly {
+            return RowGlyphs(
+                firstInkX: CGFloat(firstRun.lowerBound) / scale,
+                firstRunHeight: CGFloat(extent(firstRun)) / scale,
+                leftmostInkX: CGFloat(leftmost) / scale,
+                iconMidX: 0,
+                iconWidth: 0,
+                iconHeight: 0,
+                gap: 0,
+                textHeight: CGFloat(extent(firstRun)) / scale,
+                runCount: runs.count
+            )
+        }
+        guard runs.count >= 2 else { return nil }
         let leading = squareness(runs[0]) <= squareness(runs[runs.count - 1])
         let icon = leading ? runs[0] : runs[runs.count - 1]
         let text = leading ? runs[1] : runs[runs.count - 2]
@@ -371,7 +464,8 @@ final class QuickLinksIconAccessibilityJourneyTests: XCTestCase {
             iconWidth: CGFloat(icon.count) / scale,
             iconHeight: CGFloat(extent(icon)) / scale,
             gap: CGFloat(gap) / scale,
-            textHeight: CGFloat(extent(text)) / scale
+            textHeight: CGFloat(extent(text)) / scale,
+            runCount: runs.count
         )
     }
 }

@@ -122,8 +122,6 @@ jobs:
             SongsChromeJourneyTests/testSectionJumpIsAccessibleAtLargestTextDuoFolded
             SongsChromeJourneyTests/testFilterFieldReadyAfterBackFromSongDetail
             SongsChromeJourneyTests/testFilterFieldIsGlassAtTopAndScrolled
-            SongsChromeJourneyTests/testProgrammaticScrollNeverRestsPartWayThroughTheLargeTitle
-            SongsChromeJourneyTests/testProgrammaticScrollNeverRestsPartWayOnTheLegacyScrollPath
             SongsChromeJourneyTests/testSlowDragsNearTheTopKeepTheTopOfSongsAccessible
             SongsChromeJourneyTests/testSlowDragsNearTheTopKeepTheTopOfSongsAccessibleAtAX5
             SongsChromeJourneyTests/testSlowScrollFromTheTopPinsTheFirstTitleWithoutAJump
@@ -207,6 +205,7 @@ jobs:
             ModalHeaderAccessibilityJourneyTests/testPathsHeaderAtAX5
             MaterialCardAccessibilityJourneyTests/testBandRankingsFloatingBarIsAccessibleAtDefaultSizeAndAX5
             MaterialCardAccessibilityJourneyTests/testBandRankingsFloatingBarIsAccessibleWithReduceTransparencyAtAX5
+            MaterialCardAccessibilityJourneyTests/testCardRowsKeepAccessibilityAcrossPrimaryPages
             PagerCardContrastJourneyTests/testPagerCardKeepsContrastOnTheMaterial
             PagerCardContrastJourneyTests/testPagerCardKeepsContrastOpaqueAndIncreasedContrast
             QuickLinksIconAccessibilityJourneyTests/testSheetInstrumentIconMatchesSymbolRow
@@ -456,6 +455,8 @@ jobs:
             PageToolsSearchFieldJourneyTests/testSongsToolsSitApartFromTheFilterFieldAtAX5
             PageToolsSearchFieldJourneyTests/testLeaderboardsQuickLinksIsOneIconButton
             SongsChromeJourneyTests/testSectionJumpIsAccessibleAtLargestText
+            SongsChromeJourneyTests/testProgrammaticScrollNeverRestsPartWayThroughTheLargeTitle
+            SongsChromeJourneyTests/testProgrammaticScrollNeverRestsPartWayOnTheLegacyScrollPath
             NotificationsPinnedTitleJourneyTests/testPinnedTitleAndRowsAtLargestText
             QuickLinksIconAccessibilityJourneyTests/testMenuInstrumentIconMatchesSymbolRow
             QuickLinksIconAccessibilityJourneyTests/testMenuInstrumentIconMatchesSymbolRowAtAX5

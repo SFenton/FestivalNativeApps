@@ -28,9 +28,14 @@ enum UKProfilePress {
 /// `grouped` drops the card for rows inside a flush group card (the profile's inline Bands
 /// section, owner #596). One button element, spoken as its members and shared song count.
 final class UKPlayerBandRowView: UIControl {
-    private let entry: PlayerBandEntry
+    private var entry: PlayerBandEntry
     private let card: UKCardView?
-    private let onOpen: (AppRoute) -> Void
+    private let identifierOverride: String?
+    private var onOpen: (AppRoute) -> Void
+    private let details = UIStackView()
+    private var lines: [(row: UIStackView, name: UKRowLabel, icons: UIStackView)] = []
+    private let countLabel = UKLabel(style: .caption1)
+    private var cardEdges: (top: NSLayoutConstraint, left: NSLayoutConstraint, bottom: NSLayoutConstraint, right: NSLayoutConstraint)?
 
     /// Creates the row.
     ///
@@ -46,15 +51,15 @@ final class UKPlayerBandRowView: UIControl {
     ) {
         self.entry = entry
         self.onOpen = onOpen
+        identifierOverride = identifier
         card = grouped ? nil : UKCardView(cornerRadius: UKProfileMetrics.rowCornerRadius)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         build(cardInsets: cardInsets)
+        updateValues(previous: [])
         isAccessibilityElement = true
-        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
         accessibilityHint = "Opens band"
         accessibilityTraits = .button
-        accessibilityIdentifier = identifier ?? "fst.player-bands.row.\(entry.id)"
         addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onOpen(self.route)
@@ -69,34 +74,74 @@ final class UKPlayerBandRowView: UIControl {
         .band(bandId: entry.bandId, name: entry.membersLabel, bandType: entry.bandType, teamKey: entry.teamKey)
     }
 
+    /// Rebinds the band's stable card and replaces only the member lines or instruments that changed.
+    ///
+    /// - Parameters:
+    ///   - next: The band whose values and destination replace the previous band's.
+    ///   - cardInsets: New spacing around the standalone card if its column changes.
+    ///   - onOpen: The current navigation action.
+    func update(_ next: PlayerBandEntry, cardInsets: UIEdgeInsets? = nil, onOpen: @escaping (AppRoute) -> Void) {
+        let previous = entry.members
+        entry = next
+        self.onOpen = onOpen
+        if let cardInsets, let cardEdges {
+            cardEdges.top.constant = cardInsets.top
+            cardEdges.left.constant = cardInsets.left
+            cardEdges.bottom.constant = -cardInsets.bottom
+            cardEdges.right.constant = -cardInsets.right
+        }
+        updateValues(previous: previous)
+    }
+
+    private func updateValues(previous: [BandMember]) {
+        while lines.count > entry.members.count { lines.removeLast().row.removeFromSuperview() }
+        for (index, member) in entry.members.enumerated() {
+            if index == lines.count {
+                let name = UKRowLabel()
+                let icons = UIStackView()
+                icons.spacing = 4
+                icons.setContentHuggingPriority(.required, for: .horizontal)
+                icons.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let row = UIStackView(arrangedSubviews: [name, icons])
+                row.spacing = 8
+                row.alignment = .center
+                details.insertArrangedSubview(row, at: index)
+                lines.append((row, name, icons))
+            }
+            let line = lines[index]
+            line.name.text = member.resolvedName
+            if !previous.indices.contains(index) || previous[index].instruments != member.instruments {
+                line.icons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                for instrument in member.chartedInstruments {
+                    line.icons.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
+                }
+            }
+        }
+        countLabel.text = "\(entry.appearanceCount.formatted()) songs together"
+        accessibilityLabel = PlayerBandRow.spokenLabel(entry)
+        accessibilityIdentifier = identifierOverride ?? "fst.player-bands.row.\(entry.id)"
+    }
+
     private func build(cardInsets: UIEdgeInsets) {
         let surface: UIView
         if let card {
             card.isUserInteractionEnabled = false
-            ukPin(card, insets: cardInsets)
+            card.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(card)
+            let top = card.topAnchor.constraint(equalTo: topAnchor, constant: cardInsets.top)
+            let left = card.leadingAnchor.constraint(equalTo: leadingAnchor, constant: cardInsets.left)
+            let bottom = card.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -cardInsets.bottom)
+            let right = card.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -cardInsets.right)
+            cardEdges = (top, left, bottom, right)
+            NSLayoutConstraint.activate([top, left, bottom, right])
             surface = card
         } else {
             surface = self
         }
-        let details = UIStackView()
         details.axis = .vertical
         details.spacing = 8
         details.isUserInteractionEnabled = false
-        for member in entry.members {
-            let name = UKLabel(member.resolvedName, style: .body, lines: 0)
-            let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
-                UKInstrumentIconView($0, size: 22, hidesFromAccessibility: true)
-            })
-            icons.spacing = 4
-            icons.setContentHuggingPriority(.required, for: .horizontal)
-            icons.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let row = UIStackView(arrangedSubviews: [name, icons])
-            row.spacing = 8
-            row.alignment = .center
-            details.addArrangedSubview(row)
-            nameLabels.append(name)
-        }
-        details.addArrangedSubview(UKLabel("\(entry.appearanceCount.formatted()) songs together", style: .caption1))
+        details.addArrangedSubview(countLabel)
         let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
         chevron.tintColor = BrandUIColors.textMuted
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.footnote, weight: .semibold))
@@ -108,15 +153,6 @@ final class UKPlayerBandRowView: UIControl {
         row.isUserInteractionEnabled = false
         surface.ukPin(row, insets: UIEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
         surface.heightAnchor.constraint(greaterThanOrEqualToConstant: UKLeaderboardRowMetrics.minHeight).isActive = true
-        applyLineLimit()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKPlayerBandRowView, _) in self.applyLineLimit() }
-    }
-
-    private var nameLabels: [UKLabel] = []
-
-    private func applyLineLimit() {
-        let lines = 0
-        nameLabels.forEach { $0.numberOfLines = lines }
     }
 
     override var isHighlighted: Bool {

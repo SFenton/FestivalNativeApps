@@ -89,6 +89,31 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
                        "a second search field (the system drawer?)\n\(dump)")
         XCTAssertFalse(entries.contains { $0.identifier == Self.clearID }, "Clear shown while empty\n\(dump)")
 
+        let promptPaint = RecognizedText.recognize(
+            fieldElement, label: "Filter Songs", frame: field.frame
+        )
+        XCTAssertTrue(
+            RecognizedText.showsWhole("Filter Songs", in: promptPaint.text),
+            "Filter Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
+        )
+        #if FST_UIKIT_PORT
+        let inlineActions = [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs")]
+        var actionIndices: [Int] = []
+        for (identifier, label) in inlineActions {
+            let actions = entries.indices.filter { entries[$0].identifier == identifier }
+            XCTAssertEqual(actions.count, 1, "\(label) buttons at \(name)\n\(dump)")
+            let actionIndex = try XCTUnwrap(actions.first)
+            let action = entries[actionIndex]
+            XCTAssertEqual(action.elementType, .button, "\(label) role at \(name)\n\(dump)")
+            XCTAssertEqual(action.label, label, "\(label) name at \(name)\n\(dump)")
+            XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(label) width at \(name)")
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(label) height at \(name)")
+            XCTAssertGreaterThan(actionIndex, index, "\(label) reads before Filter Songs\n\(dump)")
+            actionIndices.append(actionIndex)
+        }
+        XCTAssertEqual(actionIndices, actionIndices.sorted(), "Sort and Filter read out of order\n\(dump)")
+        #endif
+
         // At the bottom, inside the window, read after the bar and the rows above it.
         let frame = field.frame
         XCTAssertGreaterThan(frame.midY, window.midY, "the field \(frame) is not in the bottom half of \(window)")
@@ -143,7 +168,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(typed[typedField].frame.intersection(clearNode.frame).width, 0.5,
                                  "The editable region must not cover the separate Clear Search button")
         #endif
-        // VoiceOver skips unnamed containers; nothing it reads may come between. Images are
+        // VoiceOver skips unnamed containers; nothing named comes between. Images are
         // left out: the iOS snapshot also lists views marked `accessibilityHidden(true)`,
         // such as the decorative magnifier at AX5 (testing/apple/accessibility.md), and the
         // hosted `SongsBottomFilterFieldAccessibilityTests` prove the field exposes no image.
@@ -154,6 +179,25 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             "\(node.elementType.rawValue) id='\(node.identifier)' label='\(node.label)' \(node.frame)"
         }.joined(separator: "\n")
         XCTAssertTrue(between.isEmpty, "between the field and Clear Search:\n\(betweenDump)")
+        #if FST_UIKIT_PORT
+        // R31: Clear Search belongs to the field, so Sort and Filter read after it, in
+        // drawn order (field → Clear Search → Sort → Filter).
+        let after = typed[(clearIndex + 1)...].filter { node in
+            inlineActions.contains { $0.0 == node.identifier }
+        }
+        XCTAssertEqual(after.map(\.identifier), inlineActions.map(\.0),
+                       "Expected Field → Clear Search → Sort → Filter\n\(typedDump)")
+        for (first, second) in zip([clearNode] + after, after) {
+            XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 0.5,
+                                     "\(first.label) \(first.frame) is not drawn before \(second.label) \(second.frame)")
+        }
+        if typeSize == Self.ax5 {
+            for action in after + [clearNode] {
+                XCTAssertEqual(action.frame.width, 44, accuracy: 0.5,
+                               "\(action.label) consumed editing width at AX5: \(action.frame)")
+            }
+        }
+        #endif
         XCTAssertEqual(typed[typedField].value as? String, Self.query, "the field's value")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
 
@@ -182,7 +226,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
                   [Self.fieldID, Self.clearID].contains(element.identifier) else { return true }
             if issue.auditType == .textClipped, element.identifier == Self.fieldID,
                issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
-                // This predictive result does not inspect the query at AX5; the pixel check does.
+                // The actual placeholder and typed query are checked in both Large and AX5.
                 XCTContext.runActivity(named: issue.detailedDescription) { _ in }
                 return true
             }

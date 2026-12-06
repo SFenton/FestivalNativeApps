@@ -81,6 +81,10 @@ final class SongHeaderJourneyTests: XCTestCase {
         SongsUITestSupport.collapseSidebarOnPad(app)
 
         let pinned = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let headerID = identifier.replacingOccurrences(of: ".pinned-title", with: ".header")
+        let header = app.descendants(matching: .any).matching(identifier: headerID).firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        XCTAssertFalse(pinned.exists, "The navigation title must not be a second spoken title at the top")
         let shown = NSPredicate(format: "exists == true AND hittable == true")
         var attempts = 0
         repeat {
@@ -113,5 +117,7 @@ final class SongHeaderJourneyTests: XCTestCase {
         XCTAssertGreaterThan(title.width, 240, "Still capped: \(title) in \(bar.frame)")
         XCTAssertLessThanOrEqual(title.minX - leading, Self.slack, "Room left before the title: \(title)")
         XCTAssertLessThanOrEqual(trailing - title.maxX, Self.slack, "Room left after the title: \(title)")
+        for _ in 0..<5 where pinned.exists { app.swipeDown() }
+        XCTAssertFalse(pinned.exists, "Returning to the song header hides the navigation title again")
     }
 }

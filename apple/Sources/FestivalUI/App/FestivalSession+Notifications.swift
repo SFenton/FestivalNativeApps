@@ -25,6 +25,7 @@ final class NotificationsCenter {
     private(set) var state: NotificationsLoadState = .idle
     private(set) var unreadIds: Set<String> = []
     private var accountId: String?
+    @ObservationIgnored private var requestRevision = 0
     /// The last loaded feed, kept so a Settings › Experimental Ranks change re-projects
     /// it without another read.
     private var loadedItems: [ImprovementNotificationDto] = []
@@ -39,13 +40,14 @@ final class NotificationsCenter {
 
     /// Reload the feed for the given account, replacing any previous account's rows.
     ///
-    /// Rows already loaded for the same account stay visible while the feed
-    /// revalidates (the bell refreshes on selection and the sheet again on open), so
-    /// reopening the sheet, or a cancelled revalidation, never regresses to a spinner.
-    /// A different account clears the previous rows before loading.
+    /// Keep loaded rows during same-account revalidation, and clear them before
+    /// loading a different account. Only the latest request for the current
+    /// selection may update the feed.
     ///
     /// - Parameter session: Shared app session (provides the client and player).
     func refresh(session: FestivalSession) async {
+        guard !Task.isCancelled else { return }
+        requestRevision += 1
         guard let identity = session.selectedPlayer else {
             accountId = nil
             loadedItems = []
@@ -53,6 +55,11 @@ final class NotificationsCenter {
             unreadIds = []
             state = .idle
             return
+        }
+        let request = requestRevision
+        let selection = session.selectionRevision
+        func isCurrentRequest() -> Bool {
+            !Task.isCancelled && request == requestRevision && selection == session.selectionRevision
         }
         let revalidating = accountId == identity.accountId && state == .loaded
         accountId = identity.accountId
@@ -66,8 +73,11 @@ final class NotificationsCenter {
             let payload = try await session.client().playerNotifications(
                 accountId: identity.accountId
             )
+            guard isCurrentRequest() else { return }
             try await session.observe(publicationId: payload.observedPublicationId)
+            guard isCurrentRequest() else { return }
             let catalogSongs = (try? await session.catalog())?.catalog.songs ?? []
+            guard isCurrentRequest() else { return }
             let songs = Dictionary(
                 catalogSongs.map {
                     ($0.songId, NotificationSongInfo(title: $0.title, artist: $0.artist, albumArt: $0.albumArt))
@@ -82,6 +92,7 @@ final class NotificationsCenter {
             state = .loaded
         } catch is CancellationError {
         } catch {
+            guard isCurrentRequest() else { return }
             state = .failed(ServiceIssue(error))
         }
     }

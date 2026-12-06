@@ -10,7 +10,17 @@ class UKHistoryChartViewport: UIView {
     static var axisLabelGap: CGFloat { 4 }
 
     /// Tick text follows the current content size, including accessibility categories.
-    var axisFont: UIFont { UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traitCollection) }
+    var axisFont: UIFont { Self.axisFont(for: traitCollection) }
+
+    /// The axis font at the chart's proposed traits, even before it joins the window.
+    static func axisFont(for traits: UITraitCollection) -> UIFont {
+        UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+    }
+
+    /// The width used by the date placement and axis fitting, rounded out to a whole point.
+    static func labelWidth(_ label: String, font: UIFont) -> CGFloat {
+        ceil((label as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     private let ticker = FrameTicker()
     private(set) var windowDomain = HistoryChartWindow(0..<0)
@@ -23,9 +33,17 @@ class UKHistoryChartViewport: UIView {
     ///   - trailingLabelWidth: Width of the widest trailing tick label.
     /// - Returns: The plot area in the chart's bounds.
     func axisPlotFrame(leadingLabelWidth: CGFloat, trailingLabelWidth: CGFloat) -> CGRect {
+        Self.axisPlotFrame(in: bounds, leadingLabelWidth: leadingLabelWidth,
+                           trailingLabelWidth: trailingLabelWidth, font: axisFont)
+    }
+
+    /// Measures the same plot against proposed bounds and Dynamic Type.
+    static func axisPlotFrame(
+        in bounds: CGRect, leadingLabelWidth: CGFloat, trailingLabelWidth: CGFloat, font: UIFont
+    ) -> CGRect {
         let leading = leadingLabelWidth + Self.axisLabelGap
         let trailing = trailingLabelWidth + Self.axisLabelGap
-        let dateBand = ceil(axisFont.lineHeight) + Self.axisLabelGap
+        let dateBand = ceil(font.lineHeight) + Self.axisLabelGap
         return CGRect(x: leading, y: 0, width: max(0, bounds.width - leading - trailing),
                       height: max(0, bounds.height - dateBand))
     }
@@ -49,7 +67,7 @@ class UKHistoryChartViewport: UIView {
         let attributes: [NSAttributedString.Key: Any] = [.font: axisFont, .foregroundColor: color]
         let strings = dates.map { $0.label as NSString }
         let lefts = HistoryChartWindow.dateLabelLefts(
-            centres: dates.map(\.center), widths: strings.map { ceil($0.size(withAttributes: attributes).width) },
+            centres: dates.map(\.center), widths: dates.map { Self.labelWidth($0.label, font: axisFont) },
             in: bounds, gap: gap
         )
         for (text, left) in zip(strings, lefts) {

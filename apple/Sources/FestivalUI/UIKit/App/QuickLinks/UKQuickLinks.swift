@@ -35,6 +35,7 @@ final class UKQuickLinks {
     private weak var scrollView: UIScrollView?
     private var rect: ((String) -> CGRect?)?
     private var element: ((String) -> NSObject?)?
+    private var viewportTopInset: (() -> CGFloat)?
     private let observations = UKObservationBag()
     private var lastJump = 0
     private let feedback = UISelectionFeedbackGenerator()
@@ -73,10 +74,16 @@ final class UKQuickLinks {
     ///   - rect: A section's frame in the scroll view's content coordinates, or nil while
     ///     it is not laid out.
     ///   - element: A section's accessibility element for the VoiceOver rotor.
-    func attach(to scrollView: UIScrollView, rect: @escaping (String) -> CGRect?, element: ((String) -> NSObject?)? = nil) {
+    ///   - viewportTopInset: Optional live obstruction line in scroll-view viewport coordinates.
+    func attach(
+        to scrollView: UIScrollView, rect: @escaping (String) -> CGRect?,
+        element: ((String) -> NSObject?)? = nil,
+        viewportTopInset: (() -> CGFloat)? = nil
+    ) {
         self.scrollView = scrollView
         self.rect = rect
         self.element = element
+        self.viewportTopInset = viewportTopInset
         scrollView.accessibilityCustomRotors = [rotor()]
         scrollViewDidScroll()
     }
@@ -91,11 +98,11 @@ final class UKQuickLinks {
     /// The page's scroll view moved or resized: reports the viewport and each frame.
     func scrollViewDidScroll() {
         guard let scrollView, let rect else { return }
-        let top = scrollView.adjustedContentInset.top
+        let top = topInset(in: scrollView)
         let viewport = scrollView.bounds.height - top - scrollView.adjustedContentInset.bottom
         controller.reportViewport(height: Double(viewport))
         for section in controller.sections {
-            if let frame = rect(section.id) {
+            if let frame = rect(section.id), frame.height > 0 {
                 let minY = frame.minY - scrollView.contentOffset.y - top
                 controller.report(section.id, frame: QuickLinkFrame(minY: Double(minY), maxY: Double(minY + frame.height)))
             } else {
@@ -122,6 +129,7 @@ final class UKQuickLinks {
         guard serial != lastJump else { return }
         lastJump = serial
         guard let target = controller.jumpTarget else { return }
+        scrollView?.ukScrollReflowIntentDidChange()
         feedback.selectionChanged()
         Task { @MainActor in await self.land(on: target, serial: serial) }
     }
@@ -153,13 +161,21 @@ final class UKQuickLinks {
                 }
             } else if let rect = rect?(target) {
                 // Not measured yet: jump near it so a lazy list builds it.
-                let y = max(-scrollView.adjustedContentInset.top, rect.minY - scrollView.adjustedContentInset.top - CGFloat(controller.activationOffset))
+                let y = max(-scrollView.adjustedContentInset.top, rect.minY - topInset(in: scrollView) - CGFloat(controller.activationOffset))
                 scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
         guard controller.jumpSerial == serial else { return }
         controller.jumpDidSettle()
+    }
+
+    /// The page's live obstruction line, or the adjusted inset when no page override exists.
+    private func topInset(in scrollView: UIScrollView) -> CGFloat {
+        if let proposed = viewportTopInset?(), proposed.isFinite {
+            return max(0, proposed)
+        }
+        return scrollView.adjustedContentInset.top
     }
 
     // MARK: Tool
@@ -172,25 +188,12 @@ final class UKQuickLinks {
 
     private func rebuildItem() {
         let available = controller.isAvailable
-        let active = controller.activeID
-        let sections = controller.sections
         let menuTitle = controller.title
         let value = controller.activeSection?.title ?? ""
         guard available else {
             if item != nil { item = nil; onToolChange?() }
             return
         }
-        let traits = scrollView?.traitCollection ?? UITraitCollection.current
-        let actions: [UIMenuElement] = sections.map { section in
-            let action = UIAction(
-                title: section.accessibilityTitle,
-                image: Self.menuImage(for: section.icon, traits: traits),
-                identifier: nil, state: section.id == active ? .on : .off
-            ) { [weak self] _ in self?.controller.jump(to: section.id) }
-            action.accessibilityIdentifier = "fst.quick-links.item.\(section.id)"
-            return action
-        }
-        let menu = UIMenu(options: [.displayInline, .singleSelection], children: actions)
         sheet = UKPageToolSheet(title: menuTitle) { [weak self] in
             guard let self else { return [] }
             return self.controller.sections.map { section in
@@ -205,7 +208,12 @@ final class UKQuickLinks {
         let created = item == nil
         let valueChanged = item?.accessibilityValue != value
         let bar = item ?? UIBarButtonItem(title: "Quick Links", image: UIImage(systemName: "list.bullet.indent"), target: nil, action: nil)
-        bar.menu = UIMenu(children: [menu])
+        if created {
+            let choices = UIDeferredMenuElement.uncached { [weak self] complete in
+                complete(self?.menuActions() ?? [])
+            }
+            bar.menu = UIMenu(children: [UIMenu(options: [.displayInline, .singleSelection], children: [choices])])
+        }
         bar.preferredMenuElementOrder = .fixed
         bar.tintColor = BrandUIColors.textPrimary
         bar.accessibilityLabel = "Quick Links"
@@ -215,6 +223,20 @@ final class UKQuickLinks {
         item = bar
         // The floating button reads the current section, so it needs the new value.
         if created || valueChanged { onToolChange?() }
+    }
+
+    /// Builds the native menu from the current sections and traits when UIKit opens it.
+    func menuActions() -> [UIAction] {
+        let traits = scrollView?.traitCollection ?? UITraitCollection.current
+        let active = controller.activeID
+        return controller.sections.map { section in
+            let action = UIAction(
+                title: section.accessibilityTitle, image: Self.menuImage(for: section.icon, traits: traits),
+                identifier: nil, state: section.id == active ? .on : .off
+            ) { [weak self] _ in self?.controller.jump(to: section.id) }
+            action.accessibilityIdentifier = "fst.quick-links.item.\(section.id)"
+            return action
+        }
     }
 
     /// Returns the native menu glyph at the same visual weight as the SwiftUI chooser.

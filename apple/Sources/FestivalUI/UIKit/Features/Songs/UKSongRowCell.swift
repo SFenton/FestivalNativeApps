@@ -28,14 +28,14 @@ final class UKRowPulseBorderView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Sets the tone and whether the owning surface permits motion.
-    func configure(tone: ShopStatusTone, cornerRadius: CGFloat, allowsMotion: Bool = true) {
+    func configure(tone: ShopStatusTone?, cornerRadius: CGFloat, allowsMotion: Bool = true) {
         guard tone != self.tone || cornerRadius != radius || allowsMotion != self.allowsMotion else { return }
         self.tone = tone
         radius = cornerRadius
         self.allowsMotion = allowsMotion
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        border.borderColor = Self.color(tone).cgColor
+        border.borderColor = tone.map { Self.color($0).cgColor }
         CATransaction.commit()
         setNeedsLayout()
         replan()
@@ -52,9 +52,15 @@ final class UKRowPulseBorderView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let next = bounds.insetBy(dx: -1, dy: -1)
+        guard border.frame != next || border.cornerRadius != radius + 1 else { return }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songPulseLayout)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        border.frame = bounds.insetBy(dx: -1, dy: -1)
+        border.frame = next
         border.cornerRadius = radius + 1
         CATransaction.commit()
     }
@@ -83,7 +89,9 @@ final class UKRowPulseBorderView: UIView {
         animation.duration = ShopRowPulseBorder.period
         animation.repeatCount = .infinity
         animation.isRemovedOnCompletion = false
-        animation.beginTime = CACurrentMediaTime() - ShopPulseClock.elapsed(period: ShopRowPulseBorder.period, at: Date())
+        animation.beginTime = DecorationFrameClock.beginTime(
+            CACurrentMediaTime() - ShopPulseClock.elapsed(period: ShopRowPulseBorder.period, at: Date())
+        )
         let fps = ShopPulseClock.framesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: fps, preferred: fps)
         border.add(animation, forKey: "pulse")
@@ -94,18 +102,103 @@ final class UKRowPulseBorderView: UIView {
 // MARK: - Cell
 
 /// One Songs row (or Item Shop row): the shared material card with ``UKSongRowView`` in it.
-final class UKSongRowCell: UICollectionViewCell {
+final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     static let reuseIdentifier = "UKSongRowCell"
+
+    struct BindingKey: Equatable {
+        struct SessionState: Equatable {
+            let session: ObjectIdentifier
+            let publicationRevision: Int
+            let selectedPlayer: SelectedPlayerIdentity?
+            let selectedBand: SelectedBandIdentity?
+            let playerScores: [Instrument: PlayerScore]?
+            let playerScoreObservation: Int?
+            let playerLoadState: SelectedPlayerLoadState
+            let bandScore: BandSongPerformanceEntry?
+            let bandScoreObservation: Int?
+            let bandLoadState: SelectedPlayerLoadState
+            let allowsSymbolMotion: Bool
+        }
+
+        let song: Song
+        let instrument: Instrument?
+        let highContrast: Bool
+        let shopHighlight: ShopHighlight?
+        let inShop: Bool
+        let profileChart: Instrument?
+        let catalogueObservation: Int?
+        let metadata: SongMetadataVisibility
+        let fieldOrder: [MetadataField]
+        let invalidScoreLeeway: Double?
+        let overThresholdCharts: Set<Instrument>
+        let showInstrumentIcons: Bool
+        let visibleInstruments: Set<Instrument>
+        let currentSeason: Int?
+        let shopOffer: SongRowShopOffer?
+        let allowsProfilePanel: Bool
+        let profilePanelFoldBand: HingeBand?
+        let allowsArtwork: Bool
+        let showsProfile: Bool
+        let sessionState: SessionState
+        let width: CGFloat
+        let traits: UKRenderedTraitInputs
+
+        @MainActor
+        init(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection) {
+            song = input.song
+            instrument = input.instrument
+            highContrast = input.highContrast
+            shopHighlight = input.shopHighlight
+            inShop = input.inShop
+            profileChart = input.profileChart
+            catalogueObservation = input.catalogueObservation
+            metadata = input.metadata
+            fieldOrder = input.fieldOrder
+            invalidScoreLeeway = input.invalidScoreLeeway
+            overThresholdCharts = input.overThresholdCharts
+            showInstrumentIcons = input.showInstrumentIcons
+            visibleInstruments = input.visibleInstruments
+            currentSeason = input.currentSeason
+            shopOffer = input.shopOffer
+            allowsProfilePanel = input.allowsProfilePanel
+            profilePanelFoldBand = input.profilePanelFoldBand
+            allowsArtwork = input.allowsArtwork
+            showsProfile = input.showsProfile
+            #if DEBUG
+            let allowsSymbolMotion = !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground
+            #else
+            let allowsSymbolMotion = !UKAccessibility.reduceMotion
+            #endif
+            sessionState = SessionState(
+                session: ObjectIdentifier(input.session),
+                publicationRevision: input.session.publicationRevision,
+                selectedPlayer: input.session.selectedPlayer,
+                selectedBand: input.session.selectedBand,
+                playerScores: input.session.selectedPlayerScores[input.song.songId],
+                playerScoreObservation: input.session.selectedPlayerScoreObservation,
+                playerLoadState: input.session.playerLoadState,
+                bandScore: input.session.selectedBandScores[input.song.songId],
+                bandScoreObservation: input.session.selectedBandScoreObservation,
+                bandLoadState: input.session.bandLoadState,
+                allowsSymbolMotion: allowsSymbolMotion
+            )
+            self.width = width
+            self.traits = UKRenderedTraitInputs(traits)
+        }
+    }
 
     let card = UKCardView(cornerRadius: 12)
     let row = UKSongRowView()
-    private let pulse = UKRowPulseBorderView()
+    private var pulse: UKRowPulseBorderView?
     private let contrastRim = UIView()
+    private var fontRefresh: UKFontRefresh?
     private var songId = ""
+    var ukLastBindingKey: BindingKey?
     private let rowProxy = UKRowAccessibilityView()
     private var childProxies: [UKRowAccessibilityView] = []
     private let invalidButton = UIButton(type: .custom)
     private var invalidWarning: InvalidScoreWarning?
+    private lazy var edgeFade = UKPinnedHeaderEdgeFade(maskedView: contentView)
     nonisolated(unsafe) private var voiceOver: NSObjectProtocol?
     /// Opens the song (tap, VoiceOver activate).
     var onOpen: (() -> Void)?
@@ -122,15 +215,32 @@ final class UKSongRowCell: UICollectionViewCell {
         var below: Bool
     }
 
-    var shopLink: ShopLink? { didSet { configureShopLink() } }
+    var shopLink: ShopLink? {
+        didSet {
+            let placementChanged = oldValue?.identifier != shopLink?.identifier
+                || oldValue?.below != shopLink?.below
+            if placementChanged { configureShopLink() }
+            refreshShopLinkAccessibility()
+        }
+    }
     /// Overrides the row element's identifier (`fst.shop.song.<id>` for a navigable Shop row).
-    var rowIdentifierOverride: String?
+    var rowIdentifierOverride: String? {
+        didSet {
+            if rowIdentifierOverride != oldValue { refreshRowAccessibility() }
+        }
+    }
     /// Whether the row opens something (a Shop offer without a catalogue match does not).
-    var rowOpens = true
-    private let bagButton = UIButton(type: .system)
-    private let linkButton = UIButton(type: .system)
+    var rowOpens = true {
+        didSet {
+            if rowOpens != oldValue { refreshRowAccessibility() }
+        }
+    }
+    private var bagButton: UIButton?
+    private var linkButton: UIButton?
     private static let linkHeight: CGFloat = 44
     private static let linkGap: CGFloat = 4
+    /// Height reserved outside the card for an AX Shop link.
+    static let shopLinkBelowHeight = linkHeight + linkGap
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -147,41 +257,16 @@ final class UKSongRowCell: UICollectionViewCell {
         contrastRim.layer.borderColor = BrandUIColors.textPrimary.cgColor
         contrastRim.isUserInteractionEnabled = false
         contrastRim.isHidden = true
-        pulse.isHidden = true
         card.addSubview(contrastRim)
-        card.addSubview(pulse)
         contentView.addSubview(rowProxy)
         invalidButton.isHidden = true
         invalidButton.addAction(UIAction { [weak self] _ in
             if let warning = self?.invalidWarning { self?.onInvalidScore?(warning) }
         }, for: .touchUpInside)
         contentView.addSubview(invalidButton)
-        for button in [bagButton, linkButton] {
-            button.isHidden = true
-            contentView.addSubview(button)
-        }
-        bagButton.setImage(UIImage(systemName: "bag"), for: .normal)
-        bagButton.tintColor = BrandUIColors.textPrimary
-        bagButton.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
-        var linkConfiguration = UIButton.Configuration.plain()
-        linkConfiguration.title = "Open Official Item Shop"
-        linkConfiguration.image = UIImage(systemName: "bag")
-        linkConfiguration.imagePadding = 6
-        linkConfiguration.baseForegroundColor = BrandUIColors.textPrimary
-        linkConfiguration.background.backgroundColor = BrandUIColors.cardBackground
-        linkConfiguration.background.cornerRadius = 12
-        linkConfiguration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UKFont.preferredFont(.body)
-            return outgoing
-        }
-        linkButton.configuration = linkConfiguration
-        linkButton.contentHorizontalAlignment = .leading
-        // The hidden link's title still sits in every row; a fixed-size label there is an
-        // element-less Dynamic Type finding in the Songs audit (#710).
-        linkButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        linkButton.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
         isAccessibilityElement = false
+        accessibilityElementsHidden = false
+        fontRefresh = UKFontRefresh(self) { [weak self] in self?.refreshFonts() }
         voiceOver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.rebuildAccessibility() } }
@@ -200,19 +285,32 @@ final class UKSongRowCell: UICollectionViewCell {
     ///   - input: The row's inputs.
     ///   - width: The cell's width.
     func configure(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil) {
+        let key = BindingKey(input, width: width, traits: traits ?? traitCollection)
         songId = input.song.songId
-        row.configure(input, width: width, traits: traits)
-        if input.shopOffer?.reservesBag == true {
-            bagButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal)
+        if ukBindingDidChange(key) {
+            #if DEBUG
+            let measurement = UIKitLayoutCostProbe.begin(.songCellConfigure)
+            defer { UIKitLayoutCostProbe.end(measurement) }
+            #endif
+            row.configure(input, width: width, traits: traits)
+        } else {
+            row.refreshArtwork(input: input)
         }
         let tone: ShopStatusTone?
         if let offer = input.shopOffer { tone = offer.pulseTone } else { tone = input.inShop ? ShopStatusTone(highlight: input.shopHighlight) : nil }
         if let tone {
+            let pulse = pulse ?? {
+                let view = UKRowPulseBorderView()
+                card.addSubview(view)
+                self.pulse = view
+                return view
+            }()
             pulse.configure(tone: tone, cornerRadius: 12)
             pulse.isHidden = false
             contrastRim.isHidden = true
         } else {
-            pulse.isHidden = true
+            pulse?.configure(tone: nil, cornerRadius: 12)
+            pulse?.isHidden = true
             contrastRim.isHidden = !input.highContrast
         }
         setNeedsLayout()
@@ -220,46 +318,125 @@ final class UKSongRowCell: UICollectionViewCell {
     }
 
     override func prepareForReuse() {
+        pulse?.configure(tone: nil, cornerRadius: 12)
+        pulse?.isHidden = true
         super.prepareForReuse()
         onOpen = nil
         onInvalidScore = nil
         shopLink = nil
         rowIdentifierOverride = nil
         rowOpens = true
+        updateSectionFade(frame: .zero, edge: nil, visibleTop: 0, fadeDepth: 0)
     }
 
     private func configureShopLink() {
-        bagButton.isHidden = shopLink == nil || shopLink?.below == true
-        linkButton.isHidden = shopLink?.below != true
+        if let link = shopLink {
+            if link.below && linkButton == nil {
+                let button = makeShopButton()
+                var config = UIButton.Configuration.plain()
+                config.title = "Open Official Item Shop"
+                config.image = UIImage(systemName: "bag")
+                config.imagePadding = 6
+                config.baseForegroundColor = BrandUIColors.textPrimary
+                config.background.backgroundColor = BrandUIColors.cardBackground
+                config.background.cornerRadius = 12
+                config.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
+                button.configuration = config
+                button.contentHorizontalAlignment = .leading
+                button.titleLabel?.adjustsFontForContentSizeCategory = true
+                linkButton = button
+            } else if !link.below && bagButton == nil {
+                let button = makeShopButton()
+                button.setImage(UIImage(systemName: "bag"), for: .normal)
+                button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal)
+                button.tintColor = BrandUIColors.textPrimary
+                bagButton = button
+            }
+        }
+        bagButton?.isHidden = shopLink == nil || shopLink?.below == true
+        linkButton?.isHidden = shopLink?.below != true
         setNeedsLayout()
+    }
+
+    private func makeShopButton() -> UIButton {
+        let button = UIButton(type: .system)
+        button.addAction(UIAction { [weak self] _ in self?.shopLink?.action() }, for: .touchUpInside)
+        contentView.addSubview(button)
+        return button
+    }
+
+    private func refreshFonts() {
+        if let bagButton {
+            bagButton.setPreferredSymbolConfiguration(
+                UIImage.SymbolConfiguration(font: UKFont.font(.body)), forImageIn: .normal
+            )
+        }
+        if let linkButton, var configuration = linkButton.configuration {
+            configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
+            linkButton.configuration = configuration
+            linkButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        }
     }
 
     // MARK: Layout
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.songCellPreferredHeight)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
+        let below = shopLink?.below == true ? Self.shopLinkBelowHeight : 0
         attributes.size.height = row.height(forWidth: layoutAttributes.size.width) + below
+        #if DEBUG
+        if abs(attributes.size.height - layoutAttributes.size.height) < 0.5 {
+            UIKitLayoutCostProbe.record(.songPreferredHeightMatch)
+        }
+        #endif
         return attributes
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let below = shopLink?.below == true ? Self.linkGap + Self.linkHeight : 0
+        edgeFade.layout()
+        let below = shopLink?.below == true ? Self.shopLinkBelowHeight : 0
         card.frame = CGRect(x: 0, y: 0, width: contentView.bounds.width, height: contentView.bounds.height - below)
         row.frame = card.bounds
         row.layoutIfNeeded()
         if let slot = row.bagSlotFrame, shopLink?.below != true {
             let center = row.convert(CGPoint(x: slot.midX, y: slot.midY), to: contentView)
-            bagButton.frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
+            bagButton?.frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         }
         if below > 0 {
-            linkButton.frame = CGRect(x: 0, y: card.frame.maxY + Self.linkGap, width: contentView.bounds.width, height: Self.linkHeight)
+            linkButton?.frame = CGRect(x: 0, y: card.frame.maxY + Self.linkGap, width: contentView.bounds.width, height: Self.linkHeight)
         }
         contrastRim.frame = card.bounds
-        pulse.frame = card.bounds
+        if pulse?.isHidden == false, pulse?.frame != card.bounds {
+            pulse?.frame = card.bounds
+        }
         rebuildAccessibility()
     }
+
+    /// Applies the shared pinned-heading fade to this row without masking the native
+    /// supplementary header itself.
+    func updateSectionFade(frame: CGRect, edge: CGFloat?, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        guard let edge else {
+            edgeFade.updateRow(top: 0, edge: nil, depth: 0)
+            accessibilityElementsHidden = false
+            return
+        }
+        edgeFade.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
+        accessibilityElementsHidden = PinnedHeaderEdgeFade.hiddenInCut(
+            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        )
+    }
+
+    #if DEBUG
+    /// Number of Core Animation writes issued by the row fade.
+    var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    /// Number of complete accessibility-tree rebuilds.
+    private(set) var debugAccessibilityRebuildCount = 0
+    #endif
 
     // MARK: Accessibility
 
@@ -268,12 +445,11 @@ final class UKSongRowCell: UICollectionViewCell {
     /// button and the profile cards.
     private func rebuildAccessibility() {
         guard row.input != nil else { return }
+        #if DEBUG
+        debugAccessibilityRebuildCount += 1
+        #endif
         let voiceOver = UIAccessibility.isVoiceOverRunning
-        rowProxy.set(
-            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
-            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
-        )
-        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+        refreshRowAccessibility()
         var specs: [(String, String, CGRect, UIAccessibilityTraits)] = []
         if !voiceOver {
             for child in row.childElements(songId: songId) {
@@ -311,8 +487,21 @@ final class UKSongRowCell: UICollectionViewCell {
             invalidButton.isHidden = true
             invalidButton.isAccessibilityElement = false
         }
-        if let link = shopLink {
-            let button = link.below ? linkButton : bagButton
+        refreshShopLinkAccessibility()
+    }
+
+    private func refreshRowAccessibility() {
+        guard row.input != nil else { return }
+        rowProxy.set(
+            identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
+            label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
+        )
+        rowProxy.onActivate = { [weak self] in self?.onOpen?() }
+    }
+
+    private func refreshShopLinkAccessibility() {
+        guard row.input != nil else { return }
+        if let link = shopLink, let button = link.below ? linkButton : bagButton {
             button.isAccessibilityElement = true
             button.accessibilityIdentifier = link.identifier
             button.accessibilityLabel = link.label

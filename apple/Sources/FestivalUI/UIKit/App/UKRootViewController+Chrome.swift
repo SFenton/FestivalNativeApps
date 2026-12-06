@@ -3,10 +3,51 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+#if DEBUG
+@MainActor
+private final class UKDrawerUITestActionGate {
+    static let shared = UKDrawerUITestActionGate()
+    static let releaseNotification = "com.festival.debug.drawer-action.release"
+
+    private var pending: (() -> Void)?
+    private var observesRelease = false
+
+    /// Queues one real drawer action until the UI test has finished the native tap.
+    func queue(_ action: @escaping () -> Void) {
+        if !observesRelease {
+            observesRelease = true
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+                Task { @MainActor in UKDrawerUITestActionGate.shared.release() }
+            }, Self.releaseNotification as CFString, nil, .deliverImmediately)
+        }
+        pending = action
+    }
+
+    /// Releases the action after a bounded lead that lets compositor capture start.
+    private func release() {
+        guard let action = pending else { return }
+        pending = nil
+        let raw = ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_DELAY"]
+        guard let delay = raw.flatMap(Double.init), delay.isFinite, delay > 0 else {
+            action()
+            return
+        }
+        let nanoseconds = UInt64(min(delay, 2) * 1_000_000_000)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            action()
+        }
+    }
+}
+#endif
+
 // MARK: - Chrome actions
 
 extension UKRootViewController: UKChromeActions {
-    func chromeOpenDrawer() { openDrawer() }
+    func chromeOpenDrawer() {
+        performDrawerUIAction { [weak self] in self?.openDrawer() }
+    }
     func chromeOpenNotifications() { presentNotifications(revealsRouteWithDismissal: !floatsPageTools) }
     func chromePressProfile() { pressProfileButton() }
     var chromeSession: FestivalSession { session }
@@ -19,7 +60,6 @@ extension UKRootViewController: UKChromeActions {
 // MARK: - Installing and refreshing
 
 nonisolated(unsafe) private var accountOnlyKey: UInt8 = 0
-nonisolated(unsafe) private var pinnedRailItemsKey: UInt8 = 0
 
 extension UKRootViewController {
     /// Whether page tools float above the tab bar in this window.
@@ -44,19 +84,73 @@ extension UKRootViewController {
         let floating = floatsPageTools && !(provider?.ukToolsStayInBar ?? false)
         let pinned = provider?.ukPinnedBarItems ?? []
         let vertical = layout.sectionChrome.isVerticalBar
-        placeLeadingRailItems(vertical ? pinned : [], on: page)
         return (vertical ? [] : pinned) + (floating ? [] : tools(of: page).map(\.item))
     }
 
     /// Rail actions supplement native Back or follow an explicit split Back/Close.
     private func placeLeadingRailItems(_ items: [UIBarButtonItem], on page: UIViewController) {
-        let bar = page.navigationItem
-        let previous = objc_getAssociatedObject(bar, &pinnedRailItemsKey) as? [UIBarButtonItem] ?? []
-        guard !items.isEmpty || !previous.isEmpty else { return }
-        let leading = (bar.leftBarButtonItems ?? []).filter { item in !previous.contains { $0 === item } }
-        if leading.isEmpty { bar.leftItemsSupplementBackButton = !items.isEmpty }
-        bar.leftBarButtonItems = leading + items
-        objc_setAssociatedObject(bar, &pinnedRailItemsKey, items.isEmpty ? nil : items, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        UKRootChrome.installLeadingRailItems(items, on: page)
+    }
+
+    /// The one action group for the visible pages. When both panes offer the same
+    /// tool, its frontmost instance acts on the detail rather than the list behind it.
+    private func chromeItems(for stack: UKSectionStack) -> [UIBarButtonItem] {
+        var identifiers: Set<String> = []
+        let visible = stack.chromePages.flatMap { barTools(of: $0) }
+        let unique = visible.reversed().filter { item in
+            let key: String
+            if let identifier = item.accessibilityIdentifier, !identifier.isEmpty {
+                key = "accessibility:\(identifier)"
+            } else if #available(iOS 26.0, *), let identifier = item.identifier {
+                key = "system:\(identifier)"
+            } else {
+                key = "object:\(ObjectIdentifier(item))"
+            }
+            return identifiers.insert(key).inserted
+        }
+        return Array(unique.reversed())
+    }
+
+    /// The one leading group for the display-edge item. Split close transitions keep the
+    /// outgoing detail owner long enough to adopt this same final plan.
+    private func leadingRailItems(for stack: UKSectionStack) -> [UIBarButtonItem] {
+        guard layout.sectionChrome.isVerticalBar else { return [] }
+        var identifiers: Set<String> = []
+        let visible = stack.chromePages.flatMap { page in
+            (page as? UKPageToolsProviding)?.ukPinnedBarItems ?? []
+        }
+        return Array(visible.reversed().filter { item in
+            let key = item.accessibilityIdentifier ?? item.title ?? "\(ObjectIdentifier(item))"
+            return identifiers.insert(key).inserted
+        }.reversed())
+    }
+
+    /// Installs one window-chrome plan for a section stack. During a side-by-side split,
+    /// the trailing page is the native display-edge owner; the placeholder can own Settings.
+    func refreshChrome(for stack: UKSectionStack) {
+        guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
+        if chromeOwners.object(forKey: stack) !== owner {
+            for page in stack.chromeManagedPages where page !== owner {
+                UKRootChrome.clear(on: page)
+            }
+        }
+        placeLeadingRailItems(leadingRailItems(for: stack), on: owner)
+        let provider = windowPage as? UKPageToolsProviding
+        UKRootChrome.install(
+            on: owner, actions: self, drawer: stack.chromeShowsDrawer,
+            pageItems: chromeItems(for: stack),
+            forwardsPageItems: stack.showsSideBySidePages,
+            showsNotifications: provider?.ukShowsNotifications ?? true
+        )
+        chromeOwners.setObject(owner, forKey: stack)
+        chromeControllers.add(owner)
+    }
+
+    /// The stack that contains a controller, including before a child has entered the
+    /// UIKit parent hierarchy.
+    private func stack(containing controller: UIViewController) -> UKSectionStack? {
+        if let stack = controller.ukSectionStack { return stack }
+        return stacks.values.first { $0.owns(controller) }
     }
 
     /// Floats the front page's tools above the tab bar, or clears the row.
@@ -123,34 +217,50 @@ extension UKRootViewController {
     ///
     /// - Parameter controller: The section root screen.
     func installRootChrome(on controller: UIViewController) {
+        chromeControllers.add(controller)
+        if let stack = stack(containing: controller) {
+            refreshChrome(for: stack)
+            return
+        }
         let provider = controller as? UKPageToolsProviding
+        placeLeadingRailItems(
+            layout.sectionChrome.isVerticalBar ? provider?.ukPinnedBarItems ?? [] : [],
+            on: controller
+        )
         UKRootChrome.install(
             on: controller, actions: self, drawer: true,
             pageItems: barTools(of: controller),
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
-        chromeControllers.add(controller)
     }
 
     /// The account group (and the page's tools) on a pushed page.
     ///
     /// - Parameter controller: The page.
     func installAccountChrome(on controller: UIViewController) {
+        chromeControllers.add(controller)
+        if let stack = stack(containing: controller) {
+            refreshChrome(for: stack)
+            return
+        }
         let provider = controller as? UKPageToolsProviding
-        let showsAccount = controller.ukSplitPane != .trailing || controller.ukSectionStack?.showsAccountInTrailingPane == true
+        placeLeadingRailItems(
+            layout.sectionChrome.isVerticalBar ? provider?.ukPinnedBarItems ?? [] : [],
+            on: controller
+        )
         UKRootChrome.install(
             on: controller, actions: self, drawer: false,
             pageItems: barTools(of: controller),
-            showsAccount: showsAccount,
             showsNotifications: provider?.ukShowsNotifications ?? true
         )
         objc_setAssociatedObject(controller, &accountOnlyKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        chromeControllers.add(controller)
     }
 
     /// Rebuilds every installed bar (a profile change, a fold, a new unread count).
     func refreshChrome() {
+        for stack in stacks.values where stack.isViewLoaded { refreshChrome(for: stack) }
         for controller in chromeControllers.allObjects {
+            guard stack(containing: controller) == nil else { continue }
             if objc_getAssociatedObject(controller, &accountOnlyKey) as? Bool == true {
                 installAccountChrome(on: controller)
             } else if controller === searchController, !tabsSearchAsTab {
@@ -170,9 +280,10 @@ extension UKRootViewController {
         refreshChrome()
     }
 
-    /// The bell's refresh (`NotificationsButton`): the unread count follows the selection.
+    /// Refresh the bell on selection, a new publication, or a return from the background.
     func refreshNotifications() {
         _ = session.selectionRevision
+        _ = session.publicationRevision
         let enabled = UserDefaults.standard.object(forKey: ExperimentalRanks.storageKey) as? Bool
             ?? ExperimentalRanks.defaultValue
         let center = session.notificationsCenter
@@ -185,6 +296,27 @@ extension UKRootViewController {
     }
 
     // MARK: Drawer
+
+    /// Lets a rendered journey gate a real drawer action until its native tap returns;
+    /// normal launches run immediately.
+    private func performDrawerUIAction(_ action: @escaping () -> Void) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_GATE"] == "1" {
+            UKDrawerUITestActionGate.shared.queue(action)
+            return
+        }
+        if let raw = ProcessInfo.processInfo.environment["FST_UI_TEST_DRAWER_ACTION_DELAY"],
+           let delay = Double(raw), delay.isFinite, delay > 0 {
+            let nanoseconds = UInt64(min(delay, 2) * 1_000_000_000)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                action()
+            }
+            return
+        }
+        #endif
+        action()
+    }
 
     /// Opens the drawer (iPhone) or flyout (iPad regular width, Duo).
     ///
@@ -208,7 +340,10 @@ extension UKRootViewController {
             closesOnEscape: flyout || layout.pose != .standard,
             footerScrolls: flyout || layout.pose != .standard, slides: !reduce,
             onIntent: { [weak self] intent in self?.handleDrawer(intent) },
-            onClose: { [weak self] in self?.dismissDrawer() },
+            onClose: { [weak self] in
+                self?.performDrawerUIAction { [weak self] in self?.dismissDrawer() }
+            },
+            onReopen: { [weak self] in self?.openDrawer() },
             onDismissed: { [weak self] in self?.drawerDismissed() }
         )
         addChild(panel)
@@ -228,7 +363,7 @@ extension UKRootViewController {
     /// Closes the drawer without choosing a destination (Close, scrim, Escape, VoiceOver
     /// escape): focus returns to the button that opened it.
     func dismissDrawer() {
-        guard let panel = drawer else { return }
+        guard let panel = drawer, !panel.isClosing else { return }
         panel.animateOut()
         shellState.drawerPresented = false
         tabs.view.accessibilityElementsHidden = false
@@ -267,11 +402,18 @@ extension UKRootViewController {
         switch intent {
         case let .push(route):
             if searchActive { perform(.closeSearch) }
-            stacks[selected]?.push(route)
+            openRoute(route)
         case let .select(section):
             if searchActive { perform(.closeSearch) }
-            if selected != section { selectSection(section); syncAfterSelect() }
-            stacks[section]?.popToRoot(animated: false)
+            if section == .shop {
+                openRoute(.shop)
+            } else {
+                if selected != section {
+                    let selection = selectSection(section)
+                    syncAfterSelect(resetDeparting: selection)
+                }
+                stacks[section]?.popToRoot(animated: false)
+            }
         case .chooseProfile:
             presentProfile()
         case .deselectProfile:
@@ -281,9 +423,12 @@ extension UKRootViewController {
         }
     }
 
-    private func syncAfterSelect() {
+    private func syncAfterSelect(resetDeparting selection: UKSectionSelection? = nil) {
         shellState.selectedSection = selected
         syncTabSelection()
+        if let departing = selection?.resetAfterSelection {
+            stacks[departing]?.popToRoot(animated: false)
+        }
     }
 }
 #endif

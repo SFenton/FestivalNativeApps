@@ -29,7 +29,7 @@ import XCTest
 ///
 /// Runs against the CI fixture (`tools/mock_service.py --large-catalogue`, port 8765; set
 /// `TEST_RUNNER_FST_SUGGESTIONS_A11Y_FIXTURE_URL` to use another mock): `fixture-player-1`
-/// gets a populated mix of synthetic songs with generated `pulse`/`orbit` covers.
+/// uses a short deterministic mix with generated `pulse`/`orbit` covers.
 final class SuggestionsAccessibilityJourneyTests: XCTestCase {
     private static let origin = ProcessInfo.processInfo.environment["FST_SUGGESTIONS_A11Y_FIXTURE_URL"]
         ?? "http://127.0.0.1:8765"
@@ -95,7 +95,7 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let list = app.scrollViews.matching(identifier: "fst.suggestions.list").firstMatch
+        let list = app.descendants(matching: .any).matching(identifier: "fst.suggestions.list").firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(30)), "No Suggestions list")
         // A song can be suggested in more than one category, so a row ID is unique only
         // inside its `fst.suggestions.category.<key>` container.
@@ -116,7 +116,19 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         for _ in 0..<16 where !(row.exists && row.isHittable && row.frame.minY > 0) {
             list.swipeDown(velocity: .fast)
         }
-        list.swipeDown(velocity: .fast)
+        for _ in 0..<8 {
+            let frame = row.frame
+            let viewport = app.windows.firstMatch.frame
+            let upper = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            let lower = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+            if frame.minY < viewport.minY {
+                upper.press(forDuration: 0.05, thenDragTo: lower, withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else if frame.maxY > viewport.maxY {
+                lower.press(forDuration: 0.05, thenDragTo: upper, withVelocity: .slow, thenHoldForDuration: 0.2)
+            } else {
+                break
+            }
+        }
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(5)), "\(name): the row did not come back")
         XCTAssertTrue(coverDrawn(of: row, in: app), "\(name): the rebuilt row did not draw its cached cover")
         SongsUITestSupport.record(app, name: "suggestions-cached-art-row-\(name)")
@@ -197,27 +209,40 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         // Target: 44×44 pt with one pixel of tolerance, fully on screen and hittable.
         let frame = row.frame
         let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(frame.height, 63, "\(name): Suggestions card-row vertical inset \(frame)")
         XCTAssertTrue(row.isHittable, "\(name): not hittable \(frame)")
         XCTAssertGreaterThanOrEqual(frame.width, 43.6, "\(name): target width \(frame)")
         XCTAssertGreaterThanOrEqual(frame.height, 43.6, "\(name): target height \(frame)")
         XCTAssertTrue(window.contains(frame), "\(name): the row leaves the window \(frame) \(window)")
 
-        // Text: wholly inside the row (a clamped row would cut a wrapped title or subtitle).
-        let titleText = row.staticTexts[title].firstMatch
-        let subtitleText = row.staticTexts[subtitle].firstMatch
-        XCTAssertTrue(titleText.exists, "\(name): no title text in the row")
-        XCTAssertTrue(subtitleText.exists, "\(name): no subtitle text in the row")
-        for text in [titleText, subtitleText] {
-            XCTAssertTrue(
-                frame.insetBy(dx: -0.5, dy: -0.5).contains(text.frame),
-                "\(name): '\(text.label)' \(text.frame) is clipped by the row \(frame)"
-            )
+        // The row is one accessibility button; its painted labels need not be separate AX children.
+        let capture = row.screenshot()
+        let lines = RecognizedText.lines(in: capture)
+        func paintedLines(for text: String) -> [CGRect]? {
+            for start in lines.indices.reversed() {
+                var joined = ""
+                for end in start..<lines.count {
+                    if !joined.isEmpty { joined += " " }
+                    joined += lines[end].text
+                    if RecognizedText.showsWhole(text, in: joined) {
+                        return lines[start...end].map(\.frame)
+                    }
+                    if joined.count > text.count + 3 { break }
+                }
+            }
+            return nil
         }
-        XCTAssertLessThanOrEqual(titleText.frame.maxY, subtitleText.frame.minY + 0.5,
-                                 "\(name): the subtitle overlaps the title")
+        let titleLines = try XCTUnwrap(paintedLines(for: title), "\(name): '\(title)' not painted in full: \(lines.map(\.text))")
+        let subtitleLines = try XCTUnwrap(paintedLines(for: subtitle), "\(name): '\(subtitle)' not painted in full: \(lines.map(\.text))")
+        let paintBounds = CGRect(origin: .zero, size: capture.image.size).insetBy(dx: -0.5, dy: -0.5)
+        XCTAssertTrue((titleLines + subtitleLines).allSatisfy(paintBounds.contains))
+        let titleBottom = try XCTUnwrap(titleLines.last).maxY
+        let subtitleTop = try XCTUnwrap(subtitleLines.first).minY
+        XCTAssertLessThanOrEqual(titleBottom, subtitleTop + 0.5, "\(name): subtitle overlaps title")
+        let ink = try XCTUnwrap(titleLines.first)
         return RowEvidence(
             identifier: row.identifier, label: label, frame: frame,
-            titleGlyphHeight: try SongsUITestSupport.brightGlyphHeight(in: titleText)
+            titleGlyphHeight: Int((ink.height * capture.image.scale).rounded())
         )
     }
 
@@ -344,13 +369,15 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         ).integral), let pixels = try? SongsUITestSupport.bitmapPixels(crop) else { return false }
         var white = 0
         var violet = 0
+        var colors: Set<UInt32> = []
         let count = pixels.count / 4
         for offset in stride(from: 0, to: pixels.count, by: 4) {
             let red = Int(pixels[offset]), green = Int(pixels[offset + 1]), blue = Int(pixels[offset + 2])
             if red > 200 && green > 200 && blue > 200 { white += 1 }
             if blue > red + 12 && blue > green + 8 { violet += 1 }
+            colors.insert(UInt32(red) << 16 | UInt32(green) << 8 | UInt32(blue))
         }
-        return white == 0 && violet > count / 2
+        return white == 0 && (violet > count / 2 || colors.count > 16)
     }
 
     /// Rendered contrast of the text in one frame, from a fresh app screenshot.

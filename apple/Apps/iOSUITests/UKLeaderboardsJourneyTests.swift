@@ -22,7 +22,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     @MainActor
     private func launch(tab: String? = nil, route: String? = nil, size: String? = nil) -> XCUIApplication {
         var env = [
-            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
         ]
         if let tab { env["FST_DEBUG_TAB"] = tab }
@@ -42,7 +42,902 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The native instrument menu still exposes readable and operable choices at AX5.
+    @MainActor
+    func testPhysicalDuoFullRankingsInstrumentChoicesAtAX5() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_ROUTE": "fullRankings:Solo_Guitar",
+            "FST_DEBUG_FLAT_BACKDROP": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", Self.ax5,
+                                "-fst.settings.showLead", "YES", "-fst.settings.showDrums", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi / 2) < 0.05
+                && instrument.isHittable
+        }, "Expected a visible instrument picker in the physical book window")
+        try selectInstrument(.bass, in: app, atAX5: true)
+    }
+
+    /// Observe the real split board while its first response is held, then on reveal and Back.
+    @MainActor
+    func testPhysicalDuoFullRankingsFirstLoadAndBack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a physical iPhone Duo simulator"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi / 2
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_FLAT_BACKDROP": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.settings.showLead", "YES", "-fst.settings.showDrums", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let selection = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi / 2) < 0.05
+                && selection.isHittable
+        }, "Expected the overview on the 951 × 669 pt physical book window")
+        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings"))
+        let title = heading.firstMatch
+        let contentHeading = element("fst.full-rankings.title", in: app)
+        let collection = app.collectionViews["fst.full-rankings.rows"]
+        let count = element("fst.full-rankings.ranked-count", in: app)
+        let back = app.buttons[SplitBandUITestSupport.rootBackID]
+        let spinner = app.activityIndicators["fst.full-rankings.loading"]
+        try await Self.setFullRankingsHold("hold")
+        addTeardownBlock { try await Self.setFullRankingsHold("release") }
+        selection.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        XCTAssertTrue(spinner.waitForExistence(timeout: 8))
+        recordRankingsChrome(in: app, phase: "loading")
+        XCTAssertFalse(count.exists, "The result is still held")
+        XCTAssertTrue(title.isHittable, "The rail's native page title should identify the held board")
+        XCTAssertEqual(heading.count, 1)
+        let loadingTitleFrame = title.frame
+        XCTAssertTrue(back.isHittable)
+        XCTAssertEqual(back.label, "Back")
+        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists, "Back owns the rail while the detail is open")
+
+        try await Self.setFullRankingsHold("release")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { count.isHittable && title.isHittable && !spinner.exists })
+        recordRankingsChrome(in: app, phase: "loaded")
+        XCTAssertEqual(heading.count, 1)
+        XCTAssertFalse(contentHeading.exists, "The board must not add a second title on the rail")
+        XCTAssertEqual(title.frame.midX, loadingTitleFrame.midX, accuracy: 1)
+        XCTAssertEqual(title.frame.midY, loadingTitleFrame.midY, accuracy: 1)
+        XCTAssertLessThan(title.frame.maxY, count.frame.minY)
+
+        collection.swipeUp()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !count.isHittable })
+        try assertPaintedTrailingTitle(title, phase: "scrolled", in: app)
+        XCTAssertEqual(heading.count, 1)
+        XCTAssertTrue(back.isHittable)
+        recordRankingsChrome(in: app, phase: "scrolled")
+        collection.swipeDown()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { title.isHittable && count.isHittable })
+        try assertPaintedTrailingTitle(title, phase: "returned-to-top", in: app)
+        XCTAssertEqual(heading.count, 1)
+
+        try selectInstrument(.drums, in: app, atAX5: false)
+        let drumsTitle = app.staticTexts["Drums Rankings"]
+        XCTAssertTrue(count.isHittable)
+        XCTAssertFalse(title.exists)
+        XCTAssertFalse(contentHeading.exists)
+
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(SplitBandUITestSupport.nearMisses[0]).tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+        XCTAssertTrue(selection.isHittable && !selection.isSelected)
+        XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
+        XCTAssertFalse(drumsTitle.exists)
+        recordRankingsChrome(in: app, phase: "back")
+    }
+
+    /// Repeated real Back cycles keep one native rail identity while Lead, Bass, band and
+    /// selected-Compete details open and close in the unfolded Duo.
+    @MainActor
+    func testPhysicalDuoPaneAnimatesAndRailActionsRemainReachableAcrossBoards() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on an unfolded iPhone Duo simulator with the loopback fixture"
+        )
+        XCTAssertFalse(
+            UIAccessibility.isReduceMotionEnabled,
+            "Run the motion evidence with system and app Reduce Motion off"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_DEBUG_TAB": "leaderboards",
+            "FST_DEBUG_FLAT_BACKDROP": "1",
+            "FST_DEBUG_SPLIT_ANIMATION_TRACE": "1",
+        ])
+        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+        }, "Expected the real unfolded Duo inner landscape window: \(window.frame)")
+
+        func traceFields(_ raw: String) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: raw.split(separator: ";").compactMap { value in
+                let pair = value.split(separator: "=", maxSplits: 1)
+                return pair.count == 2 ? (String(pair[0]), String(pair[1])) : nil
+            })
+        }
+        let probe = element("fst.debug.split-animation-trace", in: app)
+        XCTAssertTrue(probe.waitForExistence(timeout: 10), "The pane/rail presentation trace is absent")
+        func generation() -> Int {
+            let fields = traceFields(probe.value as? String ?? "")
+            return Int(fields["generation"] ?? "") ?? -1
+        }
+        func waitForTrace(after previous: Int, route: String, edge: String) throws -> String {
+            var result = ""
+            let settled = FeedbackJourney.waitUntil(timeout: 12) {
+                let raw = probe.value as? String ?? ""
+                let fields = traceFields(raw)
+                guard Int(fields["generation"] ?? "") ?? -1 > previous,
+                      fields["state"] == "settled" else { return false }
+                result = raw
+                return true
+            }
+            let attachment = XCTAttachment(string: result)
+            attachment.name = "duo-rail-\(route)-\(edge)-presentation"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertTrue(settled, "\(route) \(edge): no settled rail presentation trace: \(result)")
+            return result
+        }
+        func assertPaneAnimated(_ raw: String, route: String, edge: String) {
+            let fields = traceFields(raw)
+            XCTAssertEqual(fields["format"], "split-presentation-v2")
+            XCTAssertEqual(
+                Float(fields["target-trailing-opacity"] ?? ""),
+                edge == "open" ? 1 : 0,
+                "\(route) \(edge): wrong trailing pane opacity target"
+            )
+            let opacities = (fields["trailing-opacity-samples"] ?? "")
+                .split(separator: "|")
+                .compactMap { sample -> Float? in
+                    let pair = sample.split(separator: "@", maxSplits: 1)
+                    guard pair.count == 2 else { return nil }
+                    return Float(pair[1])
+                }
+                .filter { $0 > 0 && $0 < 1 }
+            XCTAssertGreaterThanOrEqual(
+                opacities.count, 2,
+                "\(route) \(edge): no intermediate trailing pane opacity: \(raw)"
+            )
+        }
+        struct RailCycle {
+            let route: String
+            let action: String
+            let contextual: String
+            let section: String?
+        }
+        let cycles = [
+            RailCycle(
+                route: "lead-full", action: "fst.leaderboards.card.Solo_Guitar.view-all",
+                contextual: "fst.full-rankings.instrument-menu", section: nil
+            ),
+            RailCycle(
+                route: "bass-full", action: "fst.leaderboards.card.Solo_Bass.view-all",
+                contextual: "fst.full-rankings.instrument-menu", section: nil
+            ),
+            RailCycle(
+                route: "duets-band", action: "fst.leaderboards.band-card.Band_Duets.view-all",
+                contextual: "fst.band-rankings.band-type-menu", section: nil
+            ),
+            RailCycle(
+                route: "compete-lead", action: "fst.compete.leaderboard-card.Solo_Guitar.view-all",
+                contextual: "fst.full-rankings.instrument-menu", section: "fst.tab.compete"
+            ),
+        ]
+        for cycle in cycles {
+            if let section = cycle.section {
+                let tab = app.descendants(matching: .any)[section]
+                XCTAssertTrue(tab.waitForExistence(timeout: 10), "Missing Compete tab")
+                tab.tap()
+            }
+            let action = app.buttons[cycle.action]
+            for _ in 0..<15 where !(action.exists && action.isHittable) { app.swipeUp() }
+            XCTAssertTrue(action.isHittable, "\(cycle.route): opener did not become visible")
+            let openingGeneration = generation()
+            action.tap()
+            XCTAssertTrue(
+                SplitBandUITestSupport.waitForPane(app, open: true),
+                "\(cycle.route): split did not open"
+            )
+            let opening = try waitForTrace(after: openingGeneration, route: cycle.route, edge: "open")
+            assertPaneAnimated(opening, route: cycle.route, edge: "open")
+            let back = app.buttons[SplitBandUITestSupport.rootBackID]
+            let contextual = app.buttons[cycle.contextual]
+            let profile = app.buttons["fst.shell.profile"]
+            XCTAssertTrue(back.isHittable, "\(cycle.route): Back is not operable")
+            XCTAssertTrue(profile.isHittable, "\(cycle.route): profile left the rail")
+            XCTAssertTrue(contextual.isHittable, "\(cycle.route): contextual action left the rail")
+            for control in [back, profile, contextual] {
+                XCTAssertGreaterThanOrEqual(control.frame.width, 43.5)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 43.5)
+            }
+            let nodes = try FestivalApp.snapshotNodes(in: app) { node in
+                [SplitBandUITestSupport.rootBackID, "fst.shell.profile", cycle.contextual]
+                    .contains(node.identifier)
+            }
+            let backIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == SplitBandUITestSupport.rootBackID })
+            let profileIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == "fst.shell.profile" })
+            let contextualIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == cycle.contextual })
+            XCTAssertLessThan(backIndex, profileIndex, "\(cycle.route): Back must lead account")
+            XCTAssertLessThan(profileIndex, contextualIndex, "\(cycle.route): account must lead contextual")
+            let closingGeneration = generation()
+            back.tap()
+            XCTAssertTrue(
+                SplitBandUITestSupport.waitForPane(app, open: false),
+                "\(cycle.route): actual Back did not close"
+            )
+            let closing = try waitForTrace(after: closingGeneration, route: cycle.route, edge: "back")
+            assertPaneAnimated(closing, route: cycle.route, edge: "back")
+            XCTAssertFalse(action.isSelected, "\(cycle.route): Back did not clear the split selection")
+            XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
+        }
+
+        // Interrupt an entering split with the real Back item instead of waiting for idle.
+        let leaderboards = app.descendants(matching: .any)["fst.tab.leaderboards"]
+        XCTAssertTrue(leaderboards.waitForExistence(timeout: 10))
+        leaderboards.tap()
+        let rapid = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(rapid.waitForExistence(timeout: 10))
+        for _ in 0..<15 where !rapid.isHittable { app.swipeDown() }
+        XCTAssertTrue(rapid.isHittable, "Rapid Lead opener did not return to view")
+        rapid.tap()
+        let rapidBack = app.buttons[SplitBandUITestSupport.rootBackID]
+        XCTAssertTrue(rapidBack.waitForExistence(timeout: 3))
+        rapidBack.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Rapid Back did not settle closed")
+        XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
+    }
+
+    private enum InstrumentChoice: String {
+        case bass = "Solo_Bass"
+        case drums = "Solo_Drums"
+
+        var label: String { self == .bass ? "Bass" : "Drums" }
+    }
+
+    @MainActor
+    private func selectInstrument(_ choice: InstrumentChoice, in app: XCUIApplication, atAX5: Bool) throws {
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertEqual(instrument.label, "Instrument")
+        XCTAssertEqual(instrument.value as? String, "Lead")
+        if atAX5 {
+            instrument.tap()
+        } else {
+            // UIKit reports the painted bar item, not its 44 pt touch region.
+            instrument.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .withOffset(SplitBandUITestSupport.nearMisses[2]).tap()
+        }
+        recordRankingsChrome(in: app, phase: "instrument-menu")
+        let item = app.buttons["fst.full-rankings.instrument.\(choice.rawValue)"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Instrument did not open the native menu")
+        XCTAssertEqual(item.label, choice.label)
+        XCTAssertTrue(item.isHittable)
+        if atAX5 {
+            let reading = RecognizedText.recognize(item, label: choice.label, frame: item.frame)
+            let painted = try XCTUnwrap(reading.text, "The AX5 instrument label did not paint")
+            XCTAssertTrue(RecognizedText.showsWhole(choice.label, in: painted),
+                          "AX5 menu clipped \(choice.label): \(painted)")
+        }
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        let title = app.staticTexts["\(choice.label) Rankings"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+            title.isHittable && instrument.value as? String == choice.label
+                && !app.activityIndicators["fst.full-rankings.loading"].exists
+        })
+        recordRankingsChrome(in: app, phase: "instrument")
+    }
+
+    /// Records the first held Compete board reveal with and without Reduce Motion.
+    @MainActor
+    func testPhysicalDuoCompeteRankingsRevealAndCompactTitle() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        addTeardownBlock { try await Self.setFullRankingsHold("release") }
+        for reduceMotion in [false, true] {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+                "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1", "FST_DEBUG_TAB": "compete",
+                "FST_DEBUG_FLAT_BACKDROP": "1", "FST_DEBUG_KEEP_FADES": "1",
+            ])
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                "-fst.accessibility.reduceMotion", reduceMotion ? "YES" : "NO",
+            ]
+            app.launch()
+            defer { app.terminate() }
+            let action = app.buttons["fst.compete.leaderboard-card.Solo_Guitar.view-all"]
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                app.windows.firstMatch.frame.size == CGSize(width: 951, height: 669) && action.isHittable
+            })
+            let title = app.staticTexts["Lead Rankings"]
+            let spinner = app.activityIndicators["fst.full-rankings.loading"]
+            let collection = app.collectionViews["fst.full-rankings.rows"]
+            let count = element("fst.full-rankings.ranked-count", in: app)
+            let phase = reduceMotion ? "reduced-motion" : "standard-motion"
+            try await Self.setFullRankingsHold("hold")
+            action.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+            XCTAssertTrue(spinner.waitForExistence(timeout: 8))
+            XCTAssertFalse(count.exists)
+            SongsUITestSupport.record(app, name: "ranks-\(phase)-held")
+            try await Self.setFullRankingsHold("release")
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+                count.exists && title.isHittable && !spinner.isHittable
+            }, "\(phase): the held Compete Rankings did not settle")
+            SongsUITestSupport.record(app, name: "ranks-\(phase)-revealed")
+            let countTop = count.frame.minY
+            collection.swipeUp()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+                !count.exists || countTop - count.frame.minY > 44
+            }, "\(phase): the trailing board did not scroll")
+            try assertPaintedTrailingTitle(title, phase: "\(phase) scrolled", in: app)
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings")).count, 1)
+            let back = app.buttons[SplitBandUITestSupport.rootBackID]
+            XCTAssertTrue(back.isHittable)
+            XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists)
+            back.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+            XCTAssertTrue(action.isHittable)
+            XCTAssertFalse(title.exists)
+        }
+    }
+
+    /// Measures both held reloads on the real cover display.
+    @MainActor
+    func testPhysicalDuoCoverRankingsReloadsCenterInUsablePane() async throws {
+        try await verifyRankingsReloads(angle: 0, width: 466, height: 678)
+    }
+
+    /// The same reloads center within the trailing pane on the inner display.
+    @MainActor
+    func testPhysicalDuoSplitRankingsReloadsCenterInUsablePane() async throws {
+        try await verifyRankingsReloads(angle: .pi, width: 951, height: 669)
+    }
+
+    @MainActor
+    private func verifyRankingsReloads(angle: CGFloat, width: CGFloat, height: CGFloat) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let savedAngle = hinge.angle
+        let savedOrientation = device.orientation
+        defer {
+            device.orientation = savedOrientation
+            hinge.angle = savedAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = angle
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": "leaderboards", "FST_DEBUG_RANKINGS_VIEWPORT": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.settings.showDrums", "YES"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            window.frame.size == CGSize(width: width, height: height)
+                && abs(hinge.angle - angle) < 0.05 && viewAll.isHittable
+        })
+        viewAll.tap()
+        if angle > 0 {
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        }
+        let next = app.buttons["fst.full-rankings.page-next"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) { next.isHittable && next.isEnabled },
+                      "The reload journey needs the large rankings fixture")
+        let spinner = app.activityIndicators["fst.full-rankings.loading"]
+        let viewport = element("fst.full-rankings.debug.loading-viewport", in: app)
+        try await Self.setFullRankingsHold("hold", target: "next")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "next") }
+        next.tap()
+        assertRankingsSpinner(spinner, in: viewport, app: app, phase: "next")
+        XCTAssertTrue(next.isHittable, "The retained pager must stay available")
+        XCTAssertLessThan(viewport.frame.maxY, next.frame.midY, "The loading pane ends above the pager")
+        try await Self.setFullRankingsHold("release", target: "next")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: 12))
+
+        let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertTrue(instrument.waitForExistence(timeout: 8) && instrument.isHittable)
+        instrument.tap()
+        let drums = app.buttons["fst.full-rankings.instrument.Solo_Drums"]
+        XCTAssertTrue(drums.waitForExistence(timeout: 5))
+        try await Self.setFullRankingsHold("hold", target: "drums")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "drums") }
+        drums.tap()
+        assertRankingsSpinner(spinner, in: viewport, app: app, phase: "instrument")
+        try await Self.setFullRankingsHold("release", target: "drums")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
+            !spinner.exists && instrument.value as? String == "Drums" && next.isHittable
+        })
+    }
+
+    @MainActor
+    private func assertRankingsSpinner(
+        _ spinner: XCUIElement, in viewport: XCUIElement, app: XCUIApplication, phase: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
+            spinner.exists && viewport.exists && viewport.frame.contains(spinner.frame)
+        }, "\(phase): the named spinner must be in the usable pane", file: file, line: line)
+        let usable = viewport.frame
+        let indicator = spinner.frame
+        XCTAssertEqual(indicator.midX, usable.midX, accuracy: 1, file: file, line: line)
+        XCTAssertEqual(indicator.midY, usable.midY, accuracy: 1, file: file, line: line)
+        recordRankingsChrome(in: app, phase: phase)
+    }
+
+    @MainActor
+    private func recordRankingsChrome(in app: XCUIApplication, phase: String) {
+        SongsUITestSupport.record(app, name: "duo-full-rankings-\(phase)")
+        let attachment = XCTAttachment(string: app.debugDescription)
+        attachment.name = "duo-full-rankings-\(phase)-tree"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// The trailing pane must expose and paint its compact title, not only name its navigation bar.
+    @MainActor
+    private func assertPaintedTrailingTitle(
+        _ title: XCUIElement, phase: String, in app: XCUIApplication
+    ) throws {
+        XCTAssertTrue(title.waitForExistence(timeout: 8), "\(phase): the title left the accessibility tree")
+        XCTAssertEqual(title.elementType, .staticText, phase)
+        XCTAssertTrue(title.isHittable, "\(phase): the title is not accessibility-visible")
+        let trailing = app.collectionViews["fst.full-rankings.rows"].frame
+        XCTAssertTrue((trailing.minX...trailing.maxX).contains(title.frame.midX),
+                      "\(phase): the title is not owned by the trailing pane")
+        let reading = RecognizedText.recognize(title, label: "Lead Rankings", frame: title.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Lead Rankings", in: reading.text),
+                      "\(phase): the title did not paint as 'Lead Rankings': \(reading.text ?? "nothing")")
+    }
+
+    /// Measures one named Songs, profile or Rankings scroller on the real Duo inner
+    /// display using the in-app display-link probe. The runner reads the file without
+    /// querying UI mid-run.
+    @MainActor
+    func testMeasureDuoProfileOrRankingsScroll() throws {
+        let test = ProcessInfo.processInfo.environment
+        guard let surface = test["FST_DUO_SCROLL_SURFACE"],
+              let path = test["FST_DUO_SCROLL_FILE"],
+              (test["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") else {
+            throw XCTSkip("Opt in with FST_DUO_SCROLL_SURFACE and FST_DUO_SCROLL_FILE on a Duo simulator")
+        }
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let fixture = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        XCTAssertEqual(fixture.scheme, "http")
+        XCTAssertEqual(fixture.host, "127.0.0.1")
+        XCTAssertNotNil(fixture.port)
+
+        let scrollID: String
+        let route: String
+        let tab: String
+        switch surface {
+        case "songs", "songs-selected":
+            scrollID = "fst.songs.list"
+            route = ""
+            tab = "songs"
+        case "profile":
+            scrollID = "fst.player.available"
+            route = "statistics"
+            tab = "songs"
+        case "leaderboards", "compete":
+            scrollID = "fst.full-rankings.rows"
+            route = "fullRankings:Solo_Guitar"
+            tab = surface
+        default:
+            XCTFail("Unknown scroll surface: \(surface)")
+            return
+        }
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+
+        let output = URL(fileURLWithPath: path)
+        try Data().write(to: output)
+        var environment = [
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_TAB": tab,
+            "FST_PERF_AUTORUN": "12",
+            "FST_PERF_FILE": path,
+            "FST_PERF_NAME": surface,
+            "FST_PERF_SCROLL_ID": scrollID,
+        ]
+        if !route.isEmpty { environment["FST_DEBUG_ROUTE"] = route }
+        if !["leaderboards", "songs"].contains(surface) {
+            environment["FST_DEBUG_PROFILE"] = "fixture-player-1:FixturePlayer"
+        }
+        if test["FST_PERF_LAYER_CENSUS"] == "1" {
+            environment["FST_PERF_LAYER_CENSUS"] = "1"
+        }
+        let app = FestivalApp.makeApp(environment)
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue,
+                                "-fst.accessibility.reduceMotion", "NO"]
+        app.launch()
+        defer { app.terminate() }
+        let window = app.windows.firstMatch
+        XCTAssertEqual(window.frame.size, CGSize(width: 951, height: 669))
+        XCTAssertEqual(hinge.angle, .pi, accuracy: 0.05)
+        let scroll = element(scrollID, in: app)
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(8)), "No ready \(surface) scroller")
+        let frame = scroll.frame
+        if ["leaderboards", "compete"].contains(surface) {
+            let overview = surface == "compete" ? "Compete" : "Leaderboards"
+            XCTAssertTrue(app.navigationBars[overview].exists, "Check the actual rankings entrance")
+            let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+            XCTAssertTrue(pane.contains(CGPoint(x: frame.midX, y: frame.midY)))
+        }
+
+        func readMetrics() -> String? { try? String(contentsOf: output, encoding: .utf8) }
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 55) {
+            readMetrics()?.hasSuffix("FSTPERF_DONE\n") == true
+        }, "The optimized, probe-enabled app must finish recording")
+        let metrics = try XCTUnwrap(readMetrics())
+        let lines = metrics.split(separator: "\n").filter { $0.hasPrefix("FSTPERF\t\(surface)\tscroll\t") }
+        XCTAssertEqual(lines.count, 2)
+        for line in lines {
+            let fields = line.split(separator: " ")
+            func number(_ key: String) throws -> Double {
+                let value = try XCTUnwrap(fields.first { $0.hasPrefix(key + "=") }, "\(key) missing: \(line)")
+                return try XCTUnwrap(Double(value.dropFirst(key.count + 1)))
+            }
+            XCTAssertTrue(fields.contains("target_id=\(scrollID)"))
+            XCTAssertTrue(fields.contains("no_op=0"))
+            XCTAssertGreaterThan(try number("travelled"), 100)
+            XCTAssertGreaterThan(try number("range_y"), 100)
+            XCTAssertGreaterThan(try number("fps"), 0)
+            XCTAssertEqual(try number("target_w"), frame.width, accuracy: 2)
+            XCTAssertEqual(try number("target_h"), frame.height, accuracy: 2)
+        }
+        let attachment = XCTAttachment(string: metrics)
+        attachment.name = "duo-scroll-\(surface)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: - Solo song board
+
+    /// The solo board's selected-player action covers Song Detail and the board, then
+    /// native Back restores the same split, footer and page.
+    @MainActor
+    func testPhysicalDuoSongBoardFooterCoversAndRestoresSplit() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(origin.scheme == "http" && origin.host == "127.0.0.1" && origin.port != nil,
+                          "Needs the plain loopback fixture")
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
+            "FST_DEBUG_SONG": "fixture-pulse",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        defer {
+            app.terminate()
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        app.launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+        })
+        let action = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]
+        XCTAssertTrue(action.waitForExistence(timeout: 20))
+        let scroll = app.scrollViews["fst.song-detail.scroll"]
+        let bar = app.navigationBars.firstMatch
+        func clearsTopEdge() -> Bool {
+            action.isHittable && action.frame.minY >= bar.frame.maxY && action.frame.maxY < scroll.frame.maxY
+        }
+        for _ in 0..<8 where !clearsTopEdge() {
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5))
+            let limit = scroll.frame.height * 0.3
+            let delta = max(-limit, min(limit, scroll.frame.midY - action.frame.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: delta)),
+                        withVelocity: .slow, thenHoldForDuration: 0.15)
+            SongsUITestSupport.waitUntilFrameSettles(action)
+        }
+        XCTAssertTrue(clearsTopEdge(), "The Lead action must be clear of the painted title bar before tapping")
+        action.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        let footer = app.buttons["fst.song-leaderboard.spotlight-open"]
+        let pager = element("fst.song-leaderboard.page-info", in: app)
+        XCTAssertTrue(footer.waitForExistence(timeout: 15) && footer.isHittable)
+        let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+        let footerFrame = footer.frame
+        let page = try XCTUnwrap(pager.value as? String)
+        XCTAssertTrue(pane.contains(footerFrame))
+        XCTAssertTrue(footer.label.contains("Open your statistics"))
+        assertTarget(footer, "Open your statistics")
+
+        footer.tap()
+        let profile = app.scrollViews["fst.player.available"]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            profile.exists && profile.frame.width > pane.width + 100 && !footer.isHittable
+        }, "The selected Profile must cover both panes")
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        XCTAssertFalse(action.isHittable)
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable)
+        back.tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { !profile.exists && footer.isHittable })
+        SongsUITestSupport.waitUntilFrameSettles(footer)
+        XCTAssertEqual(SplitBandUITestSupport.trailingPane(app), pane)
+        XCTAssertEqual(footer.frame.minY, footerFrame.minY, accuracy: 1)
+        XCTAssertEqual(pager.value as? String, page)
+        XCTAssertTrue(app.buttons[SplitBandUITestSupport.rootBackID].isHittable)
+    }
+
+    /// Jump from the first page to the selected rank on a held, successful page 4.
+    /// Check the rendered name, season and score rather than only the footer's outer frame.
+    @MainActor
+    func testPhysicalDuoSongBoardKeepsPinnedScoreInPlaceDuringJump() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a physical iPhone Duo simulator"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let origin = SongsUITestSupport.fixtureURL
+        var health = try XCTUnwrap(URLComponents(string: origin))
+        guard health.scheme == "http", health.host == "localhost" || health.host == "127.0.0.1" else {
+            throw XCTSkip("Needs the loopback --song-leaderboard-jump fixture")
+        }
+        health.path = "/__fixture__/health"
+        struct Health: Decodable {
+            struct Options: Decodable { let songLeaderboardJump: Bool? }
+            let options: Options
+        }
+        let (data, response) = try await URLSession.shared.data(
+            for: URLRequest(url: try XCTUnwrap(health.url), timeoutInterval: 5)
+        )
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        try XCTSkipUnless(try JSONDecoder().decode(Health.self, from: data).options.songLeaderboardJump == true,
+                          "Needs the --song-leaderboard-jump fixture")
+
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": origin,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_PROFILE": "fixture-page-jump:Fixture Jump",
+            "FST_DEBUG_SONG": "fixture-pulse",
+            "FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+            abs(window.frame.width - 669) < 1 && abs(window.frame.height - 951) < 1 && abs(hinge.angle - .pi) < 0.05
+        }, "Expected the 669 × 951 pt inner portrait viewport, got \(window.frame)")
+        let prefix = "fst.song-leaderboard"
+        let jumpID = "\(prefix).spotlight-jump"
+        let openID = "\(prefix).spotlight-open"
+        let jump = app.buttons[jumpID]
+        let open = app.buttons[openID]
+        let footer = app.buttons.matching(NSPredicate(format: "identifier IN %@", [jumpID, openID])).firstMatch
+        let page = element("\(prefix).page-info", in: app)
+        let spinner = element("\(prefix).loading", in: app)
+        let selected = element("\(prefix).row.fixture-page-jump", in: app)
+        XCTAssertTrue(jump.waitForExistence(timeout: 20))
+        XCTAssertEqual(jump.label, "Your rank, 86th. Jump to your position.")
+        XCTAssertTrue(jump.isHittable)
+        assertTarget(jump, "Jump to your position")
+        XCTAssertEqual(page.value as? String, "1 of 4")
+        let before = try pinnedScorePaint(in: footer, phase: "page-1")
+
+        jump.tap()
+        XCTAssertTrue(spinner.waitForExistence(timeout: 4), "The held page-4 request did not show its spinner")
+        let loading = try pinnedScorePaint(in: footer, phase: "page-4-loading")
+        XCTAssertTrue(spinner.exists, "The sample was taken after the held result was released")
+        XCTAssertEqual(page.value as? String, "4 of 4")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+            selected.exists && selected.isHittable && selected.frame.maxY <= open.frame.minY + 0.5
+        }, "The selected rank must land above the pinned row")
+        XCTAssertTrue(open.isHittable)
+        XCTAssertEqual(open.label, "Your rank, 86th. Open your statistics.")
+        XCTAssertFalse(jump.exists)
+        assertTarget(open, "Open profile")
+        let after = try pinnedScorePaint(in: footer, phase: "page-4-loaded")
+
+        for (index, start) in before.enumerated() {
+            for (phase, actual) in [("loading", loading[index]), ("loaded", after[index])] {
+                XCTAssertEqual(actual.minX, start.minX, accuracy: 1.5, "\(phase), paint item \(index): \(start) → \(actual)")
+                XCTAssertEqual(actual.minY, start.minY, accuracy: 1.5, "\(phase), paint item \(index): \(start) → \(actual)")
+            }
+        }
+    }
+
+    /// Read the visible footer's outside frame and the painted name, season and score in
+    /// window coordinates, without adding extra accessibility stops to its button.
+    @MainActor
+    private func pinnedScorePaint(in footer: XCUIElement, phase: String) throws -> [CGRect] {
+        XCTAssertTrue(footer.exists, "\(phase): pinned control is missing")
+        let frame = footer.frame
+        let capture = footer.screenshot()
+        let evidence = XCTAttachment(screenshot: capture)
+        evidence.name = "song-board-footer-\(phase)"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        let size = capture.image.size
+        let rotated = size.width < size.height
+        let orientation: CGImagePropertyOrientation = rotated ? .right : .up
+        let terms = ["Fixture Jump", "S8", "91,500"]
+        let lines = RecognizedText.lines(in: capture, orientation: orientation, matching: terms)
+        let width = rotated ? size.height : size.width
+        let height = rotated ? size.width : size.height
+        let text = try terms.map { expected in
+            let hit = try XCTUnwrap(lines.first { $0.text == expected }, "\(phase): '\(expected)' missing from \(lines)")
+            return CGRect(
+                x: frame.minX + hit.frame.minX * frame.width / width,
+                y: frame.minY + hit.frame.minY * frame.height / height,
+                width: hit.frame.width * frame.width / width,
+                height: hit.frame.height * frame.height / height
+            )
+        }
+        let geometry = XCTAttachment(string: "\(phase): button=\(frame); name/season/score=\(text)")
+        geometry.name = "song-board-footer-\(phase)-geometry"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        return [frame] + text
+    }
+    #endif
+
     // MARK: Overview
+
+    private static func setFullRankingsHold(_ phase: String, target: String = "lead") async throws {
+        var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil,
+                          "The rankings hold needs an owned loopback fixture")
+        control.path = "/__fixture__/hold-full-rankings"
+        control.queryItems = [URLQueryItem(name: "phase", value: phase), URLQueryItem(name: "target", value: target)]
+        let request = URLRequest(url: try XCTUnwrap(control.url), timeoutInterval: 5)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+    }
+
+    #if FST_UIKIT_PORT
+    /// An incomplete overview exposes neither rows nor section jumps. The fully prepared
+    /// accessible grid and its farthest Quick Link arrive together.
+    @MainActor
+    func testOverviewKeepsRowsAndQuickLinksBehindTheLoadingGate() async throws {
+        try await Self.setFullRankingsHold("hold", target: "overview")
+        addTeardownBlock { try await Self.setFullRankingsHold("release", target: "overview") }
+        let app = launch(tab: "leaderboards", size: Self.ax5)
+        defer { app.terminate() }
+        let loading = app.activityIndicators["fst.leaderboards.loading"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 12))
+        let first = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+        let links = app.buttons["fst.quick-links.open"]
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(links.exists)
+
+        try await Self.setFullRankingsHold("release", target: "overview")
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        assertTarget(first, "Lead rankings action")
+        XCTAssertTrue(app.buttons["fst.leaderboards.band-card.Band_Quad.view-all"].exists)
+        XCTAssertTrue(links.waitForExistence(timeout: 5))
+        links.tap()
+        let lead = FestivalApp.quickLinkRow("instrument:Solo_Guitar", label: "Lead", in: app)
+        let list = app.collectionViews.containing(.button, identifier: "fst.quick-links.item.instrument:Solo_Guitar").firstMatch
+        XCTAssertTrue(lead.waitForExistence(timeout: 8))
+        let quads = FestivalApp.quickLinkRow("band:Band_Quad", label: "Quads", in: app)
+        // The native sheet realizes only the visible rows at AX5.
+        if !quads.isHittable { list.swipeUp() }
+        for _ in 0..<4 where !quads.isHittable { app.swipeUp() }
+        XCTAssertTrue(quads.isHittable)
+    }
+    #endif
 
     /// The Solo Guitar card is a group of rows and a View All button, each a 44 pt target
     /// with its spoken label.

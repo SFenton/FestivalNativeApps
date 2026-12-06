@@ -1,4 +1,5 @@
 import FestivalCore
+import Observation
 import Testing
 @testable import FestivalUI
 
@@ -36,4 +37,88 @@ struct PlayerProfileTilesTests {
         #expect(PlayerProfileTiles.tileLink(songs, hasNavigator: true, isSelected: false, hasIdentity: false) == nil)
         #expect(PlayerProfileTiles.tileLink(songs, hasNavigator: true, isSelected: false, hasIdentity: true) == songs)
     }
+
+    @Test func sessionObserverKeepsCompositionOutsideItsTrackingScope() async {
+        let source = ProfileSessionSource()
+        let composition = ProfileCompositionSource()
+        var applied: [PlayerProfileSessionInput] = []
+        let observer = PlayerProfileSessionObserver { input in
+            applied.append(input)
+            _ = composition.activeSection
+            composition.rebuildCount += 1
+        }
+        let invalidated = ProfileObservationFlag()
+        withObservationTracking {
+            observer.receive(PlayerProfileSessionInput(
+                fixedAccountId: "fixture-player-1", statistics: false,
+                selectedPlayer: nil, publicationId: source.publicationId,
+                publicationRevision: source.publicationRevision
+            ))
+        } onChange: {
+            invalidated.value = true
+        }
+
+        await observer.settle()
+        #expect(applied.count == 1)
+        #expect(composition.rebuildCount == 1)
+        #expect(!invalidated.value)
+
+        composition.activeSection = "percentiles:lead"
+        #expect(!invalidated.value, "Profile composition cannot invalidate the session observation")
+        source.publicationRevision += 1
+        #expect(invalidated.value, "business session inputs still invalidate")
+    }
+
+    @Test func sessionObserverCoalescesEquivalentPendingInputs() async {
+        let input = PlayerProfileSessionInput(
+            fixedAccountId: "fixture-player-1", statistics: false,
+            selectedPlayer: nil, publicationId: 7, publicationRevision: 2
+        )
+        var applied: [PlayerProfileSessionInput] = []
+        let observer = PlayerProfileSessionObserver { applied.append($0) }
+        observer.receive(input)
+        observer.receive(input)
+        await observer.settle()
+        observer.receive(input)
+        await observer.settle()
+        #expect(applied == [input])
+    }
+
+    @Test func percentileRowsKeepEquivalentLinkStateStable() {
+        let buckets = [
+            PlayerPercentileBucket(topPercent: 1, count: 3),
+            PlayerPercentileBucket(topPercent: 5, count: 8),
+        ]
+        let linked = PlayerPercentileTableRows.resolve(
+            buckets: buckets, instrument: .lead
+        ) { $0 }
+        #expect(linked.map(\.bucket) == buckets)
+        #expect(linked.allSatisfy { $0.link != nil })
+        #expect(PlayerPercentileTableRows.resolve(
+            buckets: buckets, instrument: .lead
+        ) { $0 } == linked)
+        let paused = PlayerPercentileTableRows.resolve(
+            buckets: buckets, instrument: .lead
+        ) { _ in nil }
+        #expect(paused.allSatisfy { $0.link == nil })
+        #expect(paused != linked)
+    }
+}
+
+@MainActor
+@Observable
+private final class ProfileSessionSource {
+    var publicationId: Int? = 7
+    var publicationRevision = 2
+}
+
+@MainActor
+@Observable
+private final class ProfileCompositionSource {
+    var activeSection: String?
+    var rebuildCount = 0
+}
+
+private final class ProfileObservationFlag: @unchecked Sendable {
+    var value = false
 }

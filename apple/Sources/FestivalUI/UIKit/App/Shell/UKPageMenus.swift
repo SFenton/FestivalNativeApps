@@ -37,11 +37,9 @@ enum UKPageMenus {
 
     /// Builds the Song menu, disabled when the front page is not Song Detail.
     static func song(_ state: PageToolMenuState) -> [UIMenuElement] {
-        var shop: (@MainActor () -> Void)?
-        if let url = state.song?.shopURL { shop = { UIApplication.shared.open(url) } }
-        return [
+        [
             action("Paths…", blocked: state.blocked, perform: state.song?.paths),
-            action("Open in Item Shop", blocked: state.blocked, perform: shop),
+            action("Open in Item Shop", blocked: state.blocked, perform: state.song?.openShop),
         ]
     }
 

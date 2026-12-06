@@ -52,19 +52,22 @@ final class UITestHarnessTests: XCTestCase {
 
     // MARK: - Quick Links rows
 
-    /// A row is a button with a Quick Links identifier, or an unidentified button that reads a
-    /// known section's title (iOS 27 menus, R6); nothing else matches.
+    /// A row is a button or menu key with a Quick Links identifier, or an unidentified row of
+    /// either type that reads a known section's title (iOS 27 menus, R6); nothing else matches.
     func testQuickLinkRowMatchesIdentifierOrSpokenTitle() {
         let labels: Set<String> = ["Accessibility", "Item Shop"]
         func isRow(_ type: XCUIElement.ElementType, _ id: String, _ label: String) -> Bool {
             FestivalApp.isQuickLinkRow(elementType: type, identifier: id, label: label, labels: labels)
         }
         XCTAssertTrue(isRow(.button, "fst.quick-links.item.accessibility", "Accessibility"))
+        XCTAssertTrue(isRow(.key, "fst.quick-links.item.accessibility", "Accessibility"))
         XCTAssertTrue(isRow(.button, "fst.quick-links.item.version", "Festival Score Tracker Version"))
         XCTAssertTrue(isRow(.button, "", "Item Shop"))
+        XCTAssertTrue(isRow(.key, "", "Item Shop"))
         XCTAssertFalse(isRow(.button, "", "Licenses"), "an unidentified button with an unknown title")
+        XCTAssertFalse(isRow(.key, "", "Licenses"), "an unidentified key with an unknown title")
         XCTAssertFalse(isRow(.button, "fst.settings.item-shop", "Item Shop"), "another identified button")
-        XCTAssertFalse(isRow(.staticText, "fst.quick-links.item.accessibility", "Accessibility"), "not a button")
+        XCTAssertFalse(isRow(.staticText, "fst.quick-links.item.accessibility", "Accessibility"), "not a row control")
         XCTAssertFalse(isRow(.staticText, "", "Accessibility"), "a heading reading a section's title")
     }
 

@@ -123,6 +123,68 @@ final class SongsScrollChrome {
     /// font and paddings, so a landed title and the bar coincide.
     nonisolated static let landingOffset: CGFloat = 0
 
+    /// The viewport inset below the chrome that is actually drawn.
+    ///
+    /// UIKit's adjusted inset can lag or omit a navigation bar's painted edge while
+    /// title chrome changes. The drawn navigation edge remains the obstruction in
+    /// that frame; the adjusted inset is the fallback for pages without one.
+    ///
+    /// - Parameters:
+    ///   - adjustedContentInset: The scroll view's automatic top inset.
+    ///   - drawnNavigationBottom: The navigation bar's bottom in scroll-view viewport coordinates.
+    /// - Returns: The top of the section title's usable scroll region.
+    nonisolated static func pinInset(
+        adjustedContentInset: CGFloat, drawnNavigationBottom: CGFloat?
+    ) -> CGFloat {
+        if let drawnNavigationBottom, drawnNavigationBottom.isFinite {
+            return max(0, drawnNavigationBottom)
+        }
+        return max(0, adjustedContentInset)
+    }
+
+    /// Derives a header's natural frame without reading its live pinned position.
+    ///
+    /// - Parameters:
+    ///   - headerFrame: The supplementary's layout frame; its live `minY` may be pinned.
+    ///   - firstRowFrame: The first row's layout frame in content coordinates.
+    ///   - rowTopInset: The section inset between the header and its first row.
+    ///   - headerHeight: The realized header height, including Dynamic Type.
+    /// - Returns: The unpinned header frame, or nil for invalid geometry.
+    nonisolated static func unpinnedHeaderFrame(
+        headerFrame: CGRect, firstRowFrame: CGRect, rowTopInset: CGFloat, headerHeight: CGFloat
+    ) -> CGRect? {
+        guard headerFrame.origin.x.isFinite, headerFrame.origin.y.isFinite,
+              headerFrame.size.width.isFinite, headerFrame.size.height.isFinite,
+              firstRowFrame.origin.x.isFinite, firstRowFrame.origin.y.isFinite,
+              firstRowFrame.size.width.isFinite, firstRowFrame.size.height.isFinite,
+              rowTopInset.isFinite, headerHeight.isFinite, headerHeight > 0 else { return nil }
+        return CGRect(
+            x: headerFrame.minX,
+            y: firstRowFrame.minY - rowTopInset - headerHeight,
+            width: headerFrame.width,
+            height: headerHeight
+        )
+    }
+
+    /// Clamps one section's unpinned title onto its live pin line.
+    ///
+    /// - Parameters:
+    ///   - headerMinY: The unpinned header's content-coordinate top.
+    ///   - pinInset: The drawn chrome's scroll-view viewport inset.
+    ///   - landingOffset: The shared title offset below the pin line.
+    ///   - minimumOffset: The scroll view's lowest content offset.
+    ///   - maximumOffset: The scroll view's highest content offset.
+    /// - Returns: A valid content offset, or nil for invalid geometry.
+    nonisolated static func landingContentOffset(
+        headerMinY: CGFloat, pinInset: CGFloat, landingOffset: CGFloat = SongsScrollChrome.landingOffset,
+        minimumOffset: CGFloat, maximumOffset: CGFloat
+    ) -> CGFloat? {
+        guard headerMinY.isFinite, pinInset.isFinite, landingOffset.isFinite,
+              minimumOffset.isFinite, maximumOffset.isFinite else { return nil }
+        let maximum = max(minimumOffset, maximumOffset)
+        return min(max(headerMinY - pinInset - landingOffset, minimumOffset), maximum)
+    }
+
     /// Whether a section title has scrolled up to the section bar's landing line
     /// (issues #9, #286, #298).
     ///

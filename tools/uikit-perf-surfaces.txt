@@ -12,7 +12,7 @@ Full Rankings|FST_DEBUG_TAB=leaderboards FST_DEBUG_ROUTE=fullRankings:Solo_Guita
 Player Profile|FST_DEBUG_TAB=songs FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer FST_DEBUG_ROUTE=player:fixture-player-1
 Statistics|FST_DEBUG_TAB=statistics FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer
 Rivals|FST_DEBUG_TAB=rivals FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer
-Suggestions|FST_DEBUG_TAB=suggestions FST_DEBUG_PROFILE=fixture-player-1:FixturePlayer
+Suggestions|FST_DEBUG_TAB=suggestions FST_DEBUG_PROFILE=fixture-suggestions-dense:DenseSuggestions
 Settings|FST_DEBUG_TAB=settings
 Shop|FST_DEBUG_TAB=songs FST_DEBUG_ROUTE=shop
 Global Search|FST_DEBUG_TAB=search

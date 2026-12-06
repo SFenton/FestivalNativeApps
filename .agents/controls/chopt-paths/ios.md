@@ -13,11 +13,24 @@
   not change. An open viewer updates its title, menu labels and hinge placement without
   reopening the modal or reloading an unchanged chart. It uses the scene window's
   observation even when the full-screen cover detaches the shell's root
-  ([hinge-columns](../../patterns/hinge-columns.md) R4; [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo):
+  and refreshes that retained shell geometry before reading a covered pose. Pane and
+  selector constraints are laid out in the same publication, so flat, book and flat-return
+  never paint the preceding pose. If Side by Side remains selected, the shared
+  `UKHingeColumnsView` moves the two live pane edges in the native transaction,
+  or supplies a short interruptible glide when UIKit provides no animation.
+  The table keeps its vertical place; Reduce Motion uses the same final fit
+  without adding a glide ([hinge-columns](../../patterns/hinge-columns.md) R4;
+  [HIG Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo):
   keep the same functionality and state between displays).
   `DuoPathsSelectorJourneyTests.testPathsFollowsPhysicalHingeWithoutReopening`
   checks the live hinge, window and lit panel on a dedicated iOS 27.3 or later
-  Duo simulator (`FST_PATHS_HINGE_TEST=1`).
+  Duo simulator (`FST_PATHS_HINGE_TEST=1`). At 100% UIKit sizes the image
+  to the measured scroll viewport in every pose, preserving its aspect ratio
+  even if this enlarges the source PNG. Zoom is relative to that fitted width.
+- On the Duo inner display, UIKit draws `fst.paths.title` through the shared
+  song bar title: song name above `Artist · Year · Paths`. The heading is one
+  accessibility element; the live bar reserves space for the task suffix.
+  Folding restores `Paths · <instrument>`. See [modal-shell R18](../../patterns/modal-shell.md#rules).
 - PNG decoded off the UI actor, single frame, ≤4,096 px edge / 24 MP; response-proven PNGs in a 32 MB / 16-entry LRU; each response rejected above 8 MB before caching. Text activation rows derived once on the client actor, not per SwiftUI body pass.
 - `.task(id:)` cancellation plus an exact request-key guard prevents stale paints (Expert→Hard, missing Medium 404, Bass error → Lead recovery covered).
 - Each Paths pane centers one named medium (36 pt) activity indicator during

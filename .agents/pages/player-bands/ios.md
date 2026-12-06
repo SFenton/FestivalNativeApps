@@ -9,6 +9,8 @@ Source: `FortniteFestivalWeb/src/pages/band/PlayerBandsPage.tsx`, `.../pages/pla
 - Simplified vs. web this pass: no `?name=` route-title carry-through from a prior band-search result (global search's band results open the band page, not this list, so it does not matter yet); no FAB "filter" registration (`useFabSearch`) — the segmented control is always visible instead.
 - Entry points: Bands landing, Mac context menus, and the profile's inline bands section (issue #312). Its View All opens on All, and each group's View All Bands (N) opens on that group (`AppRoute.playerBands(accountId:displayName:group:)`, default `.all`; `PlayerBandsScreen(group:)` seeds the picker). The profile's cards are the same `PlayerBandRow`.
 - IDs: `fst.player-bands.group-picker`, `fst.player-bands.row.<bandId-or-teamKey>`, `fst.player-bands.page-first/previous/page-info/next/last` (from the shared `RankingsPagerView`).
+- A reused UIKit card keeps its material and unchanged member lines across band sizes. Add or remove lines in member order and replace only changed instrument groups; rebind the spoken name, song count and tap destination together. Removed members must not remain visible or accessible.
+- At compact standard text sizes UIKit can mount the current page (at most 25 bands) in the shared [fitted-card batch](../../patterns/surface-materials.md). Use individual cells at regular width or accessibility text sizes. Page and group changes reset to the first band; a trait change alone does not reset the offset.
 - UIKit uses the shared `UKRankingsPagerView` for the same compact badge and ordered, named
   44 pt controls below the list. The pushed page installs the shared account chrome; the
   split owner still decides whether the trailing pane shows it.

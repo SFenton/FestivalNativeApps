@@ -141,6 +141,7 @@ final class WhatsNewJourneyTests: XCTestCase {
         let row = app.buttons["fst.settings.whats-new"]
         // Settings is a LazyVStack: lower rows exist only once scrolled near.
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20))
+        ShellUITestSupport.openSettingsTopic("version", showing: row, in: app)
         SongsUITestSupport.reveal(row, in: app, scrollingUp: true)
         row.tap()
         let close = app.buttons["fst.whats-new.close"]
@@ -159,6 +160,7 @@ final class WhatsNewJourneyTests: XCTestCase {
         app.launch()
         let row = app.buttons["fst.settings.whats-new"]
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20))
+        ShellUITestSupport.openSettingsTopic("version", showing: row, in: app)
         SongsUITestSupport.reveal(row, in: app, scrollingUp: true)
         row.tap()
         let dismiss = app.buttons["fst.whats-new.dismiss"]
@@ -185,6 +187,7 @@ final class WhatsNewJourneyTests: XCTestCase {
         let state = app.descendants(matching: .any)
             .matching(identifier: "fst.settings.service-info.state").firstMatch
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20))
+        ShellUITestSupport.openSettingsTopic("serviceInfo", showing: state, in: app)
         SongsUITestSupport.reveal(state, in: app, scrollingUp: true)
         let idle = NSPredicate(format: "value CONTAINS %@", "Idle")
         expectation(for: idle, evaluatedWith: state)
@@ -219,6 +222,8 @@ final class WhatsNewJourneyTests: XCTestCase {
         XCTAssertEqual(published.elementType, .staticText)
 
         let history = app.buttons["fst.settings.first-run.playerhistory"]
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        ShellUITestSupport.openSettingsTopic("firstRun", showing: history, in: app)
         SongsUITestSupport.reveal(history, in: app, scrollingUp: true)
         XCTAssertTrue(history.label.contains("Score History"), history.label)
         SongsUITestSupport.record(app, name: "settings-first-run-guides")

@@ -92,7 +92,7 @@ struct ShellPresentation: Sendable, Equatable {
     /// (``SidebarMenu``, Item Shop included); tabs list the web `BottomNav` sections
     /// (``FestivalTabPolicy``). Phone tabs, iPhone Duo folded or unfolded, leave a slot
     /// for the Search tab (``FestivalTabPolicy/fittingSearchTab(_:limit:)``); with a
-    /// player selected, Statistics opens from the Profile button and the drawer.
+    /// player selected, Statistics opens from the Profile button.
     ///
     /// - Parameters:
     ///   - profile: Selected profile kind.

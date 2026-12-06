@@ -14,7 +14,8 @@ import UIKit
 /// `usePageTransition`); the cards stagger in on first reveal, fade out above the pinned pager
 /// and are not drawn beneath it (issue #305).
 @MainActor
-final class UKPlayerBandsViewController: UIViewController, UICollectionViewDelegate {
+final class UKPlayerBandsViewController:
+    UIViewController, UICollectionViewDelegate, UKScrollReflowSource {
     // MARK: Types
 
     private struct RequestKey: Hashable {
@@ -49,12 +50,21 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     private let picker = UISegmentedControl()
     private let gate: UKReloadGate
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
-    private lazy var pagerHost = ukChromePadded(pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0))
-    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
-    private var dataSource: UICollectionViewDiffableDataSource<Section, String>?
-    private var bottomFade: UKBottomChromeFade?
+    private lazy var pagerHost = ukChromePadded(
+        pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0)
+    )
+    private lazy var collection = UKScrollReflowCollectionView(
+        frame: .zero, collectionViewLayout: makeLayout()
+    )
+    private var dataSource: UICollectionViewDiffableDataSource<Section, [String]>?
+    private var positions: [String: Int] = [:]
+    private var appliedBatchSize = 1
+    private var bottomEdge: UKScrollEdge?
 
     private var requestKey: RequestKey { RequestKey(accountId: accountId, group: group, page: page) }
+    private var batchSize: Int {
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory || traitCollection.horizontalSizeClass == .regular ? 1 : Self.pageSize
+    }
 
     // MARK: Init
 
@@ -93,28 +103,21 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         ukInstallAccountItems()
         buildPicker()
         buildContent()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitHorizontalSizeClass.self]) { (self: UKPlayerBandsViewController, _) in
+            guard self.batchSize != self.appliedBatchSize, case let .loaded(payload) = self.state else { return }
+            self.apply(payload.list.entries, resettingOffset: false)
+        }
         pager.onChange = { [weak self] destination in self?.go(to: destination) }
         load()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        bottomFade?.layout()
-        updateChromeTop()
         let inset = pagerHost.isHidden ? 0 : pagerHost.bounds.height - Self.rowGap
         if collection.contentInset.bottom != inset {
             collection.contentInset.bottom = inset
             collection.verticalScrollIndicatorInsets.bottom = inset
         }
-    }
-
-    private func updateChromeTop() {
-        guard !pagerHost.isHidden else {
-            bottomFade?.chromeTop = nil
-            return
-        }
-        let top = gate.contentView.convert(pagerHost.bounds, from: pagerHost).minY
-        if bottomFade?.chromeTop != top { bottomFade?.chromeTop = top }
     }
 
     // MARK: Build
@@ -161,14 +164,48 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         collection.delegate = self
         collection.alwaysBounceVertical = true
         collection.accessibilityIdentifier = "fst.player-bands.list"
-        let registration = UICollectionView.CellRegistration<UKPlayerBandCell, String> { [weak self] cell, _, id in
-            guard let self, let entry = self.entries[id] else { return }
-            cell.configure(entry: entry) { [weak self] route in self?.context.navigator?.push(route) }
+        ukRegisterScrollReflow(collection, source: self)
+        let registration = UICollectionView.CellRegistration<UKPlayerBandCell, [String]> { [weak self] cell, _, ids in
+            guard let self else { return }
+            cell.configure(ids.compactMap { self.entries[$0] }, spacing: Self.rowGap) { [weak self] route in
+                self?.context.navigator?.push(route)
+            }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { collection, indexPath, id in
             collection.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
         }
-        bottomFade = UKBottomChromeFade(maskedView: gate.contentView, scrollView: collection)
+        bottomEdge = UKScrollEdge(scrollView: collection, bottomOverlays: pagerHost)
+    }
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        guard let collection = scrollView as? UICollectionView, let dataSource else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = top + scrollView.bounds.height
+            - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom
+        let visible = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (String, CGRect)? in
+            guard let ids = dataSource.itemIdentifier(for: indexPath),
+                  let first = ids.first,
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
+                  frame.maxY > top, frame.minY < bottom else { return nil }
+            return ("band:\(first)", frame)
+        }.sorted { $0.1.minY < $1.1.minY }
+        guard let leading = visible.first else { return nil }
+        return UKScrollReflowPosition(
+            anchor: UKScrollReflowAnchor(identifier: leading.0),
+            viewportY: leading.1.minY - top
+        )
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        guard let collection = scrollView as? UICollectionView, let dataSource,
+              let item = dataSource.snapshot().itemIdentifiers.first(where: {
+                  $0.first.map { "band:\($0)" } == anchor.identifier
+              }),
+              let indexPath = dataSource.indexPath(for: item) else { return nil }
+        return collection.layoutAttributesForItem(at: indexPath)?.frame
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {
@@ -261,13 +298,24 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
         view.setNeedsLayout()
     }
 
-    private func apply(_ rows: [PlayerBandEntry]) {
+    private func apply(_ rows: [PlayerBandEntry], resettingOffset: Bool = true) {
         entries = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var snapshot = NSDiffableDataSourceSnapshot<Section, String>()
+        let ids = rows.map(\.id)
+        positions = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        appliedBatchSize = batchSize
+        let batches = stride(from: 0, to: ids.count, by: appliedBatchSize).map {
+            Array(ids[$0..<min($0 + appliedBatchSize, ids.count)])
+        }
+        let existing = Set(dataSource?.snapshot().itemIdentifiers ?? [])
+        var snapshot = NSDiffableDataSourceSnapshot<Section, [String]>()
         snapshot.appendSections([.bands])
-        snapshot.appendItems(rows.map(\.id))
+        snapshot.appendItems(batches)
+        snapshot.reconfigureItems(batches.filter(existing.contains))
         dataSource?.apply(snapshot, animatingDifferences: false)
-        collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
+        if resettingOffset {
+            collection.ukScrollReflowIntentDidChange()
+            collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
+        }
     }
 
     /// The first stagger is over once the last shown card has faded in; cards rebuilt after
@@ -279,16 +327,17 @@ final class UKPlayerBandsViewController: UIViewController, UICollectionViewDeleg
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        guard !staggerSettled, let cell = cell as? UKPlayerBandCell else { return }
-        UKFadeIn.fadeIn(cell.contentView, staggerIndex: indexPath.item)
+        guard !staggerSettled, let cell = cell as? UKPlayerBandCell, let ids = dataSource?.itemIdentifier(for: indexPath) else { return }
+        for (id, row) in zip(ids, cell.cards) {
+            if let index = positions[id] { UKFadeIn.fadeIn(row, staggerIndex: index) }
+        }
     }
 }
 
 // MARK: - Cell
 
-/// A Player Bands list cell: one ``UKPlayerBandRowView`` on its own card.
-final class UKPlayerBandCell: UKSelfSizingCell {
-    private var row: UKPlayerBandRowView?
+/// The bounded compact page, or an individual card at large text or regular width.
+final class UKPlayerBandCell: UKFittedCardBatchCell<UKPlayerBandRowView> {
 
     /// Shows a band.
     ///
@@ -296,12 +345,31 @@ final class UKPlayerBandCell: UKSelfSizingCell {
     ///   - entry: The band.
     ///   - onOpen: Opens the band's page.
     func configure(entry: PlayerBandEntry, onOpen: @escaping (AppRoute) -> Void) {
-        row?.removeFromSuperview()
-        let next = UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
-        contentView.ukPin(next)
-        row = next
+        configure([entry], spacing: 0, onOpen: onOpen)
+    }
+
+    /// Binds every native card's current members, spoken values and destination before measuring.
+    func configure(_ entries: [PlayerBandEntry], spacing: CGFloat, onOpen: @escaping (AppRoute) -> Void) {
+        let next = entries.enumerated().map { index, entry in
+            if index < cards.count {
+                let row = cards[index]
+                row.update(entry, onOpen: onOpen)
+                return row
+            }
+            return UKPlayerBandRowView(entry: entry, grouped: false, onOpen: onOpen)
+        }
+        setCards(next, spacing: spacing, contentChanged: true)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        for row in cards {
+            row.layer.removeAllAnimations()
+            row.alpha = 1
+            row.transform = .identity
+        }
     }
 }
 #endif

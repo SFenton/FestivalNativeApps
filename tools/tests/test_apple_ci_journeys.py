@@ -3,7 +3,7 @@
 A selector that matches nothing makes ``xcodebuild`` run no test, so a renamed journey would silently leave CI.
 The ``JOURNEYS`` blocks (iPhone UI-test bundle, on the iPhone and the iPad) must keep the account-button
 reading-order journeys (``page-tools-and-nav-chrome`` R17, #394), the Songs section-title AX5 journey (#91, #441), the
-Songs section-push AX XXXL journey (#288, #452), the Songs large-title rest journeys on both scroll-reading paths (#560),
+Songs section-push AX XXXL journey (#288, #452), the iPad Songs large-title rest journeys on both scroll-reading paths (#560),
 the What's New AX5 journeys (#434: iPhone portrait, iPad portrait and landscape), the pinned caption-icon journeys (``song-header`` R4, #542)
 and the drawer's Reduce Motion and closing journeys (#489, iPhone only); ``HISTORY_JOURNEYS``/``HISTORY_IPAD_JOURNEYS``
 (iPad bundle, on the iPhone and the iPad) must keep the Score History AX5 journeys (#385, the region #302 changed);
@@ -458,15 +458,17 @@ class AppleCIJourneysTests(unittest.TestCase):
 
     def test_page_tools_keyboard_journey_runs_in_ci(self) -> None:
         # #442 (for #89): hardware-keyboard focus on Songs' page tools, its own --a11y invocation.
+        selector = "PageToolsSearchFieldJourneyTests/testPageToolsAreInTheKeyboardFocusGroupAndOperable"
         self.assertIn(
             "--a11y full-keyboard-access --fail-on-skip --retries 1 \\\n"
-            "            --timeout 900 --only PageToolsSearchFieldJourneyTests/testPageToolsAreInTheKeyboardFocusGroupAndOperable",
+            f"            --timeout 900 --only {selector}",
             self.workflow,
         )
+        self.assert_selectors_exist([selector], [UITESTS])
 
     def test_page_tools_journeys_run_on_iphone_duo_and_ipad(self) -> None:
-        # #442 (for #89): tools apart from the Filter Songs field and a one-icon Quick Links, at default size and
-        # AX5, on iPhone, the simulated folded Duo (iPhone only: it skips on iPad) and iPad.
+        # Separate page tools and a one-icon Quick Links, at default size and AX5, apart from
+        # Filter Songs on iPhone and iPad, plus the R31 bottom-row actions on folded Duo.
         iphone, ipad = self.blocks
         journey = "PageToolsSearchFieldJourneyTests/"
         shared = [
@@ -540,13 +542,16 @@ class AppleCIJourneysTests(unittest.TestCase):
         self.assertNotIn("SongsChromeJourneyTests/testSectionJumpIsAccessibleAtLargestTextDuoFolded", ipad)
 
     def test_large_title_rest_journeys_run_in_ci(self) -> None:
-        # #560: the only device evidence that a programmatic scroll never rests part-way through the large title,
-        # on the current scroll-geometry path and the forced iOS 17 `PlatformScrollObserver` path.
+        # #560: only iPad has a collapsing Songs large title now (the iPhone's inline and Duo bar
+        # titles do not collapse), so these journeys run on the iPad for both scroll-reading paths.
+        iphone, ipad = self.blocks
         for method in (
             "testProgrammaticScrollNeverRestsPartWayThroughTheLargeTitle",
             "testProgrammaticScrollNeverRestsPartWayOnTheLegacyScrollPath",
         ):
-            self.assertIn(f"SongsChromeJourneyTests/{method}", self.journeys)
+            selector = f"SongsChromeJourneyTests/{method}"
+            self.assertNotIn(selector, iphone)
+            self.assertIn(selector, ipad)
 
     def test_pinned_caption_icon_journeys_run_in_ci(self) -> None:
         for method in (

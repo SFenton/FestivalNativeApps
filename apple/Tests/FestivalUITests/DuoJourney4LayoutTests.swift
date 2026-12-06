@@ -39,13 +39,15 @@ private let iPad = DeviceLayout.resolve(LayoutSignals(
 
 // MARK: - S1 Item Shop grid
 
-/// `/duo` S1: the Duo inner display draws an even column count (4 in landscape, 2 in
-/// portrait), flat or folded; every other window keeps the adaptive 210 pt grid.
-@Test func shopGridUsesEvenColumnsOnTheDuoInnerDisplay() {
+/// The inner display balances the book and flat landscape layouts, while flat portrait
+/// fits a third card only when the measured space keeps all three at the inner-display minimum.
+@Test func shopGridBalancesTheHingeWithoutWastingFlatPortraitSpace() {
     // Grid widths: window minus the 84 pt bar and 2 × 16 pt padding.
     #expect(ShopGridPolicy.evenColumnCount(width: 835, layout: innerLandscape) == 4)
     #expect(ShopGridPolicy.evenColumnCount(width: 835, layout: innerBook) == 4)
-    #expect(ShopGridPolicy.evenColumnCount(width: 637, layout: innerPortrait) == 2)
+    #expect(ShopGridPolicy.columnCount(width: 637, layout: innerPortrait) == 3)
+    #expect(ShopGridPolicy.columnCount(width: 594, layout: innerPortrait) == 3)
+    #expect(ShopGridPolicy.columnCount(width: 593, layout: innerPortrait) == 2)
     #expect(ShopGridPolicy.columnCount(width: 835, layout: innerLandscape) == 4)
     // The adaptive grid would have drawn 3 columns there (one across the fold).
     #expect(ShopGridPolicy.columnCount(width: 835, layout: .standardPhone) == 3)
@@ -53,7 +55,7 @@ private let iPad = DeviceLayout.resolve(LayoutSignals(
     #expect(ShopGridPolicy.evenColumnCount(width: 350, layout: folded) == nil)
     #expect(ShopGridPolicy.evenColumnCount(width: 0, layout: innerLandscape) == nil)
     // Room for one column only: no even rounding.
-    #expect(ShopGridPolicy.evenColumnCount(width: 300, layout: innerPortrait) == nil)
+    #expect(ShopGridPolicy.evenColumnCount(width: 300, layout: innerLandscape) == nil)
 }
 
 // MARK: - G1 Suggestions grid

@@ -74,6 +74,19 @@ struct BottomSearchFieldPlacementTests {
         #expect(padding.trailing == 16)
     }
 
+    @Test func standaloneActionsReserveTheirWidthAndOneGap() {
+        let ltr = BottomSearchFieldPlacement.actionPadding(
+            container: innerRow, hinge: nil, actionWidth: 96, layoutDirection: .leftToRight
+        )
+        #expect(ltr.leading == 16)
+        #expect(ltr.trailing == CGFloat(16 + 96 + 8))
+        let rtl = BottomSearchFieldPlacement.actionPadding(
+            container: innerRow, hinge: nil, actionWidth: 96, layoutDirection: .rightToLeft
+        )
+        #expect(rtl.leading == CGFloat(16 + 96 + 8))
+        #expect(rtl.trailing == 16)
+    }
+
     @Test func bookPoseFoldPutsTheFieldOnTheRightPage() {
         // A 24 pt active fold through the middle of the 951 pt window.
         let fold = CGRect(x: 463.5, y: 0, width: 24, height: 669)
@@ -87,6 +100,35 @@ struct BottomSearchFieldPlacementTests {
         let midline = CGRect(x: 475.5, y: 0, width: 0, height: 669)
         let padding = BottomSearchFieldPlacement.horizontalPadding(container: innerRow, hinge: midline)
         #expect(padding.leading == 475.5 + 16)
+    }
+
+    @Test func bookActionsGetTheMeasuredTrailingPaneWithoutMovingGlobalSearch() throws {
+        let fold = CGRect(x: 450, y: 0, width: 32, height: 669)
+        let leftToRight = try #require(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: fold, minimumActionWidth: 96, layoutDirection: .leftToRight
+        ))
+        #expect(innerRow.maxX - leftToRight.fieldTrailing == fold.minX - 16)
+        #expect(leftToRight.actionWidth == innerRow.maxX - fold.maxX - 32)
+        let rightToLeft = try #require(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: fold, minimumActionWidth: 96, layoutDirection: .rightToLeft
+        ))
+        #expect(innerRow.minX + rightToLeft.fieldTrailing == fold.maxX + 16)
+        #expect(rightToLeft.actionWidth == fold.minX - innerRow.minX - 32)
+        #expect(BottomSearchFieldPlacement.horizontalPadding(container: innerRow, hinge: fold).leading == fold.maxX + 16)
+    }
+
+    @Test func bookActionsDoNotSplitWhenEitherPaneCannotFit() {
+        let fold = CGRect(x: 450, y: 0, width: 32, height: 669)
+        #expect(BottomSearchFieldPlacement.bookActionSplit(
+            container: innerRow, hinge: nil, minimumActionWidth: 96, layoutDirection: .leftToRight
+        ) == nil)
+        let narrowTrailing = CGRect(x: 0, y: 600, width: 609, height: 60)
+        let narrowLeading = CGRect(x: 219, y: 600, width: 648, height: 60)
+        for row in [narrowTrailing, narrowLeading] {
+            #expect(BottomSearchFieldPlacement.bookActionSplit(
+                container: row, hinge: fold, minimumActionWidth: 96, layoutDirection: .leftToRight
+            ) == nil)
+        }
     }
 
     @Test func rightToLeftUsesTheTrailingLeftPage() {
@@ -251,6 +293,15 @@ struct BottomSearchFieldPlacementTests {
         #expect(!BottomSearchFieldPlacement.keyboardCovers(keyboardTop: nil, windowBottom: 669))
         #expect(!BottomSearchFieldPlacement.keyboardCovers(keyboardTop: 669, windowBottom: 669))
         #expect(BottomSearchFieldPlacement.keyboardCovers(keyboardTop: 340, windowBottom: 669))
+    }
+
+    @Test func keyboardGeometryOnlyAppliesWhileTheKeyboardIsActive() {
+        #expect(BottomSearchFieldPlacement.activeKeyboardTop(340, keyboardActive: true) == 340)
+        #expect(BottomSearchFieldPlacement.activeKeyboardTop(nil, keyboardActive: true) == nil)
+        #expect(
+            BottomSearchFieldPlacement.activeKeyboardTop(340, keyboardActive: false) == nil,
+            "A completed keyboard dismissal must restore the Search-button anchor"
+        )
     }
 
     // MARK: Fold per pose (#334)

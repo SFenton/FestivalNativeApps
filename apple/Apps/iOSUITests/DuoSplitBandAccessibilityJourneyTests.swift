@@ -177,11 +177,11 @@ final class DuoSplitBandAccessibilityJourneyTests: XCTestCase {
         }
         XCTAssertLessThan(selected.frame.maxX, bandMidX, "\(state): the opened row stays in the leading pane")
 
-        let inBar = SplitBandUITestSupport.assertCloseHitRegion(app, "\(state), AX5") {
+        let inBar = SplitBandUITestSupport.assertRootBackHitRegion(app, "\(state), AX5") {
             SplitBandUITestSupport.reopen(app, row: rowID)
         }
         XCTContext.runActivity(named: "\(state): Close \(inBar ? "in the bar" : "in More")") { _ in }
-        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "\(state): Close returns to full width")
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "\(state): Back returns to full width")
         XCTAssertFalse(band.exists, "\(state): no band without a split")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "duo-split-band-\(state)-closed-ax5"

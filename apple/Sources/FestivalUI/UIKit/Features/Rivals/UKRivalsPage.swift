@@ -13,7 +13,8 @@ import UIKit
 /// their state by account).
 ///
 /// Subclasses build their content in ``build()`` and call ``reloadPage()`` to start over.
-class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScrollViewDelegate {
+class UKRivalsPageViewController:
+    UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKScrollReflowSource {
     /// The context the page was created in.
     let context: UKContext
     /// The page's scroll view; hidden while a full-page state shows.
@@ -29,6 +30,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
 
     private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private var stateView: UIView?
+    private weak var stateScrollView: UIScrollView?
     private var shownAccountId: String??
     private var accountChromeInstalled = false
     private var quickLinkEntries: [(section: QuickLinkSection, view: UIView)] = []
@@ -36,10 +38,13 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     private var inListTitle: UIView?
     private var titleHidden = false
     private var hasInListTitle = false
+    private var scrollReflowAnchors: [(String, UIView)] = []
     /// Set when the column was rebuilt: the next layout scrolls to the top under the bars.
     var needsInitialOffset = true
     private var shownSignature: AnyHashable?
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
+    private weak var registeredContentScrollView: UIScrollView?
+    private var pageTopScrollEdge: UKScrollEdge?
 
     /// The session the page reads.
     var session: FestivalSession { context.session }
@@ -67,6 +72,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         view.backgroundColor = .clear
         scrollView.backgroundColor = .clear
         scrollView.alwaysBounceVertical = true
+        scrollView.accessibilityIdentifier = "fst.rivals.page.scroll"
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -122,12 +128,15 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if needsInitialOffset, !scrollView.isHidden, scrollView.window != nil, scrollView.adjustedContentInset.top > 0 {
+        refreshContentScrollView()
+        if needsInitialOffset, let registeredContentScrollView,
+           !registeredContentScrollView.ukScrollReflowIsActive,
+           UKPageScrollViewport.placeAtInitialTop(registeredContentScrollView) {
             needsInitialOffset = false
-            scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
         }
         quickLinks?.scrollViewDidScroll()
         updateTitleHidden()
+        registeredContentScrollView?.ukScrollReflowLayoutDidFinish()
     }
 
     // MARK: Subclass hooks
@@ -136,6 +145,10 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     var columnSpacing: CGFloat { 20 }
     /// Padding above and below the column.
     var columnInsets: (top: CGFloat, bottom: CGFloat) { (8, 24) }
+
+    /// The safe width the page assigns its scroll view, including the first
+    /// layout of a resized pane before its nested content column has refitted.
+    var pageColumnWidth: CGFloat { view.safeAreaLayoutGuide.layoutFrame.width }
 
     /// Rebuilds the page's content for the current state. Called on load and after an
     /// account change; the base has already cancelled ``tasks`` and emptied the column.
@@ -169,6 +182,8 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         tasks = []
         shownSignature = settingsSignature
         needsInitialOffset = true
+        registeredContentScrollView?.ukScrollReflowIntentDidChange()
+        clearScrollReflowAnchors()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         quickLinkEntries = []
         quickLinks?.discover([])
@@ -195,12 +210,22 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     /// - Parameter container: The page or its load gate's content view.
     final func placeScrollView(in container: UIView) {
         container.insertSubview(scrollView, at: 0)
+        pinPageViewport(scrollView, in: container)
+    }
+
+    /// Keeps interactive content beside the system rail without cutting off vertical scroll edges.
+    ///
+    /// - Parameters:
+    ///   - viewport: The scrolling result or its replacement state.
+    ///   - container: The page or reload gate whose safe area follows the system bars.
+    final func pinPageViewport(_ viewport: UIView, in container: UIView) {
+        viewport.translatesAutoresizingMaskIntoConstraints = false
         let guide = container.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            viewport.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            viewport.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            viewport.topAnchor.constraint(equalTo: container.topAnchor),
+            viewport.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
     }
 
@@ -208,6 +233,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     ///
     /// - Parameter state: The spinner, status or empty state.
     func showFill(_ state: UIView, edgeToEdge: Bool = false) {
+        stateScrollView = nil
         stateView?.removeFromSuperview()
         scrollView.isHidden = true
         if scrollView.superview !== view {
@@ -235,6 +261,7 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
 
     /// Shows the column again.
     func showScroll() {
+        stateScrollView = nil
         if scrollView.superview !== view {
             placeScrollView(in: view)
         }
@@ -298,6 +325,21 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         if let fadeIndex { UKFadeIn.fadeIn(view, staggerIndex: fadeIndex) }
     }
 
+    /// Registers a retained semantic card/section as a possible reader anchor.
+    ///
+    /// - Parameters:
+    ///   - identifier: Stable accessibility identity, not an index path.
+    ///   - view: The retained content object in this page's stack.
+    func registerScrollReflowAnchor(_ identifier: String, view: UIView) {
+        scrollReflowAnchors.removeAll { $0.0 == identifier || $0.1 === view }
+        scrollReflowAnchors.append((identifier, view))
+    }
+
+    /// Clears owned semantic candidates before a real content rebuild.
+    func clearScrollReflowAnchors() {
+        scrollReflowAnchors.removeAll()
+    }
+
     // MARK: Quick Links
 
     /// Creates the Quick Links binding over the scroll view and the registered sections.
@@ -341,19 +383,41 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
         quickLinks?.discover([])
     }
 
-    /// Removes a section (it became empty or failed).
-    ///
-    /// - Parameter id: The section's id.
-    func unregisterQuickLink(id: String) {
-        guard quickLinkEntries.contains(where: { $0.section.id == id }) else { return }
-        quickLinkEntries.removeAll { $0.section.id == id }
-        publishQuickLinks()
-    }
-
     private func publishQuickLinks() {
         guard let quickLinks else { return }
         let ordered = quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }
         quickLinks.discover(ordered.map(\.section))
+    }
+
+    /// Declares the result's scroll owner at mount, before a load gate reveals its pixels.
+    /// Pass nil when an empty or error state replaces that result.
+    final func setStateScrollView(_ scrollView: UIScrollView?) {
+        guard scrollView !== stateScrollView else { return }
+        stateScrollView = scrollView
+        refreshContentScrollView()
+    }
+
+    /// Keep the system bar, edge style and fold anchors attached to the same scroll view.
+    private func refreshContentScrollView() {
+        let active: UIScrollView?
+        if let stateScrollView {
+            active = stateScrollView
+        } else if !scrollView.isHidden, !scrollView.bounds.isEmpty {
+            active = scrollView
+        } else if let stateView {
+            active = UKPageScrollViewport.scrollingDescendant(in: stateView)
+        } else {
+            active = nil
+        }
+        guard active !== registeredContentScrollView || (active == nil && pageTopScrollEdge != nil) else { return }
+        registeredContentScrollView = active
+        needsInitialOffset = true
+        pageTopScrollEdge = nil
+        setContentScrollView(active)
+        ukRegisterScrollReflow(active, source: self)
+        if let active {
+            pageTopScrollEdge = UKScrollEdge(scrollView: active)
+        }
     }
 
     /// The view's place in the column as a path of indexes, so nested stacks sort in page order.
@@ -371,6 +435,27 @@ class UKRivalsPageViewController: UIViewController, UKPageToolsProviding, UIScro
     private func precedes(_ lhs: [Int], _ rhs: [Int]) -> Bool {
         for (a, b) in zip(lhs, rhs) where a != b { return a < b }
         return lhs.count < rhs.count
+    }
+
+    // MARK: Scroll reflow
+
+    func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
+        let sections: [(String, UIView)] = if !scrollReflowAnchors.isEmpty {
+            scrollReflowAnchors
+        } else if quickLinkEntries.isEmpty {
+            column.arrangedSubviews.enumerated().map {
+                ($0.element.accessibilityIdentifier ?? "rivals-section:\($0.offset)", $0.element)
+            }
+        } else {
+            quickLinkEntries.map { ($0.section.id, $0.view) }
+        }
+        return UKScrollReflowStack.position(in: scrollView, sections: sections)
+    }
+
+    func ukScrollReflowFrame(
+        for anchor: UKScrollReflowAnchor, in scrollView: UIScrollView
+    ) -> CGRect? {
+        UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
     // MARK: Pinned title

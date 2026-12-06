@@ -555,8 +555,8 @@ private final class UKFirstRunRankedSongRow: UIView {
     private static let artSize: CGFloat = 44
     private let artwork = UKArtworkTileView(size: artSize)
     private let skeleton = UKFirstRunSongSkeleton(inset: inset, gap: gap)
-    private let title = UKMarqueeLabel("", font: UKFont.font(.subheadline, weight: .semibold))
-    private let subtitle = UKMarqueeLabel("", font: UKFont.font(.caption1))
+    private let title = UKRowLabel("", font: UKFont.font(.subheadline, weight: .semibold))
+    private let subtitle = UKRowLabel("", font: UKFont.font(.caption1))
     private let lines = UIStackView()
     private let rank: UKLabel
 
@@ -611,8 +611,6 @@ private final class UKFirstRunRankedSongRow: UIView {
         subtitle.text = song.map(FirstRunStatisticsSamples.topSongSubtitle) ?? ""
         title.font = UKFont.font(.subheadline, weight: .semibold)
         subtitle.font = UKFont.font(.caption1)
-        title.animationEnabled = allowsArtwork
-        subtitle.animationEnabled = allowsArtwork
         artwork.configure(raw: allowsArtwork ? song?.albumArt : nil, session: session)
         artwork.isHidden = song == nil
         lines.isHidden = song == nil

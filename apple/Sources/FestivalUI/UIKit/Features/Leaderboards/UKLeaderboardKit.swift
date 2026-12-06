@@ -34,6 +34,7 @@ final class UKColumnSlot: UIView {
     private let style: UIFont.TextStyle
     private let monospacedBold: Bool
     private var widthConstraint: NSLayoutConstraint?
+    private var measuredWidth: CGFloat?
     private var floor: CGFloat = 0
 
     /// The widest string the column shows; nil lets the column shrink to its content.
@@ -71,19 +72,37 @@ final class UKColumnSlot: UIView {
 
     /// Re-measures the template, e.g. after the minimum floor changed.
     func applyTemplate() {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.columnTemplateApply)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        let nextWidth: CGFloat? = {
+            if let template, !template.isEmpty, !UKFont.isAccessibilitySize(traitCollection) {
+                let font = UKFont.font(style, weight: monospacedBold ? .bold : nil, monospacedDigit: true)
+                return ceil((template as NSString).size(withAttributes: [.font: font]).width)
+            }
+            if template == nil, !UKFont.isAccessibilitySize(traitCollection) {
+                let width = UKFont.scaled(floor, relativeTo: .body, traits: traitCollection)
+                return width > 0 ? width : nil
+            }
+            return nil
+        }()
+        guard nextWidth != measuredWidth else { return }
         widthConstraint?.isActive = false
         widthConstraint = nil
-        var width: CGFloat = 0
-        if let template, !template.isEmpty, !UKFont.isAccessibilitySize(traitCollection) {
-            let font = UKFont.font(style, weight: monospacedBold ? .bold : nil, monospacedDigit: true)
-            width = ceil((template as NSString).size(withAttributes: [.font: font]).width)
-        } else if template == nil, !UKFont.isAccessibilitySize(traitCollection) {
-            width = UKFont.scaled(floor, relativeTo: .body, traits: traitCollection)
-        }
-        guard width > 0 else { return }
-        widthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: width)
+        measuredWidth = nextWidth
+        guard let nextWidth else { return }
+        #if DEBUG
+        UIKitLayoutCostProbe.record(.columnConstraintUpdate)
+        #endif
+        widthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: nextWidth)
         widthConstraint?.isActive = true
     }
+
+    #if DEBUG
+    /// The installed minimum-width constraint, for deterministic reuse tests.
+    var debugWidthConstraint: NSLayoutConstraint? { widthConstraint }
+    #endif
 }
 
 // MARK: - Small shared views
@@ -116,8 +135,8 @@ func ukRowLabel(
     return label
 }
 
-/// A row content view that hosts a shared, init-configured row view (rebuilt on every
-/// ``apply``), so the boards draw the shared Common row parts instead of a second copy.
+/// A row content view that hosts a shared row, rebinding compatible contents and
+/// replacing only incompatible hierarchies, so boards never duplicate Common row parts.
 class UKRowHostView: UIView {
     private var hosted: UIView?
 
@@ -147,22 +166,22 @@ class UKRowHostView: UIView {
 }
 
 /// A flexible holder for a row's name column: it takes the row's slack (no intrinsic
-/// width of its own), and the marquee inside keeps its natural width up to the holder's
-/// width, scrolling when it does not fit.
+/// width of its own), and the label inside truncates at the holder's width.
 ///
-/// - Parameter marquee: The name marquee.
+/// - Parameter label: The name label.
 /// - Returns: The holder to put in the row's stack.
 @MainActor
-func ukNameHolder(_ marquee: UIView) -> UIView {
+func ukNameHolder(_ label: UIView) -> UIView {
     let holder = UIView()
     holder.translatesAutoresizingMaskIntoConstraints = false
-    marquee.translatesAutoresizingMaskIntoConstraints = false
-    holder.addSubview(marquee)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    holder.addSubview(label)
     NSLayoutConstraint.activate([
-        marquee.leadingAnchor.constraint(equalTo: holder.leadingAnchor), marquee.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor),
-        marquee.topAnchor.constraint(equalTo: holder.topAnchor), marquee.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        label.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+        label.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor),
+        label.topAnchor.constraint(equalTo: holder.topAnchor), label.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
     ])
-    let fill = marquee.trailingAnchor.constraint(equalTo: holder.trailingAnchor)
+    let fill = label.trailingAnchor.constraint(equalTo: holder.trailingAnchor)
     fill.priority = UILayoutPriority(1)
     fill.isActive = true
     holder.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
@@ -194,44 +213,35 @@ struct UKLeaderboardRow {
     var onTap: (() -> Void)?
 }
 
-/// The one collection-view cell every leaderboard board uses: a segment of the board's
-/// group card (``UKCardView`` with a ``FestivalGroupSegment``), a hairline above all but
-/// the first row, the selected-player band, and the row's content view.
+/// The one collection-view cell every leaderboard board uses: flat grouped-row content,
+/// a hairline above all but the first row and the selected-player band. Grouped boards
+/// are backed by one ``UKCardView`` per column in ``UKBoardMaterialDecorationView``;
+/// `separateCards` boards still retain one card in each row.
 final class UKLeaderboardRowCell: UKSelfSizingCell {
     /// Reuse identifier.
     static let reuseIdentifier = "UKLeaderboardRowCell"
 
-    private let card = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
+    private var card: UKCardView?
     private let band = UIView()
     private let hairline = UKHairlineView(leadingInset: UKLeaderboardMetrics.horizontalPadding)
     private var content: UIView?
     private var kind: UKLeaderboardRow.Kind?
-    private var bandTop: NSLayoutConstraint!
+    private var layoutConstraints: [NSLayoutConstraint] = []
     private var contentTop: NSLayoutConstraint?
+    private var bandTop: NSLayoutConstraint?
+    private weak var builtContainer: UIView?
+    private weak var builtContent: UIView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        card.clipsContent = true
-        card.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(card)
         band.backgroundColor = UKLeaderboardMetrics.playerFill
         band.translatesAutoresizingMaskIntoConstraints = false
+        band.layer.cornerCurve = .continuous
+        band.clipsToBounds = true
         band.isHidden = true
-        card.contentView.addSubview(band)
         hairline.translatesAutoresizingMaskIntoConstraints = false
-        card.contentView.addSubview(hairline)
-        bandTop = band.topAnchor.constraint(equalTo: card.contentView.topAnchor)
-        NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor), card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            card.topAnchor.constraint(equalTo: contentView.topAnchor), card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            band.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor), band.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
-            bandTop, band.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor),
-            hairline.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
-            hairline.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
-            hairline.topAnchor.constraint(equalTo: card.contentView.topAnchor),
-        ])
     }
 
     @available(*, unavailable)
@@ -239,7 +249,9 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        contentView.layer.removeAllAnimations()
         contentView.alpha = 1
+        contentView.transform = .identity
         layer.removeAllAnimations()
         alpha = 1
         transform = .identity
@@ -261,38 +273,134 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
         didSet { content?.alpha = isHighlighted ? 0.55 : 1 }
     }
 
+    /// Whether this reusable cell owns a material, which grouped board cells must not do.
+    var ownsMaterial: Bool { card != nil }
+
     /// Fills the cell.
     ///
     /// - Parameters:
     ///   - row: The row's model.
     ///   - segment: This row's place in its column's group card.
-    func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment) {
-        card.segment = segment
-        card.isHidden = row.bare
+    ///   - grouped: The board material is supplied by a column decoration.
+    func configure(_ row: UKLeaderboardRow, segment: FestivalGroupSegment, grouped: Bool) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.leaderboardCellConfigure)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        let container: UIView
+        if !grouped && !row.bare {
+            let material: UKCardView
+            if let card {
+                material = card
+            } else {
+                material = UKCardView(cornerRadius: UKLeaderboardMetrics.cardRadius)
+                material.clipsContent = true
+                contentView.addSubview(material)
+                NSLayoutConstraint.activate([
+                    material.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                    material.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+                    material.topAnchor.constraint(equalTo: contentView.topAnchor),
+                    material.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+                ])
+                card = material
+            }
+            material.segment = segment
+            container = material.contentView
+        } else {
+            card?.removeFromSuperview()
+            card = nil
+            container = contentView
+        }
+
         hairline.isHidden = segment.isFirst || row.bare
         band.isHidden = !row.isSelectedBand
-        let container = row.bare ? contentView : card.contentView
         if kind != row.kind || content?.superview !== container {
             content?.removeFromSuperview()
             let made = row.make()
-            made.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(made)
-            let top = made.topAnchor.constraint(equalTo: container.topAnchor)
-            contentTop = top
-            NSLayoutConstraint.activate([
-                made.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                made.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                top, made.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
             content = made
             kind = row.kind
         }
-        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
-        contentTop?.constant = separator
-        bandTop.constant = separator
+        rebuildLayout(in: container, segment: segment)
         if let content { row.apply(content) }
-        content?.alpha = 1
+        content?.alpha = isHighlighted ? 0.55 : 1
     }
+
+    private func rebuildLayout(in container: UIView, segment: FestivalGroupSegment) {
+        if let content, builtContainer === container, builtContent === content,
+           !layoutConstraints.isEmpty, content.superview === container,
+           band.superview === container, hairline.superview === container {
+            apply(segment: segment)
+            return
+        }
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.leaderboardCellLayoutBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
+        NSLayoutConstraint.deactivate(layoutConstraints)
+        layoutConstraints.removeAll()
+        contentTop = nil
+        bandTop = nil
+        builtContainer = nil
+        builtContent = nil
+        band.removeFromSuperview()
+        hairline.removeFromSuperview()
+        content?.removeFromSuperview()
+        guard let content else { return }
+
+        container.insertSubview(band, at: 0)
+        container.insertSubview(hairline, aboveSubview: band)
+        container.addSubview(content)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let radius = UKLeaderboardMetrics.cardRadius
+        band.layer.cornerRadius = radius
+        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
+        let contentTop = content.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
+        let bandTop = band.topAnchor.constraint(equalTo: container.topAnchor, constant: separator)
+        layoutConstraints = [
+            band.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            band.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            bandTop, band.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            hairline.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hairline.topAnchor.constraint(equalTo: container.topAnchor),
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            contentTop, content.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(layoutConstraints)
+        self.contentTop = contentTop
+        self.bandTop = bandTop
+        builtContainer = container
+        builtContent = content
+        apply(segment: segment)
+    }
+
+    private func apply(segment: FestivalGroupSegment) {
+        var maskedCorners: CACornerMask = []
+        if segment.isFirst {
+            maskedCorners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        }
+        if segment.isLast {
+            maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
+        if band.layer.maskedCorners != maskedCorners { band.layer.maskedCorners = maskedCorners }
+
+        let separator = hairline.isHidden ? 0 : FestivalLeadingHairline.height
+        if contentTop?.constant != separator { contentTop?.constant = separator }
+        if bandTop?.constant != separator { bandTop?.constant = separator }
+    }
+
+    #if DEBUG
+    var debugLayoutConstraints: [NSLayoutConstraint] { layoutConstraints }
+    var debugContent: UIView? { content }
+    var debugContainer: UIView? { builtContainer }
+    var debugMaterial: UKCardView? { card }
+    var debugContentTop: NSLayoutConstraint? { contentTop }
+    var debugBandTop: NSLayoutConstraint? { bandTop }
+    var debugBandMaskedCorners: CACornerMask { band.layer.maskedCorners }
+    var debugBandIsHidden: Bool { band.isHidden }
+    var debugHairlineIsHidden: Bool { hairline.isHidden }
+    #endif
 }
 
 // MARK: - Ranking row
@@ -301,6 +409,13 @@ final class UKLeaderboardRowCell: UKSelfSizingCell {
 /// name, songs, accent-coloured value and a chevron on one line; stacked at accessibility
 /// text sizes. One element for VoiceOver: a button when it opens something.
 final class UKRankingRowView: UIView {
+    private struct Arrangement: Equatable {
+        let stacked: Bool
+        let hidesSongs: Bool
+        let showsChevron: Bool
+        let reservesChevron: Bool
+    }
+
     /// What the row shows.
     struct Model {
         var rank: Int
@@ -323,9 +438,9 @@ final class UKRankingRowView: UIView {
 
     private let rankLabel = ukRowLabel(.body, monospaced: true)
     private lazy var rankSlot = UKColumnSlot(content: rankLabel, minimumWidth: 40)
-    private let nameMarquee = UKMarqueeLabel("")
+    private let nameLabel = UKRowLabel("")
     private let nameWrapping = UKLabel(nil, style: .body, lines: 0)
-    private lazy var nameHolder = ukNameHolder(nameMarquee)
+    private lazy var nameHolder = ukNameHolder(nameLabel)
     private let songsLabel = ukRowLabel(.subheadline, monospaced: true, alignment: .right)
     private lazy var songsSlot = UKColumnSlot(content: songsLabel, style: .subheadline, bold: false)
     private let ratingLabel = ukRowLabel(.body, weight: .semibold, monospaced: true, color: UKAccentText.blue, alignment: .right)
@@ -338,7 +453,7 @@ final class UKRankingRowView: UIView {
     private let valuesLine = UIStackView()
     private let valuesGap = UIView()
     private var model: Model?
-    private var isStacked: Bool?
+    private var arrangement: Arrangement?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -350,7 +465,7 @@ final class UKRankingRowView: UIView {
         ratingColumn.addArrangedSubview(bayesianLabel)
         ratingLabel.adjustsFontSizeToFitWidth = true
         ratingLabel.minimumScaleFactor = 0.5
-        nameMarquee.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        nameLabel.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         nameWrapping.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         line.axis = .horizontal
         line.alignment = .center
@@ -388,16 +503,25 @@ final class UKRankingRowView: UIView {
         return super.accessibilityActivate()
     }
 
+    override func layoutSubviews() {
+        fitValuesLine()
+        super.layoutSubviews()
+    }
+
     /// Fills the row.
     ///
     /// - Parameter model: The row's values.
     func apply(_ model: Model) {
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.rankingRowApply)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         self.model = model
         let stacked = UKFont.isAccessibilitySize(traitCollection)
         let hidesSongs = model.columns?.showsSongs == false && !stacked
         rankLabel.text = "#\(model.rank.formatted())"
-        nameMarquee.text = model.name
-        nameMarquee.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
+        nameLabel.text = model.name
+        nameLabel.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
         nameWrapping.text = model.name
         nameWrapping.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
         songsLabel.text = model.songs
@@ -410,6 +534,9 @@ final class UKRankingRowView: UIView {
         songsSlot.template = model.columns?.songsLabel
         ratingSlot.template = model.columns?.ratingLabel
         arrange(stacked: stacked, model: model, hidesSongs: hidesSongs)
+        rankSlot.applyTemplate()
+        songsSlot.applyTemplate()
+        ratingSlot.applyTemplate()
         // Accessibility.
         accessibilityIdentifier = model.identifier
         accessibilityTraits = model.opensSomething ? .button : .staticText
@@ -431,8 +558,20 @@ final class UKRankingRowView: UIView {
     }
 
     private func arrange(stacked: Bool, model: Model, hidesSongs: Bool) {
+        let next = Arrangement(
+            stacked: stacked,
+            hidesSongs: stacked ? false : hidesSongs,
+            showsChevron: stacked ? false : model.showsChevron,
+            reservesChevron: stacked ? false : !model.showsChevron && model.columns != nil
+        )
         line.isHidden = stacked
         accessibilityLine.isHidden = !stacked
+        guard next != arrangement else { return }
+        arrangement = next
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.rankingRowArrange)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         line.arrangedSubviews.forEach { line.removeArrangedSubview($0); $0.removeFromSuperview() }
         accessibilityLine.arrangedSubviews.forEach { accessibilityLine.removeArrangedSubview($0); $0.removeFromSuperview() }
         valuesLine.arrangedSubviews.forEach { valuesLine.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -451,6 +590,14 @@ final class UKRankingRowView: UIView {
             // The AX row has no template columns: the slots shrink to their content.
             setNeedsLayout()
         } else {
+            valuesLine.axis = .horizontal
+            valuesLine.spacing = 8
+            valuesLine.alignment = .firstBaseline
+            valuesGap.isHidden = false
+            ratingColumn.alignment = .trailing
+            ratingLabel.textAlignment = .right
+            bayesianLabel.textAlignment = .right
+            songsLabel.textAlignment = .right
             line.addArrangedSubview(rankSlot)
             line.addArrangedSubview(nameHolder)
             if !hidesSongs { line.addArrangedSubview(songsSlot) }
@@ -473,20 +620,17 @@ final class UKRankingRowView: UIView {
     /// flip-flop with the stacked spacing.
     private static let valuesSpacing: CGFloat = 8
 
-    override func layoutSubviews() {
-        fitValuesLine()
-        super.layoutSubviews()
-    }
-
     /// At accessibility sizes, songs and the value share a line when it fits; otherwise they
     /// stack and the value may scale down to half rather than run past the row, as
     /// ``AccountRankingRow``'s `ViewThatFits` does (Compete at AX5, #710).
     private func fitValuesLine() {
         let stacked = !accessibilityLine.isHidden
         let available = bounds.width - UKLeaderboardMetrics.horizontalPadding * 2
-        let needed = songsSlot.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-            + Self.valuesSpacing * 2 + 8 + ratingColumn.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-        let shares = !stacked || available <= 0 || needed <= available
+        let shares = !stacked || available <= 0 || {
+            songsSlot.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+                + Self.valuesSpacing * 2 + 8
+                + ratingColumn.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width <= available
+        }()
         let axis: NSLayoutConstraint.Axis = shares ? .horizontal : .vertical
         guard valuesLine.axis != axis || valuesGap.isHidden == shares else { return }
         valuesLine.axis = axis
@@ -499,5 +643,24 @@ final class UKRankingRowView: UIView {
         bayesianLabel.setContentCompressionResistancePriority(resistance, for: .horizontal)
         invalidateIntrinsicContentSize()
     }
+
+    #if DEBUG
+    /// The name font after the latest apply, for font/emphasis regressions.
+    var debugNameFont: UIFont { nameLabel.font }
+    /// The one-line name label used at standard text sizes.
+    var debugNameLabel: UKRowLabel { nameLabel }
+    /// The wrapping name label used by the accessibility stack.
+    var debugWrappingNameLabel: UKLabel { nameWrapping }
+    /// Whether the row currently uses its accessibility stack.
+    var debugIsStacked: Bool { line.isHidden && !accessibilityLine.isHidden }
+    /// The normal row's direct arranged views, in reading order.
+    var debugLineViews: [UIView] { line.arrangedSubviews }
+    /// The stacked row's direct arranged views, in reading order.
+    var debugAccessibilityLineViews: [UIView] { accessibilityLine.arrangedSubviews }
+    /// The rank slot's installed width constraint.
+    var debugRankWidthConstraint: NSLayoutConstraint? { rankSlot.debugWidthConstraint }
+    /// The rating slot's installed width constraint.
+    var debugRatingWidthConstraint: NSLayoutConstraint? { ratingSlot.debugWidthConstraint }
+    #endif
 }
 #endif

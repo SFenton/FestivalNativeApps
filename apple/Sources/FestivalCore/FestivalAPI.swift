@@ -403,6 +403,7 @@ public enum FixtureScenario: String, Sendable {
     case artError = "art-error"
     case artSkip = "art-skip"
     case artWhite = "art-white"
+    case artRail = "art-rail"
 }
 
 /// Platform-neutral response shape that can be substituted by fixture transports.
@@ -565,6 +566,7 @@ public actor FestivalAPI {
         let response = try await send(Self.makeRequest(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
         ))
+        ProductionEventSignposts.publicationReceived()
         guard try Self.mapStatus(response, acceptsSyncing: false) == .success,
               response.status == 200 else {
             throw FestivalAPIError.httpStatus(response.status)

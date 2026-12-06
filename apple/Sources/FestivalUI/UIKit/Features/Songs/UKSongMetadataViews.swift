@@ -113,7 +113,7 @@ enum UKSongFlow {
 /// One compact score field with its explicit look (``SongMetadataFieldView``): drawn by hand
 /// from a label and layer properties so a row holds few views.
 final class UKSongMetadataFieldView: UIView {
-    let field: SongMetadataField
+    private(set) var field: SongMetadataField
     private let label = UILabel()
     private var stars: UKStarRatingView?
     private var meter: UKDifficultyMeterView?
@@ -248,6 +248,72 @@ final class UKSongMetadataFieldView: UIView {
         }
     }
 
+    /// Whether the next field can use this view's existing painted structure.
+    ///
+    /// - Parameters:
+    ///   - field: The new value.
+    ///   - traits: The row's current Dynamic Type and scale.
+    /// - Returns: Whether the existing subviews can represent the value without replacement.
+    func canRepresent(field: SongMetadataField, traits: UITraitCollection) -> Bool {
+        Self.structure(of: self.field) == Self.structure(of: field)
+            && isAX == traits.preferredContentSizeCategory.isAccessibilityCategory
+            && inset == UKFont.scaled(4, relativeTo: .body, traits: traits)
+            && badgeHeight == max(
+                UKFont.scaled(28, relativeTo: .body, traits: traits),
+                traits.preferredContentSizeCategory.isAccessibilityCategory ? 44 : 28
+            )
+            && percentWidth == UKFont.scaled(66, relativeTo: .callout, traits: traits)
+    }
+
+    /// Updates content in place when the next field uses the same painted structure.
+    ///
+    /// - Parameters:
+    ///   - field: The new value.
+    ///   - traits: The row's current Dynamic Type and scale.
+    /// - Returns: Whether the existing subviews can represent the value without replacement.
+    @discardableResult
+    func configure(field: SongMetadataField, traits: UITraitCollection) -> Bool {
+        guard canRepresent(field: field, traits: traits) else { return false }
+        self.field = field
+        switch field {
+        case let .score(value):
+            label.text = value.formatted()
+        case let .accuracy(value, combo, percentageVisible, tint):
+            label.text = Self.accuracyLabel(
+                value: value, fullCombo: combo, percentageVisible: percentageVisible, tint: tint
+            )
+            label.textColor = combo ? BrandUIColors.gold : BrandUIColors.textPrimary
+            if !combo {
+                backgroundColor = tint.map {
+                    UIColor(
+                        red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255,
+                        blue: CGFloat($0.blue) / 255, alpha: 0.25
+                    )
+                } ?? BrandUIColors.statusRed
+            }
+        case let .percentile(text, tier):
+            label.text = text
+            label.textColor = tier == .ordinary ? BrandUIColors.textPrimary : BrandUIColors.gold
+        case let .stars(count, gold):
+            label.text = gold ? "\(count) gold stars" : "\(count) stars"
+            icon?.image = UIImage(named: StarRating.assetName(gold: gold), in: .module, compatibleWith: nil)
+        case let .season(number, current):
+            label.text = "S\(number)"
+            label.textColor = current ? BrandUIColors.surfaceSubtle : BrandUIColors.textPrimary
+            backgroundColor = current ? BrandUIColors.textSecondary : BrandUIColors.surfaceSubtle
+        case let .intensity(raw):
+            meter?.configure(level: raw, raw: true)
+        case let .difficulty(number):
+            label.text = Self.difficultyInitial(number)
+            label.textColor = Self.difficultyForeground(number)
+            backgroundColor = Self.difficultyBackground(number)
+        case let .lastPlayed(value):
+            label.text = value
+        }
+        setNeedsLayout()
+        return true
+    }
+
     private func style(_ label: UILabel, _ style: UIFont.TextStyle, bold: Bool = false, mono: Bool = false, italic: Bool = false) {
         label.font = UKFont.font(style, weight: bold ? .bold : nil, monospacedDigit: mono, italic: italic)
         label.adjustsFontForContentSizeCategory = true
@@ -367,6 +433,26 @@ final class UKSongMetadataFieldView: UIView {
         default: BrandUIColors.statusRed
         }
     }
+
+    private enum Structure: Equatable {
+        case score, accuracy(combo: Bool, tinted: Bool), percentile(tier: SongPercentileTier)
+        case stars(count: Int, gold: Bool), season(current: Bool), intensity, difficulty, lastPlayed
+    }
+
+    private static func structure(of field: SongMetadataField) -> Structure {
+        switch field {
+        case .score: return .score
+        case let .accuracy(_, combo, _, tint): return .accuracy(combo: combo, tinted: tint != nil)
+        case let .percentile(_, tier): return .percentile(tier: tier)
+        case let .stars(count, gold):
+            let display = StarRating.display(stars: count, gold: gold)
+            return .stars(count: display.count, gold: display.gold)
+        case let .season(_, current): return .season(current: current)
+        case .intensity: return .intensity
+        case .difficulty: return .difficulty
+        case .lastPlayed: return .lastPlayed
+        }
+    }
 }
 
 // MARK: - Pill flow
@@ -394,6 +480,35 @@ final class UKSongMetadataFlowView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Whether the next fields can use this flow's existing pill structure.
+    ///
+    /// - Parameters:
+    ///   - fields: The new ordered fields.
+    ///   - traits: The row's current Dynamic Type and scale.
+    /// - Returns: Whether the existing pills can be updated in place.
+    func canRepresent(fields: [SongMetadataField], traits: UITraitCollection) -> Bool {
+        pills.count == fields.count && zip(pills, fields).allSatisfy {
+            $0.canRepresent(field: $1, traits: traits)
+        }
+    }
+
+    /// Reuses the flow's pills when field order and painted shapes are unchanged.
+    ///
+    /// - Parameters:
+    ///   - fields: The new ordered fields.
+    ///   - traits: The row's current Dynamic Type and scale.
+    /// - Returns: Whether the existing pills can be updated in place.
+    @discardableResult
+    func configure(fields: [SongMetadataField], traits: UITraitCollection) -> Bool {
+        guard canRepresent(fields: fields, traits: traits),
+              zip(pills, fields).allSatisfy({
+                  $0.configure(field: $1, traits: traits)
+              }) else { return false }
+        plan = nil
+        setNeedsLayout()
+        return true
+    }
 
     private func layout(width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
         if let plan, plan.width == width { return (plan.frames, plan.height) }
@@ -437,7 +552,7 @@ final class UKSongStatusChipsView: UIView {
     private let spacing: CGFloat = 4
     private var plan: (width: CGFloat, frames: [CGRect], height: CGFloat)?
     /// The spoken statuses, joined with "; ".
-    let announcement: String
+    private(set) var announcement: String
 
     /// Creates the chips.
     ///
@@ -463,6 +578,31 @@ final class UKSongStatusChipsView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates existing image views when the chip count and traits are unchanged.
+    ///
+    /// - Parameters:
+    ///   - badges: Source-ordered statuses.
+    ///   - keyboard: This song's Lead/Pro Lead icon variant.
+    ///   - traits: The row's current Dynamic Type and display scale.
+    /// - Returns: Whether the existing chip views can represent the values.
+    @discardableResult
+    func configure(badges: [SongInstrumentBadge], keyboard: Bool, traits: UITraitCollection) -> Bool {
+        let scaled = UKFont.scaled(34, relativeTo: .body, traits: traits)
+        let nextSide = min(max(scaled, traits.preferredContentSizeCategory.isAccessibilityCategory ? 48 : 34), 64)
+        let scale = traits.displayScale > 0 ? traits.displayScale : 3
+        guard nextSide == side, badges.count == images.count else { return false }
+        announcement = badges.map(\.announcement).joined(separator: "; ")
+        for (badge, view) in zip(badges, images) {
+            let usesKeys = keyboard && (badge.instrument == .lead || badge.instrument == .proLead)
+            view.image = Self.image(
+                instrument: badge.instrument, keyboard: usesKeys, status: badge.status, side: side, scale: scale
+            )
+        }
+        plan = nil
+        setNeedsLayout()
+        return true
+    }
 
     private func layout(width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
         if let plan, plan.width == width { return (plan.frames, plan.height) }

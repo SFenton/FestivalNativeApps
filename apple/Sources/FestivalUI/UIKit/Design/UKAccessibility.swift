@@ -51,7 +51,12 @@ enum UKAccessibility {
 
     /// Whether material cards draw opaque (`FestivalCardModifier`: Reduce Transparency
     /// or the in-app toggles; system Increase Contrast only darkens the tint).
-    static var cardIsOpaque: Bool { systemReduceTransparency || lessTransparency || moreContrast }
+    static var cardIsOpaque: Bool {
+        UKBoardMaterialPolicy.cardIsOpaque(
+            systemReduceTransparency: systemReduceTransparency,
+            lessTransparency: lessTransparency, moreContrast: moreContrast
+        )
+    }
 
     /// Whether a scroll-edge fade draws a hard edge (`ScrollEdgeHardEdge`).
     ///
@@ -92,6 +97,35 @@ final class UKAccessibilityObserver {
 
     deinit { tokens.forEach { NotificationCenter.default.removeObserver($0) } }
 }
+
+#if DEBUG
+/// Debug-only Darwin bridge for a UI test to exercise a live accessibility setting
+/// without replacing the mounted board with the Settings controller.
+@MainActor
+enum UKAccessibilityTestBridge {
+    static let lessTransparencyOff = "com.sfenton.festivalscoretracker.test.less-transparency-off"
+    static let lessTransparencyOn = "com.sfenton.festivalscoretracker.test.less-transparency-on"
+    private static var started = false
+
+    /// Installs the bridge when `FST_UI_TEST_ACCESSIBILITY_BRIDGE=1`.
+    static func startIfRequested() {
+        guard ProcessInfo.processInfo.environment["FST_UI_TEST_ACCESSIBILITY_BRIDGE"] == "1",
+              !started else { return }
+        started = true
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        for name in [lessTransparencyOff, lessTransparencyOn] {
+            CFNotificationCenterAddObserver(center, nil, { _, _, name, _, _ in
+                let notification = name?.rawValue as String?
+                Task { @MainActor in
+                    guard let notification else { return }
+                    let value = notification == UKAccessibilityTestBridge.lessTransparencyOn
+                    UKSettingsStore.set(value, forKey: "fst.accessibility.lessTransparency")
+                }
+            }, name as CFString, nil, .deliverImmediately)
+        }
+    }
+}
+#endif
 
 // MARK: - Accent colours
 

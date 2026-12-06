@@ -14,7 +14,6 @@ import UIKit
 final class UKDesignGalleryViewController: UIViewController, UKModalScrollProviding {
     private let scroll = UIScrollView()
     private let stack = UIStackView()
-    private var fade: UKModalTopEdgeFade?
     private var accordion: UKAccordionView<Bool>?
     private let only: Set<String>?
 
@@ -57,17 +56,13 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
         buildSections()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        fade?.layout()
-    }
-
     // MARK: Sections
 
     private func buildSections() {
         add("Section header", UKSectionHeaderView("Find a Profile", subtitle: "Search by username."), id: "section-header")
         addTexts()
         addSurfaces()
+        addCardLegibility()
         addGroup()
         addGlyphs()
         addSelectors()
@@ -131,6 +126,19 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
         all.spacing = 8
         all.alignment = .fill
         add("Surfaces", all, id: "surfaces")
+    }
+
+    private func addCardLegibility() {
+        let labels = UIStackView(arrangedSubviews: [
+            UKLabel("Primary card text", style: .body, weight: .semibold, color: BrandUIColors.textPrimary),
+            UKLabel("Secondary card text", style: .body, color: BrandUIColors.textSecondary),
+        ])
+        labels.axis = .vertical
+        labels.spacing = 6
+        labels.accessibilityIdentifier = "fst.uikit.gallery.card-legibility.text"
+        let card = UKCardView(cornerRadius: 16)
+        card.embed(labels, insets: UIEdgeInsets(top: 24, left: 16, bottom: 24, right: 16))
+        add("Card legibility", card, id: "card-legibility")
     }
 
     private func addGroup() {
@@ -210,16 +218,15 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
     }
 
     private func addMarquees() {
-        let group = UKMarqueeSyncGroup()
-        let short = UKMarqueeLabel("Short title")
-        let long = UKMarqueeLabel("A very long song title that does not fit on one line at all, so it scrolls")
-        let long2 = UKMarqueeLabel("An equally long artist name that also overflows the available width of the row")
+        let short = UKRowLabel("Short title")
+        let long = UKRowLabel("A very long song title that does not fit on one line at all, so it scrolls")
+        let long2 = UKRowLabel("An equally long artist name that also overflows the available width of the row")
         long.accessibilityIdentifier = "fst.uikit.gallery.marquee.long"
-        for marquee in [short, long, long2] { marquee.syncGroup = group }
         let song = UKSongHeaderTextView(
             title: "Song Title That Is Long Enough To Scroll Across The Row", artist: "Artist Name That Is Also Quite Long Indeed",
             titleFont: UKFont.font(.title3, weight: .bold), spacing: 4, details: [UKSongBoardLine(instrument: .lead, text: "Lead Guitar, Rank 1,234")]
         )
+        song.titleView.accessibilityIdentifier = "fst.uikit.gallery.song-header.title"
         let all = UIStackView(arrangedSubviews: [short, long, long2, song])
         all.axis = .vertical
         all.spacing = 6
@@ -326,13 +333,18 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
             rows.widthAnchor.constraint(equalTo: list.frameLayoutGuide.widthAnchor),
             host.heightAnchor.constraint(equalToConstant: 160),
         ])
-        add("Bottom chrome fade", host, id: "fade")
-        bottomFade = UKBottomChromeFade(maskedView: host, scrollView: list)
-        bottomFadeHost = host
+        let footer = UKLabel("Footer", style: .headline)
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(footer)
+        NSLayoutConstraint.activate([
+            footer.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            footer.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        add("Native bottom scroll edge", host, id: "fade")
+        bottomEdge = UKScrollEdge(scrollView: list, bottomOverlays: footer)
     }
 
-    private var bottomFade: UKBottomChromeFade?
-    private weak var bottomFadeHost: UIView?
+    private var bottomEdge: UKScrollEdge?
 
     private func addSheetButton() {
         var configuration = UIButton.Configuration.filled()
@@ -350,10 +362,6 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
         add("Sheet", button, id: "sheet")
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if let host = bottomFadeHost { bottomFade?.chromeTop = host.bounds.height - 1 }
-    }
 }
 
 /// Sheet content for the gallery: a list that scrolls under the transparent header.
@@ -382,4 +390,5 @@ private final class UKGallerySheetContent: UIViewController, UKModalScrollProvid
         view.accessibilityIdentifier = "fst.uikit.gallery.sheet.content"
     }
 }
+
 #endif
