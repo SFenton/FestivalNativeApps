@@ -58,9 +58,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(
             toggle["control"], "fst.songs.sort.direction.descending"
         )
-        with self.assertRaisesRegex(capture.CaptureError, "Unknown perf workload"):
+        subpage = capture.validated_gesture_plan(
+            None,
+            workload="subpage-cycle",
+            page="songs-filter-sub:score.individual",
+        )
+        self.assertEqual(subpage["workload"], "subpage-cycle")
+        self.assertEqual(subpage["action_count"], 10)
+        self.assertEqual(subpage["gestures"], [])
+        with self.assertRaisesRegex(
+            capture.CaptureError, "requires songs-filter-sub"
+        ):
             capture.validated_gesture_plan(
                 None, workload="subpage-cycle", page="songs-filter"
+            )
+        with self.assertRaisesRegex(
+            capture.CaptureError, "require subpage-cycle"
+        ):
+            capture.validated_gesture_plan(
+                None,
+                workload="sheet-cycle",
+                page="songs-filter-sub:year",
             )
 
     def test_gesture_plan_accepts_sustained_drags_and_rejects_short_work(self):
@@ -573,6 +591,26 @@ class ReportTests(unittest.TestCase):
         )
         self.assertEqual(missing_control.returncode, 2)
         self.assertIn("toggle-cycle needs --control", missing_control.stderr)
+        subpage_scroll = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:year",
+                "--workload", "deep-flicks",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:year", subpage_scroll)
+        self.assertIn("flick_velocity=2000", subpage_scroll)
+        self.assertEqual(subpage_scroll.count("forward"), 10)
+        self.assertEqual(subpage_scroll.count("reverse"), 10)
+        subpage_cycle = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:score.individual",
+                "--workload", "subpage-cycle",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:score.individual", subpage_cycle)
+        self.assertIn("workload=subpage-cycle", subpage_cycle)
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]
@@ -718,21 +756,26 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(capture.page_code("songs-filter"), 26)
         self.assertEqual(capture.page_code("songs-sort"), 27)
         self.assertEqual(capture.page_code("suggestions-filter"), 28)
+        self.assertEqual(capture.page_code("songs-filter-sub:year"), 29)
+        self.assertFalse(capture.is_registered_page("songs-filter-sub"))
+        self.assertFalse(capture.is_registered_page("songs-filter-sub:unknown"))
 
     def test_sheet_deep_flick_profile_is_finite_and_alternating(self):
-        plan = capture.validated_gesture_plan(
-            None, workload="deep-flicks", page="songs-filter"
-        )
-        self.assertEqual(
-            [gesture["direction"] for gesture in plan["gestures"]],
-            ["forward", "reverse"] * 10,
-        )
-        self.assertTrue(all(
-            gesture["velocity"] == 2_000
-            and gesture["start_y"] == 0.80
-            and gesture["end_y"] == 0.25
-            for gesture in plan["gestures"][::2]
-        ))
+        for page in ("songs-filter", "songs-filter-sub:year"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="deep-flicks", page=page
+                )
+                self.assertEqual(
+                    [gesture["direction"] for gesture in plan["gestures"]],
+                    ["forward", "reverse"] * 10,
+                )
+                self.assertTrue(all(
+                    gesture["velocity"] == 2_000
+                    and gesture["start_y"] == 0.80
+                    and gesture["end_y"] == 0.25
+                    for gesture in plan["gestures"][::2]
+                ))
 
     def page_export(
         self,

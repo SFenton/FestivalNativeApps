@@ -762,7 +762,7 @@ class LiveFlickScoreTests(unittest.TestCase):
     def test_transition_workload_gates_pooled_action_windows_and_display_rate(self):
         self.directory.joinpath("gestures.json").write_text(json.dumps({
             "version": 2,
-            "page": "songs-filter",
+            "page": "songs-filter-sub",
             "gestures": [],
         }))
         transitions = []

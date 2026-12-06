@@ -90,6 +90,7 @@ PAGES = (
     "songs-filter",
     "songs-sort",
     "suggestions-filter",
+    "songs-filter-sub",
 )
 
 

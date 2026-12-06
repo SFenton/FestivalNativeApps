@@ -15,7 +15,7 @@ Usage:
     [--page suggestions] \
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
-    [--workload flicks|sustained-drags|deep-flicks|deep-drags|sheet-cycle|toggle-cycle] \
+    [--workload flicks|sustained-drags|deep-flicks|deep-drags|sheet-cycle|subpage-cycle|toggle-cycle] \
     [--dwell-ms 80] \
     [--gesture-plan plan.json] \
     [--control fst.songs.sort.direction.descending] \
@@ -105,7 +105,7 @@ if [[ ! "$LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "Label must be a safe path component." >&2
   exit 2
 fi
-if [[ ! "$PAGE" =~ ^[a-z0-9-]+$ ]]; then
+if [[ ! "$PAGE" =~ ^[a-z0-9-]+(:[a-z0-9.-]+)?$ ]]; then
   echo "Page must be a registered lowercase identifier." >&2
   exit 2
 fi
@@ -127,18 +127,30 @@ if [[ -n "$GESTURE_PLAN" ]]; then
 fi
 if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" \
     && "$WORKLOAD" != "deep-flicks" && "$WORKLOAD" != "deep-drags" \
-    && "$WORKLOAD" != "sheet-cycle" && "$WORKLOAD" != "toggle-cycle" ]]; then
+    && "$WORKLOAD" != "sheet-cycle" && "$WORKLOAD" != "subpage-cycle" \
+    && "$WORKLOAD" != "toggle-cycle" ]]; then
   echo "Workload must be a registered scroll or transition workload." >&2
   exit 2
 fi
-if [[ "$WORKLOAD" == "sheet-cycle" || "$WORKLOAD" == "toggle-cycle" ]]; then
-  case "$PAGE" in
-    songs-filter|songs-sort|suggestions-filter) ;;
-    *)
-      echo "Transition workloads require a registered sheet page key." >&2
-      exit 2
-      ;;
-  esac
+if [[ "$WORKLOAD" == "sheet-cycle" || "$WORKLOAD" == "subpage-cycle" \
+   || "$WORKLOAD" == "toggle-cycle" ]]; then
+  if [[ "$WORKLOAD" == "subpage-cycle" ]]; then
+    case "$PAGE" in
+      songs-filter-sub:*) ;;
+      *)
+        echo "subpage-cycle requires songs-filter-sub:<id>." >&2
+        exit 2
+        ;;
+    esac
+  else
+    case "$PAGE" in
+      songs-filter|songs-sort|suggestions-filter) ;;
+      *)
+        echo "Transition workloads require a registered sheet page key." >&2
+        exit 2
+        ;;
+    esac
+  fi
   if [[ $PATTERN_SET -ne 0 || $VELOCITY_SET -ne 0 || -n "$DWELL_MS" ]]; then
     echo "Transition workloads do not accept gesture pattern, velocity or dwell options." >&2
     exit 2
@@ -160,11 +172,14 @@ if [[ -n "$DWELL_MS" ]]; then
 fi
 if (( PATTERN_SET == 0 )); then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    if [[ "$PAGE" == "songs-filter" || "$PAGE" == "songs-sort" || "$PAGE" == "suggestions-filter" ]]; then
-      PATTERN="forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse"
-    else
-      PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
-    fi
+    case "$PAGE" in
+      songs-filter|songs-sort|suggestions-filter|songs-filter-sub:*)
+        PATTERN="forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse"
+        ;;
+      *)
+        PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
+        ;;
+    esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
   fi
@@ -176,7 +191,7 @@ if [[ $VELOCITY_SET -eq 0 ]]; then
       notifications) VELOCITY="3800" ;;
       search|global-search) VELOCITY="3000" ;;
       song-leaderboard) VELOCITY="3000" ;;
-      songs-filter|songs-sort|suggestions-filter) VELOCITY="2000" ;;
+      songs-filter|songs-sort|suggestions-filter|songs-filter-sub:*) VELOCITY="2000" ;;
       *) VELOCITY="4500" ;;
     esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then

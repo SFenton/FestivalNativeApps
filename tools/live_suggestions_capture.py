@@ -63,9 +63,17 @@ PAGE_CODES = {
     "settings": 20, "global-search": 21, "privacy-policy": 22,
     "notifications": 23, "song-paths": 24, "leaderboards": 25,
     "songs-filter": 26, "songs-sort": 27, "suggestions-filter": 28,
+    "songs-filter-sub": 29,
 }
 PAGE_ALIASES = {"search": "global-search"}
-PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
+PAGE_NAMES = tuple(
+    name for name in PAGE_CODES if name != "songs-filter-sub"
+) + tuple(PAGE_ALIASES)
+SONGS_FILTER_SUBPAGE_IDS = frozenset((
+    "year", "duration", "shop", "double-bass",
+    "score.global", "score.individual",
+    "season", "percentile", "stars", "intensity",
+))
 DEFAULT_DEEP_FLICK_PAGE_PROFILE = {
     "velocity": 4_500.0,
     "start_y": 0.94,
@@ -92,18 +100,37 @@ DEEP_FLICK_PAGE_PROFILES = {
             "start_y": 0.80,
             "end_y": 0.25,
         }
-        for page in ("songs-filter", "songs-sort", "suggestions-filter")
+        for page in (
+            "songs-filter", "songs-sort", "suggestions-filter",
+            "songs-filter-sub",
+        )
     },
 }
-SHEET_PAGE_NAMES = frozenset(("songs-filter", "songs-sort", "suggestions-filter"))
+SHEET_PAGE_NAMES = frozenset((
+    "songs-filter", "songs-sort", "suggestions-filter", "songs-filter-sub",
+))
 TRANSITION_WORKLOADS = frozenset((
-    "sheet-cycle", "toggle-cycle",
+    "sheet-cycle", "subpage-cycle", "toggle-cycle",
 ))
 
 
 def canonical_page(page):
     """Resolve a public CLI alias to the shared numeric marker route."""
+    if isinstance(page, str) and page.startswith("songs-filter-sub:"):
+        identifier = page.partition(":")[2]
+        require(identifier in SONGS_FILTER_SUBPAGE_IDS, "Unknown Songs Filter sub-page.")
+        return "songs-filter-sub"
     return PAGE_ALIASES.get(page, page)
+
+
+def is_registered_page(page):
+    """Return whether a public page name is accepted by the in-app driver."""
+    if not isinstance(page, str) or page == "songs-filter-sub":
+        return False
+    try:
+        return canonical_page(page) in PAGE_CODES
+    except CaptureError:
+        return False
 
 
 def page_code(page):
@@ -703,7 +730,7 @@ def named_page_intervals(raw, pid, expected_image, page):
     """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
             "Expected marker Mach-O UUID is invalid.")
-    require(page in PAGE_NAMES, "Unknown native page.")
+    require(is_registered_page(page), "Unknown native page.")
     expected_image = expected_image.upper()
     active = {}
     finished = {"contact": [], "coast": []}
@@ -922,6 +949,18 @@ def validated_gesture_plan(
         },
         "Unknown perf workload.",
     )
+    if page is not None:
+        require(is_registered_page(page), "Unknown native page.")
+    if workload == "subpage-cycle":
+        require(
+            isinstance(page, str) and page.startswith("songs-filter-sub:"),
+            "subpage-cycle requires songs-filter-sub:<id>.",
+        )
+    elif workload in TRANSITION_WORKLOADS:
+        require(
+            canonical_page(page) != "songs-filter-sub",
+            "Songs Filter sub-pages require subpage-cycle.",
+        )
     if dwell_ms is not None:
         require(
             isinstance(dwell_ms, (int, float))
@@ -1191,7 +1230,7 @@ def inapp_record(
 ):
     """Launch and grade one xctrace-owned app using the perf-only in-process touch stream."""
     device_model = require_usb_pro(udid)
-    require(page in PAGE_NAMES, "Unknown in-app native page.")
+    require(is_registered_page(page), "Unknown in-app native page.")
     require(re.fullmatch(
         r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_marker_uuid
     ), "Expected marker Mach-O UUID is invalid.")
@@ -1768,7 +1807,7 @@ def main(argv=None):
 
     inapp = subs.add_parser("inapp-record")
     inapp.add_argument("--device", required=True)
-    inapp.add_argument("--page", required=True, choices=PAGE_NAMES)
+    inapp.add_argument("--page", required=True)
     inapp.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
     inapp.add_argument("--flick-pattern")
     inapp.add_argument("--flick-velocity", type=float)
@@ -1781,7 +1820,7 @@ def main(argv=None):
         "--workload",
         choices=(
             "flicks", "sustained-drags", "deep-flicks", "deep-drags",
-            "sheet-cycle", "toggle-cycle",
+            "sheet-cycle", "subpage-cycle", "toggle-cycle",
         ),
         default="flicks",
     )
