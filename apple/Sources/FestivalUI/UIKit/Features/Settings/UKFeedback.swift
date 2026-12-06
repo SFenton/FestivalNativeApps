@@ -134,7 +134,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         submitItem.style = .done
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.keyboardDismissMode = .interactive
-        scroll.alwaysBounceVertical = true
+        scroll.ukScrollsOnlyWhenOverflowing()
         formHolder.translatesAutoresizingMaskIntoConstraints = false
         formPanes.translatesAutoresizingMaskIntoConstraints = false
         formPanes.showsTrailingContent = false

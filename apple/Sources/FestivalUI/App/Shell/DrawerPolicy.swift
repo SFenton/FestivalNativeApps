@@ -125,6 +125,26 @@ enum DrawerMenu {
 /// any rotation (`.agents/design/apple/duo.md`, B5). The scrim always covers the whole
 /// window, the vertical bar included (#339).
 struct DrawerPlacement: Equatable {
+    /// Concentric radius floors in the view's logical layout direction.
+    struct CornerFloors: Equatable {
+        /// Top corner nearest the panel's leading edge.
+        let topLeading: CGFloat
+        /// Bottom corner nearest the panel's leading edge.
+        let bottomLeading: CGFloat
+        /// Top corner nearest the panel's trailing edge.
+        let topTrailing: CGFloat
+        /// Bottom corner nearest the panel's trailing edge.
+        let bottomTrailing: CGFloat
+
+        /// Creates the same floor for every corner.
+        static func uniform(_ radius: CGFloat) -> CornerFloors {
+            CornerFloors(
+                topLeading: radius, bottomLeading: radius,
+                topTrailing: radius, bottomTrailing: radius
+            )
+        }
+    }
+
     /// Gap between the floating panel and the window (or reserved-region) edges.
     static let margin: CGFloat = 8
     /// Widest panel, in points.
@@ -140,6 +160,8 @@ struct DrawerPlacement: Equatable {
     let contentTop: CGFloat
     /// Content padding below the last row, inside the panel.
     let contentBottom: CGFloat
+    /// Per-corner floor for the panel's concentric shape.
+    let cornerFloors: CornerFloors
 
     /// Resolve the placement.
     ///
@@ -154,7 +176,8 @@ struct DrawerPlacement: Equatable {
                 width: min(maximumWidth, size.width * widthFraction),
                 panelPadding: EdgeInsets(top: margin, leading: margin, bottom: margin, trailing: margin),
                 contentTop: max(16, safeArea.top - margin + 4),
-                contentBottom: max(16, safeArea.bottom)
+                contentBottom: max(16, safeArea.bottom),
+                cornerFloors: .uniform(DrawerCorners.minimumRadius)
             )
         }
         // Never less than the drawer's own safe area, whatever the probe reported.
@@ -169,13 +192,22 @@ struct DrawerPlacement: Equatable {
         let bottom = margin + max(0, reserved.bottom - safeArea.bottom)
         let windowWidth = size.width + safeArea.leading + safeArea.trailing
         let available = max(0, windowWidth - reserved.leading - reserved.trailing)
+        let panelPadding = EdgeInsets(
+            top: top, leading: margin + reserved.leading, bottom: bottom, trailing: margin
+        )
+        let leadingFloor = panelPadding.leading == margin
+            ? DrawerCorners.nestedMinimumRadius
+            : DrawerCorners.minimumRadius
         return DrawerPlacement(
             width: min(maximumWidth, available * widthFraction),
-            panelPadding: EdgeInsets(
-                top: top, leading: margin + reserved.leading, bottom: bottom, trailing: margin
-            ),
+            panelPadding: panelPadding,
             contentTop: max(16, safeArea.top - top + 4),
-            contentBottom: max(16, safeArea.bottom - (bottom - margin))
+            contentBottom: max(16, safeArea.bottom - (bottom - margin)),
+            cornerFloors: CornerFloors(
+                topLeading: leadingFloor, bottomLeading: leadingFloor,
+                topTrailing: DrawerCorners.minimumRadius,
+                bottomTrailing: DrawerCorners.minimumRadius
+            )
         )
     }
 
@@ -311,6 +343,8 @@ enum DrawerCorners {
     /// Smallest panel radius: concentric with the rows inside it (row radius plus the
     /// inset), so the panel still nests its own content where no display corner applies.
     static let minimumRadius: CGFloat = rowRadius + contentInset
+    /// Floor for a panel nested beside a sharp iPhone Duo hinge-side display corner.
+    static let nestedMinimumRadius: CGFloat = 8
     /// Fixed radius before iOS 26, which has no public container-concentric shape. It
     /// approximates an iPhone display corner at the 8 pt margin.
     static let legacyRadius: CGFloat = 44

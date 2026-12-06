@@ -736,36 +736,19 @@ enum UKSplitSelection {
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: min(max(y, minY), maxY)), animated: false)
     }
 
-    /// Marks a control only while its exact route is open in the current section's split.
+    /// Exposes the selected accessibility state while its exact route is open in the
+    /// current section's split. Selection has no visual marker.
     ///
     /// - Parameters:
     ///   - control: The accessible leading-pane control.
     ///   - route: The detail it opens.
     ///   - context: The originating page and its observable shell.
-    ///   - fillsRow: Whether to tint a clear row behind its content, as in `ListDetailSelectableRow`.
     /// - Returns: The binding, retained by the control.
     static func bind(
-        _ control: UIControl, to route: AppRoute, in context: UKContext, fillsRow: Bool = false
+        _ control: UIControl, to route: AppRoute, in context: UKContext
     ) -> UKObservation {
-        let marker = UIView()
-        marker.translatesAutoresizingMaskIntoConstraints = false
-        marker.backgroundColor = BrandUIColors.accentBlue
-        marker.layer.cornerRadius = 1.5
-        marker.isUserInteractionEnabled = false
-        marker.isHidden = true
-        control.addSubview(marker)
-        NSLayoutConstraint.activate([
-            marker.leadingAnchor.constraint(equalTo: control.leadingAnchor),
-            marker.topAnchor.constraint(equalTo: control.topAnchor, constant: 8),
-            marker.bottomAnchor.constraint(equalTo: control.bottomAnchor, constant: -8),
-            marker.widthAnchor.constraint(equalToConstant: 3),
-        ])
-        if fillsRow {
-            control.layer.cornerRadius = 12
-            control.layer.cornerCurve = .continuous
-        }
         bound.add(control)
-        return UKObservation { [weak control, weak marker, weak shell = context.shell, section = context.section] in
+        return UKObservation { [weak control, weak shell = context.shell, section = context.section] in
             guard let control, let shell else { return }
             let selected = shell.selectedSection == section && shell.splitSelection == route
             if selected, !control.isSelected {
@@ -774,12 +757,8 @@ enum UKSplitSelection {
                 (view as? UKControlScrollView)?.keepSelectionVisible()
             }
             control.isSelected = selected
-            marker?.isHidden = !selected
             if selected { control.accessibilityTraits.insert(.selected) }
             else { control.accessibilityTraits.remove(.selected) }
-            if fillsRow {
-                control.backgroundColor = selected ? BrandUIColors.accentBlue.withAlphaComponent(0.22) : .clear
-            }
         }
     }
 }

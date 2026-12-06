@@ -208,7 +208,7 @@ final class UKSongDetailViewController:
     private func configureScroll() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delegate = self
-        scrollView.alwaysBounceVertical = true
+        scrollView.ukScrollsOnlyWhenOverflowing()
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.accessibilityIdentifier = "fst.song-detail.scroll"
         view.addSubview(scrollView)

@@ -117,6 +117,9 @@ targets:
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
       - path: Tests/FestivalUITests/PerfProbeTests.swift
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
+      - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
+      - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
+      - path: Tests/FestivalUITests/UKSplitSelectionAccessibilityTests.swift
     dependencies:
       - target: FestivalMobile
       - package: FestivalApple

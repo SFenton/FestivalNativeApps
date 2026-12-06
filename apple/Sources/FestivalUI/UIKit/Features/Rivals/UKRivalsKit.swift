@@ -491,7 +491,7 @@ final class UKRivalRowView: UIControl {
     ///   - route: The rival detail this row opens.
     ///   - context: The originating page's shell and section.
     func bindSelection(to route: AppRoute, in context: UKContext) {
-        splitObservation = UKSplitSelection.bind(self, to: route, in: context, fillsRow: true)
+        splitObservation = UKSplitSelection.bind(self, to: route, in: context)
     }
 
     private func applyPillAxis() {

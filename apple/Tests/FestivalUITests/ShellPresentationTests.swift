@@ -343,6 +343,51 @@ func duoUnfoldedDrawerReachesTheBottom(layout: DeviceLayout) {
 @Test func drawerCornersAreConcentricWithAMinimum() {
     #expect(DrawerCorners.minimumRadius == DrawerCorners.rowRadius + DrawerCorners.contentInset)
     #expect(DrawerCorners.minimumRadius == 26)
+    #expect(DrawerCorners.nestedMinimumRadius == 8)
+}
+
+/// Standard windows keep every corner floor at 26; hinged leading corners use 8 only
+/// when the panel sits at the plain display margin.
+@Test func drawerCornerFloorsFollowTheReservedLeadingEdge() {
+    let standard = DrawerPlacement.resolve(
+        size: CGSize(width: 402, height: 778),
+        safeArea: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
+        layout: Layouts.iPhonePortrait
+    )
+    #expect(standard.cornerFloors == .uniform(DrawerCorners.minimumRadius))
+
+    for layout in Layouts.foldedRotations {
+        let window = layout.orientation == .portrait
+            ? CGSize(width: 466, height: 678) : CGSize(width: 678, height: 466)
+        let placement = DrawerPlacement.resolve(
+            size: sizeInside(window, layout.safeAreaInsets),
+            safeArea: layout.safeAreaInsets,
+            layout: layout
+        )
+        let leading = placement.panelPadding.leading == DrawerPlacement.margin
+            ? DrawerCorners.nestedMinimumRadius
+            : DrawerCorners.minimumRadius
+        #expect(placement.cornerFloors == DrawerPlacement.CornerFloors(
+            topLeading: leading, bottomLeading: leading,
+            topTrailing: DrawerCorners.minimumRadius,
+            bottomTrailing: DrawerCorners.minimumRadius
+        ))
+    }
+
+    for layout in [Layouts.duoUnfolded, Layouts.duoPartiallyFolded, Layouts.duoUnfoldedPortrait] {
+        let placement = DrawerPlacement.resolve(
+            size: sizeInside(layout.size, layout.safeAreaInsets),
+            safeArea: layout.safeAreaInsets,
+            layout: layout
+        )
+        let leading = placement.panelPadding.leading == DrawerPlacement.margin
+            ? DrawerCorners.nestedMinimumRadius
+            : DrawerCorners.minimumRadius
+        #expect(placement.cornerFloors.topLeading == leading)
+        #expect(placement.cornerFloors.bottomLeading == leading)
+        #expect(placement.cornerFloors.topTrailing == DrawerCorners.minimumRadius)
+        #expect(placement.cornerFloors.bottomTrailing == DrawerCorners.minimumRadius)
+    }
 }
 
 /// The scrim's cut-out is laid out at the panel's window position in every pose, so its
