@@ -25,6 +25,13 @@ final class SongsModalJourneyTests: XCTestCase {
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: FestivalApp.budget(20)))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let search = app.searchFields["fst.songs.filter-field"]
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            search.tap()
+            search.typeText("zqx\n")
+            XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForNonExistence(timeout: 10))
+        }
         return app
     }
 

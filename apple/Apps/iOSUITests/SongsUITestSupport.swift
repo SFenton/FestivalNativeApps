@@ -377,7 +377,7 @@ enum SongsUITestSupport {
         if app.navigationBars[title].exists { return }
         returnToFilterRoot(in: app)
         let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
-        _ = revealFilterOption(row, in: app)
+        _ = revealFilterOption(row, identifier: id, in: app)
         if !app.navigationBars[title].exists {
             row.tap()
         }
@@ -456,14 +456,15 @@ enum SongsUITestSupport {
     ///
     /// - Parameters:
     ///   - element: Named global switch, chart disclosure or chart switch.
+    ///   - identifier: Known identifier when the control has not yet been rendered.
     ///   - app: Active fixture app with the full-height native Filter Form.
     /// - Returns: A visibly hittable control above the Cancel/Apply footer.
     @MainActor
     static func revealFilterOption(
-        _ element: XCUIElement, in app: XCUIApplication
+        _ element: XCUIElement, identifier: String? = nil, in app: XCUIApplication
     ) -> XCUIElement {
         #if FST_UIKIT_PORT
-        let subpage = filterSubpage(for: element.identifier)
+        let subpage = filterSubpage(for: identifier ?? element.identifier)
         if let subpage, !app.navigationBars[subpage.title].exists {
             openFilterSubpage(subpage.row, title: subpage.title, in: app)
         } else if app.navigationBars["Filter Songs"].exists == false, subpage == nil {
@@ -589,7 +590,9 @@ enum SongsUITestSupport {
     /// - Returns: A fully visible, hittable Reset action.
     @MainActor
     static func revealFilterReset(in app: XCUIApplication) -> XCUIElement {
-        revealFilterOption(app.buttons["fst.songs.filter.reset"], in: app)
+        revealFilterOption(
+            app.buttons["fst.songs.filter.reset"], identifier: "fst.songs.filter.reset", in: app
+        )
     }
 
     /// Scroll the sheet's own Form instead of skipping Reset with root gestures.
@@ -608,7 +611,8 @@ enum SongsUITestSupport {
         let reset = app.buttons[identifier]
         let table = app.tables.containing(.button, identifier: identifier)
             .firstMatch
-        let list = table.exists ? table : app.tables.firstMatch.exists
+        let form = app.collectionViews[identifier.replacingOccurrences(of: ".reset", with: ".form")]
+        let list = form.exists ? form : table.exists ? table : app.tables.firstMatch.exists
             ? app.tables.firstMatch : app.collectionViews.containing(
                 .button, identifier: identifier
             ).firstMatch
