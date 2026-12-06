@@ -457,6 +457,9 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private var railSession: ObjectIdentifier?
     var ukLastBindingKey: BindingKey?
     private var boundSession: FestivalSession?
+    #if DEBUG
+    private var debugHasFitted = false
+    #endif
 
     #if DEBUG
     private(set) var debugFullConfigureCount = 0
@@ -520,6 +523,12 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if DEBUG
+        if UIKitLayoutCostProbe.isEnabled,
+           title.bounds.height + 0.5 < title.font.lineHeight {
+            UIKitLayoutCostProbe.record(.notificationContentOverflow)
+        }
+        #endif
         edgeFade.layout()
         layoutProxy()
     }
@@ -602,6 +611,9 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     private func rebindForTraitChange() {
         guard let bindingKey = ukLastBindingKey, let boundSession, let open = proxy.onActivate else { return }
+        #if DEBUG
+        let configureCount = debugFullConfigureCount
+        #endif
         configure(
             notification: bindingKey.notification,
             isUnread: bindingKey.isUnread,
@@ -609,6 +621,11 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
             traits: traitCollection,
             open: open
         )
+        #if DEBUG
+        if debugHasFitted, debugFullConfigureCount != configureCount {
+            UIKitLayoutCostProbe.record(.notificationPostFitRebind)
+        }
+        #endif
     }
 
     /// Fades the row beneath the heading and skips wholly covered stops.
@@ -735,6 +752,9 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     }
 
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        #if DEBUG
+        debugHasFitted = true
+        #endif
         flags.availableWidth = Self.textColumnWidth(
             cellWidth: layoutAttributes.size.width,
             safeAreaInsets: contentView.safeAreaInsets,
@@ -903,6 +923,11 @@ final class UKChipFlowView: UIView {
         super.layoutSubviews()
         let width = bounds.width > 0 ? bounds.width : arrangedWidth
         if bounds.width > 0, abs(arrangedWidth - bounds.width) > 0.5 {
+            #if DEBUG
+            if availableWidth > 0, UIKitLayoutCostProbe.isEnabled {
+                UIKitLayoutCostProbe.record(.notificationChipWidthMismatch)
+            }
+            #endif
             arrangedWidth = bounds.width
             invalidateIntrinsicContentSize()
         }

@@ -153,6 +153,8 @@ PLAYER_NOTIFICATIONS = re.compile(r"^/api/player/(fixture-[a-z0-9-]+)/notificati
 # The account whose notification feed scrolls under the sheet's pinned title (#469).
 NOTIFY_MANY_ACCOUNT = "fixture-notify-many"
 NOTIFY_MANY_COUNT = 24
+NOTIFY_VARIED_ACCOUNT = "fixture-notify-varied"
+NOTIFY_VARIED_COUNT = 50
 PLAYER_BANDS = re.compile(r"^/api/player/(fixture-[a-z0-9-]+)/bands$")
 RANKINGS = re.compile(r"^/api/rankings/([A-Za-z_]+)$")
 PLAYER_RANK_HISTORY = re.compile(r"^/api/rankings/([A-Za-z_]+)/(fixture-[a-z0-9-]+)/history$")
@@ -1977,6 +1979,111 @@ class FixtureHandler(BaseHTTPRequestHandler):
                             ]
                         ]},
                     }, *tail][:limit],
+                })
+            elif account_id == NOTIFY_VARIED_ACCOUNT:
+                instruments = ["Solo_Guitar", "Solo_Bass", "Solo_Drums", "Solo_Vocals"]
+                flags = [
+                    "player_first_score",
+                    "player_score_pb",
+                    "player_stars_improved",
+                    "player_gold_stars_achieved",
+                    "player_fc_achieved",
+                    "player_difficulty_bumped",
+                ]
+                items = []
+                for index in range(NOTIFY_VARIED_COUNT):
+                    item = {
+                        "eventId": index + 1,
+                        "notificationGuid": f"{NOTIFY_VARIED_ACCOUNT}-{index}",
+                        "accountId": account_id,
+                        "detectedAt": f"2024-01-05T{23 - index % 24:02d}:00:00Z",
+                        "expiresAt": "2024-02-05T00:00:00Z",
+                    }
+                    if index % 6 == 0:
+                        count = 1 + (index // 6) % 6
+                        item.update({
+                            "eventKind": "player_first_score",
+                            "songId": "fixture-pulse",
+                            "instrument": instruments[index % 4],
+                            "payload": {
+                                "coalescedEvents": [
+                                    {
+                                        "eventKind": flag,
+                                        "instrument": instruments[index % 4],
+                                        "newNumeric": 123_000 + sub_index * 17,
+                                        "newRank": 20 + sub_index,
+                                        "newStars": 5 if sub_index % 2 else 6,
+                                        "newFullCombo": flag == "player_fc_achieved",
+                                        "oldNumeric": 99_000 + sub_index * 17,
+                                        "oldRank": 30 + sub_index,
+                                        "oldStars": 4,
+                                        "oldDifficulty": 3,
+                                        "newDifficulty": 5,
+                                    }
+                                    for sub_index, flag in enumerate(flags[:count])
+                                ],
+                            },
+                        })
+                    elif index % 6 == 1:
+                        item.update({
+                            "eventKind": "player_first_score",
+                            "songId": "fixture-pulse",
+                            "instrument": "Solo_Guitar",
+                            "payload": {
+                                "coalescedEvents": [
+                                    {
+                                        "eventKind": flags[(index + sub_index) % len(flags)],
+                                        "instrument": instrument,
+                                        "newNumeric": 100_000 + index * 100 + sub_index,
+                                        "newRank": 10 + sub_index,
+                                        "newStars": 6,
+                                        "newFullCombo": sub_index % 2 == 0,
+                                    }
+                                    for sub_index, instrument in enumerate(
+                                        instruments[:2 + (index // 6) % 3]
+                                    )
+                                ],
+                            },
+                        })
+                    elif index % 6 == 2:
+                        item.update({
+                            "eventKind": "player_total_score_improved",
+                            "oldNumeric": 1_000 + index * 10,
+                            "newNumeric": 1_300 + index * 10,
+                        })
+                    elif index % 6 == 3:
+                        item.update({
+                            "eventKind": "service_new_shop_song",
+                            "songId": f"fixture-varied-song-{index}",
+                            "payload": {
+                                "songTitle": (
+                                    "A Long Newly Available Song Title for Fast "
+                                    f"Scroll Layout Verification {index}"
+                                ),
+                                "artist": "A Fixture Artist With a Deliberately Long Name",
+                                "albumArt": f"fixture-varied-art-{index}",
+                            },
+                        })
+                    elif index % 6 == 4:
+                        item.update({
+                            "eventKind": "player_fc_achieved",
+                            "songId": "fixture-pulse",
+                            "instrument": instruments[index % len(instruments)],
+                            "newStars": 6,
+                        })
+                    else:
+                        item.update({
+                            "eventKind": "player_song_rank_improved",
+                            "songId": "fixture-pulse",
+                            "instrument": instruments[index % len(instruments)],
+                            "oldRank": 500 + index,
+                            "newRank": index + 1,
+                        })
+                    items.append(item)
+                self._json(200, {
+                    "generatedAt": "2024-01-05T00:00:00Z", "expiresAfterHours": 72,
+                    "sourceRunId": 1, "sourceCompletedAt": "2024-01-05T00:00:00Z",
+                    "notificationsGenerated": True, "items": items[:limit],
                 })
             elif account_id == NOTIFY_MANY_ACCOUNT:
                 # A feed long enough to scroll under the sheet's pinned "New" title

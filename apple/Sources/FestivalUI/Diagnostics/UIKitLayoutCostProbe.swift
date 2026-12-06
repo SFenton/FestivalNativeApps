@@ -35,6 +35,9 @@ enum UIKitLayoutCostProbe {
         case suggestionCardBuild
         case suggestionVisibleScan
         case suggestionWarmupCancellation
+        case notificationChipWidthMismatch
+        case notificationContentOverflow
+        case notificationPostFitRebind
     }
 
     /// A monotonic start marker for one enabled operation.
@@ -88,6 +91,9 @@ enum UIKitLayoutCostProbe {
         var suggestionVisibleScans = 0
         var suggestionVisibleScanNanoseconds: UInt64 = 0
         var suggestionWarmupCancellations = 0
+        var notificationChipWidthMismatches = 0
+        var notificationContentOverflows = 0
+        var notificationPostFitRebinds = 0
     }
 
     private static let environmentEnabled =
@@ -183,6 +189,9 @@ enum UIKitLayoutCostProbe {
             "suggestions_visible_scans=\(values.suggestionVisibleScans)",
             "suggestions_visible_scan_ms=\(milliseconds(values.suggestionVisibleScanNanoseconds))",
             "suggestions_warmup_cancellations=\(values.suggestionWarmupCancellations)",
+            "notification_chip_width_mismatches=\(values.notificationChipWidthMismatches)",
+            "notification_content_overflows=\(values.notificationContentOverflows)",
+            "notification_post_fit_rebinds=\(values.notificationPostFitRebinds)",
         ].joined(separator: " ")
     }
 
@@ -271,6 +280,12 @@ enum UIKitLayoutCostProbe {
             values.suggestionVisibleScanNanoseconds += nanoseconds
         case .suggestionWarmupCancellation:
             values.suggestionWarmupCancellations += 1
+        case .notificationChipWidthMismatch:
+            values.notificationChipWidthMismatches += 1
+        case .notificationContentOverflow:
+            values.notificationContentOverflows += 1
+        case .notificationPostFitRebind:
+            values.notificationPostFitRebinds += 1
         }
     }
 }
