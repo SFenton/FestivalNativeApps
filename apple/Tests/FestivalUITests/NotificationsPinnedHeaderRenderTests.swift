@@ -85,8 +85,11 @@ func scrollingNotificationsSession(
     \(items.joined(separator: ",\n"))
     ]}
     """.utf8))
+    let current = (0..<(newCount + olderCount)).map { "\(accountId)-\($0)" }
     NotificationSeenStore.markSeen(
-        (newCount..<(newCount + olderCount)).map { "\(accountId)-\($0)" }, accountId: accountId
+        (newCount..<(newCount + olderCount)).map { "\(accountId)-\($0)" },
+        current: current,
+        accountId: accountId
     )
     let client = try! FestivalAPI(baseURL: URL(string: "http://localhost")!, transport: transport)
     let defaults = UserDefaults(suiteName: "fst.tests.notifications-scroll.\(accountId)")!

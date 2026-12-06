@@ -238,9 +238,16 @@ final class UKLabel: UILabel {
 final class UKRowLabel: UILabel {
     /// Whether accessibility text sizes wrap this label instead of truncating it.
     var wrapsAtAccessibilitySizes = true { didSet { applyLineBehavior() } }
+    /// Whether a short stack clips padding rather than collapsing this line.
+    var keepsVerticalSize = false {
+        didSet { if keepsVerticalSize != oldValue { applyLineBehavior() } }
+    }
     /// Whether layout pins the wrap width to the label's bounds; off for labels sized by their own text.
     var tracksLayoutWidth = true
     private var layoutWrapping: Bool?
+    #if DEBUG
+    private(set) var debugLineBehaviorWriteCount = 0
+    #endif
 
     /// Creates a row label.
     ///
@@ -298,11 +305,27 @@ final class UKRowLabel: UILabel {
     private func applyLineBehavior() {
         let wraps = layoutWrapping
             ?? (wrapsAtAccessibilitySizes && UKFont.isAccessibilitySize(traitCollection))
-        numberOfLines = wraps ? 0 : 1
-        lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-        setContentCompressionResistancePriority(
-            wraps ? .required : .defaultLow, for: .vertical
-        )
+        let lines = wraps ? 0 : 1
+        let lineBreak: NSLineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        let verticalPriority: UILayoutPriority = keepsVerticalSize || wraps ? .required : .defaultLow
+        if numberOfLines != lines {
+            numberOfLines = lines
+            #if DEBUG
+            debugLineBehaviorWriteCount += 1
+            #endif
+        }
+        if lineBreakMode != lineBreak {
+            lineBreakMode = lineBreak
+            #if DEBUG
+            debugLineBehaviorWriteCount += 1
+            #endif
+        }
+        if contentCompressionResistancePriority(for: .vertical) != verticalPriority {
+            setContentCompressionResistancePriority(verticalPriority, for: .vertical)
+            #if DEBUG
+            debugLineBehaviorWriteCount += 1
+            #endif
+        }
     }
 }
 

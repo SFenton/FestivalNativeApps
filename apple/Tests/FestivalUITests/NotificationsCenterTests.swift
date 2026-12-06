@@ -108,6 +108,12 @@ private func gatedSession(_ transport: GatedNotificationsTransport) throws -> Fe
     return FestivalSession(factory: { client }, selectionStorage: defaults)
 }
 
+@MainActor
+private func isolatedSeenDefaults() throws -> (UserDefaults, String) {
+    let suite = "fst.tests.notifications-center.\(UUID().uuidString)"
+    return (try #require(UserDefaults(suiteName: suite)), suite)
+}
+
 /// Yield until the transport has seen `count` notification reads.
 private func waitForNotificationRequests(
     _ transport: GatedNotificationsTransport, count: Int
@@ -253,4 +259,77 @@ func notificationsCenterKeepsNewerFeedWhenEarlierReadFinishes(status: Int) async
     center.setExperimentalRanks(false)
     #expect(center.notifications.map(\.id) == ["guid-2"])
     #expect(!center.unreadIds.contains("guid-541-weighted"))
+}
+
+/// Clearing a long-lived feed never resurrects a current row after reopen,
+/// including a second close that did not change the scroll position.
+@MainActor
+@Test func notificationsCenterKeepsSeenRowsReadAfterRepeatedDismissals() async throws {
+    let transport = GatedNotificationsTransport()
+    let session = try gatedSession(transport)
+    let (defaults, suite) = try isolatedSeenDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(
+        ["fixture-1": (0..<260).map { "stale-\($0)" }],
+        forKey: "fst.notifications.seen"
+    )
+    let center = NotificationsCenter(seenDefaults: defaults)
+
+    await center.refresh(session: session)
+    #expect(center.unreadCount == 1)
+    center.markSeen(center.notifications.map(\.id))
+    #expect(center.unreadCount == 0)
+
+    for _ in 0..<5 {
+        await center.refresh(session: session)
+        #expect(center.unreadCount == 0)
+        center.markSeen(center.notifications.map(\.id))
+        #expect(center.unreadCount == 0)
+    }
+}
+
+/// The seen state follows the raw loaded feed, so hiding an Experimental Rank
+/// row cannot make it unread when the setting is enabled again.
+@MainActor
+@Test func notificationsCenterDoesNotResurrectSeenExperimentalRows() async throws {
+    let transport = GatedNotificationsTransport()
+    await transport.includeWeightedRank()
+    let session = try gatedSession(transport)
+    let (defaults, suite) = try isolatedSeenDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let center = NotificationsCenter(seenDefaults: defaults)
+    center.setExperimentalRanks(true)
+
+    await center.refresh(session: session)
+    #expect(center.notifications.map(\.id) == ["guid-2", "guid-541-weighted"])
+    center.markSeen(center.notifications.map(\.id))
+    #expect(center.unreadCount == 0)
+
+    center.setExperimentalRanks(false)
+    #expect(center.unreadCount == 0)
+    center.setExperimentalRanks(true)
+    #expect(center.notifications.map(\.id) == ["guid-2", "guid-541-weighted"])
+    #expect(center.unreadCount == 0)
+}
+
+/// A failed revalidation is not an authoritative feed and must not prune its
+/// predecessor's seen state.
+@MainActor
+@Test func notificationsCenterSkipsPruneWhileFeedIsNotLoaded() async throws {
+    let transport = GatedNotificationsTransport()
+    await transport.setNotificationsStatus(503)
+    let session = try gatedSession(transport)
+    let (defaults, suite) = try isolatedSeenDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(["fixture-1": ["old-seen"]], forKey: "fst.notifications.seen")
+    let center = NotificationsCenter(seenDefaults: defaults)
+
+    await center.refresh(session: session)
+    guard case .failed = center.state else {
+        Issue.record("Expected a failed load, got \(center.state)")
+        return
+    }
+    #expect(NotificationSeenStore.seenIds(
+        accountId: "fixture-1", defaults: defaults
+    ) == ["old-seen"])
 }

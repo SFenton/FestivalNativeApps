@@ -26,6 +26,7 @@ final class UKNotificationsViewController:
     private var edgeSettings: UKAccessibilityObserver?
     private var opening = false
     private var shownKey: String?
+    private var sessionUnread: Set<String>?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var notificationsByID: [String: AppNotification] = [:]
     private var unread: Set<String> = []
@@ -111,7 +112,12 @@ final class UKNotificationsViewController:
                 withReuseIdentifier: identifier, for: indexPath
             ) as! UKNotificationCell
             guard let notification = notificationsByID[id] else { return cell }
-            cell.configure(notification: notification, isUnread: unread.contains(id), session: session) { [weak self] in
+            cell.configure(
+                notification: notification,
+                isUnread: unread.contains(id),
+                session: session,
+                traits: collection.traitCollection
+            ) { [weak self] in
                 Task { await self?.open(notification) }
             }
             return cell
@@ -197,10 +203,17 @@ final class UKNotificationsViewController:
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            markVisibleNotificationsSeen()
+        }
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
-            center.markSeen(center.notifications.map(\.id))
+            markVisibleNotificationsSeen()
         }
     }
 
@@ -210,7 +223,6 @@ final class UKNotificationsViewController:
         let hasPlayer = session.selectedPlayer != nil
         let state = center.state
         let notifications = center.notifications
-        let unreadIDs = center.unreadIds
         let isGenerated = center.isGenerated
         let issue: ServiceIssue? = { if case let .failed(issue) = state { issue } else { nil } }()
         let key: String
@@ -258,6 +270,9 @@ final class UKNotificationsViewController:
             }
         }
         guard hasPlayer, case .loaded = state, !notifications.isEmpty else { return }
+        if sessionUnread == nil { sessionUnread = center.unreadIds }
+        sessionUnread?.formUnion(center.unreadIds)
+        let unreadIDs = sessionUnread ?? center.unreadIds
         notificationsByID = Dictionary(notifications.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         unread = unreadIDs
         let new = notifications.filter { unreadIDs.contains($0.id) }.map(\.id)
@@ -323,6 +338,11 @@ final class UKNotificationsViewController:
         for (index, cell) in collection.visibleCells.sorted(by: { $0.frame.minY < $1.frame.minY }).enumerated() {
             UKFadeIn.fadeIn(cell, staggerIndex: index)
         }
+    }
+
+    /// Marks the loaded rows seen while the badge can still update during dismissal.
+    private func markVisibleNotificationsSeen() {
+        center.markSeen(center.notifications.map(\.id))
     }
 
     // MARK: Opening
@@ -423,6 +443,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private let title = UKRowLabel("", font: UKFont.font(.headline, weight: nil))
     private let message = UKLabel(style: .subheadline)
     private let flags = UKNotificationFlagsView()
+    private let texts = UIStackView()
     private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
     private let dot = UIView()
     private let trailing = UIView()
@@ -436,6 +457,9 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     private var railSession: ObjectIdentifier?
     var ukLastBindingKey: BindingKey?
     private var boundSession: FestivalSession?
+    #if DEBUG
+    private var debugHasFitted = false
+    #endif
 
     #if DEBUG
     private(set) var debugFullConfigureCount = 0
@@ -447,9 +471,10 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        let texts = UIStackView(arrangedSubviews: [title, message, flags])
+        [title, message, flags].forEach(texts.addArrangedSubview)
         texts.axis = .vertical
         texts.spacing = 4
+        title.keepsVerticalSize = true
         message.lineBreakStrategy = []
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
@@ -498,6 +523,12 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if DEBUG
+        if UIKitLayoutCostProbe.isEnabled,
+           title.bounds.height + 0.5 < title.font.lineHeight {
+            UIKitLayoutCostProbe.record(.notificationContentOverflow)
+        }
+        #endif
         edgeFade.layout()
         layoutProxy()
     }
@@ -534,12 +565,26 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     }
 
     /// Binds a notification.
-    func configure(notification: AppNotification, isUnread: Bool, session: FestivalSession, open: @escaping () -> Void) {
+    ///
+    /// - Parameters:
+    ///   - notification: Rendered notification.
+    ///   - isUnread: Whether the row is in the session unread set.
+    ///   - session: Shared account and artwork session.
+    ///   - traits: The owning collection's traits, or the cell's traits for direct tests.
+    ///   - open: Row accessibility action.
+    func configure(
+        notification: AppNotification,
+        isUnread: Bool,
+        session: FestivalSession,
+        traits: UITraitCollection? = nil,
+        open: @escaping () -> Void
+    ) {
+        let renderedTraits = traits ?? traitCollection
         let key = BindingKey(
             notification: notification,
             isUnread: isUnread,
             session: ObjectIdentifier(session),
-            traits: UKRenderedTraitInputs(traitCollection)
+            traits: UKRenderedTraitInputs(renderedTraits)
         )
         proxy.onActivate = open
         boundSession = session
@@ -547,9 +592,14 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
         #if DEBUG
         debugFullConfigureCount += 1
         #endif
-        title.text = notification.title
-        message.attributedText = Self.message(notification.messageParts, traits: message.traitCollection)
-        flags.configure(notification: notification)
+        renderedTraits.performAsCurrent {
+            title.text = notification.title
+            title.useWrappingForLayout(UKFont.isAccessibilitySize(renderedTraits))
+            message.attributedText = Self.message(
+                notification.messageParts, traits: renderedTraits
+            )
+            flags.configure(notification: notification, traits: renderedTraits)
+        }
         trailing.isHidden = !isUnread && notification.destination == nil
         chevron.isHidden = notification.destination == nil
         dot.isHidden = !isUnread
@@ -561,12 +611,21 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     private func rebindForTraitChange() {
         guard let bindingKey = ukLastBindingKey, let boundSession, let open = proxy.onActivate else { return }
+        #if DEBUG
+        let configureCount = debugFullConfigureCount
+        #endif
         configure(
             notification: bindingKey.notification,
             isUnread: bindingKey.isUnread,
             session: boundSession,
+            traits: traitCollection,
             open: open
         )
+        #if DEBUG
+        if debugHasFitted, debugFullConfigureCount != configureCount {
+            UIKitLayoutCostProbe.record(.notificationPostFitRebind)
+        }
+        #endif
     }
 
     /// Fades the row beneath the heading and skips wholly covered stops.
@@ -584,6 +643,8 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
     #if DEBUG
     /// Number of Core Animation writes issued by the row fade.
     var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    /// The title column used to verify measured and laid-out widths.
+    var debugTextColumn: UIStackView { texts }
     #endif
 
     private func layoutProxy() {
@@ -671,14 +732,34 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed {
 
     override var fittingHeightScale: CGFloat { max(1, traitCollection.displayScale) }
 
+    /// Computes the width available to the row's title, message and chip flows.
+    ///
+    /// - Parameters:
+    ///   - cellWidth: Proposed row width.
+    ///   - safeAreaInsets: The row content view's resolved safe-area insets.
+    ///   - trailingVisible: Whether the unread/chevron column is visible.
+    /// - Returns: The width Auto Layout gives the text stack.
+    static func textColumnWidth(
+        cellWidth: CGFloat, safeAreaInsets: UIEdgeInsets, trailingVisible: Bool
+    ) -> CGFloat {
+        let padding = max(Layout.horizontalInset, safeAreaInsets.left)
+            + max(Layout.horizontalInset, safeAreaInsets.right)
+        let action = trailingVisible ? Layout.actionWidth + Layout.spacing : 0
+        return max(
+            0,
+            cellWidth - padding - Layout.railWidth - Layout.spacing * 2 - action
+        )
+    }
+
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        // The chips wrap to the text column's width, which is the row less the rail, the
-        // trailing column and the padding.
-        let action = trailing.isHidden ? 0 : Layout.actionWidth + Layout.spacing
-        let safe = contentView.safeAreaInsets
-        let padding = max(Layout.horizontalInset, safe.left) + max(Layout.horizontalInset, safe.right)
-        let inset = padding + Layout.railWidth + Layout.spacing * 2 + action
-        flags.availableWidth = max(0, layoutAttributes.size.width - inset)
+        #if DEBUG
+        debugHasFitted = true
+        #endif
+        flags.availableWidth = Self.textColumnWidth(
+            cellWidth: layoutAttributes.size.width,
+            safeAreaInsets: contentView.safeAreaInsets,
+            trailingVisible: !trailing.isHidden
+        )
         return super.preferredLayoutAttributesFitting(layoutAttributes)
     }
 }
@@ -699,14 +780,16 @@ final class UKNotificationFlagsView: UIStackView {
     private var kinds: [NotificationFlagKind] = []
     private var measuredSize: UIContentSizeCategory?
 
+    #if DEBUG
+    /// Flows used by hosted chip-geometry assertions.
+    var debugFlows: [UKChipFlowView] { flows }
+    #endif
+
     init() {
         super.init(frame: .zero)
         axis = .vertical
         spacing = 4
         translatesAutoresizingMaskIntoConstraints = false
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKNotificationFlagsView, _) in
-            if view.measuredSize != nil { view.rebuildFlags() }
-        }
     }
 
     @available(*, unavailable)
@@ -717,40 +800,48 @@ final class UKNotificationFlagsView: UIStackView {
     }
 
     /// Binds a notification's flags.
-    func configure(notification: AppNotification) {
+    ///
+    /// - Parameters:
+    ///   - notification: Rendered notification.
+    ///   - traits: Resolved traits from the owning collection.
+    func configure(notification: AppNotification, traits: UITraitCollection) {
         let nextKinds = notification.flagGroups.isEmpty ? notification.flags : []
-        guard measuredSize != traitCollection.preferredContentSizeCategory
+        guard measuredSize != traits.preferredContentSizeCategory
                 || groups != notification.flagGroups || kinds != nextKinds else { return }
         groups = notification.flagGroups
         kinds = nextKinds
-        rebuildFlags()
+        rebuildFlags(traits: traits)
     }
 
-    private func rebuildFlags() {
-        measuredSize = traitCollection.preferredContentSizeCategory
+    private func rebuildFlags(traits: UITraitCollection) {
+        measuredSize = traits.preferredContentSizeCategory
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         flows = []
         iconWidth = [:]
-        if !groups.isEmpty {
-            for group in groups {
-                let icon = UKInstrumentIconView(group.instrument, size: 20, hidesFromAccessibility: true)
-                icon.setContentHuggingPriority(.required, for: .horizontal)
-                let flow = UKChipFlowView(kinds: group.flags)
-                iconWidth[ObjectIdentifier(flow)] = 24
-                let line = UIStackView(arrangedSubviews: [icon, flow])
-                line.axis = .horizontal
-                line.alignment = .center
-                line.spacing = 4
-                addArrangedSubview(line)
+        traits.performAsCurrent {
+            if !groups.isEmpty {
+                for group in groups {
+                    let icon = UKInstrumentIconView(
+                        group.instrument, size: 20, hidesFromAccessibility: true
+                    )
+                    icon.setContentHuggingPriority(.required, for: .horizontal)
+                    let flow = UKChipFlowView(kinds: group.flags, traits: traits)
+                    iconWidth[ObjectIdentifier(flow)] = 24
+                    let line = UIStackView(arrangedSubviews: [icon, flow])
+                    line.axis = .horizontal
+                    line.alignment = .center
+                    line.spacing = 4
+                    addArrangedSubview(line)
+                    flows.append(flow)
+                }
+            } else if !kinds.isEmpty {
+                let flow = UKChipFlowView(kinds: kinds, traits: traits)
+                addArrangedSubview(flow)
                 flows.append(flow)
             }
-        } else if !kinds.isEmpty {
-            let flow = UKChipFlowView(kinds: kinds)
-            addArrangedSubview(flow)
-            flows.append(flow)
+            isHidden = arrangedSubviews.isEmpty
+            flows.forEach { $0.availableWidth = flowWidth($0) }
         }
-        isHidden = arrangedSubviews.isEmpty
-        flows.forEach { $0.availableWidth = flowWidth($0) }
     }
 }
 
@@ -758,28 +849,41 @@ final class UKNotificationFlagsView: UIStackView {
 @MainActor
 final class UKChipFlowView: UIView {
     private let chips: [UIView]
-    private let sizes: [CGSize]
-    private var heightConstraint: NSLayoutConstraint!
-    /// The width to wrap to; sets the height.
+    private var sizes: [CGSize]
+    private var arrangedWidth: CGFloat = 0
+    private var measuredSize: UIContentSizeCategory
+    /// A pre-layout width hint; layout replaces it with the laid-out width.
     var availableWidth: CGFloat = 0 {
-        didSet { if availableWidth != oldValue { updateHeight() } }
+        didSet {
+            guard abs(availableWidth - oldValue) > 0.5 else { return }
+            arrangedWidth = availableWidth
+            invalidateIntrinsicContentSize()
+        }
     }
 
     /// Creates the flow.
     ///
-    /// - Parameter kinds: The chips, in order.
-    init(kinds: [NotificationFlagKind]) {
-        chips = kinds.map(Self.chip)
-        sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+    /// - Parameters:
+    ///   - kinds: The chips, in order.
+    ///   - traits: Traits used to measure the chip labels.
+    init(kinds: [NotificationFlagKind], traits: UITraitCollection) {
+        var measuredChips: [UIView] = []
+        traits.performAsCurrent { measuredChips = kinds.map(Self.chip) }
+        chips = measuredChips
+        sizes = []
+        measuredSize = traits.preferredContentSizeCategory
         super.init(frame: .zero)
+        traits.performAsCurrent {
+            sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+        }
         translatesAutoresizingMaskIntoConstraints = false
         chips.forEach(addSubview)
-        heightConstraint = heightAnchor.constraint(equalToConstant: sizes.map(\.height).max() ?? 0)
-        heightConstraint.isActive = true
         setContentHuggingPriority(.defaultLow, for: .horizontal)
         isAccessibilityElement = false
         accessibilityElementsHidden = true
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKChipFlowView, _) in self.setNeedsLayout() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (flow: UKChipFlowView, _) in
+            flow.remeasureForTraits()
+        }
     }
 
     @available(*, unavailable)
@@ -809,19 +913,43 @@ final class UKChipFlowView: UIView {
         NotificationChipFlow.arrange(sizes, width: width, spacing: 4)
     }
 
-    private func updateHeight() {
-        let all = frames(width: availableWidth > 0 ? availableWidth : .infinity)
-        heightConstraint.constant = all.map(\.maxY).max() ?? 0
+    override var intrinsicContentSize: CGSize {
+        let width = arrangedWidth > 0 ? arrangedWidth : .infinity
+        let height = frames(width: width).map(\.maxY).max() ?? 0
+        return CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = bounds.width > 0 ? bounds.width : availableWidth
+        let width = bounds.width > 0 ? bounds.width : arrangedWidth
+        if bounds.width > 0, abs(arrangedWidth - bounds.width) > 0.5 {
+            #if DEBUG
+            if availableWidth > 0, UIKitLayoutCostProbe.isEnabled {
+                UIKitLayoutCostProbe.record(.notificationChipWidthMismatch)
+            }
+            #endif
+            arrangedWidth = bounds.width
+            invalidateIntrinsicContentSize()
+        }
+        let layoutWidth = arrangedWidth > 0 ? arrangedWidth : .infinity
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        for (chip, frame) in zip(chips, frames(width: width > 0 ? width : .infinity)) {
+        for (chip, frame) in zip(chips, frames(width: width > 0 ? width : layoutWidth)) {
             chip.frame = rtl ? frame.offsetBy(dx: bounds.width - frame.minX * 2 - frame.width, dy: 0) : frame
         }
-        if bounds.width > 0, abs(availableWidth - bounds.width) > 0.5, availableWidth == 0 { availableWidth = bounds.width }
     }
+
+    private func remeasureForTraits() {
+        let category = traitCollection.preferredContentSizeCategory
+        guard measuredSize != category else { return }
+        measuredSize = category
+        sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    #if DEBUG
+    /// Laid-out chip frames, excluding labels inside the chip surfaces.
+    var debugChipFrames: [CGRect] { chips.map(\.frame) }
+    #endif
 }
 #endif

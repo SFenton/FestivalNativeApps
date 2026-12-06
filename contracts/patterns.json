@@ -3530,7 +3530,7 @@
       "title": "Row text",
       "status": "current",
       "doc": ".agents/patterns/row-text.md",
-      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27); SwiftUI rows, Android and Windows are unchanged.",
+      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. A stacked title with more-compressible siblings may opt into UKRowLabel.keepsVerticalSize so a short row clips padding, not its title. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27); SwiftUI rows, Android and Windows are unchanged.",
       "keywords": [
         "row text",
         "tail ellipsis",
@@ -5957,7 +5957,7 @@
       "title": "UIKit list-cell reuse",
       "status": "current",
       "doc": ".agents/patterns/list-cell-reuse.md",
-      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed with retryable transient work, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries.",
+      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed with retryable transient work, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries. Self-sizing measurement and layout share width, safe-area, trailing-visibility and trait inputs (R11); fresh rows bind with collection traits.",
       "keywords": [
         "cell reuse",
         "reuse identifier",

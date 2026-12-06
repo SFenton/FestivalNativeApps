@@ -6,6 +6,83 @@ import Testing
 import UIKit
 @testable import FestivalUI
 
+private actor NotificationFlingTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let url = request.url, request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "X-API-Key") == nil,
+              request.allHTTPHeaderFields?.keys.contains(where: {
+                  $0.lowercased().hasPrefix("x-fst-selected-")
+              }) != true else {
+            throw FestivalAPIError.invalidResponse
+        }
+        let headers = ["X-FST-Publication-Id": "7"]
+        switch url.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/songs":
+            return HTTPResult(status: 200, data: Data("""
+            {"count":1,"currentSeason":40,"songs":[
+              {"songId":"fixture-pulse","title":"A Very Long Fixture Pulse Notification Title That Keeps Going",
+               "artist":"The Fixture Artists","album":null,"year":2024,
+               "durationSeconds":180,"albumArt":"fixture-cover","difficulty":null,
+               "pathArtifactGenerationId":null}
+            ]}
+            """.utf8), headers: headers)
+        case "/api/player/fixture-fling/notifications":
+            return HTTPResult(status: 200, data: Data("""
+            {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,
+             "sourceRunId":1,"sourceCompletedAt":"2024-01-05T00:00:00Z",
+             "notificationsGenerated":true,"items":[
+               \(notificationFlingItems())
+             ]}
+            """.utf8), headers: headers)
+        default:
+            throw FestivalAPIError.httpStatus(404)
+        }
+    }
+}
+
+private func notificationFlingItems() -> String {
+    (0..<50).map { index in
+        let common = """
+        "eventId":\(index + 1),"notificationGuid":"fixture-fling-\(index)",
+        "accountId":"fixture-fling","detectedAt":"2024-01-05T00:00:00Z",
+        "expiresAt":"2024-02-05T00:00:00Z"
+        """
+        switch index % 4 {
+        case 0:
+            return """
+            {\(common),"eventKind":"player_first_score","songId":"fixture-pulse",
+             "instrument":"Solo_Guitar","newNumeric":123450,"newRank":15,
+             "payload":{"coalescedEvents":[
+               {"eventKind":"player_first_score","instrument":"Solo_Guitar","newNumeric":123450,"newRank":15,"newStars":6},
+               {"eventKind":"player_fc_achieved","instrument":"Solo_Bass","newNumeric":104230,"newRank":21,"newFullCombo":true},
+               {"eventKind":"player_gold_stars_achieved","instrument":"Solo_Drums","newNumeric":141550,"newRank":12,"newStars":6},
+               {"eventKind":"player_difficulty_bumped","instrument":"Solo_Vocals","oldNumeric":3,"newNumeric":5}
+             ]}}
+            """
+        case 1:
+            return """
+            {\(common),"eventKind":"player_total_score_improved",
+             "oldNumeric":\(1_000 + index * 10),"newNumeric":\(1_200 + index * 10)}
+            """
+        case 2:
+            return """
+            {\(common),"eventKind":"player_fc_achieved","songId":"fixture-pulse",
+             "instrument":"Solo_Bass","newStars":6}
+            """
+        default:
+            return """
+            {\(common),"eventKind":"player_song_rank_improved","songId":"fixture-pulse",
+             "instrument":"Solo_Drums","oldRank":\(500 + index),"newRank":\(index + 1)}
+            """
+        }
+    }.joined(separator: ",")
+}
+
 @MainActor
 @Suite("UIKit layout reuse", .serialized)
 struct UIKitLayoutReuseTests {
@@ -1167,14 +1244,20 @@ struct UIKitLayoutReuseTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         view.availableWidth = 160
-        view.configure(notification: notification("first", flags: [.rankUp]))
+        view.configure(
+            notification: notification("first", flags: [.rankUp]),
+            traits: host.traitCollection
+        )
         let first = try #require(view.arrangedSubviews.first)
-        view.configure(notification: notification("different-event", flags: [.rankUp]))
+        view.configure(
+            notification: notification("different-event", flags: [.rankUp]),
+            traits: host.traitCollection
+        )
         #expect(view.arrangedSubviews.first === first)
 
         let group = NotificationFlagGroup(instrument: .bass, label: "Bass", flags: [.fullCombo])
         let grouped = notification("grouped", flags: [.rankUp], groups: [group])
-        view.configure(notification: grouped)
+        view.configure(notification: grouped, traits: host.traitCollection)
         let line = try #require(view.arrangedSubviews.first)
         #expect(line !== first)
         #expect(descendants(of: UKInstrumentIconView.self, in: line).map(\.instrument) == [.bass])
@@ -1182,8 +1265,12 @@ struct UIKitLayoutReuseTests {
         host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
         host.updateTraitsIfNeeded()
         view.updateTraitsIfNeeded()
+        view.configure(notification: grouped, traits: host.traitCollection)
         #expect(view.arrangedSubviews.first !== line)
-        view.configure(notification: notification("empty", flags: []))
+        view.configure(
+            notification: notification("empty", flags: []),
+            traits: host.traitCollection
+        )
         #expect(view.isHidden && view.arrangedSubviews.isEmpty)
     }
 
@@ -1324,6 +1411,275 @@ struct UIKitLayoutReuseTests {
 
         #expect(first == second)
         #expect(cell.debugSelfSizingFitCount - before == 2)
+    }
+
+    @Test("Notification chips stay inside their measured row")
+    func notificationChipFramesStayInsideTheirFlow() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        for width in [CGFloat(320), 375, 402, 440, 834] {
+            for trailingVisible in [false, true] {
+                for safeAreaLeading in [CGFloat(0), 44] {
+                    for grouped in [false, true] {
+                        for chipCount in 1...8 {
+                            let host = UIViewController()
+                            host.additionalSafeAreaInsets.left = safeAreaLeading
+                            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: max(402, width), height: 1200))
+                            window.rootViewController = host
+                            window.makeKeyAndVisible()
+                            let cell = UKNotificationCell(
+                                frame: CGRect(x: 0, y: 0, width: width, height: 1)
+                            )
+                            host.view.addSubview(cell)
+                            host.updateTraitsIfNeeded()
+                            cell.configure(
+                                notification: notificationChipFixture(
+                                    chipCount: chipCount, grouped: grouped
+                                ),
+                                isUnread: trailingVisible,
+                                session: session
+                            ) {}
+                            fitNotificationCell(cell, width: width)
+                            let textColumn = cell.debugTextColumn
+                            let expected = UKNotificationCell.textColumnWidth(
+                                cellWidth: width,
+                                safeAreaInsets: cell.contentView.safeAreaInsets,
+                                trailingVisible: trailingVisible
+                            )
+                            #expect(abs(expected - textColumn.bounds.width) <= 0.5)
+                            for flow in descendants(
+                                of: UKNotificationFlagsView.self, in: cell
+                            ).flatMap(\.debugFlows) {
+                                let frames = flow.debugChipFrames
+                                #expect(!frames.isEmpty)
+                                for frame in frames {
+                                    #expect(frame.minX >= -0.5)
+                                    #expect(frame.minY >= -0.5)
+                                    #expect(frame.maxX <= flow.bounds.width + 0.5)
+                                    #expect(frame.maxY <= flow.bounds.height + 0.5)
+                                }
+                                for (index, frame) in frames.enumerated() {
+                                    for other in frames.dropFirst(index + 1) {
+                                        #expect(!frame.intersects(other))
+                                    }
+                                }
+                            }
+                            let textFrame = textColumn.convert(textColumn.bounds, to: cell.contentView)
+                            #expect(textFrame.maxY <= cell.contentView.bounds.maxY - 21 + 0.5)
+                            cell.removeFromSuperview()
+                            window.isHidden = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Notification chips reflow after a width change without a new fit")
+    func notificationChipsFollowAWidthChangeWithoutRefit() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationChipFixture(chipCount: 8, grouped: false),
+            isUnread: true,
+            session: session
+        ) {}
+        let fittedHeight = fitNotificationCell(cell, width: 402)
+        let flow = try #require(
+            descendants(of: UKNotificationFlagsView.self, in: cell).first?.debugFlows.first
+        )
+        let wideHeight = flow.intrinsicContentSize.height
+
+        cell.frame.size = CGSize(width: 320, height: fittedHeight)
+        cell.bounds.size = cell.frame.size
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        #expect(flow.intrinsicContentSize.height > wideHeight)
+        for frame in flow.debugChipFrames {
+            #expect(frame.minX >= -0.5)
+            #expect(frame.minY >= -0.5)
+            #expect(frame.maxX <= flow.bounds.width + 0.5)
+            #expect(frame.maxY <= flow.bounds.height + 0.5)
+        }
+    }
+
+    @Test("Notification trailing-column changes refit chip flow")
+    func notificationTrailingToggleRefitsChips() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
+        let notification = notificationChipFixture(chipCount: 6, grouped: false)
+        cell.configure(notification: notification, isUnread: true, session: session) {}
+        fitNotificationCell(cell, width: 320)
+
+        cell.configure(notification: notification, isUnread: false, session: session) {}
+        fitNotificationCell(cell, width: 320)
+
+        let flow = try #require(
+            descendants(of: UKNotificationFlagsView.self, in: cell).first?.debugFlows.first
+        )
+        for frame in flow.debugChipFrames {
+            #expect(frame.minX >= -0.5)
+            #expect(frame.maxX <= flow.bounds.width + 0.5)
+            #expect(frame.maxY <= flow.bounds.height + 0.5)
+        }
+    }
+
+    @Test("Notification title keeps one line in a short row")
+    func notificationTitleKeepsItsLineWhenTheCellIsShort() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
+        cell.configure(
+            notification: notificationChipFixture(chipCount: 6, grouped: false),
+            isUnread: true,
+            session: session
+        ) {}
+        let fittedHeight = fitNotificationCell(cell, width: 320)
+        let title = try #require(descendants(of: UKRowLabel.self, in: cell).first)
+
+        cell.frame.size.height = fittedHeight - 20
+        cell.bounds.size.height = fittedHeight - 20
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+
+        #expect(title.bounds.height + 0.5 >= title.font.lineHeight)
+        #expect(title.contentCompressionResistancePriority(for: .vertical) == .required)
+    }
+
+    @Test("Row-label line behavior is idempotent during layout")
+    func rowLabelLineBehaviorIsIdempotent() {
+        let label = UKRowLabel("A title")
+        label.bounds.size = CGSize(width: 200, height: 24)
+        label.layoutIfNeeded()
+        let writes = label.debugLineBehaviorWriteCount
+
+        label.setNeedsLayout()
+        label.layoutIfNeeded()
+        label.setNeedsLayout()
+        label.layoutIfNeeded()
+
+        #expect(label.debugLineBehaviorWriteCount == writes)
+    }
+
+    @Test("A fresh notification row keeps its collection binding after fit")
+    func notificationFreshCellIsNotRebuiltAfterFit() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
+        cell.configure(
+            notification: notificationReuseFixture(
+                id: "fresh-traits", title: "Fresh Traits", kind: .grid, previous: false
+            ),
+            isUnread: true,
+            session: session,
+            traits: host.traitCollection
+        ) {}
+        fitNotificationCell(cell, width: 402)
+        #expect(cell.debugFullConfigureCount == 1)
+
+        host.view.addSubview(cell)
+        host.updateTraitsIfNeeded()
+        cell.updateTraitsIfNeeded()
+        cell.layoutIfNeeded()
+
+        #expect(cell.debugFullConfigureCount == 1)
+    }
+
+    @Test("Notification fast scroll keeps visible rows consistent")
+    func notificationFastScrollKeepsRowsConsistent() async throws {
+        NotificationSeenStore.reset()
+        defer { NotificationSeenStore.reset() }
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://localhost")!,
+            transport: NotificationFlingTransport()
+        )
+        let defaults = try #require(
+            UserDefaults(suiteName: "fst.tests.notifications-fling.\(UUID().uuidString)")
+        )
+        defaults.set(
+            Data(#"{"accountId":"fixture-fling","displayName":"Fixture Flinger"}"#.utf8),
+            forKey: SelectedPlayerIdentity.storageKey
+        )
+        let session = FestivalSession(factory: { client }, selectionStorage: defaults)
+        await session.notificationsCenter.refresh(session: session)
+        let host = UKNotificationsViewController(session: session) { _, _ in }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.loadViewIfNeeded()
+        let collection = try #require(
+            descendants(of: UICollectionView.self, in: host.view).first
+        )
+        for _ in 0..<200 where collection.visibleCells.isEmpty {
+            host.view.layoutIfNeeded()
+            await Task.yield()
+        }
+        #expect(collection.visibleCells.isEmpty == false)
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+
+        func verifyVisibleRows() {
+            let frames = collection.visibleCells.map(\.frame).sorted { $0.minY < $1.minY }
+            for (previous, next) in zip(frames, frames.dropFirst()) {
+                #expect(previous.maxY <= next.minY + 0.5)
+            }
+            for case let cell as UKNotificationCell in collection.visibleCells {
+                let title = descendants(of: UKRowLabel.self, in: cell).first
+                #expect(title?.text?.isEmpty == false)
+                if let title {
+                    #expect(title.bounds.height + 0.5 >= title.font.lineHeight)
+                }
+                for flow in descendants(of: UKNotificationFlagsView.self, in: cell)
+                    .flatMap(\.debugFlows) {
+                    for (index, frame) in flow.debugChipFrames.enumerated() {
+                        #expect(frame.minX >= -0.5)
+                        #expect(frame.minY >= -0.5)
+                        #expect(frame.maxX <= flow.bounds.width + 0.5)
+                        #expect(frame.maxY <= flow.bounds.height + 0.5)
+                        for other in flow.debugChipFrames.dropFirst(index + 1) {
+                            #expect(!frame.intersects(other))
+                        }
+                    }
+                }
+            }
+        }
+
+        let forwardStep: CGFloat = 32
+        let minimum = -collection.adjustedContentInset.top
+        var offset = collection.contentOffset.y
+        while offset < collection.contentSize.height - collection.bounds.height {
+            offset = min(
+                offset + forwardStep,
+                collection.contentSize.height - collection.bounds.height
+            )
+            collection.setContentOffset(
+                CGPoint(x: collection.contentOffset.x, y: max(minimum, offset)),
+                animated: false
+            )
+            collection.layoutIfNeeded()
+            await Task.yield()
+            verifyVisibleRows()
+        }
+        while offset > minimum {
+            offset = max(offset - forwardStep, minimum)
+            collection.setContentOffset(
+                CGPoint(x: collection.contentOffset.x, y: offset),
+                animated: false
+            )
+            collection.layoutIfNeeded()
+            await Task.yield()
+            verifyVisibleRows()
+        }
+
+        let probe = UIKitLayoutCostProbe.snapshot
+        #expect(probe.notificationChipWidthMismatches == 0)
+        #expect(probe.notificationContentOverflows == 0)
+        #expect(probe.notificationPostFitRebinds == 0)
     }
 
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")
@@ -2626,6 +2982,45 @@ struct UIKitLayoutReuseTests {
             media: rail,
             songId: kind == .grid ? id : nil,
             instrument: kind == .solo ? .drums : nil,
+            destination: nil
+        )
+    }
+
+    private func notificationChipFixture(
+        chipCount: Int, grouped: Bool
+    ) -> AppNotification {
+        let flags = Array(NotificationFlagKind.allCases.prefix(chipCount))
+        let groups: [NotificationFlagGroup]
+        let media: NotificationMedia
+        if grouped {
+            let instruments: [Instrument] = [.lead, .bass, .drums, .vocals]
+            let selected = instruments.prefix(max(2, min(4, (chipCount % 3) + 2)))
+            groups = selected.map {
+                NotificationFlagGroup(instrument: $0, label: $0.label, flags: flags)
+            }
+            media = .songInstrumentGrid(albumArt: "chip-grid", instruments: Array(selected))
+        } else {
+            groups = []
+            media = .soloInstrument(.lead)
+        }
+        return AppNotification(
+            id: "chip-\(chipCount)-\(grouped)",
+            eventId: chipCount,
+            eventKind: "fixture",
+            detectedAt: nil,
+            title: "Notification with \(chipCount) layout chips",
+            message: "A deliberately wrapped message for chip flow measurement.",
+            messageParts: [
+                NotificationMessagePart(
+                    "A deliberately wrapped message for chip flow measurement."
+                )
+            ],
+            flags: flags,
+            flagGroups: groups,
+            accessibilityLabel: "Notification with \(chipCount) layout chips.",
+            media: media,
+            songId: nil,
+            instrument: .lead,
             destination: nil
         )
     }
