@@ -37,6 +37,19 @@ The web has no sticky section header. Native sticky behavior is an approved addi
 13. **R13. Songs titles its sections in every sort.** Title and Artist order title their `#`/A–Z sections like every bucketed sort (web `songQuickLinks.ts` `getAlphaBucket`, a section row for every sort with two or more sections): one title per letter in first-seen order, `#` spoken "Numbers and symbols", using the same pinned title, fade, push and list end (R4–R6, R12). The right-edge section index stays their navigation, so Quick Links do not repeat it ([quick-links](../controls/quick-links/spec.md)), and an index jump lands the title at its pin line ([section-jump-landing](section-jump-landing.md) R3). Material 3 Lists allow subheaders to group list content (guidance, should). Owner question #582: Android was the only platform without them; Apple `SongsSectionBar` and Windows `StickyHeader` already titled A–Z. Android: `SongListPipeline.run` groups every sort; `SongsUiState.quickLinkHeaders` leaves Title/Artist out of Quick Links; evidence `SongsParityTest.catalogueSortsGroupOrIndexWithoutScores`, Robolectric `SongsSectionIndexUiTest.titleState_titlesEachSectionAndJumpsPinTheTitleAboveItsFirstRow` and connected `SongsAlphaHeaderAccessibilityJourneyTest`.
 14. **R14. Side-by-side card headers share a line.** When titled cards sit side by side in a grid row, the titles sit on one line and the card surfaces (and their first rows) start on one line. Space above a header's title (a combo board's instrument-icon row, or the space centring a one-line title in a 44 epx minimum-height header) is matched by space above the other headers' content; space below it (a subtitle such as "No scores recorded yet", or a title that wraps at large text) is matched by space below the others. A taller header never pushes only its own card down, and padding a short header only above would drop its title below its neighbours'. With an icon or icon row, the title sits in a band at least the icon's height, so a combo title and an instrument title share the same band. One column aligns nothing. Owner (#657): "Lead + Bass + Drums + Tap Vocals is on different line in some configurations, making the sections look uneven." The web's CSS grid sizes rows to the tallest card but does not align headers; this is a native refinement following [stat-tile-grid](stat-tile-grid.md) R3 (one height for side-by-side tiles). winui-design layout review: "Reflow | Sequence can wrap or change columns" (consider); it has no rule on cross-card header alignment, so the owner's request decides. Windows: `Controls/LeaderboardsCardGridLayout.cs` pads each row's `Controls/CardHeader` above and below (`CardHeader.AlignToRow`; row math `Festival.Core/Domain/CardRowAlignment.cs` `Insets`), for every multi-column consumer (Leaderboards instrument, combo and band cards, Song Detail instrument and band previews, Profile band groups). Evidence: `CardRowAlignmentTests`; UIA page `a11y-combo-board-row-align` in `tools/windows/journeys/a11y-combo-boards.json` (titles and View All buttons level at medium and wide).
 
+## Agent decision (R6.5, 2026-12): three Rivals landmarks
+
+The Rivals hub uses three flat, sticky level-two headings in this order:
+**Song Rivals** (Common and the combo card), **Instrument Rivals**
+(Lead/Bass/… song cards), then **Leaderboard Rivals**. Renaming Leaderboard
+Rivals loses that concept, while nesting Instrument Rivals under Song Rivals
+stacks pinned chrome and consumes too much Duo height. The chosen order follows
+the owner's "also have" wording and HIG Lists and tables' clear section
+landmarks. UIKit is a R7 consumer: `UKRivalsViewController` uses a compositional
+collection whose `UKPinnedSectionHeaderView` applies `UKSongsSectionBar.pin`;
+normal paint stays clear, rows clip to the live header edge and accessibility
+settings use the shared opaque paint. Owner may override with `/choose`.
+
 ## Agent decision (#321, 2026-10-06): rename title-row links, purple CTA only for in-card bottom rows
 
 Question: the owner asked that Rivals' "See All" match "other 'View All' buttons … a consistent purple button" and that the app say "View All" everywhere. Does that replace title-row links (R8) with the purple CTA, or only rename them?
@@ -69,6 +82,7 @@ Chose **B**: R9's behavior is kept; only the scale follows R3 inside a picker th
 | Title-row View All (R8) | `apple/Sources/FestivalUI/Design/SectionHeader.swift` `SectionViewAllLink` (Duo pane headers, Duo Song Detail history cards, Profile Bands) | `android/app/src/main/java/com/festivalscoretracker/android/ui/design/SeeAllButton.kt` `SeeAllButton` | `windows/Festival.App/Pages/RivalsPage.xaml` `HyperlinkButton` (also Profile Bands, `Controls/PlayerProfileView.xaml`); copy and label-first name from `windows/Festival.Core/Domain/ViewAllCta.cs` `ListLabel` / `Name` |
 | Title in a fold-split grid (R10) | `apple/Sources/FestivalUI/App/Layout/HingeColumns.swift` `staysOnHingeSide()` (applied by `FestivalSectionHeader`) | `android/app/src/main/java/com/festivalscoretracker/android/ui/common/FoldLane.kt` `foldLaneItem` / `FoldLane` (provided by `AdaptiveCardGrid`, `ProfileGrid`, Suggestions, Item Shop, Band Detail; Leaderboards `OverviewList` for its Bands header) | — |
 | Pinned Songs handoff | `apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift` `SongsSectionBar` | `android/app/src/main/java/com/festivalscoretracker/android/ui/songs/SongsScreen.kt` `SongsScreen` | `windows/Festival.App/Pages/SongsPage.xaml` `StickyHeader` |
+| Pinned Rivals hub headings (R6.5) | `UKRivalsViewController` + `UKPinnedSectionHeaderView` | — | — |
 | Last push at the list end (R12) | — (verify, #560) | `android/app/src/main/java/com/festivalscoretracker/android/ui/songs/PinnedHeaderEdgeFade.kt` `rememberPinnedHeaderEndSpace` | — (verify, #560) |
 | Side-by-side header line (R14) | — (verify, #657) | — (verify, #657) | `windows/Festival.App/Controls/LeaderboardsCardGridLayout.cs` `LeaderboardsCardGridLayout` (aligns `CardHeader`) |
 
@@ -82,6 +96,9 @@ UIKit: `UKSectionHeaderView` (headline, heading trait) and `UKViewAllButton` (44
 ## Guards (`tools/pattern_guard.py`)
 
 - `section-headers/apple-songs-bar`
+- `section-headers/apple-uikit-pinned-rivals-header`: `UKRivalsSectionLayoutTests`, `UKRivalsJourneyTests` and
+  `RivalsAccessibilityJourneyTests` guard the three-heading order, pin, Quick
+  Links and header reading order.
 - `section-headers/android-sticky-header`
 - `section-headers/android-view-all-copy`
 - `section-headers/android-fold-lane`
