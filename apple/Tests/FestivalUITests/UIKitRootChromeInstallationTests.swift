@@ -5,6 +5,7 @@ import FestivalDesign
 import SwiftUI
 import Testing
 import UIKit
+@testable import FestivalAppSupport
 @testable import FestivalUI
 
 @MainActor
