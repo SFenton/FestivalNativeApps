@@ -91,6 +91,7 @@ private final class UKRivalsSectionCell: UKSelfSizingCell {
         }
         let mask = CAShapeLayer()
         mask.frame = contentView.bounds
+        mask.fillColor = UIColor.white.cgColor
         mask.path = CGPath(
             rect: CGRect(
                 x: 0, y: next,

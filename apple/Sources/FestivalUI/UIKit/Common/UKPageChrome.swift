@@ -229,6 +229,7 @@ final class UKPaneTitleView: UIView {
             identifier: identifier
         )
         super.init(frame: .zero)
+        content.translatesAutoresizingMaskIntoConstraints = true
         addSubview(content)
         isAccessibilityElement = true
         accessibilityLabel = title

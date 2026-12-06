@@ -112,7 +112,7 @@ final class UKPinnedSectionHeaderView: UICollectionReusableView {
     ) {
         heading?.removeFromSuperview()
         let next = UKSectionHeaderView(title, identifier: nil, hingeProvider: hingeProvider)
-        next.translatesAutoresizingMaskIntoConstraints = false
+        next.translatesAutoresizingMaskIntoConstraints = true
         next.accessibilityElementsHidden = true
         addSubview(next)
         heading = next
