@@ -584,13 +584,15 @@ final class UKSongsSortSheetController: UKFormViewController {
     override func build() {
         let choices = modes.filter { showShop || $0 != .shop }
         var rows = choices.map { choice in
-            radioRow(
+            let row = radioRow(
                 choice.label, identifier: "\(identifier).mode", selected: { [unowned self] in draftMode == choice },
                 enabled: !(choice == .shop && !shopAvailable)
             ) { [unowned self] in
                 draftMode = choice
                 commit()
             }
+            row.accessibilityLabel = choice.accessibilityLabel
+            return row
         }
         if showShop && !shopAvailable {
             rows.append(UKGroupSectionView.formNote("Item Shop sorting requires matching public Songs and Shop data."))
@@ -600,10 +602,12 @@ final class UKSongsSortSheetController: UKFormViewController {
         addSection("Sort Mode", rows: rows)
         if !playerModes.isEmpty {
             let playerRows = playerModes.map { choice in
-                radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
+                let row = radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
                     draftMode = choice
                     commit()
                 }
+                row.accessibilityLabel = choice.accessibilityLabel
+                return row
             }
             addSection(
                 "Filtered Instrument Sort Mode", subtitle: "Filtering to a single instrument enables more sort options.", rows: playerRows
