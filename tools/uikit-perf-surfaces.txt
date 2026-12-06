@@ -16,6 +16,9 @@ Suggestions|FST_DEBUG_TAB=suggestions FST_DEBUG_PROFILE=fixture-suggestions-dens
 Settings|FST_DEBUG_TAB=settings
 Shop|FST_DEBUG_TAB=songs FST_DEBUG_ROUTE=shop
 Global Search|FST_DEBUG_TAB=search
+Songs Filter|FST_DEBUG_TAB=songs FST_DEBUG_SHEET=songs-filter FST_PERF_SCROLL_ID=fst.songs.filter.form
+Songs Sort|FST_DEBUG_TAB=songs FST_DEBUG_SHEET=songs-sort FST_PERF_SCROLL_ID=fst.songs.sort.form
+Suggestions Filter|FST_DEBUG_TAB=suggestions FST_DEBUG_PROFILE=fixture-suggestions-dense:DenseSuggestions FST_DEBUG_SHEET=suggestions-filter FST_PERF_SCROLL_ID=fst.suggestions.filter.form
 
 [nav]
 Push Leaderboards from Songs|FST_DEBUG_TAB=songs FST_PERF_NAV=leaderboards

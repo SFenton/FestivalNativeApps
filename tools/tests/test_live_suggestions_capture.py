@@ -20,6 +20,32 @@ from tools.tests.test_live_flick_score import write_capture
 
 
 class ReportTests(unittest.TestCase):
+    def test_transition_plan_uses_actions_instead_of_scroll_gestures(self):
+        sheet = capture.validated_gesture_plan(
+            None, workload="sheet-cycle", page="songs-filter"
+        )
+        self.assertEqual(sheet["workload"], "sheet-cycle")
+        self.assertEqual(sheet["action_count"], 10)
+        self.assertEqual(sheet["gestures"], [])
+        with self.assertRaises(capture.CaptureError):
+            capture.validated_gesture_plan(
+                None, workload="toggle-cycle", page="songs-sort"
+            )
+        toggle = capture.validated_gesture_plan(
+            None,
+            workload="toggle-cycle",
+            page="songs-sort",
+            control="fst.songs.sort.direction.descending",
+        )
+        self.assertEqual(toggle["action_count"], 12)
+        self.assertEqual(
+            toggle["control"], "fst.songs.sort.direction.descending"
+        )
+        with self.assertRaisesRegex(capture.CaptureError, "Unknown perf workload"):
+            capture.validated_gesture_plan(
+                None, workload="subpage-cycle", page="songs-filter"
+            )
+
     def test_gesture_plan_accepts_sustained_drags_and_rejects_short_work(self):
         plan = {
             "workload": "sustained-drags",
@@ -128,7 +154,7 @@ class ReportTests(unittest.TestCase):
     def test_other_deep_flick_plans_keep_the_existing_generated_bytes(self):
         directions = ["forward"] * 14 + ["reverse"] * 4
         for page in capture.PAGE_NAMES:
-            if page == "song-leaderboard":
+            if page == "song-leaderboard" or page in capture.SHEET_PAGE_NAMES:
                 continue
             with self.subTest(page=page):
                 canonical = capture.canonical_page(page)
@@ -509,6 +535,25 @@ class ReportTests(unittest.TestCase):
             cwd=root, check=True, text=True, capture_output=True,
         ).stdout
         self.assertIn("driver=inapp", trailing_dry_run)
+        sheet = subprocess.run(
+            common + ["--page", "songs-filter", "--workload", "sheet-cycle"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("workload=sheet-cycle", sheet)
+        toggle = subprocess.run(
+            common + [
+                "--page", "songs-sort", "--workload", "toggle-cycle",
+                "--control", "fst.songs.sort.direction.descending",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("control=fst.songs.sort.direction.descending", toggle)
+        missing_control = subprocess.run(
+            common + ["--page", "songs-sort", "--workload", "toggle-cycle"],
+            cwd=root, text=True, capture_output=True,
+        )
+        self.assertEqual(missing_control.returncode, 2)
+        self.assertIn("toggle-cycle needs --control", missing_control.stderr)
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]
@@ -651,6 +696,24 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
         self.assertIn("search", capture.PAGE_NAMES)
         self.assertEqual(capture.page_code("search"), capture.page_code("global-search"))
+        self.assertEqual(capture.page_code("songs-filter"), 26)
+        self.assertEqual(capture.page_code("songs-sort"), 27)
+        self.assertEqual(capture.page_code("suggestions-filter"), 28)
+
+    def test_sheet_deep_flick_profile_is_finite_and_alternating(self):
+        plan = capture.validated_gesture_plan(
+            None, workload="deep-flicks", page="songs-filter"
+        )
+        self.assertEqual(
+            [gesture["direction"] for gesture in plan["gestures"]],
+            ["forward", "reverse"] * 10,
+        )
+        self.assertTrue(all(
+            gesture["velocity"] == 2_000
+            and gesture["start_y"] == 0.80
+            and gesture["end_y"] == 0.25
+            for gesture in plan["gestures"][::2]
+        ))
 
     def page_export(
         self,
@@ -737,6 +800,56 @@ class MarkerTests(unittest.TestCase):
         root = ET.Element("trace-query-result")
         root.append(node)
         return ET.tostring(root)
+
+    def loading_export(self, image):
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        rows = [
+            ("1", "PerfDeepForwardRangeWaitSatisfied",
+             "index=1 waited_ms=40 required=2,800"),
+            ("2", "PerfDeepForwardRangeWaitSatisfied",
+             "index=2 waited_ms=120 required=2,800"),
+            ("3", "PerfDeepForwardRangeWaitTimeout",
+             "index=3 required=2,800 available=1,200"),
+            ("4", "PerfSuggestionsClaim",
+             "reason=4 remaining=2,800 runway=2,845"),
+            ("5", "PerfSuggestionsClaim",
+             "reason=5 remaining=1,200 runway=1,500"),
+            ("6", "PerfSuggestionsBatchAppend",
+             "added_height=2,200 remaining=1,000 velocity=2,500"),
+            ("7", "PerfSuggestionsBatchAppend",
+             "added_height=100 remaining=900 velocity=2,000"),
+            ("8", "PerfSuggestionsBoundaryWithMore", "index=4"),
+        ]
+        for stamp, name, message in rows:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string></string>
+                <string>{message}</string><return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        return ET.tostring(root)
+
+    def test_suggestions_loading_metrics_are_bounded_and_anonymous(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        parsed = capture.named_suggestions_loading_metrics(
+            self.loading_export(image), 12, image
+        )
+        self.assertEqual(parsed["range_waits"], {
+            "count": 2, "p50_ms": 40, "max_ms": 120,
+        })
+        self.assertEqual(parsed["range_wait_timeouts"], 1)
+        self.assertEqual(parsed["coast_boundary_hits_with_more"], 1)
+        self.assertEqual(parsed["claims_by_reason"], {"fling": 1, "chain": 1})
+        self.assertEqual(parsed["append_to_boundary_ms"], {
+            "count": 2, "p50": 400.0, "max": 450.0,
+        })
 
     def test_shared_page_intervals_require_exact_uuid_and_numeric_contract(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"

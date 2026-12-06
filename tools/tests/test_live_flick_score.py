@@ -759,6 +759,73 @@ class LiveFlickScoreTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_transition_workload_gates_pooled_action_windows_and_display_rate(self):
+        self.directory.joinpath("gestures.json").write_text(json.dumps({
+            "version": 2,
+            "page": "songs-filter",
+            "gestures": [],
+        }))
+        transitions = []
+        rows = []
+        swap_id = 1
+        for index in range(1, 11):
+            start = index * 500_000_000
+            end = start + 400_000_000
+            transitions.append({"index": index, "start_ns": start, "end_ns": end})
+            for frame in range(46):
+                presented = start + 1_000_000 + frame * 8_000_000
+                rows.append((presented - 1, 1, swap_id, 1, 0, None))
+                swap_id += 1
+        self.directory.joinpath("page-markers.json").write_text(json.dumps({
+            "version": 5,
+            "contacts": [],
+            "coasts": [],
+            "transitions": transitions,
+        }))
+        self.directory.joinpath("perf-conditions.json").write_text(json.dumps([
+            {
+                "thermal": 0,
+                "low_power": False,
+                "maximum_frames_per_second": 120,
+                "duo_pose": "standard",
+            }
+            for _ in transitions
+        ]))
+        self.directory.joinpath("live-markers.json").write_text("[]")
+        self.directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
+            ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
+            rows,
+        ))
+
+        report = score(self.directory)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["transition"]["interval_count"], 450)
+        self.assertEqual(report["transition"]["p99_ns"], 8_000_000)
+
+        conditions = json.loads(
+            self.directory.joinpath("perf-conditions.json").read_text()
+        )
+        for condition in conditions:
+            condition["maximum_frames_per_second"] = 60
+        self.directory.joinpath("perf-conditions.json").write_text(
+            json.dumps(conditions)
+        )
+        report = score(self.directory)
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertIn("display-not-promotion", report["issues"])
+
+    def test_legacy_gesture_conditions_remain_rescorable(self):
+        write_capture(self.directory)
+        self.directory.joinpath("perf-conditions.json").write_text(json.dumps([
+            {"thermal": 0, "low_power": False},
+            {"thermal": 0, "low_power": False},
+        ]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertNotIn("cadence_target_hz", report)
+
     def test_lone_stalls_span_classifies_app_late_without_ramp_override(self):
         write_capture(
             self.directory,
