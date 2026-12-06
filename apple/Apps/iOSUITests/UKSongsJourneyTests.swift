@@ -2335,6 +2335,7 @@ final class UKSongsJourneyTests: XCTestCase {
         app.launchArguments += [
             "-fst.settings.showInstrumentIcons", "NO", "-fst.settings.showLead", "NO",
             "-fst.settings.showBass", "NO", "-fst.settings.showDrums", "YES",
+            "-fst.settings.metadataScore", "YES", "-fst.settings.filterInvalidScores", "NO",
             "-fst.settings.hideShop", "NO", "-fst.settings.disableShopHighlighting", "NO",
             "-fst.songs.sortMode", "title", "-fst.songs.sortAscending", "YES",
         ]
@@ -2343,7 +2344,7 @@ final class UKSongsJourneyTests: XCTestCase {
         let row = app.buttons["fst.songs.row.fixture-orbit"]
         let summary = app.staticTexts["fst.songs.profile-summary.fixture-orbit"]
         let bag = app.images["fst.songs.shop-bag.fixture-orbit"]
-        let scored = app.staticTexts["fst.songs.profile-summary.fixture-pulse"]
+        let scored = app.staticTexts["fst.songs.metadata.score.fixture-pulse"]
         XCTAssertTrue(scored.waitForExistence(timeout: FestivalApp.budget(20)),
                       "Wait for the selected player's scored Drums row")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
@@ -2440,12 +2441,19 @@ final class UKSongsJourneyTests: XCTestCase {
         #if FST_UIKIT_PORT
         SongsUITestSupport.selectFilterInstrument("Solo_Bass", in: app)
         let bass = app.buttons["fst.songs.filter.instrument.Solo_Bass"]
+        if bass.exists {
+            XCTAssertTrue(bass.isSelected)
+        } else {
+            let centre = app.buttons["fst.songs.filter.instrument.centre"]
+            XCTAssertEqual(centre.label, "Bass")
+            XCTAssertTrue(centre.isSelected)
+        }
         #else
         let instruments = app.buttons.matching(identifier: "fst.songs.filter.instrument")
         let bass = instruments.matching(NSPredicate(format: "label == %@", "Bass")).firstMatch
         SongsUITestSupport.revealFilterOption(bass, in: app).tap()
-        #endif
         XCTAssertTrue(bass.isSelected)
+        #endif
         let done = app.buttons["fst.songs.filter.done"]
         done.tap()
         XCTAssertTrue(orbit.waitForNonExistence(timeout: FestivalApp.budget(10)))
