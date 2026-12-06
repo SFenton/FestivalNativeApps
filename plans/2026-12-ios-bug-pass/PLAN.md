@@ -238,7 +238,29 @@ Owner: perf harness (`UIKit/Perf`, `tools/ios_flick_ab.sh`, `tools/uikit_perf.py
 
 ## 4. Answers to the owner's questions
 
-_Filled in from the research docs._
+Short answers; the research docs have the evidence (file:line).
+
+**Songs: "No Lead score for SFentonX" — is that how web behaves?** No. Web renders only the song info for an unscored chart (`SongRow.tsx:271`). Native adds the line in `SongRowPresentation.swift:199` (and `SongProfileSummary.swift:65`). R4.3 removes it, the "not charted" line and the intensity meter on unscored rows; loading/syncing/failed/paused messages stay. Android and Windows have a similar "No score" text → follow-up issues. ([R4](research/R4.md))
+
+**Sort: missing modes with a profile + instrument.** iOS/macOS have 8 modes, web has 16. The 8 missing (Percentage, Season, Intensity, Difficulty, Max Score %, Max Score Diff, Has FC, Last Played) all use data we already load; no new endpoint. ([R4](research/R4.md))
+
+**Sort Direction animation — system APIs / OSS?** `UISegmentedControl` only gets the bouncy sliding glass on iOS 26+, may override our purple under Liquid Glass and can't carry per-segment test IDs; `UISwitch` means on/off, not up/down. Chosen: keep our control and add a sliding purple indicator driven by `UIView.animate(springDuration:bounce:)` / `UISpringTimingParameters(duration:bounce:)` (iOS 17, same springs as system controls), a one-shot `addSymbolEffect(.bounce)` on the new arrow, and `UISelectionFeedbackGenerator`; Reduce Motion → crossfade + haptic. OSS reference: gmarm/BetterSegmentedControl (same technique; not worth the dependency for two segments). ([R4](research/R4.md))
+
+**What can be genericized across modals?** A shared `UKModalListViewController` (native compositional list): Notifications-style sticky section headers, the pinned-heading fade under the title, in-sheet drill-down sub-pages, a shared destructive `addResetSection(title:hint:identifier:action:)`. Songs Filter/Sort, Shop Filter/Sort, Suggestions Filter and History Sort move onto it; Notifications shares its heading/fade engine. Why Filter "had no soft edge": the system soft edge is there but invisible over the glass sheet and opaque cards — Notifications instead fades rows under pinned headings. ([R3](research/R3.md))
+
+**Notifications fast scroll — why?** Each row is measured once and laid out separately, and they don't always use the same inputs: the chip flow sizes its height from one width but places chips using another (chips overlap the next row, since cells don't clip); since #877 the title is the most compressible view, so any height deficit collapses it to 0 (missing titles); fresh rows can be rebuilt after measurement; and the 44 pt estimate vs ~110–200 pt rows amplifies it. A fling creates many fresh rows within a few frames, so the mismatch reaches the screen. It is not the 120 Hz code. Fix removes layout work (one width source, non-collapsible title, traits bound before measuring), so p99 is retained. ([R5](research/R5.md))
+
+**Notifications "1" after clear/reopen — why?** The seen-ID store trims to 200 with `Set.suffix(200)` (arbitrary order) and never prunes IDs that left the 50-row feed, so once past 200 a close can forget rows you just saw; they come back unread on reopen and clear on the next close. Web keeps exactly the seen IDs still in the feed. Fix: same as web, and clear the bell when dismissal starts. ([R5](research/R5.md))
+
+**Lead Rankings odd/even columns — supposed to be reachable? How did I get there?** Yes, by design: full-width rankings in a wide landscape window (iPad landscape, unfolded Duo landscape/book) pair rows #1|#2, #3|#4, but each column was drawn as one tall card, so it read as two lists. Most likely path: the Global Rank / Total Score Rank tile on Statistics or a profile, or a rank notification — both push Full Rankings full width with no list beside it. Fold → View All → unfold may also leave it full width (R1.6). Decision: keep two columns, one card per row (reads across, VoiceOver 1,2,3…). ([R6](research/R6.md))
+
+**p99 120 Hz on Filter/Sort/Suggestions Filter — do we have tests, did we test before?** Suggestions page: yes, it passed on the iPhone 18 Pro on 2026-12-04 (#877), but that harness waits for continuation so it can't catch "had to reach the bottom". Songs Filter, its sub-pages, Songs Sort and Suggestions Filter: never measured — no harness page keys, witness or simulator surface could open a sheet. R8 adds sheet page keys and workloads. ([R8](research/R8.md))
+
+**Suggestions — why do I have to reach the bottom?** Continuation only triggers within 600 pt of the end, only while the list is moving; a fast fling coasts ~2,250 pt, so it hits the end before the batch arrives; nothing loads while stationary; strict filters can add almost nothing per batch; unfolded Duo's two columns make each batch half as tall. Fix: velocity-aware runway, column-aware, chained continuation, stationary trigger and a post-filter top-up. ([R8](research/R8.md))
+
+**Card-opacity setting — perf impact without p99 testing?** Done right, no measurable difference: cards are a solid tint colour at α 0.68 with no blur/mask, and blend cost doesn't depend on alpha (fully opaque is equal or cheaper). Done wrong (view/layer `alpha` → group opacity offscreen pass per card, per-card blur, live slider commits) it could erase #877's gains. Safe path: discrete steps, set only the tint colour's alpha in `RowCardStyle`, accessibility overrides still win, then a device A/B before claiming "no impact". ([R8](research/R8.md))
+
+**Flyout on Duo — modal or flyout?** Keep the leading flyout: HIG Modality/Sheets treat navigation as non-modal and HIG iPhone Duo asks for the same hierarchy across poses. Corners become pose-aware; Close uses the system X; Deselect becomes a smaller neutral control inside a 44 pt target. ([R7](research/R7.md))
 
 ## 5. Log
 
