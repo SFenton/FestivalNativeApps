@@ -253,8 +253,10 @@ final class UKPaneTitleView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Fit to the painted icon + text: targeting the bar width lets the column stack
+        // stretch to the 260 pt cap and leaves the visible title off the span's center.
         var size = content.systemLayoutSizeFitting(
-            CGSize(width: bounds.width, height: UIView.layoutFittingCompressedSize.height),
+            UIView.layoutFittingCompressedSize,
             withHorizontalFittingPriority: .fittingSizeLevel,
             verticalFittingPriority: .fittingSizeLevel
         )

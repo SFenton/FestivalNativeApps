@@ -27,6 +27,32 @@ struct UKPaneTitleTests {
         #expect(title.debugContentFrame.width <= 260)
     }
 
+    @Test("The painted icon and text, not a padded wrapper, center on the span")
+    func paintedTitleCentersOnSpan() throws {
+        let title = UKPaneTitleView(
+            instrument: .bass, title: "Bass Rankings",
+            identifier: "fst.full-rankings.pane-title"
+        )
+        title.frame = CGRect(x: 0, y: 0, width: 360, height: 44)
+        title.visibleSpanProvider = { _ in CGRect(x: 16, y: 0, width: 350, height: 44) }
+        title.layoutIfNeeded()
+
+        let label = try #require(Self.firstLabel(in: title))
+        let labelFrame = label.convert(label.bounds, to: title)
+        let content = title.debugContentFrame
+        #expect(abs(labelFrame.maxX - content.maxX) <= 1)
+        #expect(abs(content.midX - 191) <= 1)
+        #expect(content.width < 260)
+    }
+
+    private static func firstLabel(in view: UIView) -> UILabel? {
+        for subview in view.subviews {
+            if let label = subview as? UILabel { return label }
+            if let label = firstLabel(in: subview) { return label }
+        }
+        return nil
+    }
+
     @Test("Pane title clamps beside a reserved leading item")
     func clampsBesideLeadingBarItems() {
         let title = UKPaneTitleView(

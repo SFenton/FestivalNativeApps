@@ -198,7 +198,9 @@ Agent decision (#602, 2026-10-10; owner may override with `/choose`). R18 keeps 
 
 On vertical bars the bar title is `UKPaneTitleView`: the current instrument's
 icon before the title (owner, R6.3), centred on the pane's visible span (owner,
-R6.2). It is the one title element across loading, success and error; the combo
+R6.2). Centre the *painted* icon and text: fit the content at its compressed
+width, because fitting it to the bar width stretched it to the 260 pt cap and
+drew the title left of the board. It is the one title element across loading, success and error; the combo
 board stays text only, with its decorative icon row in content. A title view
 that replaces, rather than duplicates, the system title is allowed by R14 and
 R30. Horizontal chrome keeps the instrument heading and its compact scrolled
@@ -264,7 +266,7 @@ Agent decision (#639, 2026-10-14; owner may override with `/choose`). Question: 
 ## Guards (tools/pattern_guard.py)
 
 - `page-tools-and-nav-chrome/apple-tab-accessory` (R28, #632: no tab-bar accessory anywhere; iPhone page tools float through `FloatingPageToolsBar`)
-- `page-tools-and-nav-chrome/apple-uikit-pane-title`: `UKPaneTitleTests` keeps `UKPaneTitleView` centred on the visible pane,
+- `page-tools-and-nav-chrome/apple-uikit-pane-title`: `UKPaneTitleTests` keeps `UKPaneTitleView`'s painted icon and text (not a padded wrapper) centred on the visible pane,
   clamped beside bar items and exposed as one header; the XCUITest
   `DuoSplitPaneTitleJourneyTests` verifies the real rail geometry.
 - `page-tools-and-nav-chrome/apple-menu-bar-page-tools` (R28, #633: menu items only in the Mac and UIKit menu adapters, backed by the front page's command state)
