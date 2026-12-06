@@ -233,6 +233,26 @@ final class SongsModalJourneyTests: XCTestCase {
         try auditSheet(app, form: app.collectionViews["fst.songs.filter.form"], name: "Year AX5")
     }
 
+    /// Individual chart labels and controls remain readable at AX5.
+    @MainActor
+    func testIndividualChartsAtLargestText() throws {
+        continueAfterFailure = false
+        let app = launchSongs(profile: true, size: Self.ax5)
+        defer { app.terminate() }
+        openCleanFilter(app)
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.individual", title: "Individual Charts", in: app
+        )
+        let id = "fst.songs.filter.score.chart.Solo_Guitar.hasScores"
+        let toggle = app.switches[id]
+        SongsUITestSupport.revealFilterOption(toggle, identifier: id, in: app)
+        XCTAssertEqual(toggle.label, "Has Lead Scores")
+        assertTarget(toggle)
+        let painted = RecognizedText.recognize(toggle, label: toggle.label, frame: toggle.frame)
+        XCTAssertTrue(RecognizedText.showsWhole(toggle.label, in: painted.text), "\(painted)")
+        try auditSheet(app, form: app.collectionViews["fst.songs.filter.form"], name: "Individual Charts AX5")
+    }
+
     /// The iPad's sheet keyboard shortcuts return to the root and close a sub-page.
     @MainActor
     func testIPadFilterSubpageKeyboardShortcuts() throws {
