@@ -840,7 +840,7 @@ extension UKSongsViewController {
             }
             let item = UIBarButtonItem(title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: children))
             item.preferredMenuElementOrder = .fixed
-            item.tintColor = highlighted ? BrandUIColors.gold : BrandUIColors.accentBlue
+            UKPageToolAppearance.apply(active: highlighted, to: item)
             item.accessibilityLabel = "Sort and Filter"
             item.accessibilityIdentifier = "fst.songs.tools"
             built.append(UKPageTool(order: PageToolOrder.primary, item: item))
@@ -852,7 +852,7 @@ extension UKSongsViewController {
             sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
                 + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
             sort.accessibilityIdentifier = "fst.songs.sort"
-            sort.tintColor = sortCustomized ? BrandUIColors.gold : BrandUIColors.accentBlue
+            UKPageToolAppearance.apply(active: sortCustomized, to: sort)
             built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
             if canFilter {
                 let filter = UIBarButtonItem(
@@ -862,7 +862,7 @@ extension UKSongsViewController {
                 filter.accessibilityLabel = "Filter Songs"
                 filter.accessibilityValue = pipeline.filterAccessibilityValue
                 filter.accessibilityIdentifier = "fst.songs.filter"
-                filter.tintColor = filterActive ? BrandUIColors.gold : BrandUIColors.accentBlue
+                UKPageToolAppearance.apply(active: filterActive, to: filter)
                 built.append(UKPageTool(order: PageToolOrder.secondary, item: filter))
             }
         }

@@ -85,7 +85,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         item.accessibilityIdentifier = "fst.history.sort.open"
         item.accessibilityLabel = "Sort"
         item.accessibilityValue = PlayerScoreHistorySort.spokenValue(mode: sortMode, ascending: sortAscending)
-        item.tintColor = PlayerScoreHistorySort.isCustomized(mode: sortMode, ascending: sortAscending) ? BrandUIColors.gold : BrandUIColors.accentBlue
+        UKPageToolAppearance.apply(
+            active: PlayerScoreHistorySort.isCustomized(mode: sortMode, ascending: sortAscending),
+            to: item
+        )
         return [UKPageTool(order: PageToolOrder.primary, item: item)]
     }
 

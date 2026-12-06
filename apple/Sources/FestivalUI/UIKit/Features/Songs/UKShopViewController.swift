@@ -961,12 +961,12 @@ final class UKShopViewController:
         sortItem.accessibilityLabel = "Sort Item Shop"
         sortItem.accessibilityValue = sort.accessibilityValue(paused: sortPaused)
         sortItem.accessibilityIdentifier = "fst.shop.sort"
-        sortItem.tintColor = sort.isDefault ? BrandUIColors.accentBlue : BrandUIColors.gold
+        UKPageToolAppearance.apply(active: !sort.isDefault, to: sortItem)
         let filterItem = UIBarButtonItem(title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"), primaryAction: UIAction { [weak self] _ in self?.presentFilter() })
         filterItem.accessibilityLabel = "Filter Item Shop"
         filterItem.accessibilityValue = ShopScreen.filterAccessibilityValue(filter)
         filterItem.accessibilityIdentifier = "fst.shop.filter"
-        filterItem.tintColor = filter.isActive ? BrandUIColors.gold : BrandUIColors.accentBlue
+        UKPageToolAppearance.apply(active: filter.isActive, to: filterItem)
         var built = [UKPageTool(order: PageToolOrder.primary, item: sortItem), UKPageTool(order: PageToolOrder.secondary, item: filterItem)]
         if showsViewToggle {
             let grid = viewMode == .grid

@@ -319,7 +319,13 @@ final class UKSongsFilterActions: UIView {
     private func measureLabel(_ title: String, for button: UIButton) -> CGFloat {
         var width = controlHeight
         traitCollection.performAsCurrent {
-            let sizingButton = UIButton(configuration: configuration(for: button, title: title, active: button.isSelected))
+            let previous = button.configuration
+            let sizingButton = UIButton(configuration: UKPageToolAppearance.configuration(
+                active: button.isSelected, surface: .bottomRow, title: title,
+                image: previous?.image,
+                symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
+                traits: traitCollection
+            ))
             width = max(width, sizingButton.intrinsicContentSize.width)
         }
         return width
@@ -344,41 +350,19 @@ final class UKSongsFilterActions: UIView {
     }
 
     private func apply(_ button: UIButton, title: String?, active: Bool) {
-        button.configuration = configuration(for: button, title: title, active: active)
-        button.isSelected = active
-        if active {
-            button.accessibilityTraits.insert(.selected)
-        } else {
-            button.accessibilityTraits.subtract(.selected)
-        }
+        let previous = button.configuration
+        button.configuration = UKPageToolAppearance.configuration(
+            active: active, surface: .bottomRow, title: title,
+            image: previous?.image,
+            symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
+            traits: traitCollection
+        )
+        UKPageToolAppearance.applyState(active: active, to: button)
         refreshAccessibilityOrder()
     }
 
     private func refreshAccessibilityOrder() {
         accessibilityElements = orderedAccessibilityElements
-    }
-
-    private func configuration(for button: UIButton, title: String?, active: Bool) -> UIButton.Configuration {
-        let previous = button.configuration
-        var configuration: UIButton.Configuration
-        if #available(iOS 26.0, *), UKAccessibility.glassSurface(traitCollection) == .glass {
-            configuration = active ? .prominentGlass() : .clearGlass()
-            if active { configuration.baseBackgroundColor = UKAccentText.prominentFill }
-        } else {
-            configuration = .filled()
-            configuration.baseBackgroundColor = active ? UKAccentText.prominentFill : BrandUIColors.cardBackground
-            configuration.background.strokeColor = BrandUIColors.borderSubtle
-            configuration.background.strokeWidth = 1
-        }
-        configuration.cornerStyle = .capsule
-        configuration.baseForegroundColor = BrandUIColors.textPrimary
-        configuration.image = previous?.image
-        configuration.preferredSymbolConfigurationForImage = previous?.preferredSymbolConfigurationForImage
-        configuration.title = title
-        configuration.imagePadding = title == nil ? 0 : 6
-        let inset: CGFloat = title == nil ? 0 : 8
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
-        return configuration
     }
 
     /// Keep icon-only actions inside row-height slots at accessibility sizes.

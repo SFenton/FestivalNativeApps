@@ -46,7 +46,9 @@ final class UKFloatingPageToolsView: UIView {
 
     private let stack = UIStackView()
     private var shownIDs: [String] = []
+    private var shownTools: [UKPageTool] = []
     private var revealedScopes = Set<ObjectIdentifier>()
+    private var appearanceObserver: UKAccessibilityObserver?
 
     /// Creates the row.
     init() {
@@ -66,6 +68,12 @@ final class UKFloatingPageToolsView: UIView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
         ])
+        registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+            (tools: UKFloatingPageToolsView, _) in tools.refreshAppearance()
+        }
+        appearanceObserver = UKAccessibilityObserver { [weak self] in
+            self?.refreshAppearance()
+        }
     }
 
     @available(*, unavailable)
@@ -103,6 +111,7 @@ final class UKFloatingPageToolsView: UIView {
     ///   - scope: The front page (a revisited page cross-fades instead of staggering).
     ///   - covered: A root sheet or Search covers the page.
     func update(tools: [UKPageTool], scope: AnyObject?, covered: Bool) {
+        shownTools = tools
         let reduce = UIAccessibility.isReduceMotionEnabled || UKSettings.bool("fst.accessibility.reduceMotion", default: false)
         let revealed = scope.map { revealedScopes.contains(ObjectIdentifier($0)) } ?? true
         let motion = FloatingPageToolsMotion.resolve(reduceMotion: reduce, revealed: revealed)
@@ -166,20 +175,20 @@ final class UKFloatingPageToolsView: UIView {
     /// crashed the context menu's row list (Full Rankings' instrument menu).
     private static func refresh(_ button: ToolButton, from tool: UKPageTool) {
         let item = tool.item
-        let tint = item.tintColor ?? BrandUIColors.textPrimary
-        if var configuration = button.configuration,
-           button.item == nil || button.largeContentImage !== item.image || button.glyph !== tool.floatingGlyph
-            || configuration.baseForegroundColor != tint {
-            configuration.image = tool.floatingGlyph == nil ? item.image?.withTintColor(tint, renderingMode: .alwaysOriginal) : nil
-            configuration.baseForegroundColor = tint
-            button.configuration = configuration
-        }
+        let active = UKPageToolAppearance.isActive(item)
+        button.configuration = UKPageToolAppearance.configuration(
+            active: active, surface: .floating, title: nil,
+            image: tool.floatingGlyph == nil ? item.image : nil,
+            symbolConfiguration: button.configuration?.preferredSymbolConfigurationForImage,
+            traits: button.traitCollection
+        )
         button.item = item
         button.glyph = tool.floatingGlyph
         button.accessibilityLabel = item.accessibilityLabel ?? item.title
         button.accessibilityValue = item.accessibilityValue
         button.accessibilityHint = item.accessibilityHint
         button.accessibilityTraits = item.accessibilityTraits.contains(.link) ? .link : .button
+        UKPageToolAppearance.applyState(active: active, to: button)
         button.largeContentTitle = item.accessibilityLabel ?? item.title
         button.largeContentImage = item.image
         guard let menu = item.menu, let current = button.menu else { return }
@@ -212,13 +221,12 @@ final class UKFloatingPageToolsView: UIView {
     /// One glass circle for a page tool's bar item.
     private static func button(for tool: UKPageTool, presenter: @escaping () -> UIViewController?) -> UIButton {
         let item = tool.item
-        var configuration: UIButton.Configuration
-        if #available(iOS 26.0, *) {
-            configuration = .glass()
-        } else {
-            configuration = .gray()
-            configuration.cornerStyle = .capsule
-        }
+        var configuration = UKPageToolAppearance.configuration(
+            active: UKPageToolAppearance.isActive(item), surface: .floating, title: nil,
+            image: tool.floatingGlyph == nil ? item.image : nil,
+            symbolConfiguration: nil,
+            traits: UITraitCollection()
+        )
         configuration.contentInsets = .zero
         let button = ToolButton(configuration: configuration)
         button.accessibilityIdentifier = item.accessibilityIdentifier
@@ -250,6 +258,13 @@ final class UKFloatingPageToolsView: UIView {
         button.widthAnchor.constraint(equalToConstant: FloatingPageToolsFit.slot).isActive = true
         button.heightAnchor.constraint(equalToConstant: FloatingPageToolsFit.slot).isActive = true
         return button
+    }
+
+    private func refreshAppearance() {
+        for (view, tool) in zip(stack.arrangedSubviews, shownTools) {
+            guard let button = view as? ToolButton else { continue }
+            Self.refresh(button, from: tool)
+        }
     }
 }
 #endif

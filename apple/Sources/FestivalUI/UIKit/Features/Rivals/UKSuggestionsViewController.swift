@@ -421,7 +421,7 @@ final class UKSuggestionsViewController:
         let tool = Self.tool(
             title: "Filter", symbol: "line.3.horizontal.decrease.circle", identifier: "fst.suggestions.filter-button"
         ) { [weak self] in self?.presentFilter() }
-        tool.item.tintColor = viewModel.filter.isActive() ? BrandUIColors.gold : BrandUIColors.textPrimary
+        UKPageToolAppearance.apply(active: viewModel.filter.isActive(), to: tool.item)
         return [tool]
     }
 
