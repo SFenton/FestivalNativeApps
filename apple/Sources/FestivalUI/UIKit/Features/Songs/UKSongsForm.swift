@@ -277,6 +277,8 @@ final class UKToggleRow: UIView {
         texts.accessibilityElementsHidden = accessibilityLabel != nil
         toggle.onTintColor = BrandUIColors.accentBlue
         toggle.setContentHuggingPriority(.required, for: .horizontal)
+        // At large Dynamic Type the title wraps; the switch never compresses past the card.
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         toggle.accessibilityLabel = accessibilityLabel ?? title
         toggle.accessibilityHint = accessibilityHint
         toggle.accessibilityIdentifier = identifier
@@ -317,6 +319,7 @@ final class UKRadioRow: UIControl {
         texts.isUserInteractionEnabled = false
         check.tintColor = BrandUIColors.accentBlue
         check.setContentHuggingPriority(.required, for: .horizontal)
+        check.setContentCompressionResistancePriority(.required, for: .horizontal)
         check.isHidden = true
         check.isUserInteractionEnabled = false
         let row = UIStackView(arrangedSubviews: [texts, check])

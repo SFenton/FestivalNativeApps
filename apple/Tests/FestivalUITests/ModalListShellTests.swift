@@ -270,6 +270,48 @@ struct ModalListShellTests {
         #expect(root.refreshCount == 1)
     }
 
+    private final class ToggleFixture: UKModalListViewController {
+        let titles: [String]
+        private(set) var toggles: [UKToggleRow] = []
+
+        init(titles: [String]) {
+            self.titles = titles
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func build() {
+            let rows = titles.enumerated().map { index, title in
+                toggleRow(title, identifier: "fst.modal.toggle.\(index)", isOn: { false }) { _ in }
+            }
+            toggles = rows.compactMap { $0 as? UKToggleRow }
+            addSection("Lead", rows: rows)
+        }
+    }
+
+    @Test("At AX5 a toggle title wraps instead of pushing its switch past the card")
+    func toggleRowKeepsSwitchInsideCardAtAX5() {
+        let controller = ToggleFixture(titles: [
+            "Missing Lead Scores", "Has Lead Scores", "Missing Lead FCs", "Has Lead FCs",
+        ])
+        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = host(controller, height: 2400)
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        #expect(controller.toggles.count == 4)
+        for row in controller.toggles {
+            let toggle = row.toggle
+            var card: UIView = row
+            while let parent = card.superview, !card.clipsToBounds { card = parent }
+            let painted = toggle.alignmentRect(forFrame: toggle.convert(toggle.bounds, to: card))
+            let natural = toggle.alignmentRect(forFrame: CGRect(origin: .zero, size: toggle.sizeThatFits(.zero)))
+            #expect(painted.maxX <= card.bounds.width + 0.5, "switch maxX \(painted.maxX) exceeds card width \(card.bounds.width)")
+            #expect(painted.width >= natural.width - 0.5, "switch compressed to \(painted.width) of \(natural.width)")
+        }
+    }
+
     private func host(_ controller: UIViewController, height: CGFloat = 500) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: height))
         window.rootViewController = controller

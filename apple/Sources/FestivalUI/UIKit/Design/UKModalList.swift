@@ -992,6 +992,7 @@ private final class UKModalNavigationRow: UIControl {
         self.value.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         chevron.tintColor = BrandUIColors.textMuted
         chevron.setContentHuggingPriority(.required, for: .horizontal)
+        chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
         chevron.isAccessibilityElement = false
         let leading: UIView?
         if let icon {
