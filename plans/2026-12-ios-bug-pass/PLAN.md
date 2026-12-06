@@ -266,3 +266,4 @@ Short answers; the research docs have the evidence (file:line).
 
 - 2026-12-06 — Plan written; research wave launched.
 - 2026-12-06 — All 8 research docs landed; implementation wave launched.
+- 2026-12-06 — Filed Android/Windows follow-ups #878 and #879 (R4.3 unscored rows, Last Played, R2.3 trigger fill).
