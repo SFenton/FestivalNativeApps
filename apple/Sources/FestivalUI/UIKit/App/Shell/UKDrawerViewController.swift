@@ -116,6 +116,7 @@ final class UKDrawerViewController: UIViewController {
     private var transitionAnnouncesOpening = false
     private var dragOffset: CGFloat = 0
     private var placement: DrawerPlacement?
+    private var appliedCornerFloors: UKGlassCornerFloors?
     /// Creates a drawer.
     ///
     /// - Parameters:
@@ -197,7 +198,7 @@ final class UKDrawerViewController: UIViewController {
         content.accessibilityViewIsModal = true
         glass.contentView.addSubview(content)
         content.clipsToBounds = true
-        applyCorners(to: content)
+        applyCorners(to: content, floors: nil)
         buildStructure()
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.delegate = self
@@ -210,9 +211,20 @@ final class UKDrawerViewController: UIViewController {
         applyPanelEndpoint(open: false)
     }
 
-    private func applyCorners(to target: UIView) {
+    private func applyCorners(to target: UIView, floors: UKGlassCornerFloors?) {
         if #available(iOS 26.0, *) {
-            target.cornerConfiguration = .corners(radius: .containerConcentric(minimum: DrawerCorners.minimumRadius))
+            if let floors {
+                target.cornerConfiguration = .corners(
+                    topLeftRadius: .containerConcentric(minimum: floors.topLeft),
+                    topRightRadius: .containerConcentric(minimum: floors.topRight),
+                    bottomLeftRadius: .containerConcentric(minimum: floors.bottomLeft),
+                    bottomRightRadius: .containerConcentric(minimum: floors.bottomRight)
+                )
+            } else {
+                target.cornerConfiguration = .corners(
+                    radius: .containerConcentric(minimum: DrawerCorners.minimumRadius)
+                )
+            }
         } else {
             target.layer.cornerRadius = DrawerCorners.legacyRadius
             target.layer.cornerCurve = .continuous
@@ -239,9 +251,13 @@ final class UKDrawerViewController: UIViewController {
             height: 0
         )
         glass.frame = panel.bounds
+        applyCornerFloors(resolved)
         glass.layoutIfNeeded()
         content.frame = glass.contentView.bounds
         layoutContent(resolved)
+        #if DEBUG
+        logDebugCornerRadii(resolved, frame: frame)
+        #endif
         if transition == nil {
             if dragOffset != 0 {
                 applyDrag()
@@ -251,6 +267,38 @@ final class UKDrawerViewController: UIViewController {
             }
         }
     }
+
+    private func applyCornerFloors(_ placement: DrawerPlacement) {
+        let logical = placement.cornerFloors
+        let physical: UKGlassCornerFloors
+        if view.effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            physical = UKGlassCornerFloors(
+                topLeft: logical.topTrailing, topRight: logical.topLeading,
+                bottomLeft: logical.bottomTrailing, bottomRight: logical.bottomLeading
+            )
+        } else {
+            physical = UKGlassCornerFloors(
+                topLeft: logical.topLeading, topRight: logical.topTrailing,
+                bottomLeft: logical.bottomLeading, bottomRight: logical.bottomTrailing
+            )
+        }
+        guard physical != appliedCornerFloors else { return }
+        appliedCornerFloors = physical
+        glass.concentricCornerFloors = physical
+        applyCorners(to: content, floors: physical)
+    }
+
+    #if DEBUG
+    private func logDebugCornerRadii(_ placement: DrawerPlacement, frame: CGRect) {
+        guard ProcessInfo.processInfo.environment["FST_DEBUG_DRAWER_RADII"] == "1" else { return }
+        let radii = glass.debugEffectiveCornerRadii()
+        print(
+            "FST_DRAWER_RADII frame=\(frame) overlay=\(placement.panelPadding) "
+                + "topLeft=\(radii[0]) topRight=\(radii[1]) "
+                + "bottomLeft=\(radii[2]) bottomRight=\(radii[3])"
+        )
+    }
+    #endif
 
     private func layoutContent(_ placement: DrawerPlacement) {
         let inset = DrawerCorners.contentInset

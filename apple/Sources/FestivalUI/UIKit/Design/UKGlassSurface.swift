@@ -2,6 +2,20 @@
 import FestivalDesign
 import UIKit
 
+// MARK: - Glass corners
+
+/// Per-corner physical floors for an iOS 26 container-concentric glass shape.
+struct UKGlassCornerFloors: Equatable {
+    /// Top-left radius floor in view coordinates.
+    let topLeft: CGFloat
+    /// Top-right radius floor in view coordinates.
+    let topRight: CGFloat
+    /// Bottom-left radius floor in view coordinates.
+    let bottomLeft: CGFloat
+    /// Bottom-right radius floor in view coordinates.
+    let bottomRight: CGFloat
+}
+
 // MARK: - Glass
 
 /// A Festival glass surface (``View/festivalGlass(_:cornerRadius:interactive:)``): system
@@ -26,6 +40,12 @@ final class UKGlassView: UIView {
     /// panel's `ConcentricRectangle`); nil uses ``cornerRadius``. Earlier systems use
     /// ``cornerRadius``.
     var concentricMinimumRadius: CGFloat? { didSet { applyShape() } }
+    /// Per-corner floors that override ``concentricMinimumRadius`` on iOS 26+.
+    var concentricCornerFloors: UKGlassCornerFloors? {
+        didSet {
+            if oldValue != concentricCornerFloors { applyShape() }
+        }
+    }
 
     /// Creates a glass surface.
     ///
@@ -69,8 +89,12 @@ final class UKGlassView: UIView {
 
     private func applyShape() {
         if !isCapsule { effectView.layer.cornerRadius = cornerRadius }
-        if #available(iOS 26.0, *), let minimum = concentricMinimumRadius {
-            effectView.cornerConfiguration = .corners(radius: .containerConcentric(minimum: minimum))
+        if #available(iOS 26.0, *) {
+            if let floors = concentricCornerFloors {
+                effectView.cornerConfiguration = Self.concentricConfiguration(floors)
+            } else if let minimum = concentricMinimumRadius {
+                effectView.cornerConfiguration = .corners(radius: .containerConcentric(minimum: minimum))
+            }
         }
         applySurface()
         setNeedsLayout()
@@ -94,7 +118,9 @@ final class UKGlassView: UIView {
                     glass.tintColor = BrandUIColors.cardBackground.withAlphaComponent(opacity)
                 }
                 effectView.effect = glass
-                if let minimum = concentricMinimumRadius {
+                if let floors = concentricCornerFloors {
+                    effectView.cornerConfiguration = Self.concentricConfiguration(floors)
+                } else if let minimum = concentricMinimumRadius {
                     effectView.cornerConfiguration = .corners(radius: .containerConcentric(minimum: minimum))
                 } else {
                     effectView.cornerConfiguration = isCapsule
@@ -110,6 +136,28 @@ final class UKGlassView: UIView {
             effectView.layer.borderWidth = 1
         }
     }
+
+    @available(iOS 26.0, *)
+    private static func concentricConfiguration(_ floors: UKGlassCornerFloors) -> UICornerConfiguration {
+        .corners(
+            topLeftRadius: .containerConcentric(minimum: floors.topLeft),
+            topRightRadius: .containerConcentric(minimum: floors.topRight),
+            bottomLeftRadius: .containerConcentric(minimum: floors.bottomLeft),
+            bottomRightRadius: .containerConcentric(minimum: floors.bottomRight)
+        )
+    }
+
+    #if DEBUG
+    /// The current resolved display-concentric radii, for Duo layout verification.
+    func debugEffectiveCornerRadii() -> [CGFloat] {
+        [
+            effectView.effectiveRadius(corner: .topLeft),
+            effectView.effectiveRadius(corner: .topRight),
+            effectView.effectiveRadius(corner: .bottomLeft),
+            effectView.effectiveRadius(corner: .bottomRight),
+        ]
+    }
+    #endif
 }
 
 extension UIColor {
