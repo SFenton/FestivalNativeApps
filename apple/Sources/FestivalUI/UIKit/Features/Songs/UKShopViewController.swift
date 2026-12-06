@@ -206,7 +206,7 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
 // MARK: - Shop filter sheet
 
 /// The Filter Shop sheet (``ShopFilterSheet``): one switch per availability group and Reset.
-final class UKShopFilterSheetController: UKFormViewController {
+final class UKShopFilterSheetController: UKModalListViewController {
     private var draft: ShopOfferFilter
     private let onApply: (ShopOfferFilter) -> Void
 
@@ -214,6 +214,7 @@ final class UKShopFilterSheetController: UKFormViewController {
         draft = applied
         self.onApply = onApply
         super.init(nibName: nil, bundle: nil)
+        listIdentifier = "fst.shop.filter.form"
     }
 
     @available(*, unavailable)
@@ -233,14 +234,16 @@ final class UKShopFilterSheetController: UKFormViewController {
             )
         }
         addSection(
-            rows: rows, header: UKGroupSectionView.formHeading("Availability"),
+            "Availability", rows: rows,
             footer: "Turn a switch off to hide those offers. With every switch on, every offer shows."
         )
-        let reset = buttonRow("Reset Filters", color: Self.destructive, identifier: "fst.shop.filter.reset") { [unowned self] in
+        addResetSection(
+            title: "Reset Filter Settings",
+            hint: "Restore all filter options to their defaults.",
+            identifier: "fst.shop.filter.reset"
+        ) { [unowned self] in
             draft = ShopOfferFilter()
         }
-        addSection(rows: [reset])
-        scroll.accessibilityIdentifier = "fst.shop.filter.form"
     }
 }
 
