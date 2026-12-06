@@ -257,7 +257,11 @@ final class SongDetailJourneyTests: XCTestCase {
         viewport.pinch(withScale: 2, velocity: 2)
         XCTAssertGreaterThan(image.frame.width, fittedWidth, "Pinch did not zoom the path")
         XCTAssertTrue(display.exists, "Pinching closed the Paths sheet")
-        swipeDismiss(from: app.navigationBars.staticTexts["Paths"], "from the title bar")
+        let title = app.navigationBars.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "Paths", "Paths · "
+        )).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        swipeDismiss(from: title, "from the title bar")
 
         openPaths("Image")
         XCTAssertTrue(image.waitForExistence(timeout: 15))
