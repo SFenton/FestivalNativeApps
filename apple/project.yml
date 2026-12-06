@@ -119,6 +119,12 @@ targets:
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
+      - path: Tests/FestivalUITests/ModalListShellTests.swift
+      - path: Tests/FestivalUITests/UKBoardMaterialTests.swift
+      - path: Tests/FestivalUITests/UKPaneTitleTests.swift
+      - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
+      - path: Tests/FestivalUITests/UKSongsSectionHeaderPaintTests.swift
+      - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UKSplitSelectionAccessibilityTests.swift
     dependencies:
       - target: FestivalMobile

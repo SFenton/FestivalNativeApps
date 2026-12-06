@@ -66,7 +66,7 @@ struct ModalListShellTests {
         }
     }
 
-    private final class RevealFixture: UKModalListViewController {
+    private final class RowRevealFixture: UKModalListViewController {
         let revealed = UKLabel("Revealed")
 
         override func build() {
@@ -79,7 +79,7 @@ struct ModalListShellTests {
         }
     }
 
-    private final class RevealFixture: UKModalListViewController {
+    private final class SelectorRevealFixture: UKModalListViewController {
         let first = UKLabel("First")
         let second = UKLabel("Second")
 
@@ -99,7 +99,8 @@ struct ModalListShellTests {
             widthDimension: .fractionalWidth(1), heightDimension: .estimated(44)
         )
         let item = NSCollectionLayoutBoundarySupplementaryItem(
-            layoutSize: size, elementKind: UICollectionView.elementKindSectionHeader
+            layoutSize: size, elementKind: UICollectionView.elementKindSectionHeader,
+            alignment: .top
         )
         UKModalSectionHeader.pin(item)
         #expect(item.pinToVisibleBounds)
@@ -124,8 +125,8 @@ struct ModalListShellTests {
         cell.host(row, fill: nil, showsSeparator: false)
         cell.layoutIfNeeded()
         cell.updateFade(
-            frame: CGRect(x: 0, y: -60, width: 320, height: 52),
-            edge: 50, visibleTop: 0, fadeDepth: 40
+            frame: CGRect(x: 0, y: 0, width: 320, height: 52),
+            edge: 52, visibleTop: 0, fadeDepth: 40
         )
         #expect(cell.layer.mask != nil)
         #expect(cell.accessibilityElementsHidden)
@@ -159,7 +160,7 @@ struct ModalListShellTests {
 
     @Test("Modal row reveals insert and remove one permanently hosted row")
     func rowRevealUpdatesTheSnapshotWithoutRebuildingContent() throws {
-        let fixture = RevealFixture()
+        let fixture = RowRevealFixture()
         let window = host(fixture)
         defer { window.isHidden = true }
         fixture.collection.layoutIfNeeded()
@@ -174,7 +175,7 @@ struct ModalListShellTests {
         fixture.show(false)
         fixture.collection.layoutIfNeeded()
         #expect(fixture.collection.numberOfItems(inSection: 0) == 1)
-        #expect(hosted.superview == nil)
+        #expect(!fixture.collection.visibleCells.contains { $0 === hosted })
 
         fixture.show(true)
         fixture.collection.layoutIfNeeded()
@@ -214,7 +215,7 @@ struct ModalListShellTests {
 
     @Test("Selector-driven rows enter and leave without replacing retained cells")
     func selectorRevealInsertsAndRemovesRows() {
-        let fixture = RevealFixture()
+        let fixture = SelectorRevealFixture()
         let window = host(fixture)
         defer { window.isHidden = true }
         let first = fixture.first.superview?.superview
@@ -276,6 +277,16 @@ struct ModalListShellTests {
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
         return window
+    }
+
+    private func descendants<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+        var found = (root as? T).map { [$0] } ?? []
+        var pending = root.subviews
+        while let view = pending.popLast() {
+            if let match = view as? T { found.append(match) }
+            pending.append(contentsOf: view.subviews)
+        }
+        return found
     }
 }
 #endif

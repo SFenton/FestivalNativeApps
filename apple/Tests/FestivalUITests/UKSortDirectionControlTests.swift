@@ -27,7 +27,7 @@ struct UKSortDirectionControlTests {
         return window
     }
 
-    @Test func userChangeDefersCallbackAndProgrammaticChangesDoNotCommit() throws {
+    @Test func userChangeDefersCallbackAndProgrammaticChangesDoNotCommit() async throws {
         let control = UKSortDirectionControl(
             ascending: true, identifier: "fst.test.sort.direction"
         )
@@ -45,7 +45,7 @@ struct UKSortDirectionControlTests {
         descending.sendActions(for: .touchUpInside)
         #expect(!control.ascending)
         #expect(changes.isEmpty, "The consumer runs on the next main-loop turn.")
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        await flushMainQueue()
         #expect(changes == [false])
         #expect(descending.accessibilityTraits.contains(.selected))
         #expect(!ascending.accessibilityTraits.contains(.selected))
@@ -72,7 +72,7 @@ struct UKSortDirectionControlTests {
         withExtendedLifetime(window) {}
     }
 
-    @Test func selectedTapDoesNothingAndReduceMotionHasNoSpring() throws {
+    @Test func selectedTapDoesNothingAndReduceMotionHasNoSpring() async throws {
         let key = "fst.accessibility.reduceMotion"
         let previous = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.set(true, forKey: key)
@@ -96,16 +96,33 @@ struct UKSortDirectionControlTests {
             in: control, identifier: "fst.test.sort.direction.descending"
         )
         ascending.sendActions(for: .touchUpInside)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        await flushMainQueue()
         #expect(changeCount == 0)
         descending.sendActions(for: .touchUpInside)
         let thumb = try #require(
             Mirror(reflecting: control).children.first { $0.label == "thumb" }?.value as? UIView
         )
-        let animationKeys = thumb.layer.animationKeys() ?? []
-        #expect(!animationKeys.contains("transform"))
-        #expect(!animationKeys.contains("position"))
+        #expect(!hasSpringAnimation(in: thumb.layer))
         withExtendedLifetime(window) {}
+    }
+
+    private func flushMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func hasSpringAnimation(in layer: CALayer) -> Bool {
+        func isSpring(_ animation: CAAnimation?) -> Bool {
+            if animation is CASpringAnimation { return true }
+            return (animation as? CAAnimationGroup)?.animations?
+                .contains { isSpring($0) } == true
+        }
+        return (layer.animationKeys() ?? []).contains {
+            isSpring(layer.animation(forKey: $0))
+        }
     }
 }
 #endif

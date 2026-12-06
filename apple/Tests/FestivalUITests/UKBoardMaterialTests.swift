@@ -116,7 +116,7 @@ struct UKBoardMaterialTests {
 
         let cells = try #require(board.collectionView.visibleCells as? [UKLeaderboardRowCell])
         #expect(cells.count == 5)
-        #expect(cells.allSatisfy(\.ownsMaterial))
+        #expect(cells.allSatisfy { $0.ownsMaterial })
         #expect(board.materialColumns().isEmpty)
         let frames = (0..<5).compactMap { board.rowFrame("row-\($0)") }
         #expect(frames.count == 5)
