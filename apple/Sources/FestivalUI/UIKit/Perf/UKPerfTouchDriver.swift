@@ -70,6 +70,12 @@ protocol UKPerfTouchContentExtending: AnyObject {
 /// Fixed route contracts that can be added without changing touch injection.
 @MainActor
 struct UKPerfTouchPage {
+    enum Sheet {
+        case songsFilter
+        case songsSort
+        case suggestionsFilter
+    }
+
     enum Destination {
         case section(FestivalSection)
         case route(AppRoute)
@@ -78,6 +84,7 @@ struct UKPerfTouchPage {
         case notifications
         case songDetail
         case songLeaderboard
+        case sheet(Sheet)
     }
 
     let name: String
@@ -154,6 +161,18 @@ struct UKPerfTouchPage {
             name: "notifications", observedPage: .notifications,
             scrollIdentifier: "fst.notifications.list", destination: .notifications
         ),
+        .init(
+            name: "songs-filter", observedPage: .songsFilter,
+            scrollIdentifier: "fst.songs.filter.form", destination: .sheet(.songsFilter)
+        ),
+        .init(
+            name: "songs-sort", observedPage: .songsSort,
+            scrollIdentifier: "fst.songs.sort.form", destination: .sheet(.songsSort)
+        ),
+        .init(
+            name: "suggestions-filter", observedPage: .suggestionsFilter,
+            scrollIdentifier: "fst.suggestions.filter.form", destination: .sheet(.suggestionsFilter)
+        ),
     ]
 
     func open(on root: UKRootViewController) async throws {
@@ -179,7 +198,69 @@ struct UKPerfTouchPage {
         case .songLeaderboard:
             let song = try await Self.perfCatalogueSong(in: root)
             root.openRoute(.songLeaderboard(song, .lead, 1))
+        case let .sheet(sheet):
+            try await openSheet(sheet, on: root)
         }
+    }
+
+    func prepare(_ sheet: Sheet, on root: UKRootViewController) async throws {
+        switch sheet {
+        case .songsFilter:
+            root.select(.songs)
+            try await waitForHost(
+                observedPage: .songs, scrollIdentifier: "fst.songs.list", on: root
+            )
+        case .songsSort:
+            root.select(.songs)
+            try await waitForHost(
+                observedPage: .songs, scrollIdentifier: "fst.songs.list", on: root
+            )
+        case .suggestionsFilter:
+            root.openRoute(.suggestions)
+            try await waitForHost(
+                observedPage: .suggestions, scrollIdentifier: "fst.suggestions.list", on: root
+            )
+        }
+    }
+
+    func openSheet(_ sheet: Sheet, on root: UKRootViewController) async throws {
+        try await prepare(sheet, on: root)
+        switch sheet {
+        case .songsFilter:
+            guard let songs = root.frontPage as? UKSongsViewController else {
+                throw UKPerfTouchError("songs-filter could not resolve the Songs host")
+            }
+            songs.presentFilter()
+        case .songsSort:
+            guard let songs = root.frontPage as? UKSongsViewController else {
+                throw UKPerfTouchError("songs-sort could not resolve the Songs host")
+            }
+            songs.presentSort()
+        case .suggestionsFilter:
+            guard let suggestions = root.frontPage as? UKSuggestionsViewController else {
+                throw UKPerfTouchError("suggestions-filter could not resolve the Suggestions host")
+            }
+            suggestions.ukPerfPresentFilter()
+        }
+    }
+
+    private func waitForHost(
+        observedPage: UKObservedScrollPage,
+        scrollIdentifier: String,
+        on root: UKRootViewController
+    ) async throws {
+        let deadline = CACurrentMediaTime() + 45
+        while CACurrentMediaTime() < deadline {
+            if let window = root.view.window {
+                let host = UKPerfTouchPage(
+                    name: "host", observedPage: observedPage,
+                    scrollIdentifier: scrollIdentifier, destination: .section(.songs)
+                )
+                if host.scroll(in: window) != nil { return }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw UKPerfTouchError("timed out waiting for \(name)'s host content")
     }
 
     private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
@@ -191,7 +272,7 @@ struct UKPerfTouchPage {
         return song
     }
 
-    func scroll(in window: UIWindow) -> UIScrollView? {
+    func scroll(in window: UIWindow, requireScrollable: Bool = true) -> UIScrollView? {
         var pending = [window as UIView]
         var index = 0
         while index < pending.count, pending.count < 4_096 {
@@ -202,7 +283,9 @@ struct UKPerfTouchPage {
                scrollIdentifier.map({ scroll.accessibilityIdentifier == $0 }) ?? true,
                let controller = Self.controller(owning: scroll),
                UKObservedScrollPage.resolve(type(of: controller), route: controller.ukRoute) == observedPage,
-               observedPage.hasProof(scroll, in: controller) {
+               observedPage.hasProof(
+                   scroll, in: controller, requireScrollable: requireScrollable
+               ) {
                 return scroll
             }
             pending.append(contentsOf: view.subviews)
@@ -262,6 +345,14 @@ private final class UKPerfTouchRun {
             root.dismiss(animated: false)
             try await Task.sleep(for: .milliseconds(250))
         }
+        if plan.workload.isTransition {
+            UKPerfTouchTrace.event(
+                "PerfReady",
+                line: "FST_PERF_READY page=\(page.name)"
+            )
+            try await runTransitionPlan(on: root)
+            return
+        }
         try await page.open(on: root)
         let scroll = try await readyScroll(timeout: 45)
         if page.primesSelfSizingRange {
@@ -290,7 +381,7 @@ private final class UKPerfTouchRun {
             )
             let runner = UKPerfTouchGestureRunner(injector: injector)
             gestureRunner = runner
-            let condition = UKPerfTouchCondition.current
+            let condition = UKPerfTouchCondition.current(in: root)
             conditions.append(condition)
             let evidence = try await runner.run(
                 step,
@@ -320,6 +411,12 @@ private final class UKPerfTouchRun {
                     runner.hitContentBoundary || hitBoundaryDuringCoast
                 if !isLast { try await Task.sleep(for: .milliseconds(250)) }
             }
+            if previousGestureHitBoundary,
+               step.direction == .forward,
+               page.name == "suggestions",
+               page.canExtendContent(for: activeScroll) {
+                UKPerfTouchTrace.suggestionsBoundaryWithMore(index: index)
+            }
         }
         let receipt = UKPerfTouchReceipt(
             page: page.name, gestures: gestures, conditions: conditions
@@ -330,6 +427,100 @@ private final class UKPerfTouchRun {
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
         exit(EXIT_SUCCESS)
+    }
+
+    private func runTransitionPlan(on root: UKRootViewController) async throws {
+        if case let .sheet(sheet) = page.destination {
+            try await page.prepare(sheet, on: root)
+        }
+        if plan.workload == .toggleCycle {
+            try await page.open(on: root)
+            _ = try await readyScroll(timeout: 45)
+        }
+        var conditions: [UKPerfTouchCondition] = []
+        for index in 1...plan.actionCount {
+            let condition = UKPerfTouchCondition.current(in: root)
+            UKPerfTouchTrace.transitionBegan(
+                kind: plan.workload.rawValue, index: index, condition: condition
+            )
+            conditions.append(condition)
+            switch plan.workload {
+            case .sheetCycle:
+                try await page.open(on: root)
+                let scroll = try await readyScroll(timeout: 45)
+                try await settleTransition(of: scroll, on: root)
+                try await dismissPresentation(on: root)
+            case .toggleCycle:
+                let scroll = try await readyScroll(timeout: 45)
+                guard let identifier = plan.control,
+                      let control = Self.findControl(identifier, in: scroll.window) else {
+                    throw UKPerfTouchError("toggle-cycle could not find control \(plan.control ?? "")")
+                }
+                if let toggle = control as? UISwitch {
+                    toggle.setOn(!toggle.isOn, animated: true)
+                    toggle.sendActions(for: .valueChanged)
+                } else {
+                    control.sendActions(for: .primaryActionTriggered)
+                }
+            case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
+                preconditionFailure("transition branch received a gesture workload")
+            }
+            try await Task.sleep(for: .seconds(plan.settleDuration))
+            await UKPerfNextFrame.wait()
+            UKPerfTouchTrace.transitionEnded(kind: plan.workload.rawValue, index: index)
+        }
+        if plan.workload == .toggleCycle {
+            root.presentedViewController?.dismiss(animated: true)
+        }
+        let receipt = UKPerfTouchReceipt(
+            page: page.name, gestures: [], conditions: conditions
+        )
+        UKPerfTouchTrace.receipt(receipt)
+        UKPerfTouchTrace.event(
+            "PerfPlanComplete",
+            line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) actions=\(plan.actionCount)"
+        )
+        exit(EXIT_SUCCESS)
+    }
+
+    private func settleTransition(of scroll: UIScrollView, on root: UKRootViewController) async throws {
+        if let coordinator = root.presentedViewController?.transitionCoordinator {
+            await withCheckedContinuation { continuation in
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    continuation.resume()
+                }
+            }
+        }
+        scroll.layoutIfNeeded()
+        try await Task.sleep(for: .seconds(plan.settleDuration))
+    }
+
+    private func dismissPresentation(on root: UKRootViewController) async throws {
+        guard root.presentedViewController != nil else {
+            throw UKPerfTouchError("sheet-cycle had no presented sheet to dismiss")
+        }
+        await withCheckedContinuation { continuation in
+            root.dismiss(animated: true) {
+                continuation.resume()
+            }
+        }
+    }
+
+    private static func findControl(_ identifier: String, in window: UIWindow?) -> UIControl? {
+        guard let window else { return nil }
+        var pending = [window as UIView]
+        var index = 0
+        while index < pending.count, pending.count < 4_096 {
+            let view = pending[index]
+            index += 1
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            if let control = view as? UIControl,
+               control.accessibilityIdentifier == identifier {
+                return control
+            }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
     }
 
     private func primeSelfSizingRange(on scroll: UIScrollView) {
@@ -361,6 +552,7 @@ private final class UKPerfTouchRun {
         on scroll: UIScrollView,
         allowBoundaryReset: Bool
     ) async throws {
+        let waitStarted = CACurrentMediaTime()
         let deadline = CACurrentMediaTime() + (plan.workload.reservesModeledCoast ? 8 : 5)
         var range = scrollOffsetRange(scroll)
         let contactTravel = abs(gesture.endY - gesture.startY) * scroll.bounds.height
@@ -430,6 +622,14 @@ private final class UKPerfTouchRun {
                 availablePoints: max(0, available)
             )
             return
+        }
+        if !needsReset, shouldWait {
+            let waited = Int(((CACurrentMediaTime() - waitStarted) * 1_000).rounded())
+            if waited > 0 {
+                UKPerfTouchTrace.rangeWaitSatisfied(
+                    index: index, waitedMilliseconds: waited, requiredPoints: required
+                )
+            }
         }
         guard needsReset else { return }
         guard allowBoundaryReset || resetFinitePage else {
@@ -559,7 +759,7 @@ private final class UKPerfTouchRun {
         let deadline = CACurrentMediaTime() + timeout
         repeat {
             if let window = UIApplication.shared.windows.first(where: \.isKeyWindow),
-               let scroll = page.scroll(in: window) {
+               let scroll = page.scroll(in: window, requireScrollable: !plan.workload.isTransition) {
                 return scroll
             }
             try await Task.sleep(for: .milliseconds(100))
@@ -1056,17 +1256,32 @@ struct UKPerfTouchGestureEvidence: Encodable {
 struct UKPerfTouchCondition: Encodable {
     let thermal: Int
     let lowPower: Bool
+    let maximumFramesPerSecond: Int
+    let duoPose: String
 
-    @MainActor static var current: Self {
+    var perfPoseCode: Int32 {
+        switch duoPose {
+        case "folded": 1
+        case "unfolded": 2
+        case "partiallyFolded": 3
+        default: 0
+        }
+    }
+
+    @MainActor static func current(in root: UKRootViewController) -> Self {
         Self(
             thermal: ProcessInfo.processInfo.thermalState.rawValue,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            maximumFramesPerSecond: root.view.window?.screen.maximumFramesPerSecond ?? 0,
+            duoPose: String(describing: root.layout.pose)
         )
     }
 
     enum CodingKeys: String, CodingKey {
         case thermal
         case lowPower = "low_power"
+        case maximumFramesPerSecond = "maximum_frames_per_second"
+        case duoPose = "duo_pose"
     }
 }
 
@@ -1089,10 +1304,115 @@ enum UKPerfTouchTrace {
     }
 
     @MainActor
-    static func suggestionsBatchAppend() {
-        event(
-            "PerfSuggestionsBatchAppend",
-            line: "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append"
+    static func transitionBegan(
+        kind: String,
+        index: Int,
+        condition: UKPerfTouchCondition
+    ) {
+        os_signpost(
+            .begin, log: log, name: "PerfTransition",
+            "kind=%{public}d index=%{public}d thermal=%{public}d low_power=%{public}d maximum_fps=%{public}d pose=%{public}d",
+            Self.transitionKindCode(kind),
+            Int32(index),
+            Int32(condition.thermal),
+            condition.lowPower ? Int32(1) : Int32(0),
+            Int32(condition.maximumFramesPerSecond),
+            condition.perfPoseCode
+        )
+    }
+
+    @MainActor
+    static func transitionEnded(kind: String, index: Int) {
+        os_signpost(
+            .end, log: log, name: "PerfTransition",
+            "kind=%{public}d index=%{public}d",
+            Self.transitionKindCode(kind), Int32(index)
+        )
+    }
+
+    private static func transitionKindCode(_ kind: String) -> Int32 {
+        switch kind {
+        case "sheet-cycle": 1
+        case "toggle-cycle": 2
+        default: 0
+        }
+    }
+
+    @MainActor
+    static func suggestionsBatchAppend(
+        addedHeight: CGFloat,
+        remainingHeight: CGFloat,
+        releaseVelocityPointsPerSecond: CGFloat
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsBatchAppend",
+            "added_height=%{public}d remaining=%{public}d velocity=%{public}d",
+            Int32(addedHeight.rounded()),
+            Int32(remainingHeight.rounded()),
+            Int32(releaseVelocityPointsPerSecond.rounded())
+        )
+        write(
+            "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append "
+                + "added_height=\(Int(addedHeight.rounded())) "
+                + "remaining=\(Int(remainingHeight.rounded())) "
+                + "velocity=\(Int(releaseVelocityPointsPerSecond.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func suggestionsClaim(reason: String, remainingHeight: CGFloat, runway: CGFloat) {
+        suggestionsClaim(
+            reason: reason,
+            reasonCode: 0,
+            remainingHeight: remainingHeight,
+            runway: runway
+        )
+    }
+
+    @MainActor
+    static func suggestionsClaim(
+        reason: String,
+        reasonCode: Int32,
+        remainingHeight: CGFloat,
+        runway: CGFloat
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsClaim",
+            "reason=%{public}d remaining=%{public}d runway=%{public}d",
+            reasonCode,
+            Int32(remainingHeight.rounded()),
+            Int32(runway.rounded())
+        )
+        write(
+            "FST_PERF_SUGGESTIONS_CLAIM perf-suggestions-claim reason=\(reason) "
+                + "remaining=\(Int(remainingHeight.rounded())) runway=\(Int(runway.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func suggestionsBoundaryWithMore(index: Int) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsBoundaryWithMore",
+            "index=%{public}d", Int32(index)
+        )
+    }
+
+    @MainActor
+    static func rangeWaitSatisfied(
+        index: Int,
+        waitedMilliseconds: Int,
+        requiredPoints: Double
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfDeepForwardRangeWaitSatisfied",
+            "index=%{public}d waited_ms=%{public}d required=%{public}d",
+            Int32(index),
+            Int32(clamping: waitedMilliseconds),
+            Int32(requiredPoints.rounded())
+        )
+        write(
+            "FST_PERF_RANGE_WAIT_SATISFIED index=\(index) "
+                + "waited_ms=\(waitedMilliseconds) required=\(Int(requiredPoints.rounded()))"
         )
     }
 
@@ -1207,12 +1527,14 @@ enum UKPerfTouchTrace {
     ) {
         os_signpost(
             .event, log: log, name: "PerfTouchGestureBegan",
-            "index=%{public}d direction=%{public}d start_mach=%{public}llu thermal=%{public}d low_power=%{public}d",
+            "index=%{public}d direction=%{public}d start_mach=%{public}llu thermal=%{public}d low_power=%{public}d maximum_fps=%{public}d pose=%{public}d",
             Int32(index),
             direction == .forward ? Int32(1) : Int32(-1),
             startMach,
             Int32(condition.thermal),
-            condition.lowPower ? 1 : 0
+            condition.lowPower ? 1 : 0,
+            Int32(condition.maximumFramesPerSecond),
+            condition.perfPoseCode
         )
     }
 
@@ -1242,6 +1564,35 @@ enum UKPerfTouchTrace {
     private static func write(_ line: String) {
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
         fflush(stdout)
+    }
+}
+
+@MainActor
+private final class UKPerfNextFrame: NSObject {
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    static func wait() async {
+        await withCheckedContinuation { continuation in
+            let waiter = UKPerfNextFrame(continuation)
+            waiter.link?.isPaused = false
+        }
+    }
+
+    private init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(fired))
+        link.add(to: .main, forMode: .common)
+        link.isPaused = false
+        self.link = link
+    }
+
+    @objc private func fired() {
+        link?.invalidate()
+        link = nil
+        continuation?.resume()
+        continuation = nil
     }
 }
 

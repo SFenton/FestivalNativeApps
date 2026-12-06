@@ -484,6 +484,7 @@ final class UKSongsSortSheetController: UKFormViewController {
     }
 
     override func build() {
+        scroll.accessibilityIdentifier = "fst.songs.sort.form"
         let choices = modes.filter { showShop || $0 != .shop }
         var rows = choices.map { choice in
             radioRow(

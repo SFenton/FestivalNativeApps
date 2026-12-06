@@ -10,6 +10,8 @@ enum UKObservedScrollPage: Int32, CaseIterable {
     case songs = 1, fullRankings, fullComboRankings, compete, songDetail, songLeaderboard, songBandLeaderboard
     case bandRankings, playerProfile, statistics, rivals, allRivals, rivalDetail, rivalry, suggestions, shop
     case playerBands, bandDetail, playerHistory, settings, globalSearch, privacyPolicy, notifications, songPaths, leaderboards
+    case songsFilter = 26, songsSort, suggestionsFilter
+    // 29 is reserved for songs-filter-sub until R3 supplies its controller and scroll contract.
 
     @MainActor
     static func resolve(_ controller: UIViewController.Type, route: AppRoute?) -> Self? {
@@ -39,6 +41,9 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case (is UKNotificationsViewController.Type, nil): .notifications
         case (is UKSongPathsViewController.Type, nil): .songPaths
         case (is UKLeaderboardsViewController.Type, nil), (is UKLeaderboardsViewController.Type, .leaderboards?): .leaderboards
+        case (is UKSongsFilterSheetController.Type, nil): .songsFilter
+        case (is UKSongsSortSheetController.Type, nil): .songsSort
+        case (is UKSuggestionsFilterViewController.Type, nil): .suggestionsFilter
         default: nil
         }
     }
@@ -69,16 +74,30 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case .notifications: ("fst.notifications.list", ["fst.notifications.row."])
         case .songPaths: ("fst.paths.text.", ["fst.paths.activation."])
         case .leaderboards: ("fst.leaderboards.list", [])
+        case .songsFilter: ("fst.songs.filter.form", ["fst.songs.filter."])
+        case .songsSort: ("fst.songs.sort.form", ["fst.songs.sort."])
+        case .suggestionsFilter: ("fst.suggestions.filter.form", ["fst.suggestions.filter.type."])
         }
     }
 
-    /// Reject alternate scroll owners and loading, empty and error states. The bounded scan runs only under Instruments.
+    /// Rejects alternate owners and loading, empty and error states.
+    ///
+    /// - Parameters:
+    ///   - scroll: Candidate viewport.
+    ///   - controller: Controller that owns the viewport.
+    ///   - requireScrollable: Whether transition-ready but finite sheets must have vertical range.
+    /// - Returns: Whether the viewport is populated and belongs to this page.
     @MainActor
-    func hasProof(_ scroll: UIScrollView, in controller: UIViewController) -> Bool {
+    func hasProof(
+        _ scroll: UIScrollView,
+        in controller: UIViewController,
+        requireScrollable: Bool = true
+    ) -> Bool {
         let inset = scroll.adjustedContentInset
         let minimumOffset = -inset.top
         let maximumOffset = scroll.contentSize.height - scroll.bounds.height + inset.bottom
-        guard minimumOffset.isFinite, maximumOffset.isFinite, maximumOffset > minimumOffset + 1 else {
+        guard minimumOffset.isFinite, maximumOffset.isFinite,
+              !requireScrollable || maximumOffset > minimumOffset + 1 else {
             return false
         }
         let (viewport, prefixes) = contract

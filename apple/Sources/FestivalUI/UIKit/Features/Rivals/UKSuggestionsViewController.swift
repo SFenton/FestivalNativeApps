@@ -180,6 +180,11 @@ final class UKSuggestionsViewController:
     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
+    private var continuationBudget = SuggestionsPaginationPolicy.ChainBudget()
+    private var continuationChainTask: Task<Void, Never>?
+    private var lastProjectedCoast: CGFloat = 0
+    private var lastReleaseVelocityPointsPerSecond: CGFloat = 0
+    private var lastContinuationReason: ContinuationReason?
     private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
     private var loadedAccountId: String?
     private var toolSignature: [Bool] = []
@@ -208,6 +213,21 @@ final class UKSuggestionsViewController:
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
 
+    private enum ContinuationReason: String {
+        case scroll, prefetch, settle, fling, chain, fill
+
+        var perfCode: Int32 {
+            switch self {
+            case .scroll: 1
+            case .prefetch: 2
+            case .settle: 3
+            case .fling: 4
+            case .chain: 5
+            case .fill: 6
+            }
+        }
+    }
+
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (0, 0) }
 
     /// Creates the page.
@@ -234,7 +254,12 @@ final class UKSuggestionsViewController:
             (page: UKSuggestionsViewController, _) in page.collection.collectionViewLayout.invalidateLayout()
         }
         observations.observe { [weak self] in
-            _ = FestivalSheetCoverage.shared.count
+            let covered = FestivalSheetCoverage.shared.isCovered
+            if covered {
+                self?.cancelContinuationCheck()
+            } else {
+                self?.scheduleContinuationCheck()
+            }
             self?.updateArtworkWindow()
             self?.viewIfLoaded?.setNeedsLayout()
         }
@@ -269,6 +294,7 @@ final class UKSuggestionsViewController:
         artworkVisible = true
         if groupSize > 1 { refreshVisibleBatch() }
         updateArtworkWindow()
+        scheduleContinuationCheck()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.refresh() }
     }
 
@@ -341,6 +367,7 @@ final class UKSuggestionsViewController:
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         groupedDrag = nil
+        cancelContinuationCheck()
         cancelCardWarmup()
         artworkVisible = false
         cancelArtworkWindow()
@@ -628,11 +655,44 @@ final class UKSuggestionsViewController:
         setStateScrollView(showsCollection || isFirstPageLoading ? collection : nil)
         let generation = viewModel.batchGeneration
         let mix = viewModel.mixGeneration
+        let previousBoundary = renderedBoundary
         let appendedBatch = renderedBoundary?.batchGeneration != generation
+        let filterOrInstrumentChanged = previousBoundary != nil
+            && (
+                previousBoundary?.filter != token.filter
+                    || previousBoundary?.visibleInstruments != token.visibleInstruments
+            )
+        if filterOrInstrumentChanged {
+            cancelContinuationCheck()
+            continuationBudget.noteTouchDown()
+            lastContinuationReason = nil
+        }
+        let fillEligible = previousBoundary == nil
+            || previousBoundary?.mixGeneration != token.mixGeneration
+            || previousBoundary?.filter != token.filter
+            || previousBoundary?.visibleInstruments != token.visibleInstruments
+            || appendedBatch
         if initialBatch?.mix != mix, !viewModel.categories.isEmpty {
             initialBatch = (mix, generation)
         }
-        guard showsCollection, let dataSource else { renderedBoundary = nil; cancelArtworkWindow(); return }
+        guard showsCollection, let dataSource else {
+            if viewModel.loadState == .loaded, visibleList.isEmpty {
+                if appendedBatch,
+                   lastContinuationReason == .chain || lastContinuationReason == .fill {
+                    continuationBudget.noteAppend(
+                        addedVisibleHeight: 0, viewportHeight: collection.bounds.height
+                    )
+                    lastContinuationReason = nil
+                }
+                renderedBoundary = token
+                renderedFooter = footer
+                if fillEligible { scheduleContinuationCheck() }
+            } else {
+                renderedBoundary = nil
+            }
+            cancelArtworkWindow()
+            return
+        }
         // A prefetched continuation must be painted on its first visible frame, even during a fling.
         let playsEntrance = initialBatch?.batch == generation && !settledGenerations.contains(generation)
         fadeIndexes = FadeStagger.batchIndexes(
@@ -698,6 +758,7 @@ final class UKSuggestionsViewController:
         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
         }
+        let previousContentHeight = collection.contentSize.height
         if #available(iOS 17.4, *), usesCompactRows, appendedBatch, !inputsChanged, changed.isEmpty,
            let previous = renderedBoundary, continuationClaims.latest == previous,
            previous.mixGeneration == token.mixGeneration, previous.filter == token.filter,
@@ -722,14 +783,29 @@ final class UKSuggestionsViewController:
             dataSource.apply(snapshot, animatingDifferences: false)
         }
         #if FST_PERF_TOUCH_DRIVER
+        let addedHeight = max(0, collection.contentSize.height - previousContentHeight)
         if appendedBatch, renderedBoundary != nil, snapshot.numberOfItems > previousItems.count {
-            UKPerfTouchTrace.suggestionsBatchAppend()
+            UKPerfTouchTrace.suggestionsBatchAppend(
+                addedHeight: addedHeight,
+                remainingHeight: continuationRemainingHeight,
+                releaseVelocityPointsPerSecond: lastReleaseVelocityPointsPerSecond
+            )
         }
+        #else
+        let addedHeight = max(0, collection.contentSize.height - previousContentHeight)
         #endif
+        if appendedBatch, lastContinuationReason == .chain || lastContinuationReason == .fill {
+            continuationBudget.noteAppend(
+                addedVisibleHeight: addedHeight,
+                viewportHeight: collection.bounds.height
+            )
+            lastContinuationReason = nil
+        }
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
         renderedBoundary = token
         renderedFooter = footer
         updateArtworkWindow()
+        if fillEligible { scheduleContinuationCheck() }
     }
 
     private func overlay(_ view: UIView) {
@@ -1100,7 +1176,7 @@ final class UKSuggestionsViewController:
         guard let index,
               SuggestionsPaginationPolicy.shouldContinue(prefetchedIndex: index, itemCount: visibleList.count)
         else { return }
-        requestContinuation()
+        requestContinuation(reason: .prefetch)
     }
 
     /// Verify the actual populated collection rather than searching its offscreen card subviews.
@@ -1112,6 +1188,10 @@ final class UKSuggestionsViewController:
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }
+        continuationBudget.noteTouchDown()
+        lastProjectedCoast = 0
+        lastReleaseVelocityPointsPerSecond = 0
+        cancelContinuationCheck()
         groupedDrag = nil
         if usesCompactRows, visibleList.count == groupSize, let boundary = renderedBoundary,
            initialBatch?.mix == boundary.mixGeneration, initialBatch?.batch == boundary.batchGeneration {
@@ -1120,17 +1200,49 @@ final class UKSuggestionsViewController:
         ProductionEventSignposts.suggestionsDragBegan()
     }
 
+    func scrollViewWillEndDragging(
+        _ scrollView: UIScrollView,
+        withVelocity velocity: CGPoint,
+        targetContentOffset: UnsafeMutablePointer<CGPoint>
+    ) {
+        guard scrollView === collection, mode == .list else { return }
+        let projected = SuggestionsPaginationPolicy.projectedCoast(
+            velocityPerMillisecond: abs(velocity.y),
+            decelerationRate: UIScrollView.DecelerationRate.normal.rawValue
+        )
+        let target = targetContentOffset.pointee.y
+        guard target > scrollView.contentOffset.y + 0.5 else {
+            lastProjectedCoast = 0
+            lastReleaseVelocityPointsPerSecond = 0
+            return
+        }
+        lastProjectedCoast = projected
+        lastReleaseVelocityPointsPerSecond = abs(velocity.y) * 1_000
+        if continuationShouldRun(
+            remainingHeight: continuationRemainingHeight,
+            viewportHeight: scrollView.bounds.height,
+            projectedCoast: projected
+        ) {
+            requestContinuation(reason: .fling)
+        }
+    }
+
     func scrollViewDidEndDragging(
         _ scrollView: UIScrollView, willDecelerate decelerate: Bool
     ) {
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }
         ProductionEventSignposts.suggestionsDragEnded()
-        if !decelerate { prefetchSettledFirstBatch() }
+        if !decelerate {
+            prefetchSettledFirstBatch()
+            scheduleContinuationCheck()
+        }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if scrollView === collection { prefetchSettledFirstBatch() }
+        guard scrollView === collection else { return }
+        prefetchSettledFirstBatch()
+        scheduleContinuationCheck()
     }
 
     /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
@@ -1147,7 +1259,7 @@ final class UKSuggestionsViewController:
                   prefetchedIndex: min(last + 1, visibleList.count - 1), itemCount: visibleList.count
               )
         else { return }
-        requestContinuation()
+        requestContinuation(reason: .settle)
     }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -1172,9 +1284,11 @@ final class UKSuggestionsViewController:
         let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
         let remaining = scrollView.contentSize.height - visibleBottom
         guard SuggestionsPaginationPolicy.shouldContinue(
-            remainingHeight: remaining, viewportHeight: scrollView.bounds.height
+            remainingHeight: remaining,
+            viewportHeight: scrollView.bounds.height,
+            projectedCoast: scrollView.isDecelerating ? lastProjectedCoast : 0
         ) else { return }
-        requestContinuation()
+        requestContinuation(reason: .scroll)
     }
 
     // MARK: Entrances
@@ -1272,6 +1386,7 @@ final class UKSuggestionsViewController:
         heights.removeAll()
         rowHeights.removeAll()
         cancelCardWarmup()
+        cancelContinuationCheck()
         renderedBoundary = nil
         cancelArtworkWindow()
         lastArtworkOffset = nil
@@ -1280,13 +1395,84 @@ final class UKSuggestionsViewController:
         cards.removeAll()
         entered = []
         settledGenerations = []
+        continuationBudget.noteTouchDown()
+        lastProjectedCoast = 0
+        lastReleaseVelocityPointsPerSecond = 0
+        lastContinuationReason = nil
         continuationClaims.reset()
     }
 
     // MARK: Local pagination
 
-    /// Generates the next category batch once for the current list boundary.
-    func requestContinuation() {
+    private var continuationRemainingHeight: CGFloat {
+        guard !collection.isHidden else { return 0 }
+        let visibleBottom = collection.contentOffset.y + collection.bounds.height
+            - collection.adjustedContentInset.bottom
+        return max(0, collection.contentSize.height - visibleBottom)
+    }
+
+    private func continuationShouldRun(
+        remainingHeight: CGFloat,
+        viewportHeight: CGFloat,
+        projectedCoast: CGFloat
+    ) -> Bool {
+        SuggestionsPaginationPolicy.shouldContinue(
+            remainingHeight: remainingHeight,
+            viewportHeight: viewportHeight,
+            projectedCoast: projectedCoast
+        )
+    }
+
+    private func cancelContinuationCheck() {
+        continuationChainTask?.cancel()
+        continuationChainTask = nil
+    }
+
+    private func scheduleContinuationCheck() {
+        guard continuationChainTask == nil else { return }
+        continuationChainTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self else { return }
+            self.continuationChainTask = nil
+            self.chainContinuationIfNeeded()
+        }
+    }
+
+    private func chainContinuationIfNeeded() {
+        guard canRequestContinuation(),
+              continuationBudget.allowsChain,
+              mode == .list,
+              renderedBoundary != nil else { return }
+        let viewport = collection.bounds.height
+        let projected = collection.isDecelerating ? lastProjectedCoast : 0
+        let runway = SuggestionsPaginationPolicy.runway(
+            viewportHeight: viewport, projectedCoast: projected
+        )
+        let isShort = visibleList.isEmpty
+            || collection.contentSize.height < viewport + runway
+        let isNearEnd = continuationShouldRun(
+            remainingHeight: continuationRemainingHeight,
+            viewportHeight: viewport,
+            projectedCoast: projected
+        )
+        guard isShort || (isNearEnd && artworkDirection == .forward) else { return }
+        requestContinuation(reason: isShort ? .fill : .chain)
+    }
+
+    private func canRequestContinuation() -> Bool {
+        mode == .list
+            && (inner == nil || viewModel.loadState == .loaded && visibleList.isEmpty)
+            && artworkVisible
+            && !FestivalSheetCoverage.shared.isCovered
+            && viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+            && collection.bounds.height > 0
+    }
+
+    /// Generates the next category batch once for the current rendered list boundary.
+    ///
+    /// - Parameter reason: Trigger responsible for this claim.
+    private func requestContinuation(reason: ContinuationReason) {
+        guard canRequestContinuation() else { return }
         let token = SuggestionsPaginationPolicy.Token(
             mixGeneration: viewModel.mixGeneration,
             batchGeneration: viewModel.batchGeneration,
@@ -1295,8 +1481,25 @@ final class UKSuggestionsViewController:
         )
         guard continuationClaims.claim(
             token, rendered: renderedBoundary,
-            canContinue: !collection.isHidden && viewModel.hasMore && !viewModel.isLoadingMore
+            canContinue: viewModel.hasMore && !viewModel.isLoadingMore
         ) else { return }
+        lastContinuationReason = reason
+        #if FST_PERF_TOUCH_DRIVER
+        let remaining = continuationRemainingHeight
+        let projectedCoast = reason == .fling
+            ? lastProjectedCoast
+            : collection.isDecelerating ? lastProjectedCoast : 0
+        let runway = SuggestionsPaginationPolicy.runway(
+            viewportHeight: collection.bounds.height,
+            projectedCoast: projectedCoast
+        )
+        UKPerfTouchTrace.suggestionsClaim(
+            reason: reason.rawValue,
+            reasonCode: reason.perfCode,
+            remainingHeight: remaining,
+            runway: runway
+        )
+        #endif
         runTask { [weak self] in
             guard let self else { return }
             let current = SuggestionsPaginationPolicy.Token(
@@ -1311,13 +1514,30 @@ final class UKSuggestionsViewController:
     }
 }
 
-#if FST_PERF_TOUCH_DRIVER
-extension UKSuggestionsViewController: UKPerfTouchContentExtending {
-    var ukPerfCanExtendContent: Bool {
+#if DEBUG
+extension UKSuggestionsViewController {
+    var ukDebugCanPresentFilter: Bool {
         mode == .list
             && inner == nil
             && !collection.isHidden
-            && (viewModel.hasMore || viewModel.isLoadingMore)
+            && !visibleList.isEmpty
+            && !collection.visibleCells.isEmpty
+    }
+
+    func ukDebugPresentFilter() {
+        presentFilter()
+    }
+}
+#endif
+
+#if FST_PERF_TOUCH_DRIVER
+extension UKSuggestionsViewController: UKPerfTouchContentExtending {
+    var ukPerfCanExtendContent: Bool {
+        canRequestContinuation() && (viewModel.hasMore || viewModel.isLoadingMore)
+    }
+
+    func ukPerfPresentFilter() {
+        presentFilter()
     }
 }
 #endif

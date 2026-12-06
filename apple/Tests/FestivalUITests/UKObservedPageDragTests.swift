@@ -115,6 +115,40 @@ struct UKObservedPageDragTests {
         #expect(UKObservedScrollPage.resolve(UKSuggestionsViewController.self, route: .suggestions) == .suggestions)
     }
 
+    @Test func modalSheetsReserveStableObservedCodesAndControllers() {
+        #expect(UKObservedScrollPage.songsFilter.rawValue == 26)
+        #expect(UKObservedScrollPage.songsSort.rawValue == 27)
+        #expect(UKObservedScrollPage.suggestionsFilter.rawValue == 28)
+        #expect(UKObservedScrollPage.resolve(UKSongsFilterSheetController.self, route: nil) == .songsFilter)
+        #expect(UKObservedScrollPage.resolve(UKSongsSortSheetController.self, route: nil) == .songsSort)
+        #expect(UKObservedScrollPage.resolve(UKSuggestionsFilterViewController.self, route: nil) == .suggestionsFilter)
+    }
+
+    @Test func modalSheetProofUsesItsOwningScrollAndRenderedRow() {
+        let controller = UIViewController()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        let row = UIView()
+        controller.view.addSubview(scroll)
+        scroll.addSubview(row)
+        scroll.contentSize = CGSize(width: 320, height: 1_000)
+        for (page, identifier, proof) in [
+            (UKObservedScrollPage.songsFilter, "fst.songs.filter.form", "fst.songs.filter.year"),
+            (UKObservedScrollPage.songsSort, "fst.songs.sort.form", "fst.songs.sort.mode"),
+            (UKObservedScrollPage.suggestionsFilter, "fst.suggestions.filter.form", "fst.suggestions.filter.type.near_fc")
+        ] {
+            scroll.accessibilityIdentifier = identifier
+            row.accessibilityIdentifier = proof
+            #expect(page.hasProof(scroll, in: controller))
+        }
+        scroll.contentSize = CGSize(width: 320, height: 500)
+        scroll.accessibilityIdentifier = "fst.songs.sort.form"
+        row.accessibilityIdentifier = "fst.songs.sort.mode"
+        #expect(!UKObservedScrollPage.songsSort.hasProof(scroll, in: controller))
+        #expect(UKObservedScrollPage.songsSort.hasProof(
+            scroll, in: controller, requireScrollable: false
+        ))
+    }
+
     @Test func coastReleaseEvidenceUsesUIKitVelocityUnitsAndBoundedRate() {
         let normal = UKObservedPageCoast.releaseEvidence(
             velocityPointsPerMillisecond: CGPoint(x: 0, y: 1.25),

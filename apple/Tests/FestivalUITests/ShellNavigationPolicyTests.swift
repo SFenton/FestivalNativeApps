@@ -195,6 +195,14 @@ func selectionKeepsVisibleTabAndPaths(selected: FestivalSection) {
     #expect(debug.anonymous)
     #expect(debug.profile?.accountId == "f1c7fea37bf9b1069250832ae4211461")
     #expect(debug.profile?.displayName == "Some Name")
+    #expect(DebugLaunchRoute(environment: ["FST_DEBUG_SHEET": "songs-filter"]).sheet == .songsFilter)
+    #expect(DebugLaunchRoute(environment: ["FST_DEBUG_SHEET": "songs-sort"]).sheet == .songsSort)
+    #expect(DebugLaunchRoute(
+        environment: ["FST_DEBUG_SHEET": "suggestions-filter"]
+    ).sheet == .suggestionsFilter)
+    #expect(DebugLaunchRoute(
+        environment: ["FST_DEBUG_SHEET": "songs-filter-sub:year"]
+    ).sheet == nil)
 }
 
 /// `FST_DEBUG_PROFILE` selects a validated identity in memory only: building it, and

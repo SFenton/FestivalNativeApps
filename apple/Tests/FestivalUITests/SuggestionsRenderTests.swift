@@ -451,13 +451,59 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
 @MainActor
 @Suite(.serialized)
 struct SuggestionsPaginationPolicyTests {
-    /// Slow and fast touch scrolls share one bounded viewport lead on phones, iPad and Duo.
-    @Test func continuationLeadIsBounded() {
-        #expect(SuggestionsPaginationPolicy.viewportLead(for: 200) == 240)
-        #expect(SuggestionsPaginationPolicy.viewportLead(for: 400) == 300)
-        #expect(SuggestionsPaginationPolicy.viewportLead(for: 1_200) == 600)
-        #expect(!SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 301, viewportHeight: 400))
-        #expect(SuggestionsPaginationPolicy.shouldContinue(remainingHeight: 300, viewportHeight: 400))
+    /// Native velocity is projected early enough for a strong phone or unfolded-Duo fling.
+    @Test func continuationRunwayProjectsNativeReleaseVelocity() {
+        let coast = SuggestionsPaginationPolicy.projectedCoast(
+            velocityPerMillisecond: 4.5,
+            decelerationRate: 0.998
+        )
+        #expect(abs(coast - 2_245.5) <= 1)
+        #expect(SuggestionsPaginationPolicy.projectedCoast(
+            velocityPerMillisecond: 0, decelerationRate: 0.998
+        ) == 0)
+        #expect(SuggestionsPaginationPolicy.projectedCoast(
+            velocityPerMillisecond: -4, decelerationRate: 0.998
+        ) == 0)
+        #expect(SuggestionsPaginationPolicy.runway(viewportHeight: 600, projectedCoast: 0) == 1_500)
+        #expect(abs(SuggestionsPaginationPolicy.runway(
+            viewportHeight: 600, projectedCoast: coast
+        ) - 2_845.5) <= 1)
+        #expect(SuggestionsPaginationPolicy.shouldContinue(
+            remainingHeight: 2_800, viewportHeight: 600, projectedCoast: coast
+        ))
+        #expect(!SuggestionsPaginationPolicy.shouldContinue(
+            remainingHeight: 2_800, viewportHeight: 600, projectedCoast: 0
+        ))
+        #expect(SuggestionsPaginationPolicy.runway(
+            viewportHeight: 750, projectedCoast: 10_000
+        ) == 4_500)
+        #expect(SuggestionsPaginationPolicy.runway(
+            viewportHeight: 1_024, projectedCoast: 0
+        ) == 2_560)
+    }
+
+    /// A continuation episode is bounded, including repeated sparse filtered appends.
+    @Test func continuationChainBudgetIsBoundedAndResettable() {
+        var budget = SuggestionsPaginationPolicy.ChainBudget()
+        #expect(budget.allowsChain)
+        budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
+        budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
+        #expect(budget.allowsChain)
+        budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
+        #expect(!budget.allowsChain)
+        budget.noteTouchDown()
+        #expect(budget.allowsChain)
+
+        budget.noteAppend(addedVisibleHeight: 100, viewportHeight: 600)
+        #expect(budget.allowsChain)
+        budget.noteAppend(addedVisibleHeight: 100, viewportHeight: 600)
+        #expect(!budget.allowsChain)
+        budget.noteAppend(addedVisibleHeight: 200, viewportHeight: 600)
+        #expect(!budget.allowsChain)
+        budget.noteTouchDown()
+        budget.noteAppend(addedVisibleHeight: 149, viewportHeight: 600)
+        budget.noteAppend(addedVisibleHeight: 150, viewportHeight: 600)
+        #expect(budget.allowsChain)
     }
 
     /// Native prefetch reaches the same three-card boundary as the old `willDisplay` rule.

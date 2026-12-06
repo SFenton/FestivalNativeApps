@@ -2,6 +2,23 @@ import FestivalCore
 
 // MARK: - Debug launch routing
 
+package enum DebugSheet: Equatable, Sendable {
+    case profile
+    case songsFilter
+    case songsSort
+    case suggestionsFilter
+
+    static func parse(_ raw: String) -> Self? {
+        switch raw {
+        case "profile": return .profile
+        case "songs-filter": return .songsFilter
+        case "songs-sort": return .songsSort
+        case "suggestions-filter": return .suggestionsFilter
+        default: return nil
+        }
+    }
+}
+
 #if DEBUG
 /// Parses `FST_DEBUG_TAB` / `FST_DEBUG_ROUTE` so `tools/ios_sim.py` can open any page directly.
 ///
@@ -17,8 +34,8 @@ import FestivalCore
 /// `FST_DEBUG_TAB=search` opens the Search tab over Songs (iPhone Duo's rail Search
 /// button is not reachable by XCUITest taps on the inner display; Lane A11Y4).
 ///
-/// Shell extras: `FST_DEBUG_DRAWER=1` opens the hamburger drawer, `FST_DEBUG_SHEET=profile`
-/// opens profile selection, and `FST_DEBUG_PROFILE=<accountId>:<displayName>` selects a
+/// Shell extras: `FST_DEBUG_DRAWER=1` opens the hamburger drawer, `FST_DEBUG_SHEET`
+/// opens a registered profile/filter/sort sheet, and `FST_DEBUG_PROFILE=<accountId>:<displayName>` selects a
 /// player **in memory only** before the session loads (so profile-only tabs can be
 /// captured) — it is never written to `UserDefaults`, so it cannot clobber another
 /// lane's real persisted selection on the shared simulator.
@@ -35,7 +52,8 @@ package struct DebugLaunchRoute {
     package let opensSearch: Bool
     package let route: AppRoute?
     package let opensDrawer: Bool
-    package let opensProfileSheet: Bool
+    package let sheet: DebugSheet?
+    package var opensProfileSheet: Bool { sheet == .profile }
     package let profile: (accountId: String, displayName: String)?
     /// `FST_DEBUG_BAND`'s unvalidated parts.
     private let band: (bandType: String, teamKey: String, displayName: String)?
@@ -48,7 +66,7 @@ package struct DebugLaunchRoute {
         section = environment["FST_DEBUG_TAB"].flatMap(FestivalSection.init(rawValue:))
         opensSearch = environment["FST_DEBUG_TAB"] == "search"
         opensDrawer = environment["FST_DEBUG_DRAWER"] == "1"
-        opensProfileSheet = environment["FST_DEBUG_SHEET"] == "profile"
+        sheet = environment["FST_DEBUG_SHEET"].flatMap(DebugSheet.parse)
         anonymous = environment["FST_DEBUG_ANONYMOUS"] == "1"
         if let raw = environment["FST_DEBUG_PROFILE"] {
             let parts = raw.split(separator: ":", maxSplits: 1).map(String.init)

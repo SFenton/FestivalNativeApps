@@ -7,9 +7,17 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
     case sustainedDrags = "sustained-drags"
     case deepFlicks = "deep-flicks"
     case deepDrags = "deep-drags"
+    case sheetCycle = "sheet-cycle"
+    case toggleCycle = "toggle-cycle"
 
     var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
     var reservesModeledCoast: Bool { self == .deepFlicks }
+    var isTransition: Bool {
+        switch self {
+        case .sheetCycle, .toggleCycle: true
+        case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: false
+        }
+    }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -425,6 +433,9 @@ struct UKPerfTouchPlan: Sendable {
     let workload: UKPerfTouchWorkload
     let dwellDuration: TimeInterval
     let gestures: [UKPerfTouchGesture]
+    let actionCount: Int
+    let settleDuration: TimeInterval
+    let control: String?
 
     /// Decodes the harness's JSON plan from a base64 argument or app-container file.
     ///
@@ -440,28 +451,65 @@ struct UKPerfTouchPlan: Sendable {
                 .init(codingPath: [CodingKeys.dwellDuration], debugDescription: "Dwell must be 0-300 ms.")
             )
         }
-        guard (1...20).contains(raw.gestures.count) else {
+        if raw.workload.isTransition {
+            guard (raw.gestures ?? []).isEmpty, (1...20).contains(raw.actionCount ?? 0) else {
+                throw DecodingError.dataCorrupted(
+                    .init(
+                        codingPath: [CodingKeys.gestures],
+                        debugDescription: "Expected 1-20 transition actions and no gestures."
+                    )
+                )
+            }
+            let settle = raw.settleDuration ?? 0.35
+            guard (0...1.5).contains(settle), settle.isFinite else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [CodingKeys.settleDuration], debugDescription: "Settle must be 0-1.5 seconds.")
+                )
+            }
+            guard raw.workload != .toggleCycle || raw.control?.isEmpty == false else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [CodingKeys.control], debugDescription: "toggle-cycle needs a control identifier.")
+                )
+            }
+            return Self(
+                workload: raw.workload,
+                dwellDuration: 0,
+                gestures: [],
+                actionCount: raw.actionCount ?? 0,
+                settleDuration: settle,
+                control: raw.control
+            )
+        }
+        guard (1...20).contains(raw.gestures?.count ?? 0) else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-20 gestures.")
             )
         }
-        let gestures = try raw.gestures.map { try $0.validated() }
+        let gestures = try (raw.gestures ?? []).map { try $0.validated() }
         return Self(
             workload: raw.workload,
             dwellDuration: raw.dwellDuration ?? 0,
-            gestures: gestures
+            gestures: gestures,
+            actionCount: 0,
+            settleDuration: 0,
+            control: nil
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case gestures
         case dwellDuration = "dwell_duration"
+        case settleDuration = "settle_duration"
+        case control
     }
 
     private struct RawPlan: Decodable {
         let workload: UKPerfTouchWorkload
         let dwellDuration: Double?
-        let gestures: [RawGesture]
+        let gestures: [RawGesture]?
+        let actionCount: Int?
+        let settleDuration: Double?
+        let control: String?
     }
 
     private struct RawGesture: Decodable {
