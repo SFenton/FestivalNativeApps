@@ -45,5 +45,224 @@ struct UKRivalsSectionLayoutTests {
                 == "fst.rivals.section.instrument-rivals"
         )
     }
+
+    @Test("A reused section cannot detach the view now owned by another cell")
+    func reusedHostDetachesOnlyItsOwnView() {
+        let first = UKRivalsSectionCell()
+        let second = UKRivalsSectionCell()
+        let view = UIView()
+
+        first.host(view)
+        second.host(view)
+        first.prepareForReuse()
+
+        #expect(view.superview === second.contentView)
+    }
+
+    @Test("Scrolled section grids keep every card in its own stable cell")
+    func scrolledSectionsKeepCardsInsideTheirCells() {
+        let harness = UKRivalsCollectionHarness()
+
+        for offset in [
+            0,
+            harness.collection.bounds.height,
+            max(0, harness.collection.contentSize.height - harness.collection.bounds.height),
+            0,
+        ] {
+            harness.collection.setContentOffset(
+                CGPoint(x: 0, y: offset), animated: false
+            )
+            harness.collection.layoutIfNeeded()
+            harness.assertVisibleCardsDoNotOverlap()
+        }
+    }
+
+    @Test("Quick Links reaches an offscreen collection section")
+    func quickLinksReachesOffscreenSection() async throws {
+        let harness = UKRivalsCollectionHarness()
+        let target = UKRivalsHubSection.leaderboard
+        let targetPath = IndexPath(item: 0, section: target.rawValue)
+        let initial = try #require(
+            UKRivalsViewController.navigationHeaderFrame(
+                in: harness.collection, for: target
+            )
+        )
+        #expect(harness.collection.cellForItem(at: targetPath) == nil)
+        #expect(initial.minY > harness.collection.bounds.maxY)
+
+        let controller = QuickLinksController()
+        let binding = UKQuickLinks(
+            controller: controller,
+            title: "Quick Links",
+            sections: UKRivalsHubSection.allCases.map(\.quickLink),
+            activationOffset: 0
+        )
+        binding.attach(to: harness.collection, rect: { id in
+            guard let section = UKRivalsHubSection.allCases.first(
+                where: { $0.identifier == id }
+            ) else { return nil }
+            return UKRivalsViewController.navigationHeaderFrame(
+                in: harness.collection, for: section
+            )
+        })
+
+        controller.jump(to: target.identifier)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while harness.collection.cellForItem(at: targetPath) == nil,
+              ContinuousClock.now < deadline {
+            harness.collection.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(harness.collection.cellForItem(at: targetPath) != nil)
+        let landed = try #require(
+            UKRivalsViewController.navigationHeaderFrame(
+                in: harness.collection, for: target
+            )
+        )
+        let viewport = CGRect(origin: harness.collection.contentOffset, size: harness.collection.bounds.size)
+        #expect(viewport.intersects(landed))
+        #expect(controller.activeID == target.identifier)
+    }
+}
+
+@MainActor
+private final class UKRivalsCollectionHarness {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 420))
+    let controller = UIViewController()
+    let collection: UICollectionView
+    let dataSource: UICollectionViewDiffableDataSource<
+        UKRivalsHubSection, UKRivalsHubItem
+    >
+    let sections: [UKRivalsHubSection: [UIView]]
+
+    init() {
+        collection = UICollectionView(
+            frame: window.bounds,
+            collectionViewLayout: UKRivalsViewController.makeCollectionLayout()
+        )
+        let retainedSections = Dictionary(
+            uniqueKeysWithValues: UKRivalsHubSection.allCases.map { section in
+                let counts = [4, 8, 6]
+                let cards = (0..<counts[section.rawValue]).map { index in
+                    Self.card(for: section, index: index)
+                }
+                return (section, cards)
+            }
+        )
+        sections = retainedSections
+        var reuse = UKIdentityReusePool<UKRivalsHubSection>(
+            identifierPrefix: "UKRivalsSectionCellTest",
+            capacity: UKRivalsHubSection.allCases.count + 1
+        )
+        let identifiers = Dictionary(
+            uniqueKeysWithValues: UKRivalsHubSection.allCases.map {
+                ($0, reuse.identifier(for: $0))
+            }
+        )
+        for identifier in reuse.allIdentifiers {
+            collection.register(
+                UKRivalsSectionCell.self,
+                forCellWithReuseIdentifier: identifier
+            )
+        }
+        collection.register(
+            UKPinnedSectionHeaderView.self,
+            forSupplementaryViewOfKind: UKPinnedSectionHeaderView.kind,
+            withReuseIdentifier: UKPinnedSectionHeaderView.kind
+        )
+        dataSource = UICollectionViewDiffableDataSource(
+            collectionView: collection
+        ) { collection, path, item in
+            let cell = collection.dequeueReusableCell(
+                withReuseIdentifier: identifiers[item.section]!,
+                for: path
+            ) as! UKRivalsSectionCell
+            cell.host(retainedSections[item.section]![item.index])
+            return cell
+        }
+        dataSource.supplementaryViewProvider = { collection, kind, path in
+            guard let section = UKRivalsHubSection(rawValue: path.section),
+                  kind == UKPinnedSectionHeaderView.kind else { return nil }
+            let header = collection.dequeueReusableSupplementaryView(
+                ofKind: kind, withReuseIdentifier: kind, for: path
+            ) as! UKPinnedSectionHeaderView
+            header.configure(
+                title: section.title,
+                identifier: "fst.rivals.section.\(section.identifier)",
+                hingeProvider: { nil }
+            )
+            return header
+        }
+        controller.view.frame = window.bounds
+        controller.view.addSubview(collection)
+        window.rootViewController = controller
+        window.isHidden = false
+
+        var snapshot = NSDiffableDataSourceSnapshot<
+            UKRivalsHubSection, UKRivalsHubItem
+        >()
+        snapshot.appendSections(UKRivalsHubSection.allCases)
+        for section in UKRivalsHubSection.allCases {
+            snapshot.appendItems(
+                retainedSections[section]!.indices.map {
+                    UKRivalsHubItem(section: section, index: $0)
+                },
+                toSection: section
+            )
+        }
+        dataSource.apply(snapshot, animatingDifferences: false)
+        controller.view.layoutIfNeeded()
+        collection.layoutIfNeeded()
+    }
+
+    func assertVisibleCardsDoNotOverlap() {
+        var frames: [CGRect] = []
+        for cell in collection.visibleCells {
+            guard let path = collection.indexPath(for: cell),
+                  let section = UKRivalsHubSection(rawValue: path.section),
+                  let item = dataSource.itemIdentifier(for: path),
+                  let hosted = cell.contentView.subviews.first else {
+                Issue.record("A visible section must own its retained host")
+                continue
+            }
+            #expect(item.section == section)
+            #expect(
+                hosted.accessibilityIdentifier
+                    == "fst.test.rivals.\(section.identifier).card.\(item.index)"
+            )
+            let inCell = hosted.convert(hosted.bounds, to: cell.contentView)
+            #expect(cell.contentView.bounds.contains(inCell))
+            frames.append(cell.convert(cell.contentView.bounds, to: collection))
+        }
+        for (index, first) in frames.enumerated() {
+            for second in frames.dropFirst(index + 1) {
+                #expect(!first.intersects(second))
+            }
+        }
+    }
+
+    private static func card(
+        for section: UKRivalsHubSection, index: Int
+    ) -> UIView {
+        let rows = (0..<4).map { row in
+            UKLabel(
+                "Rival \(section.rawValue + 1).\(index + 1).\(row + 1)",
+                style: .body
+            )
+        }
+        let card = UKRivalCards.section(
+            title: "Card \(index + 1)",
+            rows: rows,
+            action: UKProfilePurpleActionButton(
+                title: "View All Rivals",
+                identifier: "fst.test.rivals.\(section.identifier).action.\(index)",
+                card: "Card \(index + 1)"
+            )
+        )
+        card.accessibilityIdentifier =
+            "fst.test.rivals.\(section.identifier).card.\(index)"
+        return card
+    }
 }
 #endif

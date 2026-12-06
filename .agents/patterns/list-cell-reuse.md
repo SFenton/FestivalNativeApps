@@ -22,12 +22,14 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 - **R10. Board rows remain structural.** `UKBoardView` gives only externally owned head/tail views identity-stable host cells. Leaderboard score-row rebinds remain on their cheap shape/kind paths unless a new device measurement identifies row binding as the cause.
 - **R11. A row's measurement and its layout read the same inputs.** Every value that sizes a self-sizing row — content width, safe-area insets, trailing-column visibility and Dynamic Type — is computed by one function that both `preferredLayoutAttributesFitting` and `layoutSubviews` use, or the subview derives its height from its own laid-out width (`intrinsicContentSize` + invalidate on width change). A subview never sizes itself from one width and places children from another. Layout passes write constraints, priorities and line behaviour only when the value changes. Bind fresh cells with the collection's trait collection, not the cell's possibly unresolved traits.
 - **R12. Sheet forms are bounded and modal-owned.** Today's sheet forms build every row up front. Pushed filter sub-pages must build lazily and cache their row views; each sub-page scroller registers through `UKModalScrollProviding` so it holds the passive 120 Hz preference. Perf page code 29 (`songs-filter-sub:<id>`) is live: it activates the root navigation row, and the driver/witness resolve the shared `fst.songs.filter.form` scroller only when an `UKModalSubpage` is the navigation stack's top controller above a Songs Filter root. The identifier alone never selects the covered root scroller.
+- **R13. Retained collection sections keep stable ownership.** A finite section host whose item owns a retained native view gets its own stable slot from `UKIdentityReusePool`. A host detaches a remembered view only while that view's `superview` is still the host's own `contentView`; reusing or preparing the old host must never remove a view another cell has claimed. Before fitting the cell, prepare the retained subtree with the layout's proposed width so sizing and later layout read the same inputs.
+- **R14. Collection navigation follows layout geometry, not window membership.** Pinned or virtualized section destinations use their collection item/supplementary layout attributes, including the unpinned position for a sticky title. A retained view outside the visible window is still a valid target; Quick Links must not reject it with `view.window == nil` and wait for a later realization.
 
 ## Canonical implementation
 
 | Platform | Canonical owner | Consumers |
 |---|---|---|
-| iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU` | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts |
+| iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`; `UKRivalsViewController`: `UKRivalsSectionCell` and its collection Quick Links geometry | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts, Rivals hub section hosts |
 | Android | Native RecyclerView stable-item and `itemViewType` policy, not the UIKit identity-identifier mechanism | No UIKit rule is copied into Compose or RecyclerView |
 | Windows | Native `ItemsRepeater` / list virtualization and structural data-template policy | No UIKit rule is copied into WinUI |
 
@@ -40,6 +42,7 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 | Shop grid | Structural `UKShopGridCell` plus binding-key early-out |
 | Suggestions | Shared 384-entry identity LRU; protect the visible logical cards and one 10-card page on either side |
 | Song Board / `UKBoardView` | 12-slot identity pool for head/tail hosts; structural rows |
+| Rivals hub sections | Three dedicated section slots plus an unused overflow slot; one card per item; owner-safe retained-host detach; proposed-width prepare and reconfiguration after gate-owned mounts |
 | Search | Existing same-cell compatible-slot rebind |
 | Stack pages, page tools and carousels | Not a reusable-list target for this pattern |
 
@@ -60,5 +63,6 @@ Apple's HIG Collections guidance says to "Use the standard row or grid layout wh
 ## Tests and evidence
 
 - `UIKitLayoutReuseTests`: exact P4 60-slot identifiers, cap, overflow slot, identity stability, reset, collection reuse, direct Notifications fitting, equal-binding and collision behavior, Suggestions identity-LRU protection, and Songs/Shop accessibility actions.
+- `UKRivalsSectionLayoutTests`: stable retained-card ownership, proposed-width self-sizing across scroll/reuse, one accessible heading, and an offscreen Quick Links landing through collection layout attributes.
 - `UKCardViewTests`: equal-key Songs rebind retries a failed artwork load without rebuilding the row hierarchy.
 - Keep collection reuse, Dynamic Type and accessibility coverage on the native iOS simulator. The pattern is performance-only: it must not change labels, order, targets or routes.

@@ -271,6 +271,7 @@ final class UKGroupSectionView: UIView {
     private let actionHolder = UIView()
     private let rowStyle: FestivalGroupRows
     private let surface: Surface
+    private var headerView: UIView?
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
@@ -340,8 +341,9 @@ final class UKGroupSectionView: UIView {
             group.clipsToBounds = true
             card = group
         }
-        let header = header.map { Self.inset($0, horizontal: surface == .form ? Self.formInset : 4) }
-        let outer = UIStackView(arrangedSubviews: [header, card].compactMap { $0 })
+        let headerView = header.map { Self.inset($0, horizontal: surface == .form ? Self.formInset : 4) }
+        self.headerView = headerView
+        let outer = UIStackView(arrangedSubviews: [headerView, card].compactMap { $0 })
         outer.axis = .vertical
         outer.spacing = surface == .form ? 10 : 8
         outer.translatesAutoresizingMaskIntoConstraints = false
@@ -517,6 +519,28 @@ final class UKGroupSectionView: UIView {
             action.leadingAnchor.constraint(equalTo: guide.leadingAnchor), action.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
             action.topAnchor.constraint(equalTo: guide.topAnchor), action.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
         ])
+    }
+
+    /// The exact card height at `width`, including all padded rows and the in-card action.
+    func fittedHeight(at width: CGFloat) -> CGFloat {
+        let rowsHeight = rowStack.arrangedSubviews.reduce(CGFloat(0)) {
+            $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
+        }
+        var cardHeight = rowsHeight
+        if !actionHolder.isHidden, let action = actionHolder.subviews.first {
+            let inset = FestivalGroupCardMetrics.actionInset
+            cardHeight += UKSelfSizing.fittingHeight(
+                of: action,
+                width: max(0, width - inset * 2)
+            ) + inset * 2
+        }
+        if let headerView {
+            let headerHeight = UKSelfSizing.fittingHeight(
+                of: headerView, width: width
+            )
+            return ceil(headerHeight + (surface == .form ? 10 : 8) + cardHeight)
+        }
+        return ceil(cardHeight)
     }
 
     /// Gives a form row the system group's row height and insets.

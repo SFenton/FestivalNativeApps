@@ -95,9 +95,11 @@ final class RivalsViewAllAccessibilityJourneyTests: XCTestCase {
         XCTAssertEqual(issues, [], "View All Rivals audit issues at AX5")
 
         // Operable: it opens All Rivals.
-        let reopened = app.buttons[identifier]
-        XCTAssertTrue(reopened.waitForExistence(timeout: FestivalApp.budget(10)))
-        if !reopened.isHittable { _ = try revealFirstViewAll(in: app) }
+        var reopened = app.buttons[identifier]
+        if !reopened.exists || !reopened.isHittable {
+            reopened = try revealFirstViewAll(in: app)
+        }
+        XCTAssertTrue(reopened.isHittable)
         reopened.tap()
         let allRivalsRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.all-rivals.row.")).firstMatch
         XCTAssertTrue(allRivalsRow.waitForExistence(timeout: FestivalApp.budget(20)), "View All Rivals opens All Rivals")

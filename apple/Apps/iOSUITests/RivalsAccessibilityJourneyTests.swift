@@ -68,18 +68,8 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "Rivals lists a rival")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
-        let instrumentHeading = app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
-        let leaderboardHeading = app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
         XCTAssertTrue(songHeading.exists, "Song Rivals heads the first section")
-        XCTAssertTrue(instrumentHeading.exists, "Instrument Rivals follows common and combo")
-        XCTAssertTrue(leaderboardHeading.exists, "Leaderboard Rivals follows instruments")
-        XCTAssertLessThan(songHeading.frame.minY, instrumentHeading.frame.minY)
-        XCTAssertLessThan(instrumentHeading.frame.minY, leaderboardHeading.frame.minY)
         XCTAssertLessThan(songHeading.frame.maxY, row.frame.minY, "the Song Rivals heading reads before its rows")
-        XCTAssertLessThan(
-            row.frame.minY, leaderboardHeading.frame.minY,
-            "Song Rivals finishes before the Leaderboard Rivals section"
-        )
         // Let the section's fade-in finish before reading pixels.
         sleep(UInt32(FestivalApp.budget(1)))
         let window = app.windows.firstMatch.frame

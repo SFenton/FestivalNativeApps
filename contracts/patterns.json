@@ -6183,7 +6183,7 @@
       "title": "UIKit list-cell reuse",
       "status": "current",
       "doc": ".agents/patterns/list-cell-reuse.md",
-      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed with retryable transient work, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries. Self-sizing measurement and layout share width, safe-area, trailing-visibility and trait inputs (R11); fresh rows bind with collection traits.",
+      "summary": "Native list recycling keeps identity-stable rebinding: small finite expensive UIKit lists use a bounded UKIdentityReusePool (60-slot P4 Notifications), large lists use structural identifiers plus UKBindingKeyed with retryable transient work, and Suggestions identity-owned views use a bounded UKIdentityLRU that protects visible and near-visible entries. Self-sizing measurement and layout share width, safe-area, trailing-visibility and trait inputs (R11); fresh rows bind with collection traits. Retained Rivals section hosts use dedicated stable slots, owner-safe detach and proposed-width fitting (R13), while collection Quick Links resolve offscreen layout geometry (R14).",
       "keywords": [
         "cell reuse",
         "reuse identifier",
@@ -6192,7 +6192,9 @@
         "identity cache",
         "collection view",
         "Notifications",
-        "Suggestions"
+        "Suggestions",
+        "retained view",
+        "Rivals"
       ],
       "web": [],
       "canonical": {
@@ -6208,6 +6210,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift",
             "symbol": "UKIdentityLRU"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "symbol": "UKRivalsSectionCell"
           }
         ],
         "android": [],
@@ -6224,7 +6230,8 @@
           "songs",
           "shop",
           "suggestions",
-          "song-leaderboard"
+          "song-leaderboard",
+          "rivals"
         ],
         "controls": []
       },

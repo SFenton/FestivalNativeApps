@@ -353,10 +353,19 @@ class UKRivalsPageViewController:
 
     /// Creates the Quick Links binding over the scroll view and the registered sections.
     ///
-    /// - Parameter title: Menu and rotor title.
-    func makeQuickLinks(title: String = "Quick Links") {
+    /// - Parameters:
+    ///   - title: Menu and rotor title.
+    ///   - activationOffset: Distance below the visible top where a section lands.
+    func makeQuickLinks(
+        title: String = "Quick Links",
+        activationOffset: Double = QuickLinks.defaultActivationOffset
+    ) {
         guard quickLinks == nil else { return }
-        let links = UKQuickLinks(controller: QuickLinksController(), title: title)
+        let links = UKQuickLinks(
+            controller: QuickLinksController(),
+            title: title,
+            activationOffset: activationOffset
+        )
         links.onToolChange = { [weak self] in
             self?.ukPageToolsDidChange()
             self?.refreshSheetTools()
@@ -364,14 +373,29 @@ class UKRivalsPageViewController:
         links.attach(
             to: scrollView,
             rect: { [weak self] id in
-                guard let self, let view = self.quickLinkEntries.first(where: { $0.section.id == id })?.view, view.window != nil
+                guard let self,
+                      let entry = self.quickLinkEntries.first(where: { $0.section.id == id })
                 else { return nil }
-                return self.scrollView.convert(view.bounds, from: view)
+                return self.quickLinkFrame(for: entry.section, view: entry.view)
             },
             element: { [weak self] id in self?.quickLinkEntries.first(where: { $0.section.id == id })?.view }
         )
         quickLinks = links
         ukPageToolsDidChange()
+    }
+
+    /// Returns a registered section's frame in scroll-content coordinates.
+    ///
+    /// Collection pages override this to resolve retained, offscreen sections through
+    /// layout attributes instead of requiring a mounted view.
+    ///
+    /// - Parameters:
+    ///   - section: Quick Link metadata for the target.
+    ///   - view: The retained section container.
+    /// - Returns: The target frame, or nil until its layout is available.
+    func quickLinkFrame(for section: QuickLinkSection, view: UIView) -> CGRect? {
+        guard view.window != nil else { return nil }
+        return scrollView.convert(view.bounds, from: view)
     }
 
     /// Registers (or replaces) a section for the Quick Links menu.

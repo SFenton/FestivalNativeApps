@@ -60,11 +60,10 @@ final class UKRivalsJourneyTests: XCTestCase {
             "Song Rivals is the first page section"
         )
         XCTAssertTrue(
-            app.descendants(matching: .any)["fst.rivals.section.instrument-rivals"].exists
-        )
-        XCTAssertTrue(
-            app.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"].exists,
-            "all three hub sections share the page"
+            app.buttons["fst.quick-links.open"].waitForExistence(
+                timeout: FestivalApp.budget(10)
+            ),
+            "the offscreen sections remain in Quick Links"
         )
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.row.")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "rival rows are buttons")
@@ -107,15 +106,16 @@ final class UKRivalsJourneyTests: XCTestCase {
 
         try await Self.setSongRivalsHold("release")
         XCTAssertTrue(songHeading.waitForExistence(timeout: FestivalApp.budget(20)))
-        XCTAssertTrue(instrumentHeading.exists)
-        XCTAssertTrue(leaderboardHeading.exists)
+        XCTAssertTrue(
+            app.buttons["fst.quick-links.open"].waitForExistence(
+                timeout: FestivalApp.budget(10)
+            ),
+            "all settled sections appear in Quick Links"
+        )
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
         XCTAssertEqual(app.activityIndicators.count, 0, "cards never replace the page spinner with local spinners")
         XCTAssertTrue(rows.firstMatch.exists)
         XCTAssertTrue(rows.firstMatch.label.contains(" songs ahead, "))
-        XCTAssertTrue(app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "fst.rivals.leaderboard.")
-        ).firstMatch.waitForExistence(timeout: FestivalApp.budget(10)))
     }
 
     private static func fixtureEndpoint(_ path: String, query: [URLQueryItem] = []) throws -> URL {
@@ -203,19 +203,65 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertTrue(leaderboard.exists)
         XCTAssertLessThan(song.frame.minY, instrument.frame.minY)
         XCTAssertLessThan(instrument.frame.minY, leaderboard.frame.minY)
-        let scroll = app.scrollViews.firstMatch
-        let songHeading = scroll.descendants(matching: .any)["fst.rivals.section.song-rivals"]
-        let instrumentHeading = scroll.descendants(matching: .any)["fst.rivals.section.instrument-rivals"]
+        let scroll = app.collectionViews["fst.rivals.page.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(10)))
         let leaderHeading = scroll.descendants(matching: .any)["fst.rivals.section.leaderboard-rivals"]
-        XCTAssertLessThan(songHeading.frame.minY, instrumentHeading.frame.minY)
-        XCTAssertLessThan(instrumentHeading.frame.minY, leaderHeading.frame.minY)
-        let headingBeforeJump = leaderHeading.frame.minY
+        let leaderboardCard = scroll.descendants(
+            matching: .any
+        )["fst.rivals.leaderboard-card.Solo_Guitar"]
+        XCTAssertFalse(
+            leaderboardCard.isHittable,
+            "Leaderboard Rivals is offscreen before its Quick Link jump"
+        )
         leaderboard.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
             let frame = leaderHeading.frame
-            return headingBeforeJump - frame.minY > 44
+            return leaderHeading.exists
                 && frame.minY >= scroll.frame.minY && frame.maxY <= scroll.frame.maxY
         }, "Quick Links did not bring the Leaderboard Rivals heading into view")
+        XCTAssertTrue(
+            leaderboardCard.waitForExistence(timeout: FestivalApp.budget(10)),
+            "Quick Links realizes the offscreen Leaderboard Rivals section"
+        )
+    }
+
+    /// One drag cannot compress a retained section or stack its instrument cards.
+    @MainActor
+    func testRivalsHubScrollKeepsCardsSeparated() throws {
+        let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        let scroll = app.collectionViews["fst.rivals.page.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(20)))
+        scroll.swipeUp()
+        let heading = app.descendants(
+            matching: .any
+        )["fst.rivals.section.instrument-rivals"]
+        XCTAssertTrue(heading.waitForExistence(timeout: FestivalApp.budget(10)))
+
+        let cards = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+                "fst.rivals.song-card.",
+                "fst.rivals.leaderboard-card."
+            )
+        ).allElementsBoundByIndex.filter {
+            $0.isHittable && $0.frame.intersects(scroll.frame)
+        }
+        XCTAssertGreaterThan(cards.count, 1)
+        var frames: [CGRect] = []
+        for card in cards {
+            frames.append(card.frame)
+        }
+        frames.sort {
+            $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY
+        }
+        for (index, first) in frames.enumerated() {
+            for second in frames.dropFirst(index + 1) {
+                XCTAssertFalse(
+                    first.intersects(second),
+                    "Rivals cards overlap after scrolling: \(first) / \(second)"
+                )
+            }
+        }
     }
 
     // MARK: - Find Rival

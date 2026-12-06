@@ -57,16 +57,21 @@ struct UKRivalsHubSectionPlan<Element> {
     }
 }
 
-/// One self-sizing collection item that retains a hub section's card grid.
-private final class UKRivalsSectionCell: UKSelfSizingCell {
-    static let reuseIdentifier = "UKRivalsSectionCell"
+/// One retained card in a native Rivals collection section.
+struct UKRivalsHubItem: Hashable {
+    let section: UKRivalsHubSection
+    let index: Int
+}
+
+/// One self-sizing collection item that retains a hub section's card.
+final class UKRivalsSectionCell: UKSelfSizingCell {
     private var hosted: UIView?
     private var clippedTop: CGFloat = 0
 
     /// Hosts the section's retained card container.
     func host(_ view: UIView) {
-        guard hosted !== view else { return }
-        hosted?.removeFromSuperview()
+        guard hosted !== view || view.superview !== contentView else { return }
+        if hosted?.superview === contentView { hosted?.removeFromSuperview() }
         view.removeFromSuperview()
         view.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(view)
@@ -74,9 +79,22 @@ private final class UKRivalsSectionCell: UKSelfSizingCell {
             view.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             view.topAnchor.constraint(equalTo: contentView.topAnchor),
-            view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
         hosted = view
+    }
+
+    override func preferredLayoutAttributesFitting(
+        _ layoutAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutAttributes {
+        guard let hosted, hosted.superview === contentView,
+              layoutAttributes.size.width > 0 else {
+            return super.preferredLayoutAttributesFitting(layoutAttributes)
+        }
+        let width = layoutAttributes.size.width
+        hosted.ukPrepare(width: width)
+        let attributes = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
+        attributes.size.height = UKRivalsCardFitting.height(of: hosted, width: width)
+        return attributes
     }
 
     /// Clips content before the live pinned heading's bottom edge.
@@ -113,7 +131,7 @@ private final class UKRivalsSectionCell: UKSelfSizingCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        hosted?.removeFromSuperview()
+        if hosted?.superview === contentView { hosted?.removeFromSuperview() }
         hosted = nil
         clippedTop = 0
         contentView.layer.mask = nil
@@ -138,11 +156,11 @@ final class UKRivalsViewController:
     private var revealed = false
     private var selectedRankBy: RivalRankMetric = .totalscore
     private var preparing = false
-    private var initialSections: [UKRivalsHubSection: UIView]?
+    private var initialSections: [UKRivalsHubSection: [UIView]]?
     private var entrances: [(UIView, Int)] = []
-    private var sectionViews: [UKRivalsHubSection: UIView] = [:]
+    private var sectionViews: [UKRivalsHubSection: [UIView]] = [:]
     private var dataSource: UICollectionViewDiffableDataSource<
-        UKRivalsHubSection, UKRivalsHubSection
+        UKRivalsHubSection, UKRivalsHubItem
     >?
     private var collectionView: UICollectionView { scrollView as! UICollectionView }
 
@@ -163,16 +181,51 @@ final class UKRivalsViewController:
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private static func makeCollectionLayout() -> UICollectionViewCompositionalLayout {
-        UICollectionViewCompositionalLayout { index, _ in
-            let size = NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1),
-                heightDimension: .estimated(UKLeaderboardMetrics.minHeight)
+    static func makeCollectionLayout(
+        layoutProvider: @escaping () -> DeviceLayout = { .standardPhone },
+        hingeBand: @escaping (CGFloat) -> HingeBand? = { _ in nil }
+    ) -> UICollectionViewCompositionalLayout {
+        UICollectionViewCompositionalLayout { index, environment in
+            let width = environment.container.effectiveContentSize.width
+            let traits = environment.traitCollection
+            let layout = layoutProvider()
+            let columns = traits.preferredContentSizeCategory.isAccessibilityCategory
+                ? 1
+                : WideColumns.count(layout: layout, width: width + WideColumns.rowMargins)
+            let height = NSCollectionLayoutDimension.estimated(UKLeaderboardMetrics.minHeight)
+            let groupSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1), heightDimension: height
             )
-            let item = NSCollectionLayoutItem(layoutSize: size)
-            let group = NSCollectionLayoutGroup.vertical(
-                layoutSize: size, subitems: [item]
-            )
+            let group: NSCollectionLayoutGroup
+            if columns > 1, let band = hingeBand(width) {
+                let items = [band.leadingWidth, band.trailingWidth].map {
+                    NSCollectionLayoutItem(
+                        layoutSize: .init(
+                            widthDimension: .absolute($0), heightDimension: height
+                        )
+                    )
+                }
+                group = .horizontal(layoutSize: groupSize, subitems: items)
+                group.interItemSpacing = .fixed(band.gap)
+            } else if columns > 1 {
+                let item = NSCollectionLayoutItem(
+                    layoutSize: .init(
+                        widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                        heightDimension: height
+                    )
+                )
+                group = .horizontal(
+                    layoutSize: groupSize, repeatingSubitem: item, count: columns
+                )
+                group.interItemSpacing = .fixed(WideColumns.spacing)
+            } else {
+                let item = NSCollectionLayoutItem(
+                    layoutSize: .init(
+                        widthDimension: .fractionalWidth(1), heightDimension: height
+                    )
+                )
+                group = .vertical(layoutSize: groupSize, subitems: [item])
+            }
             let section = NSCollectionLayoutSection(group: group)
             let header = NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: .init(
@@ -184,9 +237,9 @@ final class UKRivalsViewController:
             UKSongsSectionBar.pin(header)
             section.boundarySupplementaryItems = [header]
             section.supplementariesFollowContentInsets = false
-            section.interGroupSpacing = 0
+            section.interGroupSpacing = 12
             section.contentInsets = NSDirectionalEdgeInsets(
-                top: 12,
+                top: sectionTopInset,
                 leading: 0,
                 bottom: index == UKRivalsHubSection.allCases.count - 1 ? 12 : 24,
                 trailing: 0
@@ -195,29 +248,51 @@ final class UKRivalsViewController:
         }
     }
 
+    private static let sectionTopInset: CGFloat = 12
+
     private func configureCollection() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.showsVerticalScrollIndicator = true
-        collectionView.register(
-            UKRivalsSectionCell.self,
-            forCellWithReuseIdentifier: UKRivalsSectionCell.reuseIdentifier
+        collectionView.setCollectionViewLayout(
+            Self.makeCollectionLayout(
+                layoutProvider: { [weak self] in self?.ukLayout ?? .standardPhone },
+                hingeBand: { [weak self] width in self?.rivalsCardBand(width: width) }
+            ),
+            animated: false
         )
+        var reuse = UKIdentityReusePool<UKRivalsHubSection>(
+            identifierPrefix: "UKRivalsSectionCell",
+            capacity: UKRivalsHubSection.allCases.count + 1
+        )
+        let reuseBySection = Dictionary(
+            uniqueKeysWithValues: UKRivalsHubSection.allCases.map {
+                ($0, reuse.identifier(for: $0))
+            }
+        )
+        for identifier in reuse.allIdentifiers {
+            collectionView.register(
+                UKRivalsSectionCell.self,
+                forCellWithReuseIdentifier: identifier
+            )
+        }
         collectionView.register(
             UKPinnedSectionHeaderView.self,
             forSupplementaryViewOfKind: UKPinnedSectionHeaderView.kind,
             withReuseIdentifier: UKPinnedSectionHeaderView.kind
         )
         dataSource = UICollectionViewDiffableDataSource<
-            UKRivalsHubSection, UKRivalsHubSection
-        >(collectionView: collectionView) { [weak self] collection, indexPath, section in
+            UKRivalsHubSection, UKRivalsHubItem
+        >(collectionView: collectionView) { [weak self] collection, indexPath, item in
             guard let self else { return nil }
             let cell = collection.dequeueReusableCell(
-                withReuseIdentifier: UKRivalsSectionCell.reuseIdentifier,
+                withReuseIdentifier: reuseBySection[item.section]!,
                 for: indexPath
             ) as! UKRivalsSectionCell
-            if let view = sectionViews[section] { cell.host(view) }
+            if let view = sectionViews[item.section]?[item.index] {
+                cell.host(view)
+            }
             return cell
         }
         dataSource?.supplementaryViewProvider = { [weak self] collection, kind, indexPath in
@@ -234,6 +309,17 @@ final class UKRivalsViewController:
             )
             return header
         }
+    }
+
+    private func rivalsCardBand(width: CGFloat) -> HingeBand? {
+        let safe = collectionView.safeAreaLayoutGuide.layoutFrame
+        let frame = CGRect(x: safe.minX, y: safe.minY, width: width, height: safe.height)
+        return UKHinge.band(
+            in: collectionView,
+            layout: ukLayout,
+            gutter: WideColumns.spacing,
+            contentFrame: frame
+        )
     }
 
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
@@ -288,7 +374,7 @@ final class UKRivalsViewController:
             showChooseProfile()
             return
         }
-        makeQuickLinks()
+        makeQuickLinks(activationOffset: 0)
         let key = UKRivalsHubLoadKey(
             instruments: UKRivalsInstruments.visible(), rankBy: rankBy, session: session
         )
@@ -320,7 +406,6 @@ final class UKRivalsViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        prepareCardGrids()
         updatePinnedSectionClips()
     }
 
@@ -387,8 +472,19 @@ final class UKRivalsViewController:
                 if !index.isMultiple(of: 2) { collectionView.layoutIfNeeded() }
                 self.registerScrollReflowCard(pair.1)
             }
-            collectionView.layoutIfNeeded()
-            preparing = false
+            remeasureMountedCards(gate: gate, key: key)
+        }
+    }
+
+    private func remeasureMountedCards(gate: UKReloadGate, key: UKRivalsHubLoadKey) {
+        guard let dataSource else { return }
+        var snapshot = dataSource.snapshot()
+        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
+            guard let self else { return }
+            self.collectionView.layoutIfNeeded()
+            self.updatePinnedSectionClips()
+            self.preparing = false
             gate.update(key: key, isLoading: false)
         }
     }
@@ -478,7 +574,6 @@ final class UKRivalsViewController:
         for section in UKRivalsHubSection.allCases {
             sections.values(for: section).forEach(registerScrollReflowCard)
         }
-        prepareCardGrids()
     }
 
     private func registerScrollReflowCard(_ card: UIView) {
@@ -486,11 +581,46 @@ final class UKRivalsViewController:
         registerScrollReflowAnchor(identifier, view: card)
     }
 
-    private func publishSections(_ sections: [UKRivalsHubSection: UIView]) {
+    private func publishSections(_ sections: [UKRivalsHubSection: [UIView]]) {
         for section in UKRivalsHubSection.allCases {
-            guard let view = sections[section] else { continue }
+            guard let view = sections[section]?.first else { continue }
             registerQuickLink(section.quickLink, view: view)
         }
+    }
+
+    override func quickLinkFrame(
+        for section: QuickLinkSection, view: UIView
+    ) -> CGRect? {
+        guard let hubSection = UKRivalsHubSection.allCases.first(where: {
+            $0.identifier == section.id
+        }) else {
+            return super.quickLinkFrame(for: section, view: view)
+        }
+        return Self.navigationHeaderFrame(in: collectionView, for: hubSection)
+            ?? super.quickLinkFrame(for: section, view: view)
+    }
+
+    /// The unpinned frame for a retained section, including sections whose item is offscreen.
+    static func navigationHeaderFrame(
+        in collectionView: UICollectionView,
+        for section: UKRivalsHubSection
+    ) -> CGRect? {
+        let path = IndexPath(item: 0, section: section.rawValue)
+        guard let header = collectionView.layoutAttributesForSupplementaryElement(
+            ofKind: UKPinnedSectionHeaderView.kind, at: path
+        ), let firstRow = collectionView.layoutAttributesForItem(at: path) else {
+            return nil
+        }
+        let liveHeader = collectionView.supplementaryView(
+            forElementKind: UKPinnedSectionHeaderView.kind, at: path
+        )
+        let height = liveHeader.map { $0.bounds.height } ?? header.size.height
+        return SongsScrollChrome.unpinnedHeaderFrame(
+            headerFrame: header.frame,
+            firstRowFrame: firstRow.frame,
+            rowTopInset: sectionTopInset,
+            headerHeight: height
+        )
     }
 
     private func enter(_ view: UIView, at index: Int) {
@@ -503,7 +633,7 @@ final class UKRivalsViewController:
         fadeIndex: Int,
         leading: [UIView] = [],
         emptyMessage: String
-    ) -> UIView {
+    ) -> [UIView] {
         var views: [UIView] = []
         for (offset, control) in leading.enumerated() {
             enter(control, at: fadeIndex + 1 + offset)
@@ -518,37 +648,24 @@ final class UKRivalsViewController:
             for (offset, card) in cards.enumerated() {
                 enter(card, at: contentIndex + offset)
             }
-            views.append(cardGrid(cards))
+            views += cards
         }
-        return UKProfileSection(views, spacing: 12)
-    }
-
-    private func cardGrid(_ cards: [UIView]) -> UKProfileColumnGrid {
-        let grid = UKProfileColumnGrid(columns: .readablePair, spacing: WideColumns.spacing, rowSpacing: 12)
-        grid.cellFits = { _, _, traits in
-            !traits.preferredContentSizeCategory.isAccessibilityCategory
-        }
-        grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
-        grid.setCells(cards)
-        return grid
-    }
-
-    private func prepareCardGrids() {
-        let width = pageColumnWidth
-        guard width > 0 else { return }
-        sectionViews.values.forEach { $0.ukPrepare(width: width) }
+        return views
     }
 
     private func applySections() {
         var snapshot = NSDiffableDataSourceSnapshot<
-            UKRivalsHubSection, UKRivalsHubSection
+            UKRivalsHubSection, UKRivalsHubItem
         >()
         if !sectionViews.isEmpty {
             snapshot.appendSections(UKRivalsHubSection.allCases)
             for section in UKRivalsHubSection.allCases {
-                snapshot.appendItems([section], toSection: section)
+                let items = sectionViews[section, default: []].indices.map {
+                    UKRivalsHubItem(section: section, index: $0)
+                }
+                snapshot.appendItems(items, toSection: section)
             }
-            snapshot.reconfigureItems(UKRivalsHubSection.allCases)
+            snapshot.reconfigureItems(snapshot.itemIdentifiers)
         }
         dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
             self?.collectionView.layoutIfNeeded()

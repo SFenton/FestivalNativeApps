@@ -678,16 +678,7 @@ extension UIView {
     /// - Parameter horizontal: Leading and trailing padding.
     /// - Returns: The holder.
     func ukPadded(horizontal: CGFloat = 16) -> UIView {
-        let holder = UIView()
-        holder.translatesAutoresizingMaskIntoConstraints = false
-        translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(self)
-        NSLayoutConstraint.activate([
-            leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: horizontal),
-            trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -horizontal),
-            topAnchor.constraint(equalTo: holder.topAnchor), bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-        ])
-        return holder
+        UKRivalsPaddedView(self, horizontal: horizontal)
     }
 
     /// Pins this view to all four edges of `other`.
@@ -699,6 +690,77 @@ extension UIView {
             leadingAnchor.constraint(equalTo: other.leadingAnchor), trailingAnchor.constraint(equalTo: other.trailingAnchor),
             topAnchor.constraint(equalTo: other.topAnchor), bottomAnchor.constraint(equalTo: other.bottomAnchor),
         ])
+    }
+}
+
+/// Side-padded Rivals content whose retained card measurement includes nested rows.
+private final class UKRivalsPaddedView: UIView {
+    private let content: UIView
+    private let horizontal: CGFloat
+
+    init(_ content: UIView, horizontal: CGFloat) {
+        self.content = content
+        self.horizontal = horizontal
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontal),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontal),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Fits the child at the width left inside the native Rivals row margin.
+    func fittedHeight(at width: CGFloat) -> CGFloat {
+        UKRivalsCardFitting.height(
+            of: content, width: max(0, width - horizontal * 2)
+        )
+    }
+}
+
+/// Exact fitting for Rivals' retained cards and their collection-owned slot containers.
+@MainActor
+enum UKRivalsCardFitting {
+    /// Returns the natural card height without compressing its grouped rows.
+    static func height(of view: UIView, width: CGFloat) -> CGFloat {
+        if let padded = view as? UKRivalsPaddedView {
+            return padded.fittedHeight(at: width)
+        }
+        if let group = view as? UKGroupSectionView {
+            return group.fittedHeight(at: width)
+        }
+        if let stack = view as? UIStackView, !stack.arrangedSubviews.isEmpty {
+            let visible = stack.arrangedSubviews.filter { !$0.isHidden }
+            let childWidths: [CGFloat]
+            if stack.axis == .horizontal, visible.count > 1 {
+                let available = max(
+                    0, width - stack.spacing * CGFloat(visible.count - 1)
+                )
+                childWidths = Array(repeating: available / CGFloat(visible.count), count: visible.count)
+            } else {
+                childWidths = Array(repeating: width, count: visible.count)
+            }
+            let heights = zip(visible, childWidths).map {
+                height(of: $0.0, width: $0.1)
+            }
+            if stack.axis == .horizontal {
+                return ceil(heights.max() ?? 0)
+            }
+            return ceil(
+                heights.reduce(0, +)
+                + stack.spacing * CGFloat(max(0, visible.count - 1))
+            )
+        }
+        if view.subviews.count == 1 {
+            return height(of: view.subviews[0], width: width)
+        }
+        return UKSelfSizing.fittingHeight(of: view, width: width)
     }
 }
 #endif
