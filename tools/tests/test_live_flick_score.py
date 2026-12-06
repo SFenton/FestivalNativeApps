@@ -2097,6 +2097,98 @@ class LiveFlickScoreTests(unittest.TestCase):
             rendered,
         )
 
+    def test_initial_zero_travel_after_no_op_reset_is_counted_warmup(self):
+        write_capture(self.directory, resets=(1,))
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        document["resets"][0].update({
+            "from_offset_pt": -70,
+            "to_offset_pt": -70,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["excluded_warmup_count"], 1)
+        self.assertEqual(report["excluded_warmup_gestures"], [1])
+        self.assertEqual(report["gestures"][0]["issues"], [])
+        self.assertEqual(
+            report["gestures"][0]["exclusion"],
+            "pre-ready-zero-travel-warmup",
+        )
+        self.assertEqual(report["pooled"]["contact"]["interval_count"], 355)
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn(
+            "Excluded pre-readiness warm-up: `1` (gestures=[1])",
+            markdown.read_text(),
+        )
+
+    def test_warmup_exclusion_does_not_relax_contact_sample_gate(self):
+        write_capture(self.directory, gesture_count=1, resets=(1,))
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        document["resets"][0].update({
+            "from_offset_pt": -70,
+            "to_offset_pt": -70,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["pooled"]["contact"]["interval_count"], 0)
+        self.assertEqual(report["excluded_warmup_count"], 1)
+
+    def test_zero_travel_without_the_no_op_reset_remains_inconclusive(self):
+        write_capture(self.directory)
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertIn("contact-direction-mismatch", report["gestures"][0]["issues"])
+        self.assertNotIn("excluded_warmup_count", report)
+
     def test_driver_reset_timeout_is_report_only_and_attributed_per_gesture(self):
         write_capture(self.directory, reset_wait_timeouts=(2,))
 
@@ -2121,6 +2213,28 @@ class LiveFlickScoreTests(unittest.TestCase):
             "| 2 | `PerfDriverResetWaitTimeout` | -6.000 | 2001 | - | - | 1 |",
             markdown.read_text(),
         )
+
+    def test_driver_readiness_timeout_is_named_and_does_not_grade(self):
+        self.directory.joinpath("capture-metadata.json").write_text(json.dumps({
+            "surface": "songs-filter-sub:year",
+        }))
+        self.directory.joinpath("perf-readiness.json").write_text(json.dumps([{
+            "time_ns": 45_000_000_000,
+            "kind": "readiness-timeout",
+            "page": 29,
+            "stage": "content",
+            "waited_ms": 45_000,
+        }]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["page"], "songs-filter-sub")
+        self.assertEqual(report["driver_failure"], "readiness-timeout")
+        self.assertEqual(report["readiness"]["stage"], "content")
+        self.assertEqual(report["issues"], [
+            "driver-readiness-timeout:content",
+        ])
 
     def test_driver_range_prime_is_report_only_and_rendered_per_plan(self):
         write_capture(self.directory, range_prime=True)

@@ -39,6 +39,19 @@ PERF_RESET_MARKERS = {"PerfDriverReset": "reset"}
 PERF_RESET_TIMEOUT_MARKERS = {"PerfDriverResetWaitTimeout": "reset-wait-timeout"}
 PERF_RANGE_PRIME_MARKERS = {"PerfRangePrimed": "range-primed"}
 PERF_TRANSITION_MARKERS = {"PerfTransition": "transition"}
+PERF_READINESS_MARKERS = {
+    "PerfDriverReadinessSatisfied": "readiness-satisfied",
+    "PerfDriverReadinessTimeout": "readiness-timeout",
+}
+PERF_READINESS_STAGES = {
+    1: "presentation",
+    2: "target",
+    3: "topmost",
+    4: "layout",
+    5: "content",
+    6: "range",
+    7: "stable",
+}
 PERF_SUGGESTIONS_LOADING_MARKERS = {
     "PerfDeepForwardRangeWaitSatisfied": "range-wait-satisfied",
     "PerfDeepForwardRangeWaitTimeout": "range-wait-timeout",
@@ -314,6 +327,56 @@ def named_perf_events(raw, pid, expected_image):
     values.sort(key=lambda value: value["time_ns"])
     require(values and [item["kind"] for item in values] == ["ready", "complete"],
             "In-app perf driver did not emit one ordered ready/complete pair.")
+    return values
+
+
+def named_perf_readiness_events(raw, pid, expected_image):
+    """Parse bounded readiness progress and timeout evidence from the target."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_READINESS_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event",
+                "Invalid in-app perf readiness marker.")
+        require(image == expected_image.upper(),
+                "In-app perf readiness marker image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        kind = PERF_READINESS_MARKERS[fields["name"].text]
+        if kind == "readiness-satisfied":
+            match = re.fullmatch(
+                r"page=(\d+) waited_ms=(\d+(?:,\d{3})*) scrollable=([01])",
+                message,
+            )
+            require(match, "Invalid in-app perf readiness-satisfied marker.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                "page": int(match[1]),
+                "waited_ms": int(match[2].replace(",", "")),
+                "scrollable": match[3] == "1",
+            })
+        else:
+            match = re.fullmatch(
+                r"page=(\d+) stage=([1-7]) waited_ms=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid in-app perf readiness-timeout marker.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                "page": int(match[1]),
+                "stage": PERF_READINESS_STAGES[int(match[2])],
+                "waited_ms": int(match[3].replace(",", "")),
+            })
+    values.sort(key=lambda value: value["time_ns"])
+    timeouts = [
+        value for value in values if value["kind"] == "readiness-timeout"
+    ]
+    require(len(timeouts) <= 1, "In-app perf readiness timed out more than once.")
+    require(
+        not timeouts or timeouts[-1] is values[-1],
+        "In-app perf readiness continued after timeout.",
+    )
     return values
 
 
@@ -1301,6 +1364,8 @@ def inapp_record(
         require(recorder.returncode == 0, "In-app Instruments launch did not finalize.")
     if screenshot_before is not None:
         require(screenshot_before.is_file(), "Missing before screenshot.")
+    if screenshot_after is not None:
+        require(screenshot_after.is_file(), "Missing after screenshot.")
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
     process = toc.find("./run/info/target/process")
@@ -1333,33 +1398,72 @@ def inapp_record(
         _write_new_bytes(artifact_directory / "os-signpost.xml", raw)
     image_uuids = set()
     events = named_events(raw, pid, image_uuids)
-    if plan["workload"] in TRANSITION_WORKLOADS:
-        transitions, _ = named_perf_transitions(
-            raw, pid, expected_marker_uuid, expected_count=plan["action_count"]
-        )
+    readiness = named_perf_readiness_events(raw, pid, expected_marker_uuid)
+    timeout = next(
+        (value for value in readiness
+         if value["kind"] == "readiness-timeout"),
+        None,
+    )
+    if timeout is not None:
+        perf_markers = []
         page_markers = {
             "version": 5,
             "contacts": [],
             "coasts": [],
-            "transitions": transitions,
+            "transitions": [],
+        } if plan["workload"] in TRANSITION_WORKLOADS else {
+            "version": 4,
+            "contacts": [],
+            "coasts": [],
+            "boundaries": [],
+            "resets": [],
+            "reset_wait_timeouts": [],
+            "range_primes": [],
         }
+        conditions = []
+        loading = None
     else:
-        page_markers = named_page_intervals(raw, pid, expected_marker_uuid, page)
-    perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
-    receipt = named_perf_receipt(raw, pid, expected_marker_uuid, page, plan)
-    conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
-    loading = (
-        named_suggestions_loading_metrics(raw, pid, expected_marker_uuid)
-        if page == "suggestions"
-        else None
-    )
+        if plan["workload"] in TRANSITION_WORKLOADS:
+            transitions, _ = named_perf_transitions(
+                raw, pid, expected_marker_uuid,
+                expected_count=plan["action_count"],
+            )
+            page_markers = {
+                "version": 5,
+                "contacts": [],
+                "coasts": [],
+                "transitions": transitions,
+            }
+        else:
+            page_markers = named_page_intervals(
+                raw, pid, expected_marker_uuid, page
+            )
+        perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
+        receipt = named_perf_receipt(
+            raw, pid, expected_marker_uuid, page, plan
+        )
+        conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
+        loading = (
+            named_suggestions_loading_metrics(
+                raw, pid, expected_marker_uuid
+            )
+            if page == "suggestions"
+            else None
+        )
     (tmp / "live-markers.json").write_text(json.dumps(events))
     (tmp / "page-markers.json").write_text(json.dumps(page_markers))
     (tmp / "perf-markers.json").write_text(json.dumps(perf_markers))
+    (tmp / "perf-readiness.json").write_text(json.dumps(readiness))
     if artifact_directory is not None:
-        for name in ("gestures.json", "live-markers.json",
-                     "page-markers.json", "perf-markers.json",
-                     "perf-conditions.json"):
+        for name in (
+            "live-markers.json",
+            "page-markers.json",
+            "perf-markers.json",
+            "perf-readiness.json",
+        ) + (() if timeout else (
+            "gestures.json",
+            "perf-conditions.json",
+        )):
             contents = (tmp / name).read_bytes()
             _write_new_bytes(artifact_directory / name, contents)
     image_uuids.add(expected_marker_uuid.upper())
@@ -1370,12 +1474,16 @@ def inapp_record(
     require((after["url"], after["version"], after["bundleVersion"])
             == (app["url"], app["version"], app["bundleVersion"]),
             "FST installation changed during the in-app capture.")
-    from live_flick_score import score
-    scored = score(tmp)
-    require(
-        scored["slow_interval_evidence"]["commit_signposts"] == "available",
-        "In-app commit signposts were not available to the scorer.",
-    )
+    if timeout is not None:
+        from live_flick_score import readiness_timeout_score
+        scored = readiness_timeout_score(page, timeout)
+    else:
+        from live_flick_score import score
+        scored = score(tmp)
+        require(
+            scored["slow_interval_evidence"]["commit_signposts"] == "available",
+            "In-app commit signposts were not available to the scorer.",
+        )
     report = {
         "device": device_model,
         "device_udid": udid,
@@ -1388,7 +1496,8 @@ def inapp_record(
         "gesture_pattern": ",".join(step["direction"] for step in plan["gestures"]),
         "gesture_plan": plan,
         "release_velocities_pt_s": [
-            coast["release_velocity_pt_s"] for coast in page_markers["coasts"]
+            coast["release_velocity_pt_s"]
+            for coast in page_markers.get("coasts", [])
         ],
         "passive_page_evidence": None,
         "surface": page,
@@ -1400,6 +1509,7 @@ def inapp_record(
             "compare only with in-app-driver captures, not XCTest numbers."
         ),
         "conditions_at_drag_start": conditions,
+        "driver_readiness": readiness,
         **(
             {
                 "cadence_target_hz": min(
@@ -1477,6 +1587,12 @@ def save_flick_markdown(path, report, *, replace=False):
         f"{cadence.get('pooled', {}).get('stationary_hold', {}).get('slow', 0)} slow)",
         "- Masked late app frames: "
         f"`{cadence.get('pooled', {}).get('masked_late_app_frames', {}).get('count', 0)}`",
+        "- Excluded pre-readiness warm-up: "
+        f"`{cadence.get('excluded_warmup_count', 0)}` "
+        f"(gestures={cadence.get('excluded_warmup_gestures', [])})",
+        "- Driver failure: "
+        f"`{cadence.get('driver_failure', 'none')}` "
+        f"{cadence.get('readiness', {})}",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
@@ -1783,7 +1899,24 @@ def rescore_capture(directory):
     """Rebuild one aggregate report from the scoring artifacts in a capture directory."""
     directory = Path(directory)
     require(directory.is_dir(), "Capture directory does not exist.")
-    for name in RESCORE_ARTIFACTS:
+    readiness_path = directory / "perf-readiness.json"
+    readiness_timeout = False
+    if readiness_path.is_file():
+        readiness = _read_capture_json(readiness_path)
+        readiness_timeout = (
+            isinstance(readiness, list)
+            and any(
+                isinstance(value, dict)
+                and value.get("kind") == "readiness-timeout"
+                for value in readiness
+            )
+        )
+    required = (
+        ("capture-metadata.json", "perf-readiness.json")
+        if readiness_timeout
+        else RESCORE_ARTIFACTS
+    )
+    for name in required:
         plain = directory / name
         compressed = directory / (name + ".gz")
         require(

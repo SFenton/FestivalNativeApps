@@ -349,6 +349,70 @@ struct UKPerfTouchPlanTests {
         #expect(lateFrame.timedOut)
     }
 
+    @Test func pageReadinessRequiresPresentationTargetLayoutContentAndRange() {
+        var policy = UKPerfTouchReadinessPolicy(allowsNonScrollable: false)
+        let missing = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: false,
+            targetInWindow: false,
+            targetIsTopmost: false,
+            targetLaidOut: false,
+            firstContentPresent: false,
+            scrollable: false
+        )
+        #expect(policy.observe(missing) == .waiting(.presentation))
+
+        let present = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: false,
+            targetIsTopmost: false,
+            targetLaidOut: false,
+            firstContentPresent: false,
+            scrollable: false
+        )
+        #expect(policy.observe(present) == .waiting(.target))
+
+        let loaded = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: true
+        )
+        #expect(policy.observe(loaded) == .waiting(.stable))
+        #expect(policy.observe(loaded) == .ready(scrollable: true))
+    }
+
+    @Test func transitionReadinessDocumentsANonScrollablePopulatedOutcome() {
+        var policy = UKPerfTouchReadinessPolicy(allowsNonScrollable: true)
+        let state = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: false
+        )
+
+        #expect(policy.observe(state) == .waiting(.stable))
+        #expect(policy.observe(state) == .ready(scrollable: false))
+    }
+
+    @Test func pageReadinessTimeoutIsNamedAndBounded() {
+        #expect(UKPerfTouchReadinessPolicy.timeout == 45)
+        #expect(!UKPerfTouchReadinessPolicy.timedOut(
+            startedAt: 100,
+            now: 144.999
+        ))
+        #expect(UKPerfTouchReadinessPolicy.timedOut(
+            startedAt: 100,
+            now: 145
+        ))
+        #expect(
+            UKPerfTouchReadinessPolicy.Stage.content.name == "content"
+        )
+    }
+
     @Test func flickPlanDefaultsToConstantReleaseAndInterpolatesEveryFrame() throws {
         let plan = try UKPerfTouchPlan.decode(Data(
             """

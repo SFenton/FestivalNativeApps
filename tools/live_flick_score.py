@@ -1947,6 +1947,23 @@ def _legacy_boundary_proxies(
 
 def _score(directory: Path) -> dict:
     """Grade one fully exported variable-length native flick trace."""
+    readiness_path = directory / "perf-readiness.json"
+    if readiness_path.is_file():
+        readiness = _read_json(directory, "perf-readiness.json")
+        if not isinstance(readiness, list):
+            raise EvidenceError("invalid-perf-readiness")
+        timeout = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "readiness-timeout"
+            ),
+            None,
+        )
+        if timeout is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return readiness_timeout_score(page, timeout)
     receipt = _gestures(directory)
     page = receipt["page"]
     page_code = PAGES.index(page) + 1
@@ -2020,12 +2037,38 @@ def _score(directory: Path) -> dict:
             and coast["direction"] == 0
             and coast["travel"] == 0
         )
+        matching_no_op_resets = [
+            reset for reset in resets
+            if (
+                reset["gesture_index"] == gesture["index"]
+                and reset["from_offset_pt"] == reset["to_offset_pt"]
+                and reset["timed_out"] == 0
+                and 0 <= contact["start_ns"] - reset["time_ns"] <= 1_000_000_000
+            )
+        ]
+        pre_ready_warmup = (
+            gesture["index"] == 1
+            and not contact["completed"]
+            and contact["travel"] == 0
+            and bool(matching_no_op_resets)
+        )
         if (
-            (not contact["completed"] and not no_coast_boundary_stop)
-            or (coast is not None and not coast["completed"] and not boundary_stop)
+            not pre_ready_warmup
+            and (
+                (not contact["completed"] and not no_coast_boundary_stop)
+                or (
+                    coast is not None
+                    and not coast["completed"]
+                    and not boundary_stop
+                )
+            )
         ):
             gesture_issues.append("incomplete-native-interval")
-        if contact_sign != expected and not no_coast_boundary_stop:
+        if (
+            not pre_ready_warmup
+            and contact_sign != expected
+            and not no_coast_boundary_stop
+        ):
             gesture_issues.append("contact-direction-mismatch")
         if coast is not None and not boundary_stop and (
             coast["direction"] != expected or coast_sign != expected
@@ -2203,8 +2246,34 @@ def _score(directory: Path) -> dict:
                 gate_role="report-only",
             ),
         }
+        if pre_ready_warmup:
+            for name in ("contact", "fast-coast"):
+                window = windows[name]
+                window["eligible"] = True
+                window["measurement_status"] = "excluded-warm-up"
+                window["issues"] = []
+                window["_intervals_ns"] = []
+                window["hitches"] = []
+                window["over_budget_count"] = 0
+                window["interval_count"] = 0
+                window["p95_ns"] = None
+                window["p99_ns"] = None
+                window["max_ns"] = None
+                window["sample_p99_within_budget"] = None
         if swap_evidence_status == "available":
             windows["contact_raw"] = raw_contact
+            if pre_ready_warmup:
+                windows["contact_raw"]["eligible"] = True
+                windows["contact_raw"]["measurement_status"] = "excluded-warm-up"
+                windows["contact_raw"]["issues"] = []
+                windows["contact_raw"]["_intervals_ns"] = []
+                windows["contact_raw"]["hitches"] = []
+                windows["contact_raw"]["over_budget_count"] = 0
+                windows["contact_raw"]["interval_count"] = 0
+                windows["contact_raw"]["p95_ns"] = None
+                windows["contact_raw"]["p99_ns"] = None
+                windows["contact_raw"]["max_ns"] = None
+                windows["contact_raw"]["sample_p99_within_budget"] = None
         if gesture_issues:
             for window in windows.values():
                 window["eligible"] = False
@@ -2221,6 +2290,8 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        if pre_ready_warmup:
+            gesture_report["exclusion"] = "pre-ready-zero-travel-warmup"
         gesture_report["static_press_excluded"] = bool(static_press_intervals)
         gesture_report["stationary_hold_excluded"] = bool(
             stationary_hold_intervals
@@ -2519,9 +2590,21 @@ def _score(directory: Path) -> dict:
             "driver_reset_count": len(resets),
             "driver_reset_wait_timeout_count": len(reset_wait_timeouts),
             "driver_range_prime_count": len(range_primes),
+            "excluded_warmup_count": sum(
+                gesture.get("exclusion") == "pre-ready-zero-travel-warmup"
+                for gesture in scored
+            ),
+            "excluded_warmup_gestures": [
+                gesture["index"] for gesture in scored
+                if gesture.get("exclusion") == "pre-ready-zero-travel-warmup"
+            ],
         })
         assumptions.append(
             "driver range priming and scroll resets are report-only numeric diagnostics",
+        )
+        assumptions.append(
+            "one leading incomplete zero-travel contact immediately after a no-op "
+            "driver reset is a counted pre-readiness warm-up; pooled n >= 300 remains strict",
         )
     if holds:
         assumptions.append(
@@ -2600,6 +2683,53 @@ def _score(directory: Path) -> dict:
                 result["status"] = "inconclusive"
                 result["issues"].append("display-not-promotion")
     return result
+
+
+def readiness_timeout_score(page: str | None, failure: dict) -> dict:
+    """Return a named inconclusive result for a bounded driver-readiness failure."""
+    native_page = (
+        page.partition(":")[0] if isinstance(page, str) else ""
+    )
+    if native_page == "search":
+        native_page = "global-search"
+    if (
+        native_page not in PAGES
+        or not isinstance(failure, dict)
+        or failure.get("kind") != "readiness-timeout"
+        or failure.get("stage") not in {
+            "presentation", "target", "topmost", "layout",
+            "content", "range", "stable",
+        }
+        or not _integer(failure.get("waited_ms"))
+        or failure["waited_ms"] < 0
+        or not _integer(failure.get("page"))
+        or failure["page"] < 1
+        or failure["page"] > len(PAGES)
+    ):
+        raise EvidenceError("invalid-readiness-timeout")
+    return {
+        "status": "inconclusive",
+        "page": native_page,
+        "page_code": PAGES.index(native_page) + 1,
+        "gesture_count": 0,
+        "driver_failure": "readiness-timeout",
+        "readiness": {
+            "stage": failure["stage"],
+            "waited_ms": failure["waited_ms"],
+            "marker_page_code": failure["page"],
+        },
+        "gestures": [],
+        "pooled": {},
+        "issues": [f"driver-readiness-timeout:{failure['stage']}"],
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "not-applicable",
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "readiness timeouts stop before touch injection and do not grade frame intervals",
+        ],
+    }
 
 
 def _score_transitions(directory: Path, page: str) -> dict:

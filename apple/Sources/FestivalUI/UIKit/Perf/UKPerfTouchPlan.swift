@@ -311,6 +311,98 @@ struct UKPerfTouchScrollSettlePolicy {
     }
 }
 
+/// The bounded readiness contract for a perf target after presentation or navigation.
+struct UKPerfTouchReadinessPolicy {
+    static let timeout: TimeInterval = 45
+    static let requiredStablePasses = 2
+
+    enum Stage: Int, Sendable {
+        case presentation = 1
+        case target
+        case topmost
+        case layout
+        case content
+        case range
+        case stable
+
+        var name: String {
+            switch self {
+            case .presentation: "presentation"
+            case .target: "target"
+            case .topmost: "topmost"
+            case .layout: "layout"
+            case .content: "content"
+            case .range: "range"
+            case .stable: "stable"
+            }
+        }
+    }
+
+    struct State: Equatable, Sendable {
+        let presentationComplete: Bool
+        let targetInWindow: Bool
+        let targetIsTopmost: Bool
+        let targetLaidOut: Bool
+        let firstContentPresent: Bool
+        let scrollable: Bool
+    }
+
+    enum Decision: Equatable, Sendable {
+        case waiting(Stage)
+        case ready(scrollable: Bool)
+    }
+
+    private let allowsNonScrollable: Bool
+    private var stablePasses = 0
+
+    init(allowsNonScrollable: Bool) {
+        self.allowsNonScrollable = allowsNonScrollable
+    }
+
+    /// Advances the readiness contract by one layout/display pass.
+    ///
+    /// - Parameter state: The latest target observations on the main thread.
+    /// - Returns: The named blocking stage or a stable ready result.
+    mutating func observe(_ state: State) -> Decision {
+        let blockingStage: Stage?
+        if !state.presentationComplete {
+            blockingStage = .presentation
+        } else if !state.targetInWindow {
+            blockingStage = .target
+        } else if !state.targetIsTopmost {
+            blockingStage = .topmost
+        } else if !state.targetLaidOut {
+            blockingStage = .layout
+        } else if !state.firstContentPresent {
+            blockingStage = .content
+        } else if !state.scrollable && !allowsNonScrollable {
+            blockingStage = .range
+        } else {
+            blockingStage = nil
+        }
+
+        if let blockingStage {
+            stablePasses = 0
+            return .waiting(blockingStage)
+        }
+        stablePasses += 1
+        guard stablePasses >= Self.requiredStablePasses else {
+            return .waiting(.stable)
+        }
+        return .ready(scrollable: state.scrollable)
+    }
+
+    /// Reports whether a readiness wait has exceeded its bounded deadline.
+    ///
+    /// - Parameters:
+    ///   - startedAt: Monotonic start time.
+    ///   - now: Current monotonic time.
+    /// - Returns: `true` only when the fixed timeout has elapsed.
+    static func timedOut(startedAt: TimeInterval, now: TimeInterval) -> Bool {
+        now >= startedAt + timeout
+    }
+}
+
 /// Velocity progression over the moving portion of a synthetic touch.
 enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
     case constant

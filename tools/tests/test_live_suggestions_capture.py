@@ -407,6 +407,9 @@ class ReportTests(unittest.TestCase):
                 patch.object(capture, "check_target", return_value=run),
                 patch.object(capture, "named_events", return_value=[]),
                 patch.object(
+                    capture, "named_perf_readiness_events", return_value=[]
+                ),
+                patch.object(
                     capture,
                     "named_page_intervals",
                     return_value={"coasts": []},
@@ -776,6 +779,55 @@ class MarkerTests(unittest.TestCase):
                     and gesture["end_y"] == 0.25
                     for gesture in plan["gestures"][::2]
                 ))
+
+    def test_driver_readiness_markers_classify_a_bounded_timeout(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(
+                ET.SubElement(node.find("schema"), "col"), "mnemonic"
+            ).text = col
+        for stamp, name, message in (
+            (
+                "10",
+                "PerfDriverReadinessSatisfied",
+                "page=26 waited_ms=350 scrollable=0",
+            ),
+            (
+                "45000000000",
+                "PerfDriverReadinessTimeout",
+                "page=23 stage=5 waited_ms=45,000",
+            ),
+        ):
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{message}</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+
+        parsed = capture.named_perf_readiness_events(
+            ET.tostring(root), 12, image
+        )
+
+        self.assertEqual(parsed, [{
+            "time_ns": 10,
+            "kind": "readiness-satisfied",
+            "page": 26,
+            "waited_ms": 350,
+            "scrollable": False,
+        }, {
+            "time_ns": 45_000_000_000,
+            "kind": "readiness-timeout",
+            "page": 23,
+            "stage": "content",
+            "waited_ms": 45_000,
+        }])
 
     def page_export(
         self,

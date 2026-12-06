@@ -94,6 +94,13 @@ struct UKPerfTouchPage {
     let destination: Destination
     let primesSelfSizingRange: Bool
 
+    private var isPresentationHosted: Bool {
+        switch destination {
+        case .notifications, .sheet: true
+        default: false
+        }
+    }
+
     init(
         name: String,
         observedPage: UKObservedScrollPage,
@@ -328,18 +335,16 @@ struct UKPerfTouchPage {
         scrollIdentifier: String,
         on root: UKRootViewController
     ) async throws {
-        let deadline = CACurrentMediaTime() + 45
-        while CACurrentMediaTime() < deadline {
-            if let window = root.view.window {
-                let host = UKPerfTouchPage(
-                    name: "host", observedPage: observedPage,
-                    scrollIdentifier: scrollIdentifier, destination: .section(.songs)
-                )
-                if host.scroll(in: window) != nil { return }
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        throw UKPerfTouchError("timed out waiting for \(name)'s host content")
+        let host = UKPerfTouchPage(
+            name: name,
+            observedPage: observedPage,
+            scrollIdentifier: scrollIdentifier,
+            destination: .section(.songs)
+        )
+        _ = try await host.readyScroll(
+            on: root,
+            allowsNonScrollable: false
+        )
     }
 
     private func waitForScroll(
@@ -348,24 +353,16 @@ struct UKPerfTouchPage {
         on root: UKRootViewController,
         requireScrollable: Bool
     ) async throws -> UIScrollView {
-        let deadline = CACurrentMediaTime() + 45
-        while CACurrentMediaTime() < deadline {
-            if let window = root.view.window {
-                let page = UKPerfTouchPage(
-                    name: "transition-host",
-                    observedPage: observedPage,
-                    scrollIdentifier: scrollIdentifier,
-                    destination: .section(.songs)
-                )
-                if let scroll = page.scroll(
-                    in: window, requireScrollable: requireScrollable
-                ) {
-                    return scroll
-                }
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        throw UKPerfTouchError("timed out waiting for \(name)'s scroll content")
+        let page = UKPerfTouchPage(
+            name: name,
+            observedPage: observedPage,
+            scrollIdentifier: scrollIdentifier,
+            destination: destination
+        )
+        return try await page.readyScroll(
+            on: root,
+            allowsNonScrollable: !requireScrollable
+        )
     }
 
     private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
@@ -378,6 +375,17 @@ struct UKPerfTouchPage {
     }
 
     func scroll(in window: UIWindow, requireScrollable: Bool = true) -> UIScrollView? {
+        guard let scroll = candidateScroll(in: window),
+              let controller = Self.controller(owning: scroll),
+              observedPage.hasProof(
+                  scroll, in: controller, requireScrollable: requireScrollable
+              ) else {
+            return nil
+        }
+        return scroll
+    }
+
+    private func candidateScroll(in window: UIWindow) -> UIScrollView? {
         var pending = [window as UIView]
         var index = 0
         while index < pending.count, pending.count < 4_096 {
@@ -387,15 +395,135 @@ struct UKPerfTouchPage {
             if let scroll = view as? UIScrollView,
                scrollIdentifier.map({ scroll.accessibilityIdentifier == $0 }) ?? true,
                let controller = Self.controller(owning: scroll),
-               UKObservedScrollPage.resolve(type(of: controller), route: controller.ukRoute) == observedPage,
-               observedPage.hasProof(
-                   scroll, in: controller, requireScrollable: requireScrollable
-               ) {
+               UKObservedScrollPage.resolve(
+                   type(of: controller), route: controller.ukRoute
+               ) == observedPage {
                 return scroll
             }
             pending.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    /// Waits for the complete presented page, layout, initial rows and scroll range.
+    ///
+    /// - Parameters:
+    ///   - root: Active UIKit root.
+    ///   - allowsNonScrollable: Whether a populated transition-only sheet may have no vertical range.
+    /// - Returns: The stable, target-owned scroll view.
+    /// - Throws: `UKPerfTouchError` after emitting a named readiness timeout marker.
+    func readyScroll(
+        on root: UKRootViewController,
+        allowsNonScrollable: Bool
+    ) async throws -> UIScrollView {
+        let started = CACurrentMediaTime()
+        var policy = UKPerfTouchReadinessPolicy(
+            allowsNonScrollable: allowsNonScrollable
+        )
+        var lastStage = UKPerfTouchReadinessPolicy.Stage.presentation
+
+        repeat {
+            let presentationComplete: Bool
+            if isPresentationHosted {
+                if let presented = root.presentedViewController {
+                    presentationComplete = presented.viewIfLoaded?.window != nil
+                        && !presented.isBeingPresented
+                        && !presented.isBeingDismissed
+                        && presented.transitionCoordinator == nil
+                } else {
+                    presentationComplete = false
+                }
+            } else {
+                presentationComplete = true
+            }
+
+            let keyWindow = UIApplication.shared.windows.first(where: \.isKeyWindow)
+            let scroll = keyWindow.flatMap(candidateScroll)
+            if let scroll {
+                scroll.window?.layoutIfNeeded()
+                scroll.superview?.layoutIfNeeded()
+                scroll.layoutIfNeeded()
+            }
+            let controller = scroll.flatMap(Self.controller)
+            let navigation = controller?.navigationController
+            let targetIsTopmost = controller.map { owner in
+                navigation.map { $0.topViewController === owner } ?? true
+            } ?? false
+            let targetTransitionComplete = controller?.transitionCoordinator == nil
+                && navigation?.transitionCoordinator == nil
+            let targetLaidOut = scroll.map {
+                !$0.bounds.isEmpty
+                    && $0.bounds.width > 0
+                    && $0.bounds.height > 0
+                    && $0.contentSize.width.isFinite
+                    && $0.contentSize.height.isFinite
+            } ?? false
+            let firstContentPresent = scroll.flatMap { scroll in
+                controller.map {
+                    observedPage.hasProof(
+                        scroll,
+                        in: $0,
+                        requireScrollable: false
+                    )
+                }
+            } ?? false
+            let range = scroll.map { scrollOffsetReadinessRange($0) }
+            let state = UKPerfTouchReadinessPolicy.State(
+                presentationComplete: presentationComplete,
+                targetInWindow: scroll?.window === keyWindow
+                    && scroll?.window?.isKeyWindow == true,
+                targetIsTopmost: targetIsTopmost && targetTransitionComplete,
+                targetLaidOut: targetLaidOut,
+                firstContentPresent: firstContentPresent,
+                scrollable: range.map { $0.maximum > $0.minimum + 1 } ?? false
+            )
+
+            switch policy.observe(state) {
+            case let .ready(scrollable):
+                guard let scroll else {
+                    preconditionFailure("ready target had no scroll view")
+                }
+                UKPerfTouchTrace.readinessSatisfied(
+                    page: observedPage.rawValue,
+                    waitedMilliseconds: Int(
+                        ((CACurrentMediaTime() - started) * 1_000).rounded()
+                    ),
+                    scrollable: scrollable
+                )
+                return scroll
+            case let .waiting(stage):
+                lastStage = stage
+            }
+            if UKPerfTouchReadinessPolicy.timedOut(
+                startedAt: started,
+                now: CACurrentMediaTime()
+            ) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        } while true
+
+        let waitedMilliseconds = Int(
+            ((CACurrentMediaTime() - started) * 1_000).rounded()
+        )
+        UKPerfTouchTrace.readinessTimedOut(
+            page: observedPage.rawValue,
+            stage: lastStage,
+            waitedMilliseconds: waitedMilliseconds
+        )
+        throw UKPerfTouchError(
+            "readiness-timeout page=\(name) stage=\(lastStage.name) "
+                + "waited_ms=\(waitedMilliseconds)"
+        )
+    }
+
+    private func scrollOffsetReadinessRange(
+        _ scroll: UIScrollView
+    ) -> (minimum: CGFloat, maximum: CGFloat) {
+        let inset = scroll.adjustedContentInset
+        let minimum = -inset.top
+        let maximum = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        return (minimum, maximum)
     }
 
     func canExtendContent(for scroll: UIScrollView) -> Bool {
@@ -438,7 +566,7 @@ private final class UKPerfTouchRun {
                 try await execute()
             } catch {
                 UKPerfTouchTrace.fail("\(error)")
-                exit(EX_SOFTWARE)
+                await holdForInstrumentsCapture()
             }
         }
     }
@@ -465,10 +593,11 @@ private final class UKPerfTouchRun {
                 line: "FST_PERF_READY page=\(page.name)"
             )
             try await runTransitionPlan(on: root)
+            await holdForInstrumentsCapture()
             return
         }
         try await page.open(on: root)
-        let scroll = try await readyScroll(timeout: 45)
+        let scroll = try await readyScroll()
         if page.primesSelfSizingRange {
             primeSelfSizingRange(on: scroll)
         }
@@ -540,7 +669,7 @@ private final class UKPerfTouchRun {
             "PerfPlanComplete",
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
-        exit(EXIT_SUCCESS)
+        await holdForInstrumentsCapture()
     }
 
     private func runTransitionPlan(on root: UKRootViewController) async throws {
@@ -551,7 +680,7 @@ private final class UKPerfTouchRun {
         }
         if plan.workload == .toggleCycle {
             try await page.open(on: root)
-            _ = try await readyScroll(timeout: 45)
+            _ = try await readyScroll()
         }
         var conditions: [UKPerfTouchCondition] = []
         for index in 1...plan.actionCount {
@@ -563,7 +692,7 @@ private final class UKPerfTouchRun {
             switch plan.workload {
             case .sheetCycle:
                 try await page.open(on: root)
-                let scroll = try await readyScroll(timeout: 45)
+                let scroll = try await readyScroll()
                 try await settleTransition(of: scroll, on: root)
                 try await dismissPresentation(on: root)
             case .subpageCycle:
@@ -572,11 +701,11 @@ private final class UKPerfTouchRun {
                     preconditionFailure("subpage-cycle requires a named Songs Filter sub-page")
                 }
                 try page.pushSongsFilterSubpage(identifier, on: root)
-                let scroll = try await readyScroll(timeout: 45)
+                let scroll = try await readyScroll()
                 try await settleSubpageTransition(of: scroll)
                 try await popSubpage(on: root)
             case .toggleCycle:
-                let scroll = try await readyScroll(timeout: 45)
+                let scroll = try await readyScroll()
                 guard let identifier = plan.control,
                       let control = Self.findControl(identifier, in: scroll.window) else {
                     throw UKPerfTouchError("toggle-cycle could not find control \(plan.control ?? "")")
@@ -607,7 +736,6 @@ private final class UKPerfTouchRun {
             "PerfPlanComplete",
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) actions=\(plan.actionCount)"
         )
-        exit(EXIT_SUCCESS)
     }
 
     private func settleTransition(of scroll: UIScrollView, on root: UKRootViewController) async throws {
@@ -919,16 +1047,24 @@ private final class UKPerfTouchRun {
         return (minimum, maximum)
     }
 
-    private func readyScroll(timeout: TimeInterval) async throws -> UIScrollView {
-        let deadline = CACurrentMediaTime() + timeout
-        repeat {
-            if let window = UIApplication.shared.windows.first(where: \.isKeyWindow),
-               let scroll = page.scroll(in: window, requireScrollable: !plan.workload.isTransition) {
-                return scroll
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        } while CACurrentMediaTime() < deadline
-        throw UKPerfTouchError("page \(page.name) did not expose readable populated scroll content")
+    private func readyScroll() async throws -> UIScrollView {
+        try await page.readyScroll(
+            on: try rootValue(),
+            allowsNonScrollable: plan.workload.isTransition
+        )
+    }
+
+    private func rootValue() throws -> UKRootViewController {
+        guard let root else {
+            throw UKPerfTouchError("root disappeared during readiness")
+        }
+        return root
+    }
+
+    private func holdForInstrumentsCapture() async {
+        while true {
+            try? await Task.sleep(for: .seconds(60))
+        }
     }
 
     private func readyRoot(timeout: TimeInterval) async throws -> UKRootViewController {
@@ -1626,6 +1762,46 @@ enum UKPerfTouchTrace {
         write(
             "FST_PERF_RANGE_PRIMED perf-range-primed index=\(index) "
                 + "before=\(before) after=\(after)"
+        )
+    }
+
+    @MainActor
+    static func readinessSatisfied(
+        page: Int32,
+        waitedMilliseconds: Int,
+        scrollable: Bool
+    ) {
+        let waited = Int32(clamping: waitedMilliseconds)
+        os_signpost(
+            .event, log: log, name: "PerfDriverReadinessSatisfied",
+            "page=%{public}d waited_ms=%{public}d scrollable=%{public}d",
+            page,
+            waited,
+            scrollable ? Int32(1) : Int32(0)
+        )
+        write(
+            "FST_PERF_DRIVER_READINESS_SATISFIED page=\(page) "
+                + "waited_ms=\(waitedMilliseconds) scrollable=\(scrollable ? 1 : 0)"
+        )
+    }
+
+    @MainActor
+    static func readinessTimedOut(
+        page: Int32,
+        stage: UKPerfTouchReadinessPolicy.Stage,
+        waitedMilliseconds: Int
+    ) {
+        let waited = Int32(clamping: waitedMilliseconds)
+        os_signpost(
+            .event, log: log, name: "PerfDriverReadinessTimeout",
+            "page=%{public}d stage=%{public}d waited_ms=%{public}d",
+            page,
+            Int32(stage.rawValue),
+            waited
+        )
+        write(
+            "FST_PERF_DRIVER_READINESS_TIMEOUT page=\(page) "
+                + "stage=\(stage.name) waited_ms=\(waitedMilliseconds)"
         )
     }
 
