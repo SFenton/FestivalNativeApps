@@ -399,9 +399,15 @@ class UKModalListViewController:
             collection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         ukRegisterScrollReflow(collection, source: self)
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.formBuild)
+        #endif
         build()
         installDataSource()
         applySnapshot(animatingDifferences: false)
+        #if DEBUG
+        UIKitLayoutCostProbe.end(measurement)
+        #endif
         edgeSettings = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
             UKModalPinnedRows.update(in: collection)
