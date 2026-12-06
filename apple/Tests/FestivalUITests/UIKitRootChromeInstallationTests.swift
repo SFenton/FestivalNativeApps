@@ -1,6 +1,7 @@
 #if os(iOS)
 import CoreGraphics
 import FestivalCore
+import FestivalDesign
 import SwiftUI
 import Testing
 import UIKit
@@ -271,6 +272,38 @@ struct UIKitDrawerMotionPolicyTests {
         if #available(iOS 26.0, *) {
             #expect(button.configuration?.cornerStyle == .capsule)
         }
+    }
+
+    @Test("Deselect is a smaller neutral pill inside an unchanged 44 pt target")
+    func deselectIsSecondaryWithFullHitTarget() throws {
+        let actions = TestUKChromeActions(layout: .standardPhone)
+        let drawer = UKDrawerViewController(
+            session: actions.chromeSession, layout: { actions.chromeLayout }, visibleSections: [.songs],
+            hideShop: false, selected: .songs, topRoute: nil, showsSearch: false, searchActive: false,
+            closesOnEscape: false, footerScrolls: false, slides: false,
+            onIntent: { _ in }, onClose: {}, onReopen: {}, onDismissed: {}
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = drawer
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        drawer.view.layoutIfNeeded()
+        let deselect = try #require(descendants(of: drawer.view)
+            .compactMap { $0 as? UIButton }
+            .first { $0.accessibilityIdentifier == "fst.shell.drawer.deselect-profile" })
+        let profile = try #require(descendants(of: drawer.view)
+            .first { $0.accessibilityIdentifier == "fst.shell.drawer.view-profile" })
+        let configuration = try #require(deselect.configuration)
+        let visibleHeight = deselect.bounds.height
+            - configuration.background.backgroundInsets.top
+            - configuration.background.backgroundInsets.bottom
+
+        #expect(deselect.accessibilityLabel == "Deselect Profile")
+        #expect(deselect.bounds.width >= 44 && deselect.bounds.height >= 44)
+        #expect(visibleHeight < deselect.bounds.height)
+        #expect(visibleHeight <= profile.bounds.height)
+        #expect(configuration.baseBackgroundColor != BrandUIColors.statusRed)
+        #expect(deselect.titleLabel?.adjustsFontForContentSizeCategory == true)
     }
 
     @Test("An opening layout pass cannot reveal the panel before the scrim", arguments: [true, false])

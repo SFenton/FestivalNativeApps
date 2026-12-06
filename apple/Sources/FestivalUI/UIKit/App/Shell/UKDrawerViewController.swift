@@ -4,6 +4,53 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+// MARK: - Drawer pill button
+
+/// A visually small secondary action centred in a 44 pt target.
+private final class UKDrawerPillButton: UIButton {
+    init() {
+        super.init(frame: .zero)
+        var configuration = UIButton.Configuration.gray()
+        configuration.title = "Deselect"
+        configuration.baseForegroundColor = BrandUIColors.textPrimary
+        configuration.buttonSize = .small
+        configuration.cornerStyle = .fixed
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UKFont.font(.subheadline, weight: .semibold)
+            return attributes
+        }
+        self.configuration = configuration
+        titleLabel?.adjustsFontForContentSizeCategory = true
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard var configuration else { return }
+        let pillHeight = min(bounds.height, (titleLabel?.intrinsicContentSize.height ?? 0) + 12)
+        let verticalInset = max(0, (bounds.height - pillHeight) / 2)
+        let insets = NSDirectionalEdgeInsets(
+            top: verticalInset, leading: 0, bottom: verticalInset, trailing: 0
+        )
+        let cornerRadius = pillHeight / 2
+        guard abs(configuration.background.backgroundInsets.top - insets.top) > 0.5
+                || abs(configuration.background.backgroundInsets.bottom - insets.bottom) > 0.5
+                || abs(configuration.background.cornerRadius - cornerRadius) > 0.5 else {
+            return
+        }
+        configuration.background.backgroundInsets = insets
+        configuration.background.cornerRadius = cornerRadius
+        self.configuration = configuration
+    }
+}
+
 // MARK: - Drawer
 
 /// The leading slide-over navigation panel (iPhone drawer, iPad and iPhone Duo flyout) on
@@ -382,16 +429,9 @@ final class UKDrawerViewController: UIViewController {
         name.addAction(UIAction { [weak self] _ in
             self?.onIntent(.push(.player(accountId: player.accountId, displayName: player.displayName)))
         }, for: .touchUpInside)
-        var configuration = UIButton.Configuration.filled()
-        configuration.title = "Deselect"
-        configuration.baseBackgroundColor = BrandUIColors.statusRed
-        configuration.baseForegroundColor = .white
-        configuration.buttonSize = .large
-        configuration.cornerStyle = .capsule
-        let deselect = UIButton(configuration: configuration)
+        let deselect = UKDrawerPillButton()
         deselect.accessibilityLabel = "Deselect Profile"
         deselect.accessibilityIdentifier = "fst.shell.drawer.deselect-profile"
-        deselect.titleLabel?.adjustsFontForContentSizeCategory = true
         deselect.setContentHuggingPriority(.required, for: .horizontal)
         deselect.addAction(UIAction { [weak self] _ in self?.confirmDeselect(from: deselect) }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [name, deselect])
