@@ -51,20 +51,20 @@ struct SongsPipelineTests {
     @Test func summaryNamesEachLoadState() {
         let json = Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8)
         let player = try! JSONDecoder().decode(SelectedPlayerIdentity.self, from: json)
-        func line(_ state: SelectedPlayerLoadState, chart: Instrument? = .lead, available: Bool = true) -> SongProfileSummaryText.Line {
+        func line(_ state: SelectedPlayerLoadState, chart: Instrument? = .lead, available: Bool = true) -> SongProfileSummaryText.Line? {
             SongProfileSummaryText.line(
                 player: player, chart: chart, chartAvailable: available, score: nil, state: state,
                 visibility: SongMetadataVisibility()
             )
         }
-        #expect(line(.loading).text == "Loading Fixture Player 1's scores")
-        #expect(line(.syncing).symbol == "arrow.triangle.2.circlepath")
-        #expect(line(.failed(.other(message: "offline"))).gold)
-        #expect(line(.none).text == "Selected player scores are not loaded")
-        #expect(line(.available, available: false).text == "\(Instrument.lead.label) is not charted for this song")
-        #expect(line(.available).text == "No \(Instrument.lead.label) score for Fixture Player 1")
-        #expect(line(.available, chart: nil).text == "No visible instrument in Settings")
-        #expect(line(.available, chart: nil).gold)
+        #expect(line(.loading)?.text == "Loading Fixture Player 1's scores")
+        #expect(line(.syncing)?.symbol == "arrow.triangle.2.circlepath")
+        #expect(line(.failed(.other(message: "offline")))?.gold == true)
+        #expect(line(.none)?.text == "Selected player scores are not loaded")
+        #expect(line(.available, available: false) == nil)
+        #expect(line(.available) == nil)
+        #expect(line(.available, chart: nil)?.text == "No visible instrument in Settings")
+        #expect(line(.available, chart: nil)?.gold == true)
     }
 
     @Test func noGroupsWithoutSectionsOfAKind() {

@@ -152,6 +152,11 @@ struct SongRowPresentation {
                     for: song, visibleInstruments: visibleInstruments, scores: playerScores.scores
                 ))
             }
+            if session.playerLoadState == .available,
+               let chart = profileChart,
+               (!song.supports(chart) || (playerScores.scores[chart]?.score ?? 0) <= 0) {
+                return .none
+            }
             return .summary(
                 player: selected, chart: profileChart, chartAvailable: profileChart.map(song.supports) ?? false,
                 score: scoreDataCurrent ? profileChart.flatMap { playerScores.scores[$0] } : nil,
@@ -198,7 +203,7 @@ enum SongProfileSummaryText {
     static func line(
         player: SelectedPlayerIdentity, chart: Instrument?, chartAvailable: Bool, score: PlayerScore?,
         state: SelectedPlayerLoadState, visibility: SongMetadataVisibility
-    ) -> Line {
+    ) -> Line? {
         switch state {
         case .none:
             return Line(text: "Selected player scores are not loaded", gold: true, symbol: nil)
@@ -209,8 +214,8 @@ enum SongProfileSummaryText {
         case .failed:
             return Line(text: "Player scores unavailable", gold: true, symbol: "exclamationmark.triangle")
         case .available:
-            if let chart, !chartAvailable {
-                return Line(text: "\(chart.label) is not charted for this song", gold: false, symbol: nil)
+            if chart != nil, !chartAvailable {
+                return nil
             } else if let chart, let score, score.score > 0 {
                 do {
                     let values = try SongProfileCardPolicy.labels(for: score, chart: chart, visibility: visibility)
@@ -218,8 +223,8 @@ enum SongProfileSummaryText {
                 } catch {
                     return Line(text: "Player score metadata unavailable: \(error.localizedDescription)", gold: true, symbol: nil)
                 }
-            } else if let chart {
-                return Line(text: "No \(chart.label) score for \(player.displayName)", gold: false, symbol: nil)
+            } else if chart != nil {
+                return nil
             } else {
                 return Line(text: "No visible instrument in Settings", gold: true, symbol: nil)
             }

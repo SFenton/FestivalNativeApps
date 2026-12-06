@@ -145,7 +145,6 @@ final class UKSongRowView: UIView {
     private var reusableChevron: UIImageView?
     private var reusableMarker: UIView?
     private var reusableBagSlot: UIView?
-    private var reusableMeter: UKDifficultyMeterView?
     private var rebuiltStructure = false
     private(set) var input: UKSongRowInput?
     private var plan: Plan?
@@ -161,7 +160,6 @@ final class UKSongRowView: UIView {
         var chips: UKSongStatusChipsView?
         var flow: UKSongMetadataFlowView?
         var primary: UKSongMetadataFieldView?
-        var meter: UKDifficultyMeterView?
         var glyph: UIImageView?
         var bag: UIImageView?
         var badge: UIView?
@@ -250,8 +248,7 @@ final class UKSongRowView: UIView {
         reusableDynamicViews = dynamicViews
         dynamicViews = []
         defer { finishDynamicReuse() }
-        for view in [reusableGlyph, reusableBag, reusableLeaving, reusableChevron, reusableMarker, reusableBagSlot,
-                     reusableMeter] {
+        for view in [reusableGlyph, reusableBag, reusableLeaving, reusableChevron,         reusableMarker, reusableBagSlot] {
             view?.isHidden = true
         }
         if #available(iOS 17.0, *) {
@@ -302,7 +299,7 @@ final class UKSongRowView: UIView {
                 )
                 pieces.panel = view
                 if presentation.usesInstrumentChips { buildProfileContent(presentation, song: song, parts: &parts) }
-                buildTrailing(input: input, presentation: presentation, song: song, parts: &parts, includeMeter: false)
+                buildTrailing(input: input, presentation: presentation, song: song, parts: &parts)
             } else if let structured = presentation.structuredFields, case let .success(fields) = structured {
                 pieces.kind = .structured
                 if let chart = presentation.structuredScore?.chart, chart != .lead {
@@ -332,7 +329,7 @@ final class UKSongRowView: UIView {
             } else {
                 buildProfileContent(presentation, song: song, parts: &parts)
                 pieces.kind = isAX && (presentation.usesInstrumentChips || !statusSymbol.isHidden) ? .plainAX : .plain
-                buildTrailing(input: input, presentation: presentation, song: song, parts: &parts, includeMeter: true)
+                buildTrailing(input: input, presentation: presentation, song: song, parts: &parts)
             }
         }
         pieces.parts = parts
@@ -443,11 +440,12 @@ final class UKSongRowView: UIView {
             pieces.chips = chips
             parts.append(chips.announcement)
         case let .summary(player, chart, chartAvailable, score, state):
-            let line = SongProfileSummaryText.line(
+            if let line = SongProfileSummaryText.line(
                 player: player, chart: chart, chartAvailable: chartAvailable, score: score, state: state,
                 visibility: input?.metadata ?? SongMetadataVisibility()
-            )
-            setStatus(line.text, symbol: line.symbol, gold: line.gold, id: "fst.songs.profile-summary.\(song.songId)", parts: &parts)
+            ) {
+                setStatus(line.text, symbol: line.symbol, gold: line.gold, id: "fst.songs.profile-summary.\(song.songId)", parts: &parts)
+            }
         case let .bandLoading(name):
             setStatus("Loading \(name)'s scores", symbol: "hourglass", gold: false, id: "fst.songs.band-summary.\(song.songId)", parts: &parts)
         case .bandFailed:
@@ -491,18 +489,8 @@ final class UKSongRowView: UIView {
     }
 
     private func buildTrailing(
-        input: UKSongRowInput, presentation: SongRowPresentation, song: Song, parts: inout [String], includeMeter: Bool
+        input: UKSongRowInput, presentation: SongRowPresentation, song: Song, parts: inout [String]
     ) {
-        if includeMeter, input.metadata.intensity, presentation.selectedPlayer != nil, let instrument = input.instrument,
-           presentation.structuredScore == nil, let difficulty = song.difficulty?.chartedValue(for: instrument) {
-            let meter = installReusable(&reusableMeter) {
-                UKDifficultyMeterView(level: difficulty, raw: true)
-            }
-            meter.configure(level: difficulty, raw: true)
-            meter.isHidden = false
-            pieces.meter = meter
-            parts.append(DifficultyMeter.accessibilityLabel(level: difficulty, raw: true))
-        }
         buildGlyphAndShop(input: input, presentation: presentation, song: song, parts: &parts)
     }
 
@@ -662,7 +650,6 @@ final class UKSongRowView: UIView {
             if let flow = view as? UKSongMetadataFlowView { return CGSize(width: width, height: flow.height(forWidth: width)) }
             if let chips = view as? UKSongStatusChipsView { return CGSize(width: width, height: chips.height(forWidth: width)) }
             if let field = view as? UKSongMetadataFieldView { return field.fittedSize(maxWidth: width) }
-            if view === pieces.meter { return CGSize(width: 62, height: 20) }
             if let glyph = view as? UIImageView, glyph === pieces.glyph {
                 let side = glyph.bounds.width
                 return CGSize(width: side, height: side)
@@ -898,7 +885,6 @@ final class UKSongRowView: UIView {
     private func trailingItems(maxWidth: CGFloat) -> [(view: UIView, size: CGSize, gap: CGFloat)] {
         var items: [(UIView, CGSize)] = []
         if let primary = pieces.primary { items.append((primary, primary.fittedSize(maxWidth: maxWidth))) }
-        if let meter = pieces.meter { items.append((meter, CGSize(width: 62, height: 20))) }
         if let glyph = pieces.glyph { items.append((glyph, CGSize(width: glyph.bounds.width, height: glyph.bounds.width))) }
         let shopStart = items.count
         items.append(contentsOf: shopIconItems())
@@ -973,7 +959,6 @@ final class UKSongRowView: UIView {
         }
         if let chips = pieces.chips { add("fst.songs.instrument-status.\(songId)", chips.announcement, chips) }
         if let id = pieces.statusIdentifier, let text = pieces.statusText, !statusLabel.isHidden { add(id, text, statusLabel) }
-        if let meter = pieces.meter { add("fst.songs.difficulty-meter", meter.accessibilityLabel ?? "", meter, .image) }
         if let bag = pieces.bag { add("fst.songs.shop-bag.\(songId)", "In the Item Shop", bag, .image) }
         if let input {
             if pieces.shopOffer == nil {
