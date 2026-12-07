@@ -379,6 +379,7 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
 /// A standalone link row (``SettingsScreen``'s `chevronRow`): the section title and
 /// description with a trailing chevron, no card, the whole row tappable. In a split it
 /// exposes the open state to assistive technologies without a visual selection marker.
+/// Grows to fit its wrapped description (Dynamic Type up to AX5).
 @MainActor
 final class UKSettingsLinkRow: UIControl {
     private var action: () -> Void
@@ -425,12 +426,17 @@ final class UKSettingsLinkRow: UIControl {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         let inset: CGFloat = inCard ? 0 : 4
+        let hugTop = row.topAnchor.constraint(equalTo: topAnchor)
+        hugTop.priority = .init(999)
+        let hugBottom = row.bottomAnchor.constraint(equalTo: bottomAnchor)
+        hugBottom.priority = .init(999)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            hugTop, hugBottom,
             heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         isAccessibilityElement = true
