@@ -234,6 +234,33 @@ enum BottomSearchFieldPlacement {
         return (rowBottom - (centre + fieldHeight / 2)).rounded()
     }
 
+    /// How far page-owned bottom chrome must move below its safe-area bottom so its
+    /// controls centre on the iPhone Duo rail's Search button.
+    ///
+    /// - Parameters:
+    ///   - chrome: The window's section chrome.
+    ///   - safeBottom: The page's safe bottom in window points.
+    ///   - windowBottom: The window's bottom in window points.
+    ///   - controlHeight: The bottom chrome control's height.
+    ///   - slotBottomPadding: Existing padding beneath the control inside its chrome slot.
+    /// - Returns: The downward offset, or `nil` outside a vertical-bar layout.
+    nonisolated static func railAlignedChromeOffset(
+        chrome: DeviceLayout.SectionChrome,
+        safeBottom: CGFloat,
+        windowBottom: CGFloat,
+        controlHeight: CGFloat,
+        slotBottomPadding: CGFloat
+    ) -> CGFloat? {
+        guard let padding = searchButtonAlignedBottomPadding(
+            chrome: chrome,
+            rowBottom: safeBottom,
+            windowBottom: windowBottom,
+            fieldHeight: controlHeight,
+            keyboardTop: nil
+        ) else { return nil }
+        return slotBottomPadding - padding
+    }
+
     /// The row's padding under the field: centred on the vertical bar's Search button
     /// while the keyboard is hidden, else the standard ``rowPadding`` plus the larger of
     /// ``floatingRowClearance(rowBottom:floatingRowTop:)`` and
@@ -290,8 +317,34 @@ enum BottomSearchFieldPlacement {
 
 /// Shared row heights for page tools that sit beside the system Search button.
 enum PageToolMetrics {
+    /// Shared height, spacing and rail placement for one page-tool row.
+    struct Row: Equatable, Sendable {
+        let controlHeight: CGFloat
+        let spacing: CGFloat
+        let sharesSearchRow: Bool
+    }
+
     /// The HIG minimum target for an interactive control.
     nonisolated static let minimumTarget: CGFloat = 44
+
+    /// Resolves the one metrics set for controls that share a placement row.
+    ///
+    /// - Parameter chrome: The window's section chrome.
+    /// - Returns: Vertical-bar controls share Search; horizontal-bar controls keep the
+    ///   floating row's existing metrics.
+    nonisolated static func row(for chrome: DeviceLayout.SectionChrome) -> Row {
+        chrome.isVerticalBar
+            ? Row(
+                controlHeight: rowControlHeight(for: chrome),
+                spacing: BottomSearchFieldPlacement.actionGap,
+                sharesSearchRow: true
+            )
+            : Row(
+                controlHeight: FloatingPageToolsFit.slot,
+                spacing: FloatingPageToolsFit.spacing,
+                sharesSearchRow: false
+            )
+    }
 
     /// The height of a page tool sharing a row with the Search button.
     ///

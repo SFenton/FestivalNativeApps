@@ -187,8 +187,8 @@ final class UKSongsFilterActions: UIView {
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
         for (button, symbol) in [
-            (sort, "arrow.up.arrow.down"),
-            (filter, "line.3.horizontal.decrease"),
+            (sort, PageToolSymbols.sort),
+            (filter, PageToolSymbols.filter),
         ] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: symbol)

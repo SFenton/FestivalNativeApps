@@ -474,7 +474,7 @@ struct ShopScreen: View {
         Button {
             sortPresented = true
         } label: {
-            Label("Sort", systemImage: "arrow.up.arrow.down")
+            Label("Sort", systemImage: PageToolSymbols.sort)
         }
         .catalogueSortPopover(isPresented: $sortPresented) { sortSheet }
         #if os(macOS)
@@ -514,7 +514,7 @@ struct ShopScreen: View {
         Button {
             filterPresented = true
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
+            Label("Filter", systemImage: PageToolSymbols.filter)
         }
         #if os(macOS)
         .help("Filter Item Shop")

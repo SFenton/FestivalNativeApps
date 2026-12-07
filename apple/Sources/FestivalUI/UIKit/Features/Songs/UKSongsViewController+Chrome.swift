@@ -830,11 +830,11 @@ extension UKSongsViewController {
         let highlighted = sortCustomized || filterActive
         var built: [UKPageTool] = []
         if folds {
-            let sort = UIAction(title: "Sort…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.presentSort() }
+            let sort = UIAction(title: "Sort…", image: UIImage(systemName: PageToolSymbols.sort)) { [weak self] _ in self?.presentSort() }
             sort.accessibilityIdentifier = "fst.songs.tools.sort"
             var children: [UIMenuElement] = [sort]
             if canFilter {
-                let filter = UIAction(title: "Filter…", image: UIImage(systemName: "line.3.horizontal.decrease")) { [weak self] _ in self?.presentFilter() }
+                let filter = UIAction(title: "Filter…", image: UIImage(systemName: PageToolSymbols.filter)) { [weak self] _ in self?.presentFilter() }
                 filter.accessibilityIdentifier = "fst.songs.tools.filter"
                 children.append(filter)
             }
@@ -847,7 +847,7 @@ extension UKSongsViewController {
                 built.append(UKPageTool(order: PageToolOrder.primary, item: item))
             } else {
                 let item = UIBarButtonItem(
-                    title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"),
+                    title: "Sort and Filter", image: UIImage(systemName: PageToolSymbols.sortAndFilter),
                     menu: UIMenu(children: children)
                 )
                 item.preferredMenuElementOrder = .fixed
@@ -858,7 +858,7 @@ extension UKSongsViewController {
             }
         } else {
             let sort = UIBarButtonItem(
-                title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
+                title: "Sort", image: UIImage(systemName: PageToolSymbols.sort), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
             )
             sort.accessibilityLabel = "Sort"
             sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
@@ -868,7 +868,7 @@ extension UKSongsViewController {
             built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
             if canFilter {
                 let filter = UIBarButtonItem(
-                    title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"),
+                    title: "Filter", image: UIImage(systemName: PageToolSymbols.filter),
                     primaryAction: UIAction { [weak self] _ in self?.presentFilter() }
                 )
                 filter.accessibilityLabel = "Filter Songs"

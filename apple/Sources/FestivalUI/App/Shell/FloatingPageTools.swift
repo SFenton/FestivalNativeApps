@@ -20,6 +20,13 @@ enum PageToolOrder {
     static let quickLinks = 90
 }
 
+/// SF Symbols shared by Songs, Shop and Suggestions page tools.
+enum PageToolSymbols {
+    static let filter = "line.3.horizontal.decrease"
+    static let sort = "arrow.up.arrow.down"
+    static let sortAndFilter = "slider.horizontal.3"
+}
+
 // MARK: - Registry
 
 /// The front page's tools for the iPhone floating page tools (issues #92, #632).
