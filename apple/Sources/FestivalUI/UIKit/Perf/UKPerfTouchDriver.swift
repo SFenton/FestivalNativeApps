@@ -719,7 +719,7 @@ private final class UKPerfTouchRun {
                 let disclosureIdentifier = String(identifier.dropLast("-available".count))
                 Self.findControl(disclosureIdentifier, in: scroll.window)?
                     .sendActions(for: .touchUpInside)
-                await UKPerfNextFrame.wait()
+                try await Task.sleep(for: .seconds(plan.settleDuration))
                 control = Self.findControl(identifier, in: scroll.window)
             }
             guard let control, control.isEnabled else {
