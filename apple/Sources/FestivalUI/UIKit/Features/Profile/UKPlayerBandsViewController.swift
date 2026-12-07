@@ -51,7 +51,13 @@ final class UKPlayerBandsViewController:
     private let gate: UKReloadGate
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
     private lazy var pagerHost = ukChromePadded(
-        pager, UIEdgeInsets(top: Self.rowGap, left: 0, bottom: 8, right: 0)
+        pager,
+        UIEdgeInsets(
+            top: Self.rowGap,
+            left: 0,
+            bottom: UKBoardView.pagerBottomPadding,
+            right: 0
+        )
     )
     private lazy var collection = UKScrollReflowCollectionView(
         frame: .zero, collectionViewLayout: makeLayout()
@@ -60,6 +66,14 @@ final class UKPlayerBandsViewController:
     private var positions: [String: Int] = [:]
     private var appliedBatchSize = 1
     private var bottomEdge: UKScrollEdge?
+    private var pagerBottom: NSLayoutConstraint?
+    private lazy var rowAnchor: UKBottomRowAnchor? = pagerBottom.map {
+        UKBottomRowAnchor(
+            bottom: $0,
+            slotBottomPadding: UKBoardView.pagerBottomPadding
+        )
+    }
+    private var layoutObservation: UKObservation?
 
     private var requestKey: RequestKey { RequestKey(accountId: accountId, group: group, page: page) }
     private var batchSize: Int {
@@ -108,16 +122,27 @@ final class UKPlayerBandsViewController:
             self.apply(payload.list.entries, resettingOffset: false)
         }
         pager.onChange = { [weak self] destination in self?.go(to: destination) }
+        layoutObservation = UKObservation { [weak self] in
+            self?.updatePagerAnchor()
+        }
         load()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let inset = pagerHost.isHidden ? 0 : pagerHost.bounds.height - Self.rowGap
+        updatePagerAnchor()
+        let inset = pagerHost.isHidden
+            ? 0
+            : max(0, pagerHost.bounds.height - Self.rowGap - (rowAnchor?.offset ?? 0))
         if collection.contentInset.bottom != inset {
             collection.contentInset.bottom = inset
             collection.verticalScrollIndicatorInsets.bottom = inset
         }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updatePagerAnchor()
     }
 
     // MARK: Build
@@ -151,6 +176,10 @@ final class UKPlayerBandsViewController:
         view.addSubview(gate)
         pagerHost.scrollTarget = collection
         view.addSubview(pagerHost)
+        let pagerBottom = pagerHost.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor
+        )
+        self.pagerBottom = pagerBottom
         NSLayoutConstraint.activate([
             gate.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 12),
             gate.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -158,7 +187,7 @@ final class UKPlayerBandsViewController:
             gate.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             pagerHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             pagerHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            pagerHost.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            pagerBottom,
         ])
         collection.backgroundColor = .clear
         collection.delegate = self
@@ -175,6 +204,19 @@ final class UKPlayerBandsViewController:
             collection.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
         }
         bottomEdge = UKScrollEdge(scrollView: collection, bottomOverlays: pagerHost)
+    }
+
+    private func updatePagerAnchor() {
+        guard !pagerHost.isHidden else {
+            rowAnchor?.reset()
+            return
+        }
+        let layout = context.shell?.layout ?? .standardPhone
+        rowAnchor?.update(
+            in: view,
+            chrome: layout.sectionChrome,
+            controlHeight: pager.rowControlHeight
+        )
     }
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {

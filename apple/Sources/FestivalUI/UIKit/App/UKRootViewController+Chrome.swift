@@ -184,13 +184,12 @@ extension UKRootViewController {
         #endif
         let page = frontPage
         let tools = rowTools(of: page)
-        let vertical = layout.sectionChrome.isVerticalBar
-        let controlHeight = vertical
-            ? PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
-            : FloatingPageToolsFit.slot
+        let style = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
+        let controlHeight = style.metrics.controlHeight
         floatingTools.configure(
             controlHeight: controlHeight,
-            surface: vertical ? .bottomRow : .floating
+            surface: style.surface,
+            spacing: style.metrics.spacing
         )
         placeFloatingToolsInSelectedStack()
         let covered = searchActive || presentedViewController != nil || drawer != nil
@@ -236,7 +235,9 @@ extension UKRootViewController {
             let centre = BottomSearchFieldPlacement.railSearchButtonCenter(
                 windowBottom: view.bounds.maxY
             )
-            let controlHeight = PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
+            let controlHeight = UKPageToolAppearance.rowStyle(
+                for: layout.sectionChrome
+            ).metrics.controlHeight
             let rowBottom = centre + controlHeight / 2 + FloatingPageToolsFit.verticalPadding
             let hostY = view.convert(
                 CGPoint(x: view.bounds.midX, y: rowBottom), to: host

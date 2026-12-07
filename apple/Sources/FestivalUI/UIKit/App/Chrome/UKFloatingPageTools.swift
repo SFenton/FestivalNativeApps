@@ -126,7 +126,11 @@ final class UKFloatingPageToolsView: UIView {
     /// - Parameters:
     ///   - controlHeight: The circle/capsule height.
     ///   - surface: The placement's inactive glass.
-    func configure(controlHeight: CGFloat, surface: UKPageToolSurface) {
+    func configure(
+        controlHeight: CGFloat,
+        surface: UKPageToolSurface,
+        spacing: CGFloat = FloatingPageToolsFit.spacing
+    ) {
         let height = max(PageToolMetrics.minimumTarget, controlHeight)
         if self.controlHeight != height {
             self.controlHeight = height
@@ -138,6 +142,10 @@ final class UKFloatingPageToolsView: UIView {
         if appearanceSurface != surface {
             appearanceSurface = surface
             refreshAppearance()
+        }
+        if stack.spacing != spacing {
+            stack.spacing = spacing
+            setNeedsLayout()
         }
     }
 

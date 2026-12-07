@@ -326,6 +326,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func applyChrome() {
         let chrome = boardView.chrome
+        boardView.alignsToSearchRow = board != nil
         let bar = self.bar ?? UKRankingsFloatingBar(
             idPrefix: "fst.band-rankings", menuIdentifier: "fst.band-rankings.band-type-menu",
             menuIcon: "person.3.fill", shell: context.shell
@@ -337,7 +338,15 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
         if bar.superview == nil {
-            chrome.addArrangedSubview(ukChromePadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(
+                bar,
+                UIEdgeInsets(
+                    top: 0,
+                    left: 0,
+                    bottom: UKBoardView.pagerBottomPadding,
+                    right: 0
+                )
+            ))
         }
     }
 }

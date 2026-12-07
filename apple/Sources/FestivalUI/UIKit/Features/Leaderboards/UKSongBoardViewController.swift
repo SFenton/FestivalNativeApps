@@ -280,6 +280,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     ///   - onPage: Receives the destination page.
     func applyChrome(footer: UIView?, pinned: Bool, pagerState: RankingsPagerState?, onPage: @escaping (Int) -> Void) {
         let chrome = boardView.chrome
+        boardView.alignsToSearchRow = pagerState != nil
         chrome.arrangedSubviews.forEach { chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
         let spacing = PinnedChromeSpacing.resolve(
             rowGap: Double(rowGap), rowBottomInset: Double(rowInset), edgePadding: 8,
@@ -293,7 +294,15 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
             self.pager = pager
             pager.onChange = onPage
             pager.show(pagerState)
-            chrome.addArrangedSubview(ukChromePadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(
+                pager,
+                UIEdgeInsets(
+                    top: spacing.pagerTop,
+                    left: 0,
+                    bottom: UKBoardView.pagerBottomPadding,
+                    right: 0
+                )
+            ))
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }
