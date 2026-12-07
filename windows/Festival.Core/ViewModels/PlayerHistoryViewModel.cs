@@ -53,6 +53,8 @@ public sealed partial class PlayerHistoryViewModel : ObservableObject, IDisposab
         Song = session.FindSong(SongId);
         lastAccount = session.SelectedPlayer?.AccountId;
         lastFilter = (session.Settings.FilterInvalidScores, session.Settings.Leeway);
+        sortMode = session.Settings.HistorySort;
+        sortAscending = session.Settings.HistorySortAscending;
         Status = new ServiceStatusViewModel("player-history", "History unavailable", LoadAsync, session.Time);
         session.PropertyChanged += OnSessionChanged;
     }
@@ -193,11 +195,20 @@ public sealed partial class PlayerHistoryViewModel : ObservableObject, IDisposab
     /// <summary>Chooses a sort key (keeps the direction).</summary>
     /// <param name="mode">Key.</param>
     [RelayCommand]
-    public void SortBy(PlayerScoreSortMode mode) => SortMode = mode;
+    public void SortBy(PlayerScoreSortMode mode)
+    {
+        if (!Enum.IsDefined(mode)) return;
+        SortMode = mode;
+        session.UpdateSettings(settings => settings with { HistorySort = mode });
+    }
 
     /// <summary>Flips the direction.</summary>
     [RelayCommand]
-    public void ToggleDirection() => SortAscending = !SortAscending;
+    public void ToggleDirection()
+    {
+        SortAscending = !SortAscending;
+        session.UpdateSettings(settings => settings with { HistorySortAscending = SortAscending });
+    }
 
     /// <summary>Restores Score, descending.</summary>
     [RelayCommand]
@@ -205,6 +216,11 @@ public sealed partial class PlayerHistoryViewModel : ObservableObject, IDisposab
     {
         SortMode = PlayerScoreSortMode.Score;
         SortAscending = false;
+        session.UpdateSettings(settings => settings with
+        {
+            HistorySort = PlayerScoreSortMode.Score,
+            HistorySortAscending = false,
+        });
     }
 
     /// <summary>Stops listening.</summary>
@@ -278,6 +294,8 @@ public sealed partial class PlayerHistoryViewModel : ObservableObject, IDisposab
             _ = LoadAsync();
             return;
         }
+        if (session.Settings.HistorySort != SortMode) SortMode = session.Settings.HistorySort;
+        if (session.Settings.HistorySortAscending != SortAscending) SortAscending = session.Settings.HistorySortAscending;
         var filter = (session.Settings.FilterInvalidScores, session.Settings.Leeway);
         if (filter == lastFilter) return;
         lastFilter = filter;

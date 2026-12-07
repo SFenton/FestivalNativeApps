@@ -39,7 +39,7 @@ public sealed partial class FullRankingsViewModel : ObservableObject
         this.comboReader = comboReader ?? LeaderboardPreferences.DefaultComboReader(session);
         combo = route.Board is { IsCombo: true } board ? board : null;
         instrument = route.Instrument;
-        requestedMetric = RankingMetricInfo.Coerce(route.RankBy);
+        requestedMetric = RankingMetricInfo.Coerce(route.RankBy ?? session.Settings.LeaderboardRankBy);
         metric = requestedMetric.Gate(session.Settings.ExperimentalRanks);
         page = Math.Max(1, route.Page);
         Pager = new RankingsPagerViewModel("fst.full-rankings", GoToPageAsync);
@@ -186,9 +186,11 @@ public sealed partial class FullRankingsViewModel : ObservableObject
     [RelayCommand]
     public Task SelectMetricAsync(RankingMetric value)
     {
+        if (!session.Settings.ExperimentalRanks) return Task.CompletedTask;
         value = value.Gate(session.Settings.ExperimentalRanks);
-        if (value == Metric) return Task.CompletedTask;
         requestedMetric = value;
+        session.UpdateSettings(settings => settings with { LeaderboardRankBy = value.ServiceId() });
+        if (value == Metric) return Task.CompletedTask;
         Metric = value;
         Page = 1;
         Pager.Reset();
@@ -478,9 +480,14 @@ public sealed partial class BandRankingsViewModel : ObservableObject
     [RelayCommand]
     public Task SelectMetricAsync(BandRankingMetric value)
     {
+        if (!session.Settings.ExperimentalRanks) return Task.CompletedTask;
         value = value.Gate(session.Settings.ExperimentalRanks);
-        if (value == Metric) return Task.CompletedTask;
         requestedMetric = value;
+        session.UpdateSettings(settings => settings with
+        {
+            LeaderboardRankBy = value.ToRankingMetric().ServiceId(),
+        });
+        if (value == Metric) return Task.CompletedTask;
         Metric = value;
         Page = 1;
         Pager.Reset();
@@ -496,6 +503,7 @@ public sealed partial class BandRankingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(ShowRankBy));
         OnPropertyChanged(nameof(MetricOptions));
+        requestedMetric = RankingMetricInfo.Coerce(session.Settings.LeaderboardRankBy).ToBandMetric();
         var allowed = requestedMetric.Gate(session.Settings.ExperimentalRanks);
         if (allowed == Metric) return null;
         Metric = allowed;

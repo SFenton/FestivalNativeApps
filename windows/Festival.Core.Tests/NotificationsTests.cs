@@ -728,7 +728,7 @@ public class NotificationsTests
         Assert.Equal(2, vm.UnreadCount);
 
         Assert.Equal(new NotificationDestination.Rankings("weighted"), vm.Activate(vm.NewItems[1]));
-        Assert.Equal("weighted", session.Settings.LeaderboardRankBy);
+        Assert.Equal("totalscore", session.Settings.LeaderboardRankBy);
         Assert.Null(vm.Activate(vm.NewItems[2]));
 
         vm.MarkAllSeen();

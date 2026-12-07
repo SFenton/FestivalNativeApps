@@ -186,17 +186,18 @@ public abstract record AppRoute
     }
 
     /// <summary><c>/leaderboards</c>.</summary>
-    public sealed record Leaderboards : AppRoute
+    /// <param name="RankBy">Optional visit-only ranking metric.</param>
+    public sealed record Leaderboards(string? RankBy = null) : AppRoute
     {
         /// <inheritdoc />
         public override AppSection Section => AppSection.Leaderboards;
         /// <inheritdoc />
-        public override string ToPath() => "/leaderboards";
+        public override string ToPath() => "/leaderboards" + Query(("rankBy", RankBy));
     }
 
     /// <summary><c>/leaderboards/all?instrument=&amp;rankBy=[&amp;page=][&amp;navToPlayer=true]</c>, or <c>?combo=</c> for a combo board.</summary>
     /// <param name="Instrument">Chart (a combo route carries its first instrument).</param>
-    /// <param name="RankBy">Ranking metric.</param>
+    /// <param name="RankBy">Optional visit-only metric; absent uses the shared saved preference.</param>
     /// <param name="Page">Page to open (web <c>page</c>; the profile's Global Rank opens the player's own page).</param>
     /// <param name="RevealSelected">
     /// Bring the selected player's row into view once the page loads (the song boards' <c>navToPlayer</c>; a Leaderboards
@@ -205,7 +206,7 @@ public abstract record AppRoute
     /// <param name="Combo">
     /// Within-group combo ID (web <c>Routes.fullComboRankings</c>, issue #602); <see langword="null"/> for an instrument board.
     /// </param>
-    public sealed record FullRankings(Instrument Instrument, string RankBy, int Page = 1, bool RevealSelected = false, string? Combo = null) : AppRoute
+    public sealed record FullRankings(Instrument Instrument, string? RankBy, int Page = 1, bool RevealSelected = false, string? Combo = null) : AppRoute
     {
         /// <summary>Route to a board's full rankings.</summary>
         /// <param name="board">Instrument or combo board.</param>
@@ -213,7 +214,7 @@ public abstract record AppRoute
         /// <param name="page">Page to open.</param>
         /// <param name="revealSelected">Bring the selected player's row into view.</param>
         /// <returns>Route.</returns>
-        public static FullRankings For(RankingBoard board, string rankBy, int page = 1, bool revealSelected = false) =>
+        public static FullRankings For(RankingBoard board, string? rankBy, int page = 1, bool revealSelected = false) =>
             new(board.Instrument, rankBy, page, revealSelected, board.ComboId);
 
         /// <summary>The board: the valid combo, else the instrument.</summary>

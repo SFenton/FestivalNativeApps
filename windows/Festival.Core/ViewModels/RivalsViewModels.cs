@@ -259,6 +259,7 @@ public sealed partial class RivalsHubViewModel : ObservableObject
     public RivalsHubViewModel(FestivalSession session)
     {
         this.session = session;
+        metric = RankingMetricInfo.Coerce(session.Settings.RivalsRankBy);
         FindRival = GlobalSearchViewModel.ForPlayers(session, excludeSelected: true);
     }
 
@@ -317,7 +318,10 @@ public sealed partial class RivalsHubViewModel : ObservableObject
         get => RankingMetricInfo.All.ToList().IndexOf(Metric);
         set
         {
-            if (value >= 0 && value < RankingMetricInfo.All.Count) Metric = RankingMetricInfo.All[value];
+            if (value < 0 || value >= RankingMetricInfo.All.Count) return;
+            var selected = RankingMetricInfo.All[value];
+            session.UpdateSettings(settings => settings with { RivalsRankBy = selected.ServiceId() });
+            Metric = selected;
         }
     }
 
@@ -382,6 +386,8 @@ public sealed partial class RivalsHubViewModel : ObservableObject
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(FestivalSession.Settings)) return;
+        var saved = RankingMetricInfo.Coerce(session.Settings.RivalsRankBy);
+        if (saved != Metric) Metric = saved;
         OnPropertyChanged(nameof(ShowMetricPicker));
         OnPropertyChanged(nameof(EmptySubtitle));
         Rebuild(force: false);

@@ -23,6 +23,7 @@ public sealed partial class ShopViewModel : ObservableObject
         session.PropertyChanged += OnSessionChanged;
         session.PublicationAdvanced += (_, _) => _ = LoadAsync(force: true);
         SortDraft = SongSortDraft.ForShop(session);
+        filter = session.Settings.ShopOfferFilter;
         // Like Songs, the Sort flyout applies live: every change (and Reset) commits at once; no Cancel/Apply.
         SortDraft.PropertyChanged += (_, e) =>
         {
@@ -55,8 +56,7 @@ public sealed partial class ShopViewModel : ObservableObject
     private List<ShopOfferItem> offers = [];
 
     /// <summary>
-    /// Page filter (New / Available / Leaving Tomorrow include switches, all on by default). Kept with the cached page
-    /// for the session, so the reopened flyout shows it; not persisted, so every launch shows every offer.
+    /// Page filter (New / Available / Leaving Tomorrow include switches) restored from launch settings.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsFilterActive), nameof(FilterStatus))]
@@ -217,6 +217,7 @@ public sealed partial class ShopViewModel : ObservableObject
     {
         if (next == Filter) return;
         Filter = next;
+        session.UpdateSettings(settings => settings with { ShopOfferFilter = next });
         foreach (var row in FilterRows) row.Refresh();
         if (session.Shop is { } feed && State is LoadState.Loaded) Project(feed);
         else OnPropertyChanged(nameof(CountText));
@@ -256,6 +257,11 @@ public sealed partial class ShopViewModel : ObservableObject
         OnPropertyChanged(nameof(IsSortChanged));
         OnPropertyChanged(nameof(SortSummary));
         OnPropertyChanged(nameof(SortDescription));
+        if (Filter != session.Settings.ShopOfferFilter)
+        {
+            Filter = session.Settings.ShopOfferFilter;
+            foreach (var row in FilterRows) row.Refresh();
+        }
         if (IsHidden) State = LoadState.Idle;
         else if (session.Shop is { } feed) Project(feed);
         else _ = LoadAsync();

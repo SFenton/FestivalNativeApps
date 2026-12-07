@@ -126,6 +126,7 @@ public sealed partial class SuggestionsViewModel : ObservableObject
 
     private readonly FestivalSession session;
     private readonly ISuggestionFilterStore store;
+    private readonly bool sessionSettingsBacked;
     private readonly Func<uint> seeds;
     private readonly int categoryLimit;
     private readonly List<(SuggestionCategory Category, int Mix)> generated = [];
@@ -143,7 +144,17 @@ public sealed partial class SuggestionsViewModel : ObservableObject
 
     /// <summary>Creates the page model.</summary>
     /// <param name="session">Shared session.</param>
-    /// <param name="store">Filter persistence.</param>
+    /// <param name="seeds">Seed source per mix (tests and <c>FST_DEBUG_SUGGESTIONS_SEED</c> pass a fixed one).</param>
+    /// <param name="categoryLimit">Session category cap; <see cref="CategoryLimit"/> unless a positive smaller cap is
+    /// given (tests and <c>FST_DEBUG_SUGGESTIONS_LIMIT</c> reach the end-of-mix footer quickly).</param>
+    public SuggestionsViewModel(FestivalSession session, Func<uint>? seeds = null, int? categoryLimit = null)
+        : this(session, new SessionSuggestionFilterStore(session), seeds, categoryLimit)
+    {
+    }
+
+    /// <summary>Creates the page model with an explicit persistence adapter (migration and focused tests).</summary>
+    /// <param name="session">Shared session.</param>
+    /// <param name="store">Filter persistence adapter.</param>
     /// <param name="seeds">Seed source per mix (tests and <c>FST_DEBUG_SUGGESTIONS_SEED</c> pass a fixed one).</param>
     /// <param name="categoryLimit">Session category cap; <see cref="CategoryLimit"/> unless a positive smaller cap is
     /// given (tests and <c>FST_DEBUG_SUGGESTIONS_LIMIT</c> reach the end-of-mix footer quickly).</param>
@@ -151,6 +162,7 @@ public sealed partial class SuggestionsViewModel : ObservableObject
     {
         this.session = session;
         this.store = store;
+        sessionSettingsBacked = store is SessionSuggestionFilterStore;
         this.seeds = seeds ?? (() => (uint)Random.Shared.NextInt64(0, uint.MaxValue + 1L));
         this.categoryLimit = categoryLimit is > 0 and < CategoryLimit ? categoryLimit.Value : CategoryLimit;
         filter = store.Load();
@@ -542,9 +554,12 @@ public sealed partial class SuggestionsViewModel : ObservableObject
     public void ApplyFilter(SuggestionFilterSettings next)
     {
         if (next.Equals(Filter)) return;
-        Filter = next;
         store.Save(next);
-        Refilter();
+        if (!next.Equals(Filter))
+        {
+            Filter = next;
+            Refilter();
+        }
     }
 
     /// <summary>Tracks player, profile and instrument-visibility changes.</summary>
@@ -553,25 +568,29 @@ public sealed partial class SuggestionsViewModel : ObservableObject
         switch (e.PropertyName)
         {
             case nameof(FestivalSession.Settings):
-                if (session.SelectedPlayer is null)
                 {
-                    loadVersion++;
-                    Reset();
-                    Phase = SuggestionsPhase.NoPlayer;
-                }
-                else if (sourceAccount is { } account &&
-                         !string.Equals(account, session.SelectedPlayer.AccountId, StringComparison.OrdinalIgnoreCase))
-                {
-                    Reset();
-                    _ = LoadAsync();
-                }
-                else
-                {
-                    OnPropertyChanged(nameof(VisibleInstruments));
-                    OnPropertyChanged(nameof(IsFilterActive));
-                    // An open filter follows Settings at once (instrument list, selector and switch states).
-                    if (FilterDraft.IsLive) FilterDraft.Begin();
-                    Refilter();
+                    var persistedFilter = session.Settings.SuggestionFilter;
+                    if (sessionSettingsBacked && !persistedFilter.Equals(Filter)) Filter = persistedFilter;
+                    if (session.SelectedPlayer is null)
+                    {
+                        loadVersion++;
+                        Reset();
+                        Phase = SuggestionsPhase.NoPlayer;
+                    }
+                    else if (sourceAccount is { } account &&
+                             !string.Equals(account, session.SelectedPlayer.AccountId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Reset();
+                        _ = LoadAsync();
+                    }
+                    else
+                    {
+                        OnPropertyChanged(nameof(VisibleInstruments));
+                        OnPropertyChanged(nameof(IsFilterActive));
+                        // An open filter follows Settings at once (instrument list, selector and switch states).
+                        if (FilterDraft.IsLive) FilterDraft.Begin();
+                        Refilter();
+                    }
                 }
                 break;
             case nameof(FestivalSession.SelectedProfileStatus) when !loading && session.HasPlayer &&
