@@ -114,6 +114,10 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     private var cut: OnDemandSplitPolicy.Cut?
     private var placeholder: UIViewController?
     private var applyingPath = false
+    private enum Pane: Hashable {
+        case leading, trailing
+    }
+    private var paneCorrection: [Pane: (left: CGFloat, right: CGFloat)] = [:]
     private var accessibilityObserver: UKAccessibilityObserver?
     private var animatingPaneChange = false
     private var transitionRailOwner: UKSplitRailTransition.Owner = .automatic
@@ -466,6 +470,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             if open { requestPaneHeadingFocus() }
         }
         host.stackDidChangePath(self)
+        if !animated { applyPageSafeAreas() }
     }
 
     /// Sends VoiceOver focus to the top heading of the trailing pane once it has slid in, as
@@ -564,6 +569,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             if stagesOwnership {
                 finishSplitTransition(detachesPaneWhenSettled: detachesPaneWhenSettled)
             }
+            applyPageSafeAreas()
         }
         placeBand(panes)
     }
@@ -654,27 +660,66 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         if !animatingPaneChange { applyPageSafeAreas() }
     }
 
-    /// Removes the window rail inset that UIKit passes to pages at the divider.
-    /// The scroll view and navigation contents still respect their own pane's safe area.
+    /// Owns horizontal page safe-area corrections for every page in both panes.
+    /// Pages read the result and never write horizontal `additionalSafeAreaInsets`.
     private func applyPageSafeAreas() {
         let isSideBySide = trailing != nil && geometry != nil && cut?.cover != .overSplit
         let windowInsets = host.stackLayout.sectionChrome.isVerticalBar ? view.safeAreaInsets : .zero
 
-        func update(_ navigation: UINavigationController, dividerAtRight: Bool) {
-            guard let page = navigation.topViewController, let pageView = page.viewIfLoaded else { return }
-            let current = page.additionalSafeAreaInsets
-            let observed = pageView.safeAreaInsets
-            let pane = navigation.view.safeAreaInsets
-            var next = current
-            next.left = isSideBySide && !dividerAtRight
-                ? -min(windowInsets.left, max(0, observed.left - current.left - pane.left)) : 0
-            next.right = isSideBySide && dividerAtRight
-                ? -min(windowInsets.right, max(0, observed.right - current.right - pane.right)) : 0
-            if next != current { page.additionalSafeAreaInsets = next }
+        func update(_ navigation: UINavigationController, pane: Pane, dividerAtRight: Bool) {
+            let correction: (left: CGFloat, right: CGFloat)
+            if let page = navigation.topViewController, let pageView = page.viewIfLoaded {
+                correction = UKPageSafeAreaPolicy.correction(
+                    isSideBySide: isSideBySide, dividerAtRight: dividerAtRight,
+                    windowInsets: windowInsets, observed: pageView.safeAreaInsets,
+                    current: page.additionalSafeAreaInsets, pane: navigation.view.safeAreaInsets
+                )
+            } else {
+                correction = isSideBySide ? paneCorrection[pane] ?? (0, 0) : (0, 0)
+            }
+            paneCorrection[pane] = correction
+            for page in navigation.viewControllers {
+                setPageSafeAreaCorrection(correction, on: page)
+            }
         }
 
-        update(leading, dividerAtRight: !rightToLeft)
-        if let trailing { update(trailing, dividerAtRight: rightToLeft) }
+        update(leading, pane: .leading, dividerAtRight: !rightToLeft)
+        if let trailingNavigation {
+            update(trailingNavigation, pane: .trailing, dividerAtRight: rightToLeft)
+        } else {
+            paneCorrection[.trailing] = (0, 0)
+        }
+    }
+
+    /// Writes one pane's correction while preserving a page's vertical insets.
+    ///
+    /// - Parameters:
+    ///   - correction: The horizontal additional insets.
+    ///   - page: The page receiving the correction.
+    private func setPageSafeAreaCorrection(
+        _ correction: (left: CGFloat, right: CGFloat), on page: UIViewController
+    ) {
+        var next = page.additionalSafeAreaInsets
+        next.left = correction.left
+        next.right = correction.right
+        if next != page.additionalSafeAreaInsets { page.additionalSafeAreaInsets = next }
+    }
+
+    /// Seeds a page entering a navigation stack before its transition begins.
+    ///
+    /// - Parameters:
+    ///   - page: The page about to be shown.
+    ///   - navigation: The pane navigation showing it.
+    private func seedPageSafeArea(_ page: UIViewController, in navigation: UINavigationController) {
+        let pane: Pane
+        if navigation === leading {
+            pane = .leading
+        } else if navigation === trailingNavigation {
+            pane = .trailing
+        } else {
+            return
+        }
+        setPageSafeAreaCorrection(paneCorrection[pane] ?? (0, 0), on: page)
     }
 
     /// Re-evaluates the shape after the shell published a new layout.
@@ -729,6 +774,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         _ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool
     ) {
         viewController.ukRefreshPageTitlePlacement(floatsPageTools: ukShell?.floatsPageTools == true)
+        seedPageSafeArea(viewController, in: navigationController)
         host.stackWillShow(viewController, in: self, navigation: navigationController)
         if navigationController === trailing, transitionRailOwner != .leading {
             installTrailingChrome(on: viewController, navigation: navigationController)
@@ -739,6 +785,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     func navigationController(
         _ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool
     ) {
+        applyPageSafeAreas()
         guard !applyingPath else { return }
         if navigationController === leading, let cut {
             // The leading pane popped (Back or edge swipe): its open item closes with it.
@@ -857,6 +904,10 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 /// iOS unit-test target without exposing package-private route types to that target.
 @MainActor
 final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions {
+    enum Pane {
+        case leading, trailing
+    }
+
     /// One ordinary phone or regular split configuration.
     enum Scenario {
         case unfoldedRoot
@@ -963,6 +1014,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: .zero)
         window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = stack
+        publishWindowSafeArea()
         window.makeKeyAndVisible()
         stack.view.setNeedsLayout()
         window.layoutIfNeeded()
@@ -991,7 +1043,24 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
             hinges: [],
             usesSidebarShell: scenario == .regularPushedList
         ))
+        publishWindowSafeArea()
         stack.layoutDidChange()
+        stack.view.layoutIfNeeded()
+    }
+
+    /// Publishes the folded window and rail after an unfolded split was open.
+    func foldUnfolded() {
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 466, height: 678),
+            widthClass: .compact, heightClass: .compact,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84),
+            verticalBarIsLeading: false, hinge: .closed,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+        ))
+        stack.view.window?.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+        publishWindowSafeArea()
+        stack.layoutDidChange()
+        stack.view.setNeedsLayout()
         stack.view.layoutIfNeeded()
     }
 
@@ -1009,9 +1078,41 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
             occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
         ))
         stack.view.window?.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        publishWindowSafeArea()
         stack.layoutDidChange()
         stack.view.setNeedsLayout()
         stack.view.layoutIfNeeded()
+    }
+
+    /// Reads a page's additional safe area at one index in a pane.
+    ///
+    /// - Parameters:
+    ///   - index: The page's navigation-stack index.
+    ///   - pane: The pane to inspect.
+    /// - Returns: The page's additional insets.
+    func pageAdditionalInsets(at index: Int, pane: Pane) -> UIEdgeInsets {
+        let navigation = pane == .leading ? stack.leading : stack.trailing
+        return navigation?.viewControllers[index].additionalSafeAreaInsets ?? .zero
+    }
+
+    /// Reads a page's laid-out safe area at one index in a pane.
+    ///
+    /// - Parameters:
+    ///   - index: The page's navigation-stack index.
+    ///   - pane: The pane to inspect.
+    /// - Returns: The page view's safe-area insets.
+    func pageSafeAreaInsets(at index: Int, pane: Pane) -> UIEdgeInsets {
+        let navigation = pane == .leading ? stack.leading : stack.trailing
+        return navigation?.viewControllers[index].view.safeAreaInsets ?? .zero
+    }
+
+    private func publishWindowSafeArea() {
+        let layout = chromeLayout.safeAreaInsets
+        let isRTL = stack.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        var insets = stack.additionalSafeAreaInsets
+        insets.left = isRTL ? layout.trailing : layout.leading
+        insets.right = isRTL ? layout.leading : layout.trailing
+        if insets != stack.additionalSafeAreaInsets { stack.additionalSafeAreaInsets = insets }
     }
 
     var trailingPaneWidth: CGFloat? { stack.geometry?.trailingWidth }
