@@ -1,0 +1,174 @@
+# iOS / iPhone Duo bug pass 2 (December 2026)
+
+Tracking file for the post-#880 bug pass. Section 1 is the owner's ask, verbatim. **Never edit Section 1.** Sections 2–5 track how the asks are coalesced, researched, implemented and tested.
+
+- Branch/worktree: `t3/c334bac0` (base `4779e7781`, #880)
+- Research/design: Claude Opus 5.5 (high) sub-agents → `plans/2026-12-ios-bug-pass-2/research/S<n>.md`
+- Implementation: MAI-Code-2 (xhigh) sub-agents, one worktree per wave
+- Testing: GPT-6.1 Terra sub-agents
+- Architecture goal (owner): every fix lands in the canonical owner of its behavior so a future change has the smallest blast radius. Each research doc names the single owner, its consumers, and what a future change would touch.
+- Scope note: the owner explicitly asked for slab-iPhone chrome in this pass. That overrides the default "don't take iPhone-only work" lane rule for these items only.
+
+---
+
+## 1. Original ask (verbatim, 2026-12-07)
+
+> Another bug pass on iOS.
+>
+> GENERAL:
+> - Several scrolling screens still show the scrollbar; I want *no* screens in the app to show the scrollbar. Find the best way to genericize this to as few sources to edit as possible.
+> - On slab iPhones, the bottom tab bar can shrink when scrolling. This should not happen anywhere.
+> - On slab iPhones, I'd like:
+>   - If no profile selected, the profile icon shows the select profile icon/clicking opens the modal (I believe this is how it happens today)
+>   - If profile selected, instead of notifications *and* profile button, profile will just have the notifications chip instead.
+>   - Clicking the profile now shows a native dropdown anchored to the button with "Profile" and "Notifications", each taking you to the appropriate landing.
+>   - The profile icon should take up the whole chrome area (e.g. no "free border space" around the icon)
+>
+> BACKGROUND IMAGE:
+> - Select SFentonX profile.
+> - Songs page -> song -> click SFentonX profile from any leaderboard
+> - Observe that background art does not transition back to animated background art, as I would expect. Static art is only for individual song pages.
+>
+> SETTINGS:
+> - Main settings page options descriptions aren't multi-line and cut off on unfolded Duo, may replicate on other form factors
+> - On folded iPhone Duo, chevrons go under the system rail just slightly, like the Settings page doesn't fully respect the form factor it's on.
+> - Settings sub-pages don't need to display the subtitle that the main settings page already displays for those sub-pages.
+>
+> MODALS:
+> - Section headers ("Instrument Specific", etc.) feel way too far inset; they should either align to the left of their content, or to the end of their corner radii
+>
+> LEADERBOARDS:
+> - Leaderboards bottom footer (first/back/{page num / total num}/next/last) buttons on iPhone Duo should have same height/radius as system Search button and be aligned in that bottom rail similar to how Filter Songs/Sort/Filter on Songs page is, for visual consistency. These elements should also become liquid glass (all form factors)
+>
+> SUGGESTIONS:
+> - With very fast scrolling I can still hit the end of Suggestions page before new content loads, and nothing indicates that we're loading more content.
+> - When loading more content, we should see a small white arc spinner horizontally centered (all form factors and orientations) under the content list to indicate loading. It should gracefully grow its container, then fade in, then when content is ready, fade out, shrink its container, and then new suggestions can fade in. Use the app-standard spinner fade-in/out times.
+> - At the same time, we need to be more proactive about suggestions fetching in advance. I shouldn't be able to *consistently* reach the bottom of Suggestions.
+> - Filter icon should use the same filter icon as Songs page. This button can also have "Filter" to the right of it on iPhone Duo.
+>
+> HEADERS
+> - Root page headers (Songs, Suggestions, Item Shop, Compete, Rivals, Leaderboards, Settings, {Profile}) should always be left aligned and "root page sized". Compete/Rivals/Leaderboards is currently centered and *maybe* slightly smaller than I expect; I have also seen ways to get to the profile page where its header is also centered.
+>
+> BAND PAGES
+> - Band pages don't follow the same unfolded/partial fold layout guidelines and design as solo profile pages and needs a design and impl pass.
+>
+> NAV FLYOUT
+> - Nav flyout system close button should use the gray close button instead of blue.
+>
+> SONGS
+> - Filter Songs and search icon should be white instead of gray.
+> - On iPhone Duo folded, this row should only take up the width of a song card; right now it slightly overextends them. Make sure this is a generic solution and not hardcoded pixel width.
+>
+> PROFILE
+> - Profile should be a child of songs tab, not whatever tab navigated to it.
+>
+> RIVALS
+> - Content doesn't fade as it scrolls under Song/Instrument Rivals headers.
+>
+> FIND RIVAL MODAL
+> - Content doesn't fade under Find Rival header.
+>
+> NOTIFICATIONS MODAL
+> - Notifications count doesn't proactively decrement as notifications are observed in the modal.
+>
+> As before, you aggregate these into distinct issues/tasks, delegate to Opus 5.5 high sub-agents for research/design, and then delegate the output work to MAI-Code-2 xhigh subagents for implementation, with Terra 6.1 running tests after. Design and implement with improving architecture in mind; how can we design and build these fixes such that changes in the future mean a minimal blast radius?
+
+---
+
+## 2. Coalesced research/design tracks
+
+Every owner bullet maps to exactly one item ID.
+
+### S1 — App-wide scroll and tab-bar policy
+
+| ID | Item | Source |
+|---|---|---|
+| S1.1 | No scroll indicators on any screen. One generic owner, as few call sites as possible; owner override of `scroll-indicators` R1/R3 (documented design decision). | General |
+| S1.2 | Slab iPhone: the tab bar never minimizes/shrinks on scroll, on any page. | General |
+
+### S2 — Slab-iPhone account chrome, notifications badge, flyout close
+
+| ID | Item | Source |
+|---|---|---|
+| S2.1 | No profile selected: profile button shows the select-profile icon and opens the picker (confirm current behavior). | General |
+| S2.2 | Profile selected: one avatar button carrying the notifications count chip replaces the separate notifications + profile buttons. | General |
+| S2.3 | Tapping the avatar shows a native menu anchored to it: "Profile", "Notifications", each going to its landing. | General |
+| S2.4 | The avatar fills the whole chrome button (no padding ring). | General |
+| S2.5 | Notifications count decrements as notifications are observed in the modal (not only on close). | Notifications modal |
+| S2.6 | Nav flyout Close uses the gray (plain) system close button, not the blue prominent one. | Nav flyout |
+
+### S3 — Navigation ownership, root headers, background art
+
+| ID | Item | Source |
+|---|---|---|
+| S3.1 | Profile is a child of the Songs tab regardless of the tab it was opened from (Compete precedent for Rivals/Leaderboards). | Profile |
+| S3.2 | Root page headers (Songs, Suggestions, Item Shop, Compete, Rivals, Leaderboards, Settings, Profile) are always leading-aligned and root (large-title) sized, on every path. | Headers |
+| S3.3 | Song → leaderboard → player profile: background returns to the animated art; static art only on song pages. | Background |
+
+### S4 — Settings layout
+
+| ID | Item | Source |
+|---|---|---|
+| S4.1 | Main Settings row descriptions wrap (multi-line), all form factors. | Settings |
+| S4.2 | Folded Duo: chevrons sit inside the content area, not under the system rail (respect the rail's safe area/margins). | Settings |
+| S4.3 | Settings sub-pages drop the subtitle the main page already shows for them. | Settings |
+
+### S5 — Section headings and scroll-edge fades
+
+| ID | Item | Source |
+|---|---|---|
+| S5.1 | Modal section headers align to the content's leading edge (or the corner-radius end), not deep-inset. | Modals |
+| S5.2 | Rivals: content fades as it scrolls under the pinned Song/Instrument Rivals headers. | Rivals |
+| S5.3 | Find Rival modal: content fades under its header. | Find Rival |
+
+### S6 — Page tools, bottom rail and glass controls
+
+| ID | Item | Source |
+|---|---|---|
+| S6.1 | Leaderboards pager footer (first/back/page n of m/next/last): on Duo it joins the bottom rail with the Search button's height/radius, aligned like Songs' Filter Songs/Sort/Filter. | Leaderboards |
+| S6.2 | Pager controls become Liquid Glass on all form factors. | Leaderboards |
+| S6.3 | Suggestions Filter uses Songs' filter icon; on Duo it may carry a "Filter" label. | Suggestions |
+| S6.4 | Songs: Filter Songs field text/placeholder and search icon are white, not gray. | Songs |
+| S6.5 | Folded Duo: the Songs tool row spans exactly the song-card width (generic content-width alignment, no hardcoded width). | Songs |
+
+### S7 — Suggestions continuation and loading indicator
+
+| ID | Item | Source |
+|---|---|---|
+| S7.1 | Fetch further ahead so a fast scroll cannot consistently reach the end. | Suggestions |
+| S7.2 | Loading-more footer: small white arc spinner, centered; container grows → spinner fades in → content ready → spinner fades out → container shrinks → new suggestions fade in. App-standard spinner fade timings, all form factors/orientations. | Suggestions |
+
+### S8 — Band pages layout
+
+| ID | Item | Source |
+|---|---|---|
+| S8.1 | Band pages follow solo profile pages' unfolded/partial-fold (Duo) layout and design; design + implementation pass. | Band pages |
+
+---
+
+## 3. Process and status
+
+1. **Research/design** (Opus 5.5 high): one agent per track writes `research/S<n>.md` with root causes (file:line), the canonical owner and blast radius, the decision (HIG/web/pattern citations), an implementation spec and a test spec. No source edits.
+2. **Orchestrator review**: resolve cross-track conflicts, file ownership, implementation waves.
+3. **Implementation** (MAI-Code-2 xhigh): one agent per wave in its own worktree; small cohesive commits with `Release-Note-iOS:` trailers.
+4. **Testing** (GPT-6.1 Terra): UX + accessibility tests, simulator verification across slab iPhone, Duo folded/unfolded, iPad.
+5. **Integration** into this branch; PR to `master`.
+
+| Track | Research | Implementation | Testing | Notes |
+|---|---|---|---|---|
+| S1 Scroll/tab-bar policy | running | pending | pending | |
+| S2 Account chrome/badge | running | pending | pending | |
+| S3 Nav ownership/headers/background | running | pending | pending | |
+| S4 Settings layout | running | pending | pending | |
+| S5 Headings/fades | running | pending | pending | |
+| S6 Page tools/rail/glass | running | pending | pending | |
+| S7 Suggestions loading | running | pending | pending | |
+| S8 Band pages | running | pending | pending | |
+
+## 4. Answers and decisions
+
+(filled in after research)
+
+## 5. Log
+
+- 2026-12-07 — Plan written; research wave launched.
