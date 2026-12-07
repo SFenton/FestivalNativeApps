@@ -2,15 +2,10 @@ package com.festivalscoretracker.android.data.suggestions
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.stringPreferencesKey
+import com.festivalscoretracker.android.core.settings.PagePreferences
 import com.festivalscoretracker.android.core.suggestions.SuggestionFilterSettings
-import java.io.IOException
+import com.festivalscoretracker.android.data.PagePreferencesStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 // region Filter store
 
@@ -21,12 +16,15 @@ import kotlinx.coroutines.flow.map
  *
  * @param store Shared preferences store.
  */
-class SuggestionFilterStore(private val store: DataStore<Preferences>) {
+class SuggestionFilterStore(private val pages: PagePreferencesStore) {
+    /** Compatibility constructor for direct tests and existing callers. */
+    constructor(store: DataStore<Preferences>) : this(PagePreferencesStore(store))
+
     /** Saved filter; defaults when absent, unreadable or corrupt. */
-    val filter: Flow<SuggestionFilterSettings> = store.data
-        .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
-        .map { SuggestionFilterSettings.decodeSaved(it[KEY]) }
-        .distinctUntilChanged()
+    val filter: Flow<SuggestionFilterSettings> = pages.flow(PagePreferences.suggestionsFilter)
+
+    /** Launch/current filter for first-frame ViewModel state. */
+    val current: SuggestionFilterSettings get() = pages.current(PagePreferences.suggestionsFilter)
 
     /**
      * Save a filter (removing the key when it is the default).
@@ -34,12 +32,7 @@ class SuggestionFilterStore(private val store: DataStore<Preferences>) {
      * @param filter New filter.
      */
     suspend fun save(filter: SuggestionFilterSettings) {
-        val encoded = filter.encoded()
-        store.edit { prefs -> if (encoded.isEmpty()) prefs.remove(KEY) else prefs[KEY] = encoded }
-    }
-
-    private companion object {
-        val KEY = stringPreferencesKey(SuggestionFilterSettings.STORAGE_KEY)
+        pages.set(PagePreferences.suggestionsFilter, filter)
     }
 }
 

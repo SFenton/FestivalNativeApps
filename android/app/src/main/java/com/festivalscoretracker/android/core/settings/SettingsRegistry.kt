@@ -58,6 +58,13 @@ object SettingsRegistry {
     const val SHOP_VIEW_MODE = "fst.shop.viewMode"
     const val SHOP_SORT = "fst.shop.sort"
     const val SHOP_SORT_ASCENDING = "fst.shop.sortAscending"
+    const val SHOP_OFFER_FILTER = "fst.shop.offerFilter"
+    const val LEADERBOARDS_RANK_BY = "fst.leaderboards.rankBy"
+    const val RIVALS_RANK_BY = "fst.rivals.rankBy"
+    const val HISTORY_SORT = "fst.history.sort"
+    const val HISTORY_SORT_ASCENDING = "fst.history.sortAscending"
+    const val BAND_DETAIL_RANK_BY = "fst.bandDetail.rankBy"
+    const val RIVALRY_SORT = "fst.rivalry.sort"
 
     /** Every registered key. */
     val entries: List<RegisteredSetting> = listOf(
@@ -85,13 +92,20 @@ object SettingsRegistry {
         RegisteredSetting(FIRST_RUN_SEEN, ResetPolicy.Kept, "first-run"),
         RegisteredSetting(NOTIFICATIONS_SEEN, ResetPolicy.Kept, "notifications"),
         RegisteredSetting(CHANGELOG_SEEN, ResetPolicy.Kept, "whats-new"),
-        RegisteredSetting(SUGGESTIONS_FILTER, ResetPolicy.AppSetting, "suggestions"),
+        RegisteredSetting(SUGGESTIONS_FILTER, ResetPolicy.Kept, "suggestions"),
         RegisteredSetting(SONG_FILTERS, ResetPolicy.Kept, "songs"),
         RegisteredSetting(SONG_PLAYER_SCORE_FILTERS, ResetPolicy.Kept, "songs"),
         RegisteredSetting(SONG_METADATA_ORDER, ResetPolicy.Kept, "songs"),
         RegisteredSetting(SHOP_VIEW_MODE, ResetPolicy.Kept, "shop"),
         RegisteredSetting(SHOP_SORT, ResetPolicy.Kept, "shop"),
         RegisteredSetting(SHOP_SORT_ASCENDING, ResetPolicy.Kept, "shop"),
+        RegisteredSetting(SHOP_OFFER_FILTER, ResetPolicy.Kept, "shop"),
+        RegisteredSetting(LEADERBOARDS_RANK_BY, ResetPolicy.Kept, "leaderboards"),
+        RegisteredSetting(RIVALS_RANK_BY, ResetPolicy.Kept, "rivals"),
+        RegisteredSetting(HISTORY_SORT, ResetPolicy.Kept, "history"),
+        RegisteredSetting(HISTORY_SORT_ASCENDING, ResetPolicy.Kept, "history"),
+        RegisteredSetting(BAND_DETAIL_RANK_BY, ResetPolicy.Kept, "bands"),
+        RegisteredSetting(RIVALRY_SORT, ResetPolicy.Kept, "rivals"),
     )
 
     /** Keys Reset removes. */
@@ -110,6 +124,15 @@ object SettingsRegistry {
      * @return True when registered.
      */
     fun isRegistered(key: String): Boolean = entries.any { it.key == key }
+
+    /**
+     * The declared reset policy for a registered key.
+     *
+     * @param key Preferences key name.
+     * @return Its reset policy.
+     */
+    fun policy(key: String): ResetPolicy =
+        requireNotNull(entries.firstOrNull { it.key == key }?.policy) { "Unregistered key $key" }
 }
 
 // endregion

@@ -57,7 +57,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var shopRetryRevision = 0 { didSet { restartTasks() } }
     var searchText = ""
     var settledSearch = ""
-    var instrument: Instrument?
+    var instrument: Instrument? {
+        didSet {
+            PagePreferenceStore().set(PagePreferences.songsInstrument, instrument)
+        }
+    }
     var navigationNotice: String? {
         didSet {
             if navigationNotice != oldValue, isViewLoaded { updateNavigationNotice() }
@@ -67,6 +71,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private(set) var metadataOrder = UKSettings.songRowMetadataOrder()
     var visibleInstruments: Set<Instrument>
     var shownRevision: Int
+    private var observedSongSettingsResetRevision = -1
     var refreshing = false
     /// A publication refresh has run, so the page anchor (focus target) exists.
     var hasRefreshed = false
@@ -163,6 +168,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     /// - Parameter context: The section's context.
     init(context: UKContext) {
         self.context = context
+        instrument = PagePreferenceStore().value(PagePreferences.songsInstrument)
         visibleInstruments = context.visibleInstruments
         shownRevision = context.session.publicationRevision
         super.init(nibName: nil, bundle: nil)
@@ -351,6 +357,12 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         observations.observe { [weak self] in self?.installFilterPlacement() }
         observations.observe { [weak self] in
             guard let self else { return }
+            let resetRevision = self.session.songSettingsResetRevision
+            if self.observedSongSettingsResetRevision >= 0,
+               resetRevision != self.observedSongSettingsResetRevision {
+                self.instrument = nil
+            }
+            self.observedSongSettingsResetRevision = resetRevision
             let key = [self.session.publicationRevision, self.session.selectionRevision]
             if key != self.lastTaskKey {
                 self.cancelSongArtworkPrefetches()

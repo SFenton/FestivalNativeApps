@@ -60,12 +60,15 @@ struct RivalsScreen: View {
     ///     Score while Settings › Experimental Ranks is off (pattern `experimental-ranks`).
     init(
         session: FestivalSession, showsRootTrailingItems: Bool = false,
-        tab: Tab = .song, rankBy: RivalRankMetric = .totalscore
+        tab: Tab = .song, rankBy: RivalRankMetric? = nil
     ) {
         self.session = session
         self.showsRootTrailingItems = showsRootTrailingItems
         _tab = State(initialValue: tab)
-        _selectedRankBy = State(initialValue: rankBy)
+        _selectedRankBy = State(
+            initialValue: rankBy
+                ?? PagePreferenceStore().value(PagePreferences.rivalsRankBy)
+        )
     }
 
     /// Opens the Find Rival sheet.
@@ -201,7 +204,10 @@ struct RivalsScreen: View {
             Spacer()
             Menu {
                 ForEach(RivalRankMetric.enabled(experimentalRanks: experimentalRanks)) { metric in
-                    Button(metric.label) { selectedRankBy = metric }
+                    Button(metric.label) {
+                        selectedRankBy = metric
+                        PagePreferenceStore().set(PagePreferences.rivalsRankBy, metric)
+                    }
                 }
             } label: {
                 // `/duo` R2: stays beside the boards it sorts, with a 44 pt target

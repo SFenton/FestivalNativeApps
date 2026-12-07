@@ -24,15 +24,15 @@ struct SongsSettings: Equatable {
     /// - Parameter defaults: The store (the app's standard defaults).
     /// - Returns: The stored values, with each default where nothing is stored.
     static func load(from defaults: UserDefaults = .standard) -> SongsSettings {
+        let preferences = PagePreferenceStore(defaults: defaults)
         // `bool(forKey:)`, like `@AppStorage`: a launch argument such as `-key YES` is a string.
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key) }
         var settings = SongsSettings()
-        settings.sortMode = (defaults.string(forKey: "fst.songs.sortMode")).flatMap(SongSortMode.init(rawValue:)) ?? .title
-        settings.sortAscending = bool("fst.songs.sortAscending", true)
-        settings.generalFilterData = defaults.data(forKey: SongGeneralFilter.storageKey) ?? Data()
-        settings.legacyFilterInShop = bool(SongGeneralFilter.legacyInShopKey, false)
-        settings.legacyFilterLeavingTomorrow = bool(SongGeneralFilter.legacyLeavingTomorrowKey, false)
-        settings.playerScoreFilterData = defaults.data(forKey: SongPlayerScoreFilter.storageKey) ?? Data()
+        let sort = preferences.value(PagePreferences.songsSort)
+        settings.sortMode = sort.mode
+        settings.sortAscending = sort.ascending
+        settings.generalFilterData = preferences.value(PagePreferences.songsGeneralFilter)
+        settings.playerScoreFilterData = preferences.value(PagePreferences.songsPlayerScoreFilter)
         settings.hideShop = bool("fst.settings.hideShop", false)
         settings.disableShopHighlighting = bool("fst.settings.disableShopHighlighting", false)
         settings.filterInvalidScores = bool("fst.settings.filterInvalidScores", false)

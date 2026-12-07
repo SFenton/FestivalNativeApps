@@ -24,8 +24,13 @@ import kotlinx.coroutines.launch
  *
  * @property repository Persisted settings.
  * @param launch Debug launch extras (empty in release builds).
+ * @param initialSettings Seeded launch settings, or null for direct unit/UI hosts.
  */
-class ShellViewModel(private val repository: SettingsRepository, launch: DebugLaunch) : ViewModel() {
+class ShellViewModel(
+    private val repository: SettingsRepository,
+    launch: DebugLaunch,
+    initialSettings: AppSettings? = null,
+) : ViewModel() {
     private sealed interface ProfileOverride {
         data object None : ProfileOverride
         data class Forced(val player: SelectedPlayer?) : ProfileOverride
@@ -41,11 +46,13 @@ class ShellViewModel(private val repository: SettingsRepository, launch: DebugLa
 
     /** Effective settings with the debug profile override applied; null until the store is read. */
     val settings: StateFlow<AppSettings?> = combine(repository.settings, override) { stored, forced ->
-        when (forced) {
-            ProfileOverride.None -> stored
-            is ProfileOverride.Forced -> stored.copy(selectedPlayer = forced.player)
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        effective(stored, forced)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialSettings?.let { effective(it, override.value) })
+
+    private fun effective(settings: AppSettings, forced: ProfileOverride): AppSettings = when (forced) {
+        ProfileOverride.None -> settings
+        is ProfileOverride.Forced -> settings.copy(selectedPlayer = forced.player)
+    }
 
     /**
      * Profile kind for tab policy.

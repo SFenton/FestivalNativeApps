@@ -41,7 +41,7 @@ public static class AppRouteParser
                 new AppRoute.PlayerBands(account, BandGroup(query.GetValueOrDefault("group")), query.GetValueOrDefault("name")),
             ["bands"] => new AppRoute.Bands(),
             ["bands", var band] => new AppRoute.Band(band, query.GetValueOrDefault("bandType"), query.GetValueOrDefault("teamKey")),
-            ["leaderboards"] => new AppRoute.Leaderboards(),
+            ["leaderboards"] => new AppRoute.Leaderboards(query.GetValueOrDefault("rankBy")),
             ["leaderboards", "all"] => FullRankingsRoute(query),
             ["leaderboards", "bands", var type] => new AppRoute.BandRankings(type),
             ["rivals"] => new AppRoute.Rivals(),
@@ -100,7 +100,7 @@ public static class AppRouteParser
     /// <returns>Route.</returns>
     private static AppRoute.FullRankings FullRankingsRoute(Dictionary<string, string> query)
     {
-        var rankBy = query.GetValueOrDefault("rankBy") ?? RankingMetricInfo.Default.ServiceId();
+        var rankBy = query.GetValueOrDefault("rankBy");
         var page = Page(query.GetValueOrDefault("page"));
         var reveal = Flag(query.GetValueOrDefault("navToPlayer"));
         return RankingBoard.Combo(query.GetValueOrDefault("combo")) is { } combo

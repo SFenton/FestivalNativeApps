@@ -70,8 +70,8 @@ extension EnvironmentValues {
 /// shows up as that tab's normal saved filters. The instrument filter is root `@State`,
 /// so the root applies ``SongsSavedState/instrument`` itself.
 enum SongsPresetStore {
-    static let sortModeKey = "fst.songs.sortMode"
-    static let sortAscendingKey = "fst.songs.sortAscending"
+    static var sortModeKey: String { PagePreferences.songsSortModeKey }
+    static var sortAscendingKey: String { PagePreferences.songsSortAscendingKey }
 
     /// Read the saved Songs state; a corrupt saved player or General filter reads as empty.
     ///
@@ -80,15 +80,16 @@ enum SongsPresetStore {
     ///   - instrument: Current root instrument filter.
     /// - Returns: The saved state.
     static func load(from defaults: UserDefaults, instrument: Instrument?) -> SongsSavedState {
-        let filterData = defaults.data(forKey: SongPlayerScoreFilter.storageKey) ?? Data()
+        let preferences = PagePreferenceStore(defaults: defaults)
+        let sort = preferences.value(PagePreferences.songsSort)
+        let generalData = preferences.value(PagePreferences.songsGeneralFilter)
+        let filterData = preferences.value(PagePreferences.songsPlayerScoreFilter)
         return SongsSavedState(
             instrument: instrument,
-            sortMode: defaults.string(forKey: sortModeKey).flatMap(SongSortMode.init(rawValue:)) ?? .title,
-            sortAscending: defaults.object(forKey: sortAscendingKey) as? Bool ?? true,
+            sortMode: sort.mode,
+            sortAscending: sort.ascending,
             generalFilter: (try? SongGeneralFilter.decodeSaved(
-                defaults.data(forKey: SongGeneralFilter.storageKey) ?? Data(),
-                legacyInShop: defaults.bool(forKey: SongGeneralFilter.legacyInShopKey),
-                legacyLeavingTomorrow: defaults.bool(forKey: SongGeneralFilter.legacyLeavingTomorrowKey)
+                generalData
             )) ?? SongGeneralFilter(),
             playerFilter: (try? SongPlayerScoreFilter.decodeSaved(filterData)) ?? SongPlayerScoreFilter()
         )
@@ -100,12 +101,18 @@ enum SongsPresetStore {
     ///   - state: State to save.
     ///   - defaults: Store the Songs tab's `@AppStorage` uses.
     static func save(_ state: SongsSavedState, to defaults: UserDefaults) {
-        defaults.set(state.sortMode.rawValue, forKey: sortModeKey)
-        defaults.set(state.sortAscending, forKey: sortAscendingKey)
-        defaults.set((try? state.generalFilter.encoded()) ?? Data(), forKey: SongGeneralFilter.storageKey)
-        defaults.removeObject(forKey: SongGeneralFilter.legacyInShopKey)
-        defaults.removeObject(forKey: SongGeneralFilter.legacyLeavingTomorrowKey)
-        defaults.set((try? state.playerFilter.encoded()) ?? Data(), forKey: SongPlayerScoreFilter.storageKey)
+        let preferences = PagePreferenceStore(defaults: defaults)
+        preferences.set(
+            PagePreferences.songsSort,
+            SongsSortPreference(mode: state.sortMode, ascending: state.sortAscending)
+        )
+        preferences.set(
+            PagePreferences.songsGeneralFilter, (try? state.generalFilter.encoded()) ?? Data()
+        )
+        preferences.set(
+            PagePreferences.songsPlayerScoreFilter, (try? state.playerFilter.encoded()) ?? Data()
+        )
+        preferences.set(PagePreferences.songsInstrument, state.instrument)
     }
 
     /// Reset the saved Songs state after a deselect or a player/band switch (web
@@ -115,7 +122,7 @@ enum SongsPresetStore {
     ///
     /// - Parameter defaults: Store the Songs tab's `@AppStorage` uses.
     static func resetForProfileChange(in defaults: UserDefaults) {
-        save(load(from: defaults, instrument: nil).resetForProfileChange(), to: defaults)
+        PagePreferenceStore(defaults: defaults).resetForProfileChange()
     }
 
     /// Apply a preset to the saved Songs state.

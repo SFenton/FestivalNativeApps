@@ -9,11 +9,13 @@ import Foundation
 /// category may honestly leave an empty list (web `useFilteredSongs`).
 public struct SongGeneralFilter: Codable, Sendable, Equatable, Hashable {
     /// Saved-preference key of the bounded JSON form.
-    public static let storageKey = "fst.songs.generalFilters"
+    public static var storageKey: String { PagePreferences.songsGeneralFilter.primaryKey }
     /// Older In Shop toggle, migrated to ``SongShopFilter/availableOnly`` once.
-    public static let legacyInShopKey = "fst.songs.filterInShop"
+    public static var legacyInShopKey: String { PagePreferences.songsGeneralFilterLegacyInShopKey }
     /// Older Leaving Tomorrow toggle, migrated to ``SongShopFilter/availableOnly`` once.
-    public static let legacyLeavingTomorrowKey = "fst.songs.filterLeavingTomorrow"
+    public static var legacyLeavingTomorrowKey: String {
+        PagePreferences.songsGeneralFilterLegacyLeavingTomorrowKey
+    }
 
     /// Release decades (first year, e.g. 1990) whose songs are hidden.
     public var excludedDecades: Set<Int>

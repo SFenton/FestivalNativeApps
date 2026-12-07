@@ -36,7 +36,7 @@ struct SuggestionsCarouselPane: View {
     @State private var shopGate: ShopGate = .notNeeded
     @State private var handledKey: LoadKey?
     @Environment(\.openProfile) private var openProfile
-    @AppStorage(SuggestionFilterSettings.storageKey) private var filterData = Data()
+    @AppStorage(PagePreferences.suggestionsFilter.primaryKey) private var filterData = Data()
     @AppStorage("fst.settings.hideShop") private var hideShop = false
     private var visible = VisibleInstrumentsReader()
 
@@ -68,6 +68,11 @@ struct SuggestionsCarouselPane: View {
         self.session = session
         self.source = source
         self.seeAll = seeAll
+        _viewModel = State(
+            initialValue: SuggestionsViewModel(
+                filter: PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+            )
+        )
     }
 
     private var title: String { source == .itemShop ? "Item Shop Picks" : "Suggestions" }
@@ -90,8 +95,11 @@ struct SuggestionsCarouselPane: View {
         .task(id: loadKey) {
             guard handledKey != loadKey else { return }
             handledKey = loadKey
-            viewModel.filter = SuggestionFilterSettings.decodeSaved(filterData)
+            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
             await load()
+        }
+        .onChange(of: filterData) { _, _ in
+            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
         }
     }
 

@@ -6,6 +6,19 @@ import java.text.Collator
 import java.util.Locale
 import kotlinx.serialization.Serializable
 
+// region View mode
+
+/** Item Shop layout preference (compact widths always use the list). */
+enum class ShopViewMode {
+    /** Artwork grid. */
+    Grid,
+
+    /** Compact list. */
+    List,
+}
+
+// endregion
+
 // region Wire
 
 /**

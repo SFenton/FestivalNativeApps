@@ -32,16 +32,22 @@ enum FestivalApp {
 
     /// Build a configured, not-yet-launched app.
     ///
-    /// - Parameter env: Environment entries beyond the shared defaults; a key
-    ///   repeated here overrides that default (e.g. to explicitly re-enable
-    ///   animation for a test that needs it).
+    /// - Parameters:
+    ///   - env: Environment entries beyond the shared defaults; a repeated key wins.
+    ///   - resetPagePreferences: Clear all page preferences before this launch. Pass
+    ///     `false` for an intentional relaunch-persistence journey.
     /// - Returns: An `XCUIApplication` with `launchEnvironment` populated,
     ///   `launch()` not yet called.
     @MainActor
-    static func makeApp(_ env: [String: String] = [:]) -> XCUIApplication {
+    static func makeApp(
+        _ env: [String: String] = [:], resetPagePreferences: Bool = true
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         for (key, value) in defaultEnvironment {
             app.launchEnvironment[key] = value
+        }
+        if resetPagePreferences {
+            app.launchEnvironment["FST_UI_TEST_RESET_PAGE_PREFERENCES"] = "1"
         }
         for (key, value) in env {
             app.launchEnvironment[key] = value
@@ -51,12 +57,16 @@ enum FestivalApp {
 
     /// Build and immediately launch an app.
     ///
-    /// - Parameter env: Environment entries beyond the shared defaults.
+    /// - Parameters:
+    ///   - env: Environment entries beyond the shared defaults.
+    ///   - resetPagePreferences: Whether this launch clears page preferences.
     /// - Returns: The launched `XCUIApplication`.
     @MainActor
     @discardableResult
-    static func launch(_ env: [String: String] = [:]) -> XCUIApplication {
-        let app = makeApp(env)
+    static func launch(
+        _ env: [String: String] = [:], resetPagePreferences: Bool = true
+    ) -> XCUIApplication {
+        let app = makeApp(env, resetPagePreferences: resetPagePreferences)
         app.launch()
         return app
     }

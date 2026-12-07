@@ -69,8 +69,8 @@ struct SongsScreen: View, Equatable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Song to scroll back to after an iPhone Duo fold/unfold rebuilt this list (`/duo` D6).
     /// The anchor this instance already scrolled to.
-    @AppStorage("fst.songs.sortMode") private var sortMode = SongSortMode.title
-    @AppStorage("fst.songs.sortAscending") private var sortAscending = true
+    @AppStorage(PagePreferences.songsSortModeKey) private var sortMode = SongSortMode.title
+    @AppStorage(PagePreferences.songsSortAscendingKey) private var sortAscending = true
     @AppStorage(SongGeneralFilter.storageKey) private var generalFilterData = Data()
     /// Older Item Shop toggles, read only to migrate into ``SongGeneralFilter``.
     @AppStorage(SongGeneralFilter.legacyInShopKey) private var legacyFilterInShop = false
@@ -552,9 +552,8 @@ struct SongsScreen: View, Equatable {
                 self.instrument = nil
             }
         }
-        // Player sorts need one instrument: without one the web resets to Title A–Z
-        // (`normalizeSongSettings`). The Songs instrument is not saved across launches,
-        // so a saved player sort is normalized on appear too.
+        // Player sorts need one instrument: the root restores the saved instrument before
+        // this normalization so a chart sort survives a cold launch.
         .onChange(of: instrument) { _, _ in normalizePlayerSort() }
         .onAppear { normalizePlayerSort() }
         .task(id: searchText) {

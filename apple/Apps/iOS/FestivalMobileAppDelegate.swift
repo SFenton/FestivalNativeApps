@@ -11,6 +11,7 @@ final class FestivalMobileAppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         FestivalLaunchResets.applyIfRequested()
+        FestivalLaunchResets.primePagePreferences()
         UKApp.didFinishLaunching()
         NotificationCenter.default.addObserver(
             self, selector: #selector(recoverLegacyWindow(_:)),

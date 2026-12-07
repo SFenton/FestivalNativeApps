@@ -326,27 +326,22 @@ final class UKShopViewController:
     // MARK: Settings
 
     private var defaults: UserDefaults { .standard }
+    private var preferences: PagePreferenceStore { PagePreferenceStore(defaults: defaults) }
     /// A saved Boolean read like `@AppStorage` (a launch argument `-key YES` is a string).
     private func boolSetting(_ key: String) -> Bool { defaults.object(forKey: key) == nil ? false : defaults.bool(forKey: key) }
-    private var preferredMode: ShopViewMode { ShopViewMode(rawValue: defaults.string(forKey: "fst.shop.viewMode") ?? "") ?? .grid }
+    private var preferredMode: ShopViewMode {
+        ShopViewMode(rawValue: preferences.value(PagePreferences.shopViewMode)) ?? .grid
+    }
     private var hideShop: Bool { boolSetting("fst.settings.hideShop") }
     private var disableHighlights: Bool { boolSetting("fst.settings.disableShopHighlighting") }
     private var isAX: Bool { traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
     private var viewMode: ShopViewMode { traitCollection.horizontalSizeClass == .compact || isAX ? .list : preferredMode }
     private var showsViewToggle: Bool { traitCollection.horizontalSizeClass != .compact && !isAX }
     private var appliedFilter: ShopOfferFilter {
-        ShopOfferFilter.decodeSaved(
-            defaults.string(forKey: ShopOfferFilter.storageKey) ?? "",
-            legacyNew: defaults.bool(forKey: ShopOfferFilter.legacyNewKey),
-            legacyAvailable: defaults.bool(forKey: ShopOfferFilter.legacyAvailableKey),
-            legacyLeavingTomorrow: defaults.bool(forKey: ShopOfferFilter.legacyLeavingTomorrowKey)
-        )
+        preferences.value(PagePreferences.shopOfferFilter)
     }
     private var appliedSort: ShopSortChoice {
-        ShopSortChoice(
-            mode: SongSortMode(rawValue: defaults.string(forKey: ShopSortChoice.modeKey) ?? "") ?? .title,
-            ascending: (defaults.object(forKey: ShopSortChoice.ascendingKey) == nil ? true : defaults.bool(forKey: ShopSortChoice.ascendingKey))
-        )
+        preferences.value(PagePreferences.shopSort)
     }
     private var listColumns: Int { isAX ? 1 : WideColumns.count(layout: ukLayout) }
 
@@ -960,7 +955,7 @@ final class UKShopViewController:
 
     private func selectViewMode(_ mode: ShopViewMode) {
         guard viewMode != mode else { return }
-        defaults.set(mode.rawValue, forKey: "fst.shop.viewMode")
+        preferences.set(PagePreferences.shopViewMode, mode.rawValue)
         recompute()
     }
 
@@ -1016,9 +1011,9 @@ final class UKShopViewController:
         let sheet = UKSongsSortSheetController(
             mode: appliedSort.mode, ascending: appliedSort.ascending, modes: ShopSortChoice.modes, identifier: "fst.shop.sort"
         ) { [weak self] mode, ascending in
-            self?.defaults.set(mode.rawValue, forKey: ShopSortChoice.modeKey)
-            self?.defaults.set(ascending, forKey: ShopSortChoice.ascendingKey)
-            self?.recompute()
+            guard let self else { return }
+            preferences.set(PagePreferences.shopSort, ShopSortChoice(mode: mode, ascending: ascending))
+            recompute()
         }
         ukPresentSongsSheet(sheet, title: "Sort By", closeIdentifier: "fst.shop.sort.done", size: .compact)
     }
@@ -1026,11 +1021,8 @@ final class UKShopViewController:
     private func presentFilter() {
         let sheet = UKShopFilterSheetController(applied: appliedFilter) { [weak self] filter in
             guard let self else { return }
-            self.defaults.set(filter.encoded(), forKey: ShopOfferFilter.storageKey)
-            self.defaults.set(false, forKey: ShopOfferFilter.legacyNewKey)
-            self.defaults.set(false, forKey: ShopOfferFilter.legacyAvailableKey)
-            self.defaults.set(false, forKey: ShopOfferFilter.legacyLeavingTomorrowKey)
-            self.recompute()
+            preferences.set(PagePreferences.shopOfferFilter, filter)
+            recompute()
         }
         ukPresentSongsSheet(sheet, title: "Filter Shop", closeIdentifier: "fst.shop.filter.done", size: .compact)
     }

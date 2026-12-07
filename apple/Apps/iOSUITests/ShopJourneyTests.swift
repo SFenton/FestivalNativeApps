@@ -734,6 +734,7 @@ final class ShopJourneyTests: XCTestCase {
 
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "FST_UI_TEST_RESET_SONG_CARDS")
+        app.launchEnvironment.removeValue(forKey: "FST_UI_TEST_RESET_PAGE_PREFERENCES")
         app.launch()
         SongsUITestSupport.openItemShop(in: app)
         XCTAssertTrue(orbit.waitForExistence(timeout: 15))

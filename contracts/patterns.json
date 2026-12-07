@@ -6516,6 +6516,130 @@
       "issues": [],
       "supersedes": [],
       "supersededBy": null
+    },
+    {
+      "id": "page-preferences",
+      "title": "Page preferences",
+      "status": "current",
+      "doc": ".agents/patterns/page-preferences.md",
+      "summary": "Every user-picked filter, sort, view mode, Rank By and the Songs instrument is declared once in a per-platform registry (key, default, sanitizer, reset policy), loaded with the launch settings, written on apply, reset by declared policies (profile change, Reset App Settings, UI-test launch reset).",
+      "keywords": [
+        "persist",
+        "persistence",
+        "saved filter",
+        "saved sort",
+        "relaunch",
+        "page preference",
+        "rank by",
+        "instrument filter",
+        "UserDefaults",
+        "DataStore",
+        "AppSettings",
+        "launch settings"
+      ],
+      "web": [
+        {
+          "path": "utils/songSettings.ts",
+          "symbol": "loadSongSettings"
+        },
+        {
+          "path": "utils/leaderboardSettings.ts",
+          "symbol": "loadLeaderboardRankBy"
+        }
+      ],
+      "canonical": {
+        "apple": [
+          {
+            "path": "apple/Sources/FestivalCore/PagePreferences.swift",
+            "symbol": "PagePreference"
+          },
+          {
+            "path": "apple/Sources/FestivalCore/PagePreferences.swift",
+            "symbol": "PagePreferences"
+          },
+          {
+            "path": "apple/Sources/FestivalCore/PagePreferences.swift",
+            "symbol": "PagePreferenceStore"
+          }
+        ],
+        "android": [
+          {
+            "path": "android/app/src/main/java/com/festivalscoretracker/android/core/settings/PagePreferences.kt",
+            "symbol": "PagePreference"
+          },
+          {
+            "path": "android/app/src/main/java/com/festivalscoretracker/android/core/settings/PagePreferences.kt",
+            "symbol": "PagePreferences"
+          },
+          {
+            "path": "android/app/src/main/java/com/festivalscoretracker/android/data/PagePreferencesStore.kt",
+            "symbol": "PagePreferencesStore"
+          }
+        ],
+        "windows": [
+          {
+            "path": "windows/Festival.Core/Domain/PagePreferences.cs",
+            "symbol": "PagePreferenceRegistry"
+          }
+        ]
+      },
+      "guards": [
+        {
+          "id": "apple-raw-key",
+          "glob": "apple/Sources/**/*.swift",
+          "regex": "(@AppStorage\\(|forKey:\\s*)\"fst\\.(songs|shop|suggestions|leaderboards|rivals|bandDetail|history|rivalry)\\.",
+          "allow": [
+            "apple/Sources/FestivalCore/PagePreferences.swift"
+          ],
+          "debt": [],
+          "message": "Page filters, sorts and Rank By are declared once in PagePreferences and read/written through PagePreferenceStore (page-preferences R2)."
+        },
+        {
+          "id": "android-raw-key",
+          "glob": "android/app/src/main/**/*.kt",
+          "regex": "PreferencesKey\\(\\s*\"fst\\.(songs|shop|suggestions|leaderboards|rivals|bandDetail|history|rivalry)\\.",
+          "allow": [
+            "android/app/src/main/java/com/festivalscoretracker/android/core/settings/SettingsRegistry.kt",
+            "android/app/src/main/java/com/festivalscoretracker/android/core/settings/PagePreferences.kt"
+          ],
+          "debt": [],
+          "message": "Page filters, sorts and Rank By keys live in SettingsRegistry and are read/written through PagePreferences/PagePreferencesStore (page-preferences R2)."
+        },
+        {
+          "id": "windows-legacy-suggestions-store",
+          "glob": "windows/**/*.cs",
+          "regex": "new\\s+JsonFileSuggestionFilterStore\\s*\\(",
+          "allow": [
+            "windows/Festival.Core/Data/SettingsStore.cs",
+            "windows/**/*Tests*/**"
+          ],
+          "debt": [],
+          "message": "The Suggestions filter lives in AppSettings.suggestionFilter; the legacy JSON file is read only by the settings migration (page-preferences R2, R3)."
+        }
+      ],
+      "related": {
+        "patterns": [
+          "catalogue-sort",
+          "experimental-ranks",
+          "invalid-scores"
+        ],
+        "controls": [],
+        "pages": [
+          "songs",
+          "shop",
+          "suggestions",
+          "leaderboards",
+          "rivals",
+          "player-history",
+          "band-detail",
+          "full-rankings",
+          "band-rankings",
+          "rivalry"
+        ]
+      },
+      "issues": [],
+      "supersedes": [],
+      "supersededBy": null
     }
   ]
 }

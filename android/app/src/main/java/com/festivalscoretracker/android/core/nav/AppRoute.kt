@@ -100,10 +100,10 @@ data class BandRoute(
  * `/leaderboards/all?instrument=&rankBy=` with a one-based page (rewritten in the back-stack entry as the user pages).
  * A within-group hex [combo] ID shows that combo's board instead (web `?combo=`, #602); [instrument] then names its first chart.
  */
-@Serializable data class FullRankingsRoute(val instrument: String, val rankBy: String = "totalscore", val page: Int = 1, val combo: String? = null) : AppRoute
+@Serializable data class FullRankingsRoute(val instrument: String, val rankBy: String? = null, val page: Int = 1, val combo: String? = null) : AppRoute
 
-/** `/leaderboards/bands/:bandType` with a one-based page (rewritten in the back-stack entry as the user pages). */
-@Serializable data class BandRankingsRoute(val bandType: String, val page: Int = 1) : AppRoute
+/** `/leaderboards/bands/:bandType` with a one-based page and optional visit-only rank metric. */
+@Serializable data class BandRankingsRoute(val bandType: String, val page: Int = 1, val rankBy: String? = null) : AppRoute
 
 /** `/rivals` pushed from the drawer or Compete. */
 @Serializable data object RivalsRoute : AppRoute

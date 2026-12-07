@@ -128,6 +128,7 @@ import com.festivalscoretracker.android.core.shell.ProfileChipPolicy
 import com.festivalscoretracker.android.core.shell.ProfileRoutePolicy
 import com.festivalscoretracker.android.core.shell.PxSpan
 import com.festivalscoretracker.android.data.bands.searchBands
+import com.festivalscoretracker.android.data.PagePreferencesLaunchSnapshot
 import com.festivalscoretracker.android.data.notifications.playerNotifications
 import com.festivalscoretracker.android.data.serviceinfo.serviceInfo
 import com.festivalscoretracker.android.data.serviceinfo.serviceVersion
@@ -202,8 +203,13 @@ import com.festivalscoretracker.android.ui.common.isLargeText
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun FestivalApp(container: AppContainer, launch: DebugLaunch, shortcuts: ShellShortcutBridge = remember { ShellShortcutBridge() }) {
-    val shellViewModel: ShellViewModel = viewModel { ShellViewModel(container.settings, launch) }
+fun FestivalApp(
+    container: AppContainer,
+    launch: DebugLaunch,
+    shortcuts: ShellShortcutBridge = remember { ShellShortcutBridge() },
+    launchSnapshot: PagePreferencesLaunchSnapshot? = null,
+) {
+    val shellViewModel: ShellViewModel = viewModel { ShellViewModel(container.settings, launch, launchSnapshot?.settings) }
     val settings by shellViewModel.settings.collectAsStateWithLifecycle()
     FestivalTheme(
         appIncreaseContrast = settings?.increaseContrast == true,

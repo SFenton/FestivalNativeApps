@@ -145,6 +145,7 @@ data class SuggestionSource(val accountId: String, val catalog: CatalogPayload, 
  * @param backoff Shared retry backoff.
  * @param seeds Seed per mix (debug `FST_DEBUG_SUGGESTIONS_SEED` and tests pin it).
  * @param computeDispatcher Dispatcher for generation.
+ * @param initialFilter Seeded launch filter.
  */
 class SuggestionsViewModel(
     private val loadCatalog: suspend (refresh: Boolean) -> CatalogPayload,
@@ -156,8 +157,9 @@ class SuggestionsViewModel(
     backoff: ServiceRetryBackoff,
     private val seeds: () -> Long = RANDOM_SEEDS,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    initialFilter: SuggestionFilterSettings = SuggestionFilterSettings.DEFAULTS,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(SuggestionsUiState())
+    private val mutableState = MutableStateFlow(SuggestionsUiState(filter = initialFilter))
     private val mutex = Mutex()
     private var accountId: String? = null
     private var settingsSeen = false

@@ -126,13 +126,15 @@ public struct ShopOfferFilter: Sendable, Equatable {
 
 extension ShopOfferFilter {
     /// Saved hidden groups (issue #376); empty means the default or not yet saved.
-    public static let storageKey = "fst.shop.offerFilter"
+    public static var storageKey: String { PagePreferences.shopOfferFilter.primaryKey }
     /// Older "show only" New switch (issue #19), read only to migrate once.
-    public static let legacyNewKey = "fst.shop.filterNew"
+    public static var legacyNewKey: String { PagePreferences.shopOfferFilterLegacyNewKey }
     /// Older "show only" Available switch (issue #19), read only to migrate once.
-    public static let legacyAvailableKey = "fst.shop.filterAvailable"
+    public static var legacyAvailableKey: String { PagePreferences.shopOfferFilterLegacyAvailableKey }
     /// Older "show only" Leaving Tomorrow switch (issue #19), read only to migrate once.
-    public static let legacyLeavingTomorrowKey = "fst.shop.filterLeavingTomorrow"
+    public static var legacyLeavingTomorrowKey: String {
+        PagePreferences.shopOfferFilterLegacyLeavingTomorrowKey
+    }
 
     /// Longest saved value accepted: every group name plus separators, with headroom.
     static let maxSavedLength = 128

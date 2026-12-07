@@ -39,6 +39,33 @@ private func changed(_ value: SettingDefault) -> SettingDefault {
     }
 }
 
+/// Reset App Settings clears Suggestions without disturbing unrelated page choices.
+@Test func settingsResetRespectsPagePreferencePolicies() throws {
+    let suite = "fst.tests.settings.page-preferences.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = PagePreferenceStore(defaults: defaults)
+    var suggestions = SuggestionFilterSettings.defaults()
+    suggestions.setInstrumentEnabled(.lead, enabled: false)
+    store.set(PagePreferences.suggestionsFilter, suggestions)
+    store.set(PagePreferences.shopSort, ShopSortChoice(mode: .artist, ascending: false))
+    store.set(PagePreferences.shopOfferFilter, ShopOfferFilter(new: false))
+    store.set(PagePreferences.shopViewMode, "list")
+    store.set(PagePreferences.leaderboardsRankBy, .weighted)
+    store.set(PagePreferences.rivalsRankBy, .adjusted)
+    store.set(PagePreferences.bandDetailRankBy, .fcrate)
+    store.set(PagePreferences.scoreHistorySort, PlayerHistorySortPreference(mode: .date, ascending: true))
+    SettingsRegistry.resetAll(in: defaults)
+    #expect(store.value(PagePreferences.suggestionsFilter) == .defaults())
+    #expect(store.value(PagePreferences.shopSort) == ShopSortChoice(mode: .artist, ascending: false))
+    #expect(store.value(PagePreferences.shopOfferFilter) == ShopOfferFilter(new: false))
+    #expect(store.value(PagePreferences.shopViewMode) == "list")
+    #expect(store.value(PagePreferences.leaderboardsRankBy) == .weighted)
+    #expect(store.value(PagePreferences.rivalsRankBy) == .adjusted)
+    #expect(store.value(PagePreferences.bandDetailRankBy) == .fcrate)
+    #expect(store.value(PagePreferences.scoreHistorySort) == PlayerHistorySortPreference(mode: .date, ascending: true))
+}
+
 /// Reset restores **every** registered setting, so a new toggle cannot be forgotten.
 @MainActor
 @Test func resetRestoresEveryRegisteredSetting() {

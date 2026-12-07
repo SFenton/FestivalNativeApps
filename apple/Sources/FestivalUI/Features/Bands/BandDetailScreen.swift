@@ -35,9 +35,9 @@ struct BandDetailScreen: View {
     @State private var totalRankedTeams: Int?
     @State private var historyState: RankLoadState<BandRankHistoryResponse> = .loading
     @State private var songsState: RankLoadState<BandSongExtremesResponse> = .loading
-    /// The picked metric (Adjusted until the person picks one, web `BandPage`); read
+    /// The saved metric (Adjusted on first launch, web `BandPage`); read
     /// through ``rankBy``.
-    @State private var selectedRankBy: BandRankingMetric = .adjusted
+    @State private var selectedRankBy: BandRankingMetric
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var songsById: [String: Song] = [:]
     @State private var quickLinks = QuickLinksController()
@@ -68,6 +68,9 @@ struct BandDetailScreen: View {
         self.name = name
         self.bandType = bandType.flatMap(BandType.init(rawValue:))
         self.teamKey = teamKey
+        _selectedRankBy = State(
+            initialValue: PagePreferenceStore().value(PagePreferences.bandDetailRankBy)
+        )
     }
 
     private var isResolvable: Bool {
@@ -123,6 +126,9 @@ struct BandDetailScreen: View {
         // iPhone floating page tools (issues #92, #632): Rank By before Quick Links.
         .festivalPageTool(token: rankBy, order: PageToolOrder.primary, isEnabled: showsRankBy) {
             BandRankByMenu(selection: $selectedRankBy)
+        }
+        .onChange(of: selectedRankBy) { _, metric in
+            PagePreferenceStore().set(PagePreferences.bandDetailRankBy, metric)
         }
         .task(id: teamKey) { await loadDetail() }
         .task { await loadSongLookup() }

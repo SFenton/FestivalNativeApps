@@ -32,7 +32,7 @@ struct SuggestionsScreen: View {
     @Environment(\.deviceLayout) private var layout
     /// Set where page tools float above the iPhone tab bar (issues #92, #632).
     @Environment(\.pageToolsRegistry) private var pageTools
-    @AppStorage(SuggestionFilterSettings.storageKey) private var filterData = Data()
+    @AppStorage(PagePreferences.suggestionsFilter.primaryKey) private var filterData = Data()
 
     /// Create the screen.
     ///
@@ -42,7 +42,11 @@ struct SuggestionsScreen: View {
     init(session: FestivalSession, visibleInstruments: Set<Instrument>) {
         self.session = session
         self.visibleInstruments = visibleInstruments
-        _viewModel = State(initialValue: SuggestionsViewModel(filter: .defaults()))
+        _viewModel = State(
+            initialValue: SuggestionsViewModel(
+                filter: PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+            )
+        )
     }
 
     /// `visibleInstruments` in source (`Instrument.allCases`) order for the filter sheet's
@@ -131,10 +135,15 @@ struct SuggestionsScreen: View {
                 applied: viewModel.filter, visibleInstruments: orderedVisibleInstruments
             ) { updated in
                 viewModel.filter = updated
-                if let data = try? updated.encoded() { filterData = data }
+                PagePreferenceStore().set(PagePreferences.suggestionsFilter, updated)
             }
         }
-        .task { viewModel.filter = SuggestionFilterSettings.decodeSaved(filterData) }
+        .task {
+            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+        }
+        .onChange(of: filterData) { _, _ in
+            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+        }
         .task(id: session.selectionRevision) {
             guard handledSelectionRevision != session.selectionRevision else { return }
             handledSelectionRevision = session.selectionRevision

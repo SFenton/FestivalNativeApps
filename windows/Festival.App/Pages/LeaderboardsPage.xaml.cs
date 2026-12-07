@@ -46,7 +46,7 @@ public sealed partial class LeaderboardsPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        await ViewModel.ActivateAsync();
+        await ViewModel.ActivateAsync((e.Parameter as AppRoute.Leaderboards)?.RankBy);
     }
 
     /// <inheritdoc />

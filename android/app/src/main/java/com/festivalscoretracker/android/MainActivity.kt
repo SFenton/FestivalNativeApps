@@ -10,10 +10,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
 import com.festivalscoretracker.android.core.nav.DebugLaunch
 import com.festivalscoretracker.android.core.search.ShellShortcuts
 import com.festivalscoretracker.android.ui.shell.FestivalApp
 import com.festivalscoretracker.android.ui.shell.ShellShortcutBridge
+import kotlinx.coroutines.launch
 
 // region Activity
 
@@ -22,8 +24,10 @@ class MainActivity : ComponentActivity() {
     private val shortcuts = ShellShortcutBridge()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // SplashScreen API: icon on #1A0830 (Theme.Festival.Starting), dismissed on the first frame.
-        installSplashScreen()
+        // SplashScreen API: icon on #1A0830. Keep it only for the bounded launch
+        // Settings + page-preference snapshot read, never for service data.
+        var launchReady = false
+        installSplashScreen().setKeepOnScreenCondition { !launchReady }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -34,16 +38,24 @@ class MainActivity : ComponentActivity() {
         setTitle(R.string.app_name)
         val launch = if (BuildConfig.DEBUG_LAUNCH) parseDebugLaunch() else DebugLaunch.NONE
         val container = (application as FestivalApplication).container(launch)
-        setContent {
-            FestivalApp(
-                container = container,
-                launch = if (savedInstanceState == null) {
-                    launch
-                } else {
-                    launch.copy(route = null, songQuery = null, opensDrawer = false, opensProfileSheet = false, searchQuery = null)
-                },
-                shortcuts = shortcuts,
-            )
+        val effectiveLaunch = if (savedInstanceState == null) {
+            launch
+        } else {
+            launch.copy(route = null, songQuery = null, opensDrawer = false, opensProfileSheet = false, searchQuery = null)
+        }
+        lifecycleScope.launch {
+            val snapshot = container.loadLaunchSnapshot()
+            if (!isFinishing && !isDestroyed) {
+                setContent {
+                    FestivalApp(
+                        container = container,
+                        launch = effectiveLaunch,
+                        launchSnapshot = snapshot,
+                        shortcuts = shortcuts,
+                    )
+                }
+                launchReady = true
+            }
         }
     }
 

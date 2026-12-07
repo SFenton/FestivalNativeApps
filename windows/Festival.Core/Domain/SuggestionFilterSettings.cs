@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Festival.Core.Domain;
 
@@ -199,6 +200,32 @@ public sealed class SuggestionFilterSettings : IEquatable<SuggestionFilterSettin
     /// <inheritdoc/>
     public override int GetHashCode() => Encoding.UTF8.GetString(Encode()).GetHashCode(StringComparison.Ordinal);
     #endregion
+}
+#endregion
+
+#region JSON converter
+/// <summary>Persists a Suggestions preference in the same compact object format used by the legacy file.</summary>
+public sealed class SuggestionFilterSettingsJsonConverter : JsonConverter<SuggestionFilterSettings>
+{
+    /// <inheritdoc />
+    public override SuggestionFilterSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        return SuggestionFilterSettings.Decode(Encoding.UTF8.GetBytes(document.RootElement.GetRawText()));
+    }
+
+    /// <inheritdoc />
+    public override void Write(Utf8JsonWriter writer, SuggestionFilterSettings value, JsonSerializerOptions options)
+    {
+        var bytes = (value ?? SuggestionFilterSettings.Default).Encode();
+        if (bytes.Length == 0)
+        {
+            writer.WriteStartObject();
+            writer.WriteEndObject();
+            return;
+        }
+        writer.WriteRawValue(bytes);
+    }
 }
 #endregion
 

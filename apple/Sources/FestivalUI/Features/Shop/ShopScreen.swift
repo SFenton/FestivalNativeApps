@@ -35,17 +35,17 @@ struct ShopScreen: View {
     @Environment(\.pageToolsRegistry) private var pageTools
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.playerStatNavigator) private var navigator
-    @AppStorage("fst.shop.viewMode") private var preferredMode = ShopViewMode.grid
-    @AppStorage(ShopOfferFilter.storageKey) private var savedFilter = ""
+    @AppStorage(PagePreferences.shopViewModeKey) private var preferredMode = ShopViewMode.grid
+    @AppStorage(PagePreferences.shopOfferFilterKey) private var savedFilter = ""
     /// Older "show only" switches (issue #19), read only to migrate into ``savedFilter``.
-    @AppStorage(ShopOfferFilter.legacyNewKey) private var legacyFilterNew = false
-    @AppStorage(ShopOfferFilter.legacyAvailableKey) private var legacyFilterAvailable = false
-    @AppStorage(ShopOfferFilter.legacyLeavingTomorrowKey)
+    @AppStorage(PagePreferences.shopOfferFilterLegacyNewKey) private var legacyFilterNew = false
+    @AppStorage(PagePreferences.shopOfferFilterLegacyAvailableKey) private var legacyFilterAvailable = false
+    @AppStorage(PagePreferences.shopOfferFilterLegacyLeavingTomorrowKey)
     private var legacyFilterLeavingTomorrow = false
     @State private var filterPresented = false
     /// The saved Item Shop sort (issue #379), apart from the Songs sort.
-    @AppStorage(ShopSortChoice.modeKey) private var sortMode = SongSortMode.title
-    @AppStorage(ShopSortChoice.ascendingKey) private var sortAscending = true
+    @AppStorage(PagePreferences.shopSortModeKey) private var sortMode = SongSortMode.title
+    @AppStorage(PagePreferences.shopSortAscendingKey) private var sortAscending = true
     @State private var sortPresented = false
     @AppStorage("fst.settings.hideShop") private var hideShop = false
     @AppStorage("fst.settings.disableShopHighlighting") private var disableHighlights = false
@@ -106,6 +106,8 @@ struct ShopScreen: View {
 
     /// The saved New / Available / Leaving Tomorrow filter (issues #19, #376).
     private var appliedFilter: ShopOfferFilter {
+        // Same decode as `PagePreferences.shopOfferFilter`, through `@AppStorage` so an injected
+        // `defaultAppStorage` domain is honored.
         ShopOfferFilter.decodeSaved(
             savedFilter, legacyNew: legacyFilterNew, legacyAvailable: legacyFilterAvailable,
             legacyLeavingTomorrow: legacyFilterLeavingTomorrow

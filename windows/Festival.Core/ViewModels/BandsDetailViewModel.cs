@@ -51,6 +51,10 @@ public sealed partial class BandDetailViewModel : ObservableObject
         Status = new ServiceStatusViewModel("band:" + BandId, "Band not found", LoadAsync, session.Time);
         HistoryStatus = new ServiceStatusViewModel("band-history:" + BandId, "Rank history unavailable", LoadHistoryAsync, session.Time);
         SongsStatus = new ServiceStatusViewModel("band-songs:" + BandId, "Band songs unavailable", LoadSongsAsync, session.Time);
+        var requested = BandRankingMetricInfo.TryParse(session.Settings.BandDetailRankBy, out var saved)
+            ? saved
+            : BandRankingMetric.TotalScore;
+        metric = requested.Gate(session.Settings.ExperimentalRanks);
     }
 
     /// <summary>Band hash from the route.</summary>
@@ -200,7 +204,11 @@ public sealed partial class BandDetailViewModel : ObservableObject
         get => Metrics.IndexOf(Metric);
         set
         {
-            if (value >= 0 && value < Metrics.Count) Metric = Metrics[value].Gate(session.Settings.ExperimentalRanks);
+            if (value < 0 || value >= Metrics.Count) return;
+            var requested = Metrics[value];
+            if (session.Settings.ExperimentalRanks)
+                session.UpdateSettings(settings => settings with { BandDetailRankBy = requested.ServiceId() });
+            Metric = requested.Gate(session.Settings.ExperimentalRanks);
         }
     }
 

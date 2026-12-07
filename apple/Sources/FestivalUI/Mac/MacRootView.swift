@@ -44,6 +44,9 @@ public struct MacRootView: View {
     /// - Parameter model: The app model shared with the commands and Settings window.
     public init(model: MacAppModel) {
         self.model = model
+        _songsInstrument = State(
+            initialValue: PagePreferenceStore().value(PagePreferences.songsInstrument)
+        )
     }
 
     private var session: FestivalSession { model.session }
@@ -152,6 +155,9 @@ public struct MacRootView: View {
                 songsNotice = "\(songsInstrument.label) was hidden. Showing all instruments."
                 self.songsInstrument = nil
             }
+        }
+        .onChange(of: songsInstrument) { _, instrument in
+            PagePreferenceStore().set(PagePreferences.songsInstrument, instrument)
         }
         // A deselect or player/band switch returns Songs to every instrument with the
         // saved filters and sort reset (web `resetSongSettingsForDeselect`, issue #359).

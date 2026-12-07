@@ -280,6 +280,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private func select(rankBy metric: RankingMetric) {
         guard metric != selectedRankBy else { return }
         selectedRankBy = metric
+        PagePreferenceStore().set(PagePreferences.leaderboardsRankBy, metric)
         rankByChanged()
     }
 
