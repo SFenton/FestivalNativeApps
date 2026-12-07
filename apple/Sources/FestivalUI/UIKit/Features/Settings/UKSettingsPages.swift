@@ -269,8 +269,6 @@ final class UKPrivacyPolicyViewController:
 @MainActor
 final class UKLicensesViewController: UKSettingsScrollPage {
     private let entries: [SoftwareLicense]
-    private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
-
     /// Creates the page.
     ///
     /// - Parameters:
@@ -303,16 +301,10 @@ final class UKLicensesViewController: UKSettingsScrollPage {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        background.viewWillAppear()
         ukInstallAccountItems()
         if let section = column.arrangedSubviews.first, section.alpha == 1 {
             UKFadeIn.fadeIn(section, staggerIndex: 0)
         }
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     private func licenseRow(_ entry: SoftwareLicense) -> UIView {

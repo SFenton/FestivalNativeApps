@@ -53,6 +53,23 @@ package enum FestivalProfileKind: Sendable, Equatable {
 
 // MARK: - Tab visibility policy
 
+/// How a route relates to the tab that owns it on phone and compact windows.
+package struct RouteOwnership: Equatable, Sendable {
+    /// The section that hosts the route.
+    package let host: FestivalSection
+    /// The canonical route to show.
+    package let route: AppRoute
+    /// Whether reopening the route resets the host to `host › route`.
+    package let resetsHostTrail: Bool
+
+    /// Creates one route-to-tab ownership result.
+    package init(host: FestivalSection, route: AppRoute, resetsHostTrail: Bool) {
+        self.host = host
+        self.route = route
+        self.resetsHostTrail = resetsHostTrail
+    }
+}
+
 /// Pure rules for which root sections exist, ported from the web `BottomNav`.
 ///
 /// - No profile: Songs · Leaderboards · Settings.
@@ -155,39 +172,62 @@ package enum FestivalTabPolicy {
         return order[..<index].reversed().first(where: visible.contains) ?? visible.first ?? .songs
     }
 
-    /// The tab that owns a page when its own section is not visible.
-    ///
-    /// - Parameter section: The requested top-level page.
-    /// - Returns: Its phone/compact host tab, or nil when the page is already a tab.
-    package static func parent(of section: FestivalSection) -> FestivalSection? {
-        switch section {
-        case .leaderboards, .rivals: .compete
-        case .shop: .songs
-        default: nil
-        }
-    }
-
-    /// Resolves a route's visible host tab on phone and compact windows.
+    /// Canonicalizes a route for the selected account.
     ///
     /// - Parameters:
-    ///   - route: The top-level route to open.
+    ///   - route: Route supplied by any page.
+    ///   - selectedAccountId: The selected player's account identifier.
+    /// - Returns: `.statistics` for the selected player's `.player` route; otherwise `route`.
+    package static func canonicalRoute(
+        _ route: AppRoute, selectedAccountId: String?
+    ) -> AppRoute {
+        guard case let .player(accountId, _) = route,
+              accountId == selectedAccountId else { return route }
+        return .statistics
+    }
+
+    /// Resolves a route's owning tab when its own section is not visible.
+    ///
+    /// - Parameters:
+    ///   - route: The route to open.
     ///   - visible: Root sections currently exposed by the shell.
-    /// - Returns: The host when the route's own section is hidden, else nil.
+    ///   - selectedAccountId: The selected player's account identifier.
+    /// - Returns: Ownership when the route's own section is hidden and its home is visible.
+    package static func ownership(
+        for route: AppRoute, visible: [FestivalSection], selectedAccountId: String?
+    ) -> RouteOwnership? {
+        let canonical = canonicalRoute(route, selectedAccountId: selectedAccountId)
+        guard let home = home(of: canonical),
+              !visible.contains(home.section),
+              visible.contains(home.home) else { return nil }
+        return RouteOwnership(
+            host: home.home,
+            route: canonical,
+            resetsHostTrail: home.resetsHostTrail
+        )
+    }
+
+    /// Kept for callers that only need the host section of a top-level route.
+    ///
+    /// - Parameters:
+    ///   - route: The route to open.
+    ///   - visible: Root sections currently exposed by the shell.
+    /// - Returns: The route's host when its own section is hidden.
     package static func hostSection(
         for route: AppRoute, visible: [FestivalSection]
     ) -> FestivalSection? {
-        guard let section = routeTopLevelSection(route),
-              !visible.contains(section),
-              let parent = parent(of: section),
-              visible.contains(parent) else { return nil }
-        return parent
+        ownership(for: route, visible: visible, selectedAccountId: nil)?.host
     }
 
-    private static func routeTopLevelSection(_ route: AppRoute) -> FestivalSection? {
+    /// The route's own section, home tab and section-destination behavior.
+    private static func home(
+        of route: AppRoute
+    ) -> (section: FestivalSection, home: FestivalSection, resetsHostTrail: Bool)? {
         switch route {
-        case .leaderboards: .leaderboards
-        case .rivals: .rivals
-        case .shop: .shop
+        case .leaderboards: (.leaderboards, .compete, true)
+        case .rivals: (.rivals, .compete, true)
+        case .shop: (.shop, .songs, true)
+        case .statistics: (.statistics, .songs, false)
         default: nil
         }
     }

@@ -305,7 +305,6 @@ final class UKShopViewController:
     private weak var registeredContentScrollView: UIScrollView?
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var defaultsObserver: NSObjectProtocol?
-    private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private lazy var collectionView = UKScrollReflowCollectionView(
         frame: .zero, collectionViewLayout: makeLayout()
     )
@@ -369,7 +368,7 @@ final class UKShopViewController:
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.shop.page"
-        ukSetPageTitle("Item Shop")
+        ukSetPageTitle("Item Shop", role: .root)
         if pushed { ukInstallAccountItems() }
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
@@ -410,7 +409,6 @@ final class UKShopViewController:
         super.viewWillAppear(animated)
         isVisible = true
         UKRefreshCommands.shared.register(self) { [weak self] in self?.retryRevision += 1; self?.startLoad(force: true) }
-        background.viewWillAppear()
         startLoad(force: false)
     }
 
@@ -418,11 +416,6 @@ final class UKShopViewController:
         super.viewWillDisappear(animated)
         isVisible = false
         UKRefreshCommands.shared.unregister(self)
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     override func viewDidLayoutSubviews() {

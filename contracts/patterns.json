@@ -19,6 +19,8 @@
           {"path": "apple/Sources/FestivalUI/Background/ArtworkBackground.swift", "symbol": "ArtworkCarouselEngine"},
           {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"},
+          {"path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Background.swift", "symbol": "refreshBackground"},
+          {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundProviding.swift", "symbol": "UKBackgroundProviding"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift", "symbol": "UKArtworkTileView"},
           {"path": "apple/Sources/FestivalUI/App/FestivalSession.swift", "symbol": "prefetchArtwork"},
           {"path": "apple/Sources/FestivalUI/Features/Songs/SongsArtworkLookahead.swift", "symbol": "SongsArtworkLookaheadPlan"}
@@ -33,11 +35,22 @@
           {"path": "windows/Festival.App/Controls/ArtworkBackground.cs", "symbol": "ArtworkBackground"}
         ]
       },
-      "guards": [],
+      "guards": [
+        {
+          "id": "apple-uikit-background-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKBackgroundRegistration\\(",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift"
+          ],
+          "debt": [],
+          "message": "Pages declare UKBackgroundProviding; only the window owns UKBackgroundRegistration (artwork-background R4)."
+        }
+      ],
       "related": {
         "patterns": ["song-leaderboard-header", "split-panes", "modal-shell"],
         "controls": ["artwork-background"],
-        "pages": ["songs", "song-detail", "song-leaderboard", "song-band-leaderboard", "settings"]
+        "pages": ["songs", "song-detail", "song-leaderboard", "song-band-leaderboard", "player-profile", "settings"]
       },
       "supersedes": [],
       "supersededBy": null,
@@ -1068,7 +1081,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1099,6 +1112,8 @@
         "bottomRail",
         "verticalBarPlacement",
         "hostSection",
+        "ownership",
+        "own profile under Songs",
         "page tool metric",
         "neutral active state"
       ],
@@ -1415,7 +1430,26 @@
             "apple/Tests/FestivalUITests/UKPaneTitleTests.swift"
           ],
           "debt": [],
-          "message": "Visible-pane centring lives in UKPaneTitleView and UKPaneTitleTests, replacing rather than duplicating the native title."
+          "message": "Visible-pane centring lives in UKPaneTitleView and UKPaneTitleTests for non-root pages; root pages use ukSetPageTitle(role:) (page-tools-and-nav-chrome R38)."
+        },
+        {
+          "id": "apple-uikit-title-style",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "navigationItem\\.style\\s*=|largeTitleDisplayMode\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift"
+          ],
+          "debt": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKPlaceholderViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKDesignGalleryViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongPathsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Shell/UKShellSheets.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRun.swift"
+          ],
+          "message": "Page title metrics come from ukSetPageTitle(role:) and UKPageTitlePolicy.resolve (page-tools-and-nav-chrome R38)."
         },
         {
           "id": "apple-tab-accessory",

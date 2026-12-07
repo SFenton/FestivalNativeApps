@@ -100,7 +100,16 @@ struct FestivalLaunch {
             profile: profile,
             hideShop: hideShop
         )
-        let resolved = FestivalTabPolicy.resolve(initialSection, in: visible)
+        var resolved = FestivalTabPolicy.resolve(initialSection, in: visible)
+        if let route = initialRoute,
+           let owner = FestivalTabPolicy.ownership(
+               for: route,
+               visible: visible,
+               selectedAccountId: session.selectedPlayer?.accountId
+           ) {
+            resolved = owner.host
+            initialRoute = owner.route
+        }
         // A section the phone tab bar dropped for the Search tab opens as the drawer
         // would: pushed on the resolved tab (issue #92).
         if initialRoute == nil {
@@ -110,7 +119,18 @@ struct FestivalLaunch {
         }
         var paths: [FestivalSection: [AppRoute]] = [:]
         if let initialRoute { paths = [resolved: [initialRoute]] }
-        if let route = windowRoute?.immediateRoute { paths = [resolved: [route]] }
+        if let route = windowRoute?.immediateRoute {
+            if let owner = FestivalTabPolicy.ownership(
+                for: route,
+                visible: visible,
+                selectedAccountId: session.selectedPlayer?.accountId
+            ) {
+                resolved = owner.host
+                paths = [resolved: [owner.route]]
+            } else {
+                paths = [resolved: [route]]
+            }
+        }
         return FestivalLaunch(
             session: session, selected: resolved, paths: paths, opensSearch: opensSearch,
             opensDrawer: opensDrawer, sheet: sheet, opensProfileSheet: opensProfileSheet

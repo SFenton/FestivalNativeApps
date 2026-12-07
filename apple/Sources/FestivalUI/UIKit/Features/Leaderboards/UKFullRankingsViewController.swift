@@ -40,7 +40,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var loadTask: Task<Void, Never>?
     private var spotlightTask: Task<Void, Never>?
     private let boardView: UKBoardView
-    private lazy var background = UKBackgroundRegistration(session: session, mode: .carousel)
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var titleSlot: UKPinnedTitleSlot?
@@ -194,11 +193,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         startSpotlight()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        background.viewWillAppear()
-    }
-
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         guard let position = coveredPosition else { return }
@@ -210,11 +204,6 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         // The native rail's top inset can adjust the hidden scroll view by one bar height.
         // Put the same rows back in place before the incoming page is drawn.
         list.setContentOffset(position.offset, animated: false)
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     #if DEBUG
