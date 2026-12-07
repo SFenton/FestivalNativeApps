@@ -63,17 +63,22 @@ final class NotificationsAccessibilityJourneyTests: XCTestCase {
     /// - Parameter app: The launched app.
     @MainActor
     private func openSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let bell = app.buttons["fst.shell.notifications"]
-        if bell.waitForExistence(timeout: 3), bell.isHittable {
-            let counted = NSPredicate(format: "label == %@", "Notifications, \(Self.rowCount) unread")
-            XCTAssertEqual(
-                XCTWaiter.wait(for: [expectation(for: counted, evaluatedWith: bell)], timeout: FestivalApp.budget(20)),
-                .completed, "The bell never announced \(Self.rowCount) unread: '\(bell.label)'", file: file, line: line
-            )
-        }
-        ShellUITestSupport.tapToolbarItem(
-            "fst.shell.notifications", overflowLabels: ["Notifications"], in: app, file: file, line: line
+        let account = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(15)), file: file, line: line)
+        let counted = NSPredicate(
+            format: "label == %@",
+            "Profile: Notify Many, \(Self.rowCount) unread notifications"
         )
+        XCTAssertEqual(
+            XCTWaiter.wait(
+                for: [expectation(for: counted, evaluatedWith: account)],
+                timeout: FestivalApp.budget(20)
+            ),
+            .completed,
+            "The avatar never announced \(Self.rowCount) unread: '\(account.label)'",
+            file: file, line: line
+        )
+        ShellUITestSupport.openNotifications(in: app, file: file, line: line)
         XCTAssertTrue(
             app.buttons[Self.rowPrefix + "\(Self.account)-0"].waitForExistence(timeout: FestivalApp.budget(15)),
             "The sheet did not show its first row", file: file, line: line

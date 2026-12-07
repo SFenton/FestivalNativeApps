@@ -1008,7 +1008,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). On standard horizontal tab bars one avatar carries the unread badge and opens a Profile/Notifications menu through RootAccountChrome (R37). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1017,6 +1017,7 @@
         "floating toolbar",
         "floating buttons",
         "account pill",
+        "account menu",
         "leading title",
         "global search",
         "quick links",
@@ -1345,6 +1346,15 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-account-chrome",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "hidesSharedBackground\\s*=|\"fst\\.shell\\.(notifications|profile)\"",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"
+          ],
+          "message": "Account items and their glass are built only by UKRootChrome from RootAccountChrome (R37, R8)."
+        },
         {
           "id": "apple-uikit-pane-title",
           "glob": "apple/**/*.swift",

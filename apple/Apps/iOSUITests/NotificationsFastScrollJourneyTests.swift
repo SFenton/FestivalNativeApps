@@ -65,24 +65,22 @@ final class NotificationsFastScrollJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = launch()
         defer { app.terminate() }
-        let bell = app.buttons["fst.shell.notifications"]
+        let account = app.buttons["fst.shell.profile"]
         for cycle in 0..<6 {
             openSheet(app)
             app.buttons["fst.notifications.close"].tap()
-            XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(10)))
-            assertClear(bell, phase: "cycle \(cycle)")
+            XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(10)))
+            assertClear(account, phase: "cycle \(cycle)")
         }
         openSheet(app)
         app.buttons["fst.notifications.close"].tap()
-        XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(10)))
-        assertClear(bell, phase: "unscrolled reopen")
+        XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(10)))
+        assertClear(account, phase: "unscrolled reopen")
     }
 
     @MainActor
     private func openSheet(_ app: XCUIApplication) {
-        ShellUITestSupport.tapToolbarItem(
-            "fst.shell.notifications", overflowLabels: ["Notifications"], in: app
-        )
+        ShellUITestSupport.openNotifications(in: app)
         XCTAssertTrue(
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", Self.rowPrefix))
                 .firstMatch.waitForExistence(timeout: FestivalApp.budget(20)),
@@ -91,9 +89,9 @@ final class NotificationsFastScrollJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func assertClear(_ bell: XCUIElement, phase: String) {
-        XCTAssertEqual(bell.label, "Notifications", "\(phase): stale unread label")
-        let value = bell.value as? String ?? ""
+    private func assertClear(_ account: XCUIElement, phase: String) {
+        XCTAssertEqual(account.label, "Profile: Notify Varied", "\(phase): stale unread label")
+        let value = account.value as? String ?? ""
         XCTAssertTrue(value.isEmpty || value == "0", "\(phase): stale badge value \(value)")
     }
 }

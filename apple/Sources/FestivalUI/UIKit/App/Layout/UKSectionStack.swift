@@ -867,7 +867,7 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     }
 
     let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let chromeInAccountPill = false
+    let chromeFloatsPageTools = false
     private let scenario: Scenario
     private(set) var chromeLayout: DeviceLayout
     let root = UIViewController()

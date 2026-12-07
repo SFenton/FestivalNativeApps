@@ -52,9 +52,8 @@ extension UKRootViewController: UKChromeActions {
     func chromePressProfile() { pressProfileButton() }
     var chromeSession: FestivalSession { session }
     var chromeLayout: DeviceLayout { layout }
-    /// The bell and profile share one glass pill where page tools float above the iPhone
-    /// tab bar (issue #632).
-    var chromeInAccountPill: Bool { floatsPageTools }
+    /// Page tools float above a horizontal tab bar (never the iPad flyout).
+    var chromeFloatsPageTools: Bool { floatsPageTools }
 }
 
 // MARK: - Installing and refreshing

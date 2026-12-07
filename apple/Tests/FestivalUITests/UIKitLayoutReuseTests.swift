@@ -98,7 +98,7 @@ struct UIKitLayoutReuseTests {
             safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
-        let chromeInAccountPill = false
+        let chromeFloatsPageTools = false
 
         func chromeOpenDrawer() {}
         func chromeOpenNotifications() {}

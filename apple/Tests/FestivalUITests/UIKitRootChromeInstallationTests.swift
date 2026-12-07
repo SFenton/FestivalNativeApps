@@ -12,26 +12,102 @@ import UIKit
 private final class TestUKChromeActions: UKChromeActions {
     let chromeSession: FestivalSession
     var chromeLayout: DeviceLayout
-    let chromeInAccountPill = false
+    var chromeFloatsPageTools: Bool
+    var pressedProfile = 0
+    var openedNotifications = 0
 
-    init(layout: DeviceLayout) {
-        let suite = "fst.tests.uk-root-chrome.\(UUID().uuidString)"
-        let storage = UserDefaults(suiteName: suite)!
-        storage.set(
-            Data("""
-            {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
-            """.utf8),
-            forKey: SelectedPlayerIdentity.storageKey
-        )
-        chromeSession = FestivalSession(
-            factory: { throw FestivalAPIError.invalidResource }, selectionStorage: storage
-        )
+    init(
+        layout: DeviceLayout, floatsPageTools: Bool = false, session: FestivalSession? = nil
+    ) {
+        if let session {
+            chromeSession = session
+        } else {
+            let suite = "fst.tests.uk-root-chrome.\(UUID().uuidString)"
+            let storage = UserDefaults(suiteName: suite)!
+            storage.set(
+                Data("""
+                {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
+                """.utf8),
+                forKey: SelectedPlayerIdentity.storageKey
+            )
+            chromeSession = FestivalSession(
+                factory: { throw FestivalAPIError.invalidResource }, selectionStorage: storage
+            )
+        }
         chromeLayout = layout
+        chromeFloatsPageTools = floatsPageTools
     }
 
     func chromeOpenDrawer() {}
-    func chromeOpenNotifications() {}
-    func chromePressProfile() {}
+    func chromeOpenNotifications() { openedNotifications += 1 }
+    func chromePressProfile() { pressedProfile += 1 }
+}
+
+/// Single owner for the selected-player account controls in each window layout.
+@MainActor
+@Suite("Root account chrome")
+struct RootAccountChromeTests {
+    @Test("Standard horizontal tab bars combine the selected account controls")
+    func standardHorizontalBarsUseTheMenu() {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let compactIPad = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 375, height: 820), widthClass: .compact
+        ))
+        for layout in [phone, compactIPad] {
+            #expect(RootAccountChrome.resolve(
+                hasPlayer: true, showsNotifications: true, floatsPageTools: true,
+                pose: layout.pose
+            ) == .combinedMenu)
+        }
+    }
+
+    @Test("Anonymous, Duo and flyout chrome keeps its existing separate controls")
+    func otherLayoutsKeepSeparateControls() {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let folded = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let innerPortrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        let flyout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: false, showsNotifications: true, floatsPageTools: true,
+            pose: phone.pose
+        ) == .separate(bell: false, inAccountPill: true))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: false,
+            pose: folded.pose
+        ) == .separate(bell: true, inAccountPill: false))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: true,
+            pose: innerPortrait.pose
+        ) == .separate(bell: true, inAccountPill: true))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: false,
+            pose: flyout.pose
+        ) == .separate(bell: true, inAccountPill: false))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: false, floatsPageTools: true,
+            pose: phone.pose
+        ) == .separate(bell: false, inAccountPill: false))
+    }
+
+    @Test("Avatar fill follows the resolved account mode")
+    func avatarFillUsesResolvedMode() {
+        #expect(RootAccountChrome.combinedMenu.avatarFillsItem)
+        #expect(!RootAccountChrome.separate(bell: true, inAccountPill: true).avatarFillsItem)
+        #expect(RootAccountChrome.separate(bell: true, inAccountPill: false).avatarFillsItem)
+    }
 }
 
 @MainActor
@@ -327,6 +403,12 @@ struct NotificationSeenVisibilityTests {
 
 /// Keyless notifications fixture for the hosted iOS visibility test.
 private actor S2NotificationsTransport: HTTPTransport {
+    private let rowCount: Int
+
+    init(rowCount: Int = 24) {
+        self.rowCount = rowCount
+    }
+
     func send(_ request: URLRequest) async throws -> HTTPResult {
         guard let url = request.url, request.httpMethod == "GET" else {
             throw FestivalAPIError.invalidResponse
@@ -347,7 +429,7 @@ private actor S2NotificationsTransport: HTTPTransport {
             ]}
             """.utf8), headers: headers)
         case "/api/player/fixture-1/notifications":
-            let rows = (0..<24).map { index in
+            let rows = (0..<rowCount).map { index in
                 """
                 {"eventId":\(index + 1),"notificationGuid":"s2-guid-\(index)",
                  "accountId":"fixture-1","eventKind":"player_fc_achieved",
@@ -414,6 +496,76 @@ struct UIKitNotificationSeenTests {
         #expect(center.unreadCount == 24 - initiallyObserved.count)
         controller.flushPendingSeenForTesting()
         #expect(center.unreadCount == 24 - initiallyObserved.union(afterScroll).count)
+    }
+
+    /// The retained slab-iPhone avatar is the one system account menu.
+    @MainActor
+    @Suite("UIKit account menu")
+    struct UIKitAccountMenuTests {
+        @Test("The selected avatar carries its badge and fixed Profile/Notifications menu")
+        func selectedAvatarInstallsMenu() async throws {
+            let client = try FestivalAPI(
+                baseURL: URL(string: "http://localhost")!,
+                transport: S2NotificationsTransport(rowCount: 3)
+            )
+            let suite = "fst.tests.s2-menu.\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(
+                Data(#"{"accountId":"fixture-1","displayName":"Fixture Player 1"}"#.utf8),
+                forKey: SelectedPlayerIdentity.storageKey
+            )
+            let session = FestivalSession(factory: { client }, selectionStorage: defaults)
+            await session.notificationsCenter.refresh(session: session)
+            let phone = DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 402, height: 874), widthClass: .compact
+            ))
+            let actions = TestUKChromeActions(
+                layout: phone, floatsPageTools: true, session: session
+            )
+            let controller = UIViewController()
+
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+
+            let items = try #require(controller.navigationItem.rightBarButtonItems)
+            #expect(items.count == 1)
+            let profile = try #require(items.first)
+            #expect(profile.accessibilityIdentifier == "fst.shell.profile")
+            #expect(profile.menu?.children.map(\.title) == ["Profile", "Notifications"])
+            #expect((profile.menu?.children.last as? UIAction)?.subtitle == "3 unread")
+            #expect(profile.primaryAction == nil)
+            #expect(profile.preferredMenuElementOrder == .fixed)
+            #expect(profile.accessibilityLabel ==
+                    "Profile: Fixture Player 1, 3 unread notifications")
+            #expect(profile.accessibilityValue == "")
+            #expect(profile.accessibilityHint == "Shows Profile and Notifications")
+            #expect(profile.image?.size.width == 44)
+            #expect(profile.image?.alignmentRectInsets.left == -10)
+            if #available(iOS 26.0, *) {
+                #expect(profile.badge == UIBarButtonItem.Badge.string("3"))
+                #expect(profile.hidesSharedBackground)
+            }
+
+            let originalMenu = try #require(profile.menu)
+            (profile.menu?.children.first as? UIAction)?.performWithSender(nil, target: nil)
+            (profile.menu?.children.last as? UIAction)?.performWithSender(nil, target: nil)
+            #expect(actions.pressedProfile == 1)
+            #expect(actions.openedNotifications == 1)
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu === originalMenu)
+
+            session.notificationsCenter.markSeen(["s2-guid-0"])
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu !== originalMenu)
+            #expect((profile.menu?.children.last as? UIAction)?.subtitle == "2 unread")
+
+            session.deselectPlayer()
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu == nil)
+            #expect(profile.primaryAction != nil)
+            #expect(profile.accessibilityLabel == "Choose Profile")
+            if #available(iOS 26.0, *) { #expect(profile.badge == nil) }
+        }
     }
 
     private func makeSession() throws -> (FestivalSession, UserDefaults, String) {

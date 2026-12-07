@@ -107,7 +107,7 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
     private func notificationsJourney(_ run: Run, baseline: TextSizes? = nil, measureOnly: Bool = false) throws -> TextSizes {
         let app = launch(run, profile: true)
         defer { app.terminate() }
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let bar = app.navigationBars["Notifications"]
         XCTAssertTrue(bar.waitForExistence(timeout: FestivalApp.budget(15)), "No Notifications sheet")
         let rows = ["fst.notifications.row.fixture-notif-1", "fst.notifications.row.fixture-notif-2"]

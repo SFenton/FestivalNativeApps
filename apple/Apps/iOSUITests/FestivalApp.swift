@@ -299,9 +299,8 @@ enum FestivalApp {
 
     // MARK: - Notifications bell
 
-    /// Whether the bell's accessibility value is acceptable: empty, or on iOS 27+ exactly
-    /// the system toolbar-item badge's own count phrase for the bell's current unread
-    /// count ("2 items").
+    /// Whether a system badge's accessibility value is acceptable for its current
+    /// Notification count: empty, or the iOS 27+ system count phrase.
     ///
     /// From iOS 27 UIKit publishes the badge as the bar button's value, and SwiftUI's
     /// `accessibilityValue` cannot replace it (measured, #678). HIG Notifications rules
@@ -315,17 +314,25 @@ enum FestivalApp {
     ///   - label: The bell's label, "Notifications" or "Notifications, N unread".
     ///   - osMajor: The simulator's iOS major version.
     /// - Returns: True when the value is empty or the current count's system phrase.
-    static func isAllowedBellValue(
+    static func isAllowedBadgeValue(
         _ value: Any?, label: String,
         osMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
     ) -> Bool {
         let text = (value as? String) ?? ""
         if text.isEmpty { return true }
-        guard osMajor >= 27,
-              let match = label.firstMatch(of: /^Notifications, ([0-9]+) unread$/),
-              let unread = Int(match.1), (1...9).contains(unread)
-        else { return false }
+        guard osMajor >= 27 else { return false }
+        let unread = label.firstMatch(of: /^Notifications, ([0-9]+) unread$/).flatMap {
+            Int($0.1)
+        } ?? label.firstMatch(
+            of: /^Profile: .+, ([0-9]+) unread notifications$/
+        ).flatMap { Int($0.1) }
+        guard let unread, unread > 0 else { return false }
+        let badgeCap = 9
+        let shown = unread > badgeCap
+            ? badgeCap
+            : unread
         return text == (unread == 1 ? "1 item" : "\(unread) items")
+            || (unread > badgeCap && text == "\(shown)+ items")
     }
 
     /// The bottom of what the navigation bar draws: its lowest title, button or search
