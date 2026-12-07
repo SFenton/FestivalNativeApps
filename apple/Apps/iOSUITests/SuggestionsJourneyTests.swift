@@ -589,7 +589,13 @@ final class SuggestionsJourneyTests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
         let before = Set(categoryQuery.allElementsBoundByIndex.map(\.identifier))
         let indicator = app.activityIndicators["fst.suggestions.loading-more"]
-        for _ in 0..<24 where !indicator.exists {
+        for _ in 0..<24 {
+            if indicator.exists,
+               list.frame.intersection(app.windows.firstMatch.frame).contains(
+                   CGPoint(x: indicator.frame.midX, y: indicator.frame.midY)
+               ) {
+                break
+            }
             list.swipeUp(velocity: .fast)
         }
         XCTAssertTrue(indicator.waitForExistence(timeout: FestivalApp.budget(3)),

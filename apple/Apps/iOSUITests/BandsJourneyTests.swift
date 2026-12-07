@@ -646,7 +646,7 @@ final class BandsJourneyTests: XCTestCase {
     }
     #endif
 
-    /// #555: Band Detail opens with the band name as a large navigation title and the
+    /// Band Detail opens with a root-sized, leading navigation title and the
     /// "type • appearances" line under it, shows the web's sections (Members, Band
     /// Summary, Band Statistics, Band Rank History chart, Five Best / Five Worst Songs)
     /// and passes the accessibility audit (every type but Dynamic Type, which
@@ -656,17 +656,29 @@ final class BandsJourneyTests: XCTestCase {
     @MainActor
     func testBandDetailShowsLargeTitleSubtitleAndWebSections() throws {
         continueAfterFailure = false
+        let root = fixtureApp(route: "")
+        root.launchEnvironment.removeValue(forKey: "FST_DEBUG_ROUTE")
+        root.launchEnvironment["FST_DEBUG_TAB"] = "songs"
+        root.launch()
+        let songsTitle = root.navigationBars["Songs"].staticTexts["Songs"]
+        XCTAssertTrue(songsTitle.waitForExistence(timeout: 15))
+        let rootTitleHeight = songsTitle.frame.height
+        root.terminate()
+
         let app = openBandDetail()
+        defer { app.terminate() }
 
         let title = "Band 1 Member A + Band 1 Member B"
         let bar = app.navigationBars[title]
         XCTAssertTrue(bar.waitForExistence(timeout: 15), "Band Detail has no '\(title)' navigation title")
+        let bandTitle = bar.staticTexts[title]
+        XCTAssertTrue(bandTitle.waitForExistence(timeout: 15))
+        // PLAN S3 / chrome R38: pushed Band Detail uses the same root-title metrics as Songs.
+        XCTAssertEqual(bandTitle.frame.height, rootTitleHeight, accuracy: 1)
+        XCTAssertLessThan(bandTitle.frame.minX, bar.frame.midX, "Band title is not leading")
         let subtitle = app.descendants(matching: .any)["fst.band.subtitle"]
         XCTAssertTrue(subtitle.waitForExistence(timeout: 15))
         XCTAssertEqual(subtitle.label, "Duos • 29 appearances")
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            XCTAssertGreaterThan(bar.frame.height, 80, "The band title is not a large title: \(bar.frame)")
-        }
         XCTAssertGreaterThanOrEqual(subtitle.frame.minY, bar.frame.maxY - 1, "The subtitle is not under the title")
         XCTAssertFalse(
             app.descendants(matching: .any)[Self.rankByIdentifier].exists,
@@ -698,7 +710,7 @@ final class BandsJourneyTests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Five Best Songs"].exists)
         XCTAssertTrue(app.staticTexts["Five Worst Songs"].exists)
-        XCTAssertFalse(bar.frame.height > 80, "The large title did not collapse on scroll")
+        XCTAssertTrue(bar.exists, "Band navigation title disappeared on scroll")
         SongsUITestSupport.record(app, name: "band-detail-songs")
         try auditBandDetail(app, for: Self.defaultSizeAudit)
     }

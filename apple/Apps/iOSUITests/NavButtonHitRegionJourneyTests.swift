@@ -790,12 +790,10 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
     /// Profile action in the selected-avatar's native pull-down menu.
     @MainActor
     private func accountMenuProfile(in app: XCUIApplication) -> XCUIElement {
-        let button = app.buttons.matching(
-            NSPredicate(format: "label == %@", "Profile")
-        ).firstMatch
-        return button.exists ? button : app.menuItems.matching(
-            NSPredicate(format: "label == %@", "Profile")
-        ).firstMatch
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND (elementType == %d OR elementType == %d)",
+            "Profile", XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue
+        )).firstMatch
     }
 
     /// Dismiss the transient account menu without choosing a destination.
