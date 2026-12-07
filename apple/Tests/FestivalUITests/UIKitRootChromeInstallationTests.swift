@@ -252,6 +252,189 @@ struct UIKitRootChromeInstallationTests {
     }
 }
 
+/// Rendering coverage for the two native UIKit Close surfaces.
+@MainActor
+@Suite("UKSystemClose rendering")
+struct UKSystemCloseRenderTests {
+    @Test("Flyout Close is primary text while sheet Close stays prominent")
+    func flyoutAndSheetHaveDistinctRenderedStyles() throws {
+        let flyout = render(.navigationFlyout)
+        let sheet = render(.sheet)
+
+        #expect(flyout.bounds.width >= 44)
+        #expect(flyout.bounds.height >= 44)
+        #expect(sheet.bounds.width >= 44)
+        #expect(sheet.bounds.height >= 44)
+        if #available(iOS 26.0, *) {
+            #expect(flyout.configuration?.baseForegroundColor == BrandUIColors.textPrimary)
+            #expect(sheet.configuration?.baseForegroundColor != BrandUIColors.textPrimary)
+            #expect(flyout.configuration?.cornerStyle == .capsule)
+            #expect(sheet.configuration?.cornerStyle == .capsule)
+        }
+    }
+
+    private func render(_ surface: UKSystemClose.Surface) -> UIButton {
+        let button = UKSystemClose.button(
+            label: "Close", identifier: "fst.test.close", surface: surface
+        ) {}
+        let host = UIViewController()
+        host.view.backgroundColor = .black
+        button.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: host.view.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: host.view.centerYAnchor)
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
+        window.tintColor = BrandUIColors.accentBlue
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+        return button
+    }
+}
+
+/// Visibility geometry shared with the Notifications sheet.
+@MainActor
+@Suite("Notification seen visibility")
+struct NotificationSeenVisibilityTests {
+    @Test("The threshold is inclusive, tall rows use the viewport, and candidates are strict")
+    func visibilityRules() {
+        let viewport = CGRect(x: 0, y: 40, width: 100, height: 160)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 60, width: 100, height: 100), viewport: CGRect(x: 0, y: 50, width: 100, height: 100)
+        ) >= NotificationSeenVisibility.threshold)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 60.1, width: 100, height: 100), viewport: CGRect(x: 0, y: 50, width: 100, height: 100)
+        ) < NotificationSeenVisibility.threshold)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 0, width: 100, height: 0), viewport: viewport
+        ) == 0)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 40, width: 100, height: 300), viewport: viewport
+        ) == 1)
+        #expect(NotificationSeenVisibility.observed(
+            rows: [
+                (id: "header", frame: CGRect(x: 0, y: 30, width: 100, height: 20)),
+                (id: "visible", frame: CGRect(x: 0, y: 40, width: 100, height: 40)),
+                (id: "other", frame: CGRect(x: 0, y: 80, width: 100, height: 40))
+            ],
+            viewport: viewport, candidates: ["header", "visible"]
+        ) == ["visible"])
+    }
+}
+
+/// Keyless notifications fixture for the hosted iOS visibility test.
+private actor S2NotificationsTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let url = request.url, request.httpMethod == "GET" else {
+            throw FestivalAPIError.invalidResponse
+        }
+        let headers = ["X-FST-Publication-Id": "7"]
+        switch url.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/songs":
+            return HTTPResult(status: 200, data: Data("""
+            {"count":1,"currentSeason":40,"songs":[
+              {"songId":"fixture-song","title":"Fixture Anthem","artist":"The Fixtures",
+               "album":null,"year":2024,"durationSeconds":180,"albumArt":null,
+               "difficulty":null,"pathArtifactGenerationId":null}
+            ]}
+            """.utf8), headers: headers)
+        case "/api/player/fixture-1/notifications":
+            let rows = (0..<24).map { index in
+                """
+                {"eventId":\(index + 1),"notificationGuid":"s2-guid-\(index)",
+                 "accountId":"fixture-1","eventKind":"player_fc_achieved",
+                 "songId":"fixture-song","instrument":"Solo_Bass",
+                 "detectedAt":"2024-01-04T00:00:00Z",
+                 "expiresAt":"2024-02-04T00:00:00Z"}
+                """
+            }
+            return HTTPResult(status: 200, data: Data("""
+            {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,
+             "sourceRunId":1,"sourceCompletedAt":"2024-01-05T00:00:00Z",
+             "notificationsGenerated":true,"items":[\(rows.joined(separator: ","))]}
+            """.utf8), headers: headers)
+        default:
+            throw FestivalAPIError.httpStatus(404)
+        }
+    }
+}
+
+/// Hosted iOS coverage for visibility collection and no-op seen persistence.
+@MainActor
+@Suite("UIKit notification seen visibility")
+struct UIKitNotificationSeenTests {
+    @Test("Observed rows flush at idle and the open snapshot stays stable")
+    func observedRowsFlushAtIdle() async throws {
+        let (session, defaults, suite) = try makeSession()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = session.notificationsCenter
+        await center.refresh(session: session)
+        #expect(center.unreadCount == 24)
+
+        let controller = UKNotificationsViewController(session: session) { _, _ in }
+        let navigation = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 520))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        controller.view.setNeedsLayout()
+        navigation.view.layoutIfNeeded()
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        controller.collectObservedRowsForTesting()
+
+        let initiallyObserved = controller.pendingSeenForTesting
+        #expect(!initiallyObserved.isEmpty)
+        #expect(initiallyObserved.count < 24)
+        #expect(center.unreadCount == 24)
+        let originalItems = controller.renderedItemIDsForTesting
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        #expect(controller.renderedItemIDsForTesting == originalItems)
+
+        let collection = try #require(controller.ukModalScrollView as? UICollectionView)
+        collection.setContentOffset(
+            CGPoint(x: 0, y: collection.contentOffset.y + collection.bounds.height), animated: false
+        )
+        collection.layoutIfNeeded()
+        controller.collectObservedRowsForTesting()
+        let afterScroll = controller.pendingSeenForTesting
+        #expect(!afterScroll.isEmpty)
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.union(afterScroll).count)
+    }
+
+    private func makeSession() throws -> (FestivalSession, UserDefaults, String) {
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://localhost")!,
+            transport: S2NotificationsTransport()
+        )
+        let suite = "fst.tests.s2-seen.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(
+            Data(#"{"accountId":"fixture-1","displayName":"Fixture Player"}"#.utf8),
+            forKey: SelectedPlayerIdentity.storageKey
+        )
+        return (
+            FestivalSession(factory: { client }, selectionStorage: defaults),
+            defaults,
+            suite
+        )
+    }
+}
+
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {

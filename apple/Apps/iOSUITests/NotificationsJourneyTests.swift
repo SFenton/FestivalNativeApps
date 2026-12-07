@@ -123,6 +123,56 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertEqual(bell.label, "Notifications", "Opening a row and closing the sheet marks rows seen")
     }
 
+    /// Opening and scrolling the sheet decrements the system badge live at scroll-idle.
+    @MainActor
+    func testBadgeDecrementsAsRowsAreSeen() throws {
+        continueAfterFailure = false
+        let app = fixtureApp(profile: "fixture-notify-many:Notify Many")
+        app.launch()
+        defer { app.terminate() }
+        let bell = app.buttons["fst.shell.notifications"]
+        XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(bell.wait(
+            for: \.label, toEqual: "Notifications, 24 unread",
+            timeout: FestivalApp.budget(15)
+        ))
+        bell.tap()
+        let list = app.collectionViews["fst.notifications.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(15)))
+
+        Thread.sleep(forTimeInterval: 1)
+        let firstObserved = unreadCount(from: bell.label)
+        XCTAssertNotNil(firstObserved)
+        XCTAssertGreaterThan(try XCTUnwrap(firstObserved), 0)
+        XCTAssertLessThan(try XCTUnwrap(firstObserved), 24)
+        XCTAssertTrue(
+            app.staticTexts["New"].exists,
+            "Rows keep their New grouping while the open sheet decrements the badge"
+        )
+
+        list.swipeUp()
+        list.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        let afterScroll = unreadCount(from: bell.label)
+        XCTAssertNotNil(afterScroll)
+        XCTAssertLessThan(
+            try XCTUnwrap(afterScroll), try XCTUnwrap(firstObserved),
+            "An idle scroll flush observes another visible batch"
+        )
+
+        app.buttons["fst.notifications.close"].tap()
+        XCTAssertTrue(bell.wait(
+            for: \.label, toEqual: "Notifications",
+            timeout: FestivalApp.budget(10)
+        ))
+    }
+
+    private func unreadCount(from label: String) -> Int? {
+        guard let comma = label.firstIndex(of: ","),
+              let unread = label.range(of: " unread") else { return 0 }
+        return Int(label[label.index(after: comma)..<unread.lowerBound].trimmingCharacters(in: .whitespaces))
+    }
+
     /// Dismissal marks the rows seen. Reopening an entirely read feed still shows both
     /// rows, without a redundant "Older" heading.
     @MainActor
