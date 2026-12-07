@@ -336,4 +336,25 @@ Short answers; the research docs have the evidence (file:line).
     - A range-sized contact plan gave 20/20 valid ±453 pt drags.
     - Compositional collection pans can end without `willEndDragging`. The pan `.ended` fallback now completes the witness, and travel is recorded even when the drag is invalid.
     - Zero-travel gestures report `gesture-produced-no-drag:<index>`.
-  - **Device gate:** p99 ≤ 8.38 ms is unmet only inside system transitions and system controls, the same on the baseline. This is a platform limit, documented in `.agents/testing/apple/device-perf.md`. Duo device perf is deferred (device unavailable).
+  - **Device gate:** p99 ≤ 8.38 ms is unmet only inside system transitions and system controls, the same on the baseline. This is a platform limit, documented in `.agents/testing/apple/device-perf.md`.
+- **2026-12-06 Duo device A/B, unfolded (book pose, 120 Hz):**
+  - **Setup:** candidate `6977a6f35`, baseline `9b39a901d` (transplanted harness plus the same idle-timer line). The driver and plan files are byte-identical.
+  - **Harness fixes:**
+    - Perf captures set `isIdleTimerDisabled` (flag-only), so the 5-minute auto-lock cannot blank a run.
+    - The Duo's devicectl `marketingName` is now plain "iPhone"; it is accepted only for its pinned UDID.
+  - **No regression.** p99 values, candidate vs baseline:
+
+    | Workload | Candidate | Baseline |
+    |---|---|---|
+    | Songs Filter sheet-cycle | 33.34 ms | 33.34 ms |
+    | Songs Sort sheet-cycle | 33.34 ms | 41.67 ms |
+    | Suggestions Filter sheet-cycle | 33.34 ms | 33.34 ms |
+    | Songs Sort toggle-cycle (64 actions) | 16.67 ms (n 1,700) | 16.67 ms (n 1,457) |
+    | Songs flicks contact | 8.34 ms | 25.00 ms |
+    | Suggestions flicks contact | 16.67 ms | 25.00 ms |
+    | Suggestions deep-flicks contact | 8.34 ms | 8.34 ms |
+    | Songs deep-flicks contact | 16.67 ms | 16.67 ms |
+
+  - **Sheet-cycle misses:** all are `unknown`, inside system sheet transitions.
+  - **Flick n:** 146–251, below the 300 needed for a scored verdict, so the flick runs are inconclusive.
+  - **Discarded run:** one candidate Songs flicks capture recorded a `NativePageDrag` on route 26 (Songs Filter) 8.6 s after `PerfPlanComplete`. The plan never opens that sheet, so this was an outside touch. The rerun was clean.
