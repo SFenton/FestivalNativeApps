@@ -1896,7 +1896,7 @@ class LiveFlickScoreTests(unittest.TestCase):
                     f"`{classification}`", markdown.read_text()
                 )
 
-    def test_real_boundary_gap_scores_as_a_no_coast_sample(self):
+    def test_real_boundary_gap_reports_an_explicit_no_drag(self):
         fixture = Path(__file__).parent / "fixtures" / (
             "h3-base-songs-1-page-markers.json"
         )
@@ -1960,36 +1960,14 @@ class LiveFlickScoreTests(unittest.TestCase):
         report = score(self.directory)
 
         self.assertEqual(report["status"], "inconclusive")
-        self.assertEqual(
-            report["pooled"]["contact"]["measurement_status"],
-            "inconclusive",
-        )
-        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["issues"], ["gesture-produced-no-drag:2"])
+        self.assertEqual(report["missing_contact_gestures"], [2])
         self.assertEqual(report["gesture_count"], 3)
-        self.assertEqual(
-            report["gestures"][1]["coast_status"],
-            "no-coast",
-        )
-        self.assertGreater(
-            report["gestures"][1]["windows"]["contact"]["interval_count"],
-            0,
-        )
-        self.assertEqual(
-            report["gestures"][1]["windows"]["fast-coast"]["interval_count"],
-            0,
-        )
-        self.assertEqual(
-            report["gestures"][1]["windows"]["fast-coast"]["measurement_status"],
-            "not-applicable",
-        )
         save_flick_markdown(
             self.directory / "report.md",
             {"cadence": report},
         )
-        self.assertIn(
-            "| 2 | no-coast | fast-coast | not-applicable |",
-            (self.directory / "report.md").read_text(),
-        )
+        self.assertIn("gesture-produced-no-drag:2", (self.directory / "report.md").read_text())
 
     def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
         write_capture(self.directory, late=True)
@@ -2266,8 +2244,8 @@ class LiveFlickScoreTests(unittest.TestCase):
         report = score(self.directory)
 
         self.assertEqual(report["status"], "inconclusive")
-        self.assertIn("contact-direction-mismatch", report["gestures"][0]["issues"])
-        self.assertNotIn("excluded_warmup_count", report)
+        self.assertEqual(report["issues"], ["gesture-produced-no-drag:1"])
+        self.assertEqual(report["missing_contact_gestures"], [1])
 
     def test_driver_reset_timeout_is_report_only_and_attributed_per_gesture(self):
         write_capture(self.directory, reset_wait_timeouts=(2,))

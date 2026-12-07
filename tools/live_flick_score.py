@@ -2013,28 +2013,7 @@ def _score(directory: Path) -> dict:
             )
         ):
             raise EvidenceError("invalid-missing-contact-markers")
-        return {
-            "status": "inconclusive",
-            "page": page,
-            "page_code": page_code,
-            "gesture_count": len(gestures),
-            "gestures": [],
-            "pooled": {},
-            "issues": [
-                f"gesture-produced-no-drag:{index}"
-                for index in sorted(missing_contacts)
-            ],
-            "missing_contact_gestures": sorted(missing_contacts),
-            "slow_interval_evidence": {
-                "display_swap": "not-applicable",
-                "commit_signposts": "available",
-                "move_start": "not-applicable",
-            },
-            "assumptions": [
-                "a receipt gesture without a shared-page contact cannot be graded",
-                "missing gesture contacts are attributed by signpost time, never by list index",
-            ],
-        }
+        return _no_drag_score(page, page_code, len(gestures), missing_contacts)
     (
         contacts,
         coasts,
@@ -2046,6 +2025,22 @@ def _score(directory: Path) -> dict:
         supports_driver_markers,
         holds,
     ) = _markers(directory, len(gestures), page_code)
+    zero_drag = []
+    for contact in contacts:
+        if contact["completed"] or contact["travel"] != 0:
+            continue
+        matching_no_op_reset = any(
+            reset["gesture_index"] == contact["index"]
+            and reset["from_offset_pt"] == reset["to_offset_pt"]
+            and reset["timed_out"] == 0
+            and 0 <= contact["start_ns"] - reset["time_ns"] <= 1_000_000_000
+            for reset in resets
+        )
+        if contact["index"] == 1 and matching_no_op_reset:
+            continue
+        zero_drag.append(contact["index"])
+    if zero_drag:
+        return _no_drag_score(page, page_code, len(gestures), zero_drag)
     legacy_proxies: dict[int, int] = {}
     proxy_status = "not-needed"
     if not supports_boundaries:
@@ -3009,6 +3004,33 @@ def _score_transitions(directory: Path, page: str) -> dict:
         "assumptions": [
             "transition windows are action through completion plus one display frame",
             "action latency is report-only; transition cadence gates pooled frame intervals",
+        ],
+    }
+
+
+def _no_drag_score(page: str, page_code: int, gesture_count: int, indices: list[int]) -> dict:
+    """Report gesture receipts that produced no measured native drag."""
+    unique = sorted(set(indices))
+    return {
+        "status": "inconclusive",
+        "page": page,
+        "page_code": page_code,
+        "gesture_count": gesture_count,
+        "gestures": [],
+        "pooled": {},
+        "issues": [
+            f"gesture-produced-no-drag:{index}"
+            for index in unique
+        ],
+        "missing_contact_gestures": unique,
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "available",
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "a receipt gesture without a shared-page drag cannot be graded",
+            "missing gesture contacts are attributed by signpost time, never by list index",
         ],
     }
 
