@@ -420,6 +420,9 @@ struct FullRankingsScreen: View {
         .festivalPageTool(token: rankBy, order: PageToolOrder.secondary, isEnabled: experimentalRanks) {
             RankByMenu(selection: $selectedRankBy)
         }
+        .onChange(of: selectedRankBy) { _, metric in
+            PagePreferenceStore().set(PagePreferences.leaderboardsRankBy, metric)
+        }
         .onChange(of: instrument) { _, _ in
             resetBoard()
         }

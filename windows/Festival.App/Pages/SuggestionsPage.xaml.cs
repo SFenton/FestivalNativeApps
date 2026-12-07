@@ -21,7 +21,7 @@ public sealed partial class SuggestionsPage : Page
     /// <summary>Creates the page.</summary>
     public SuggestionsPage()
     {
-        ViewModel = new SuggestionsViewModel(App.Session, new JsonFileSuggestionFilterStore(JsonFileSuggestionFilterStore.DefaultPath), DebugSeed(), DebugLimit());
+        ViewModel = new SuggestionsViewModel(App.Session, DebugSeed(), DebugLimit());
         ScreenReader.Attach(this, [ViewModel], () => ViewModel.ShowLoading,
             () => ViewModel.ShowList ? "Suggestions loaded" : ViewModel.ShowEmpty ? ViewModel.EmptyMessage : null, "Loading suggestions");
         InitializeComponent();

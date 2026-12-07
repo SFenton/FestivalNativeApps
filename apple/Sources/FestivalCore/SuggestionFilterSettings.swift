@@ -9,7 +9,7 @@ import Foundation
 /// from the "on" default, so `isActive()` is exactly "is any key explicitly off" and an
 /// untouched filter round-trips to empty JSON.
 public struct SuggestionFilterSettings: Codable, Equatable, Sendable {
-    public static let storageKey = "fst.suggestions.filter"
+    public static var storageKey: String { PagePreferences.suggestionsFilter.primaryKey }
 
     /// Instrument key → false, only present when that instrument's suggestions are hidden.
     private var instrumentOff: Set<String>
@@ -154,6 +154,24 @@ public struct SuggestionFilterSettings: Codable, Equatable, Sendable {
     public static func decodeSaved(_ data: Data) -> SuggestionFilterSettings {
         guard !data.isEmpty, data.count <= 16_384 else { return .defaults() }
         return (try? JSONDecoder().decode(SuggestionFilterSettings.self, from: data)) ?? .defaults()
+    }
+
+    /// Drops removed instrument/type identifiers from otherwise readable saved JSON.
+    ///
+    /// - Returns: The same effective filter with only current registry identifiers.
+    public func sanitized() -> SuggestionFilterSettings {
+        let instruments = Set(Instrument.allCases.map(\.rawValue))
+        let types = Set(SuggestionCategoryType.allCases.map(\.rawValue))
+        return SuggestionFilterSettings(
+            instrumentOff: instrumentOff.filter(instruments.contains),
+            globalTypeOff: globalTypeOff.filter(types.contains),
+            perInstrumentTypeOff: perInstrumentTypeOff.filter {
+                let parts = $0.split(separator: "|", omittingEmptySubsequences: false)
+                return parts.count == 2
+                    && instruments.contains(String(parts[0]))
+                    && types.contains(String(parts[1]))
+            }
+        )
     }
 }
 

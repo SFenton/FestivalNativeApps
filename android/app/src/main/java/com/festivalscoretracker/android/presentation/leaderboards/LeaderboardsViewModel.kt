@@ -75,6 +75,8 @@ data class RankingsReads(
  * @param backoff Shared retry backoff.
  * @param publications Observed publication stream (`FestivalApi.publicationChanges`): a newer
  *   generation re-reads every card in place, content kept (issue #616, load-transition R9).
+ * @param initialRankBy Seeded launch request.
+ * @param initialExperimentalRanks Seeded launch gating state.
  */
 class LeaderboardsViewModel(
     private val reads: RankingsReads,
@@ -83,12 +85,14 @@ class LeaderboardsViewModel(
     private val persistRankBy: suspend (RankingMetric) -> Unit,
     private val backoff: ServiceRetryBackoff,
     publications: Flow<Int?> = flowOf(null),
+    initialRankBy: RankingMetric = RankingMetric.DEFAULT,
+    initialExperimentalRanks: Boolean = false,
 ) : ViewModel() {
     private val permits = Semaphore(MAX_CONCURRENT)
-    private val metricFlow = MutableStateFlow(RankingMetric.DEFAULT)
+    private val metricFlow = MutableStateFlow(RankingMetric.coerce(initialRankBy, initialExperimentalRanks))
     private val instrumentsFlow = MutableStateFlow<List<Instrument>>(emptyList())
     private val selectedFlow = MutableStateFlow<String?>(null)
-    private val experimentalFlow = MutableStateFlow(false)
+    private val experimentalFlow = MutableStateFlow(initialExperimentalRanks)
     private val readyFlow = MutableStateFlow(false)
     private val refreshingFlow = MutableStateFlow(false)
     private val cards = mutableMapOf<Instrument, RetryingLoader<RankingsPayload>>()

@@ -53,12 +53,13 @@ struct BandRankingsScreen: View {
     /// - Parameters:
     ///   - session: Shared app session (API client, selected profile, caches).
     ///   - bandType: Band size key (`Band_Duets`, `Band_Trios`, `Band_Quad`).
-    ///   - rankBy: Initial metric's raw value; unknown values fall back to Total Score.
+    ///   - rankBy: The route's metric raw value for this visit (not saved); nil reads the shared
+    ///     saved Leaderboards Rank By, and unknown values fall back to Total Score.
     ///   - page: Initial 1-based page (Band Detail's rank tiles open the band's page).
-    init(session: FestivalSession, bandType: String, rankBy: String = "totalscore", page: Int = 1) {
+    init(session: FestivalSession, bandType: String, rankBy: String? = nil, page: Int = 1) {
         self.session = session
         _bandType = State(initialValue: BandType(rawValue: bandType) ?? .duets)
-        _selectedRankBy = State(initialValue: BandRankingMetric(rawValue: rankBy) ?? .totalscore)
+        _selectedRankBy = State(initialValue: BandRankingMetric.initial(route: rankBy))
         _page = State(initialValue: max(1, page))
     }
 
@@ -180,6 +181,11 @@ struct BandRankingsScreen: View {
         // iPhone floating page tools (issues #92, #632): Rank By.
         .festivalPageTool(token: rankBy, order: PageToolOrder.primary, isEnabled: experimentalRanks) {
             BandRankByMenu(selection: $selectedRankBy)
+        }
+        .onChange(of: selectedRankBy) { _, metric in
+            PagePreferenceStore().set(
+                PagePreferences.leaderboardsRankBy, metric.asRankingMetric
+            )
         }
         .onChange(of: bandType) { _, _ in
             page = 1

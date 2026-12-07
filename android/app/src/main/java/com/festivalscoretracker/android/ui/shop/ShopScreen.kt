@@ -97,6 +97,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.festivalscoretracker.android.AppContainer
 import com.festivalscoretracker.android.core.nav.SongDetailRoute
+import com.festivalscoretracker.android.core.settings.PagePreferences
+import com.festivalscoretracker.android.core.settings.AppSettings
 import com.festivalscoretracker.android.core.shop.ShopHighlight
 import com.festivalscoretracker.android.data.songs.ShopViewMode
 import com.festivalscoretracker.android.presentation.LoadState
@@ -111,7 +113,6 @@ import com.festivalscoretracker.android.ui.common.ServiceStatusView
 import com.festivalscoretracker.android.ui.design.GlassCard
 import com.festivalscoretracker.android.ui.theme.BrandTokens
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.automirrored.filled.Sort
 import com.festivalscoretracker.android.ui.songs.Notice
@@ -137,16 +138,23 @@ fun ShopRouteScreen(container: AppContainer, shellViewModel: ShellViewModel, isR
             { api.catalog(it) },
             shellViewModel.settings,
             container.backoff,
-            savedSort = container.songsPreferences.state.map { it.shopSort },
-            saveSort = container.songsPreferences::setShopSort,
+            savedSort = container.pagePreferences.flow(PagePreferences.shopSort),
+            saveSort = { container.pagePreferences.set(PagePreferences.shopSort, it) },
+            savedFilter = container.pagePreferences.flow(PagePreferences.shopOfferFilter),
+            saveFilter = { container.pagePreferences.set(PagePreferences.shopOfferFilter, it) },
+            initialSort = container.pagePreferences.current(PagePreferences.shopSort),
+            initialFilter = container.pagePreferences.current(PagePreferences.shopOfferFilter),
         )
     }
     LaunchedEffect(Unit) { container.shop.ensureStarted() }
-    val prefs by container.songsPreferences.state.collectAsStateWithLifecycle(null)
+    val launchSettings = shellViewModel.settings.value ?: AppSettings()
+    val prefs by container.songsPreferences.state.collectAsStateWithLifecycle(
+        container.songsPreferences.current(launchSettings.visibleInstruments),
+    )
     val scope = rememberCoroutineScope()
     ShopScreen(
         viewModel = viewModel,
-        viewMode = prefs?.shopViewMode ?: ShopViewMode.Grid,
+        viewMode = prefs.shopViewMode,
         onViewMode = { mode -> scope.launch { container.songsPreferences.setShopViewMode(mode) } },
         artworkUrl = api::artworkUrl,
         onRetry = container.shop::retry,

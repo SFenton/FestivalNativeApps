@@ -35,6 +35,8 @@ public final class MacAppModel {
 
     /// Create the app model from the launch environment (Debug deep links honoured).
     public convenience init() {
+        FestivalLaunchResets.applyIfRequested()
+        FestivalLaunchResets.primePagePreferences()
         var selectionStorage: UserDefaults? = .standard
         var debugPlayer: SelectedPlayerIdentity?
         var debugBand: SelectedBandIdentity?

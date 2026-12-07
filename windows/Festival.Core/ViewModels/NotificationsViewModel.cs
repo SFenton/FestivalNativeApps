@@ -174,8 +174,6 @@ public sealed partial class NotificationsViewModel : ObservableObject
             row.IsUnread = false;
             UnreadCount = Math.Max(0, UnreadCount - 1);
         }
-        if (row.Destination is NotificationDestination.Rankings rankings)
-            session.UpdateSettings(s => s with { LeaderboardRankBy = rankings.RankBy });
         return row.Destination;
     }
 

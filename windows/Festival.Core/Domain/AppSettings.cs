@@ -75,6 +75,12 @@ public sealed record AppSettings
     /// <summary>Last Leaderboards Rank By metric (web <c>fst:leaderboardSettings</c>; navigation state, kept by Reset).</summary>
     [JsonPropertyName("leaderboardRankBy")] public string LeaderboardRankBy { get; set; } = "totalscore";
 
+    /// <summary>Saved Rivals Rank By metric.</summary>
+    [JsonPropertyName("rivalsRankBy")] public string RivalsRankBy { get; set; } = "totalscore";
+
+    /// <summary>Saved Band Detail Rank By metric.</summary>
+    [JsonPropertyName("bandDetailRankBy")] public string BandDetailRankBy { get; set; } = "totalscore";
+
     #region App settings (Settings page; restored by Reset)
     /// <summary>Show per-chart status icons on unfiltered Songs rows.</summary>
     [JsonPropertyName("showInstrumentIcons")] public bool ShowInstrumentIcons { get; set; } = true;
@@ -156,6 +162,23 @@ public sealed record AppSettings
 
     /// <summary>Item Shop sort direction.</summary>
     [JsonPropertyName("shopSortAscending")] public bool ShopSortAscending { get; set; } = true;
+
+    /// <summary>Applied Item Shop availability-group filter.</summary>
+    [JsonPropertyName("shopOfferFilter")] public ShopOfferFilter ShopOfferFilter { get; set; } = new();
+
+    /// <summary>Applied Suggestions instrument/type filter.</summary>
+    [JsonConverter(typeof(SuggestionFilterSettingsJsonConverter))]
+    [JsonPropertyName("suggestionFilter")]
+    public SuggestionFilterSettings SuggestionFilter { get; set; } = SuggestionFilterSettings.Default;
+
+    /// <summary>Applied Rivalry row sort.</summary>
+    [JsonPropertyName("rivalrySort")] public RivalrySort RivalrySort { get; set; } = RivalrySort.Category;
+
+    /// <summary>Applied Player History sort key.</summary>
+    [JsonPropertyName("historySort")] public PlayerScoreSortMode HistorySort { get; set; } = PlayerScoreSortMode.Score;
+
+    /// <summary>Applied Player History sort direction.</summary>
+    [JsonPropertyName("historySortAscending")] public bool HistorySortAscending { get; set; }
     #endregion
 
     /// <summary>Whether Shop songs are highlighted (Shop visible and highlighting on).</summary>
@@ -227,7 +250,7 @@ public sealed record AppSettings
             SaveData = defaults.SaveData,
             MoreContrast = defaults.MoreContrast,
             LessTransparency = defaults.LessTransparency,
-        }).Sanitized();
+        }).PagePreferencesResetForAppSettings().Sanitized();
     }
     #endregion
 
@@ -239,34 +262,17 @@ public sealed record AppSettings
         if (visible.Length == 0) visible = [.. InstrumentInfo.All];
         // v1 → v2: the difficulty range becomes intensity buckets, the single band/star choice becomes bucket sets.
         // Corrupt bucket data is kept (not silently dropped) so Songs blocks until an explicit Reset.
-        var filter = (SongFilter ?? SongFilter.None).Migrated() is var migrated && (migrated.Instrument is null || Enum.IsDefined(migrated.Instrument.Value))
-            ? migrated.ScopedTo(visible) : SongFilter.None;
-        var general = SongGeneralFilter.Repaired(GeneralFilter);
-        var player = SongPlayerScoreFilter.Repaired(PlayerScoreFilter);
-        if (LegacyScoreBandFilter is { IsValid: true, IsActive: true } band && band.Instrument == filter.Instrument && player.IsValid)
-        {
-            if (band.TopPercent is { } top) player = player.Only(SongBucketKind.Percentile, top);
-            if (band.Stars is { } stars) player = player.Only(SongBucketKind.Stars, stars);
-        }
-        return this with
+        var sanitized = this with
         {
             Version = CurrentVersion,
             SelectedPlayer = SelectedPlayer is { IsValid: true } ? SelectedPlayer : null,
-            SongSort = Enum.IsDefined(SongSort) ? SongSort : SongSortMode.Title,
-            SongFilter = filter,
             VisibleInstruments = visible,
             SongRowVisualOrder = SettingsOrder.Normalize(SongRowVisualOrder),
             PathColumnOrder = SettingsOrder.Normalize(PathColumnOrder),
             Leeway = ScoreLeeway.Clamp(Leeway),
             PathDefaultView = Enum.IsDefined(PathDefaultView) ? PathDefaultView : PathDisplayMode.Image,
-            LeaderboardRankBy = RankingMetrics.Contains(LeaderboardRankBy) ? LeaderboardRankBy : "totalscore",
-            GeneralFilter = general.IsValid ? general.Normalized() : general,
-            ShopFilter = (ShopFilter ?? SongShopFilter.None).Normalized(),
-            PlayerScoreFilter = player,
-            LegacyScoreBandFilter = null,
-            ShopViewMode = Enum.IsDefined(ShopViewMode) ? ShopViewMode : ShopViewMode.Grid,
-            ShopSort = ShopOfferSort.Normalize(ShopSort),
         };
+        return PagePreferenceRegistry.Sanitize(sanitized) with { LegacyScoreBandFilter = null };
     }
 
     /// <summary>Value equality, comparing lists by contents.</summary>
@@ -289,9 +295,13 @@ public sealed record AppSettings
         MetadataStars == other.MetadataStars && MetadataLastPlayed == other.MetadataLastPlayed &&
         MoreContrast == other.MoreContrast && LessTransparency == other.LessTransparency &&
         LeaderboardRankBy == other.LeaderboardRankBy &&
+        RivalsRankBy == other.RivalsRankBy && BandDetailRankBy == other.BandDetailRankBy &&
         GeneralFilter == other.GeneralFilter && ShopFilter == other.ShopFilter &&
         Equals(PlayerScoreFilter, other.PlayerScoreFilter) && ShopViewMode == other.ShopViewMode &&
         ShopSort == other.ShopSort && ShopSortAscending == other.ShopSortAscending &&
+        ShopOfferFilter == other.ShopOfferFilter && Equals(SuggestionFilter, other.SuggestionFilter) &&
+        RivalrySort == other.RivalrySort && HistorySort == other.HistorySort &&
+        HistorySortAscending == other.HistorySortAscending &&
         LegacyScoreBandFilter == other.LegacyScoreBandFilter;
 
     /// <summary>Hash consistent with <see cref="Equals(AppSettings?)"/>.</summary>
@@ -308,17 +318,13 @@ public sealed record AppSettings
     /// <returns>Updated settings.</returns>
     public AppSettings ResetSongSettingsForDeselect()
     {
-        var playerSort = SongSort.IsInstrumentMode() || SongSort == SongSortMode.LastPlayed;
-        return this with
-        {
-            GeneralFilter = SongGeneralFilter.None,
-            ShopFilter = SongShopFilter.None,
-            SongFilter = SongFilter.None,
-            PlayerScoreFilter = SongPlayerScoreFilter.None,
-            SongSort = playerSort ? SongSortMode.Title : SongSort,
-            SongSortAscending = playerSort || SongSortAscending,
-        };
+        return PagePreferenceRegistry.ResetForProfileChange(this);
     }
+
+    /// <summary>Applies the page-preference portion of Reset App Settings.</summary>
+    /// <returns>Settings with reset-eligible page preferences restored.</returns>
+    private AppSettings PagePreferencesResetForAppSettings() =>
+        PagePreferenceRegistry.ResetForAppSettings(this);
 
     /// <summary>Toggles a chart's visibility; the last visible chart cannot be hidden.</summary>
     /// <param name="instrument">Chart.</param>

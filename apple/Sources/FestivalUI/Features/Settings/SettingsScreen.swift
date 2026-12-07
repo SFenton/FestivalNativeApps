@@ -21,11 +21,6 @@ struct SettingsScreen: View {
     @AppStorage("fst.settings.pathColumnOrder")
     private var pathColumnOrderRaw = SettingsOrder.encode(PathColumnKey.allCases)
 
-    /// Suggestions' own persisted filter draft (Lane G). Not shown in this screen's
-    /// UI — Suggestions reads/writes it directly — but "Reset App Settings" restores
-    /// every registered app preference, so it is reset here too.
-    @AppStorage(SuggestionFilterSettings.storageKey) private var suggestionFilterData = Data()
-
     @AppStorage("fst.settings.showLead") private var showLead = true
     @AppStorage("fst.settings.showBass") private var showBass = true
     @AppStorage("fst.settings.showDrums") private var showDrums = true
@@ -1030,39 +1025,7 @@ struct SettingsScreen: View {
 
     /// Restore app settings only, never a selected profile or Songs navigation.
     func resetAppSettings() {
-        showInstrumentIcons = true
-        enableVisualOrder = false
-        songRowVisualOrderRaw = SettingsOrder.encode(MetadataField.defaultSongRowOrder)
-        pathColumnOrderRaw = SettingsOrder.encode(PathColumnKey.allCases)
-        filterInvalidScores = false
-        leeway = 1
-        pathDefaultView = .image
-        pathWarningDismissed = false
-        experimentalRanks = ExperimentalRanks.defaultValue
-        hideShop = false
-        disableShopHighlighting = false
-        showLead = true
-        showBass = true
-        showDrums = true
-        showVocals = true
-        showProLead = true
-        showProBass = true
-        showKaraoke = true
-        showProCymbals = true
-        showProDrums = true
-        metadataScore = true
-        metadataPercentage = true
-        metadataPercentile = true
-        metadataSeason = true
-        metadataIntensity = true
-        metadataDifficulty = true
-        metadataStars = true
-        metadataLastPlayed = true
-        reduceMotion = false
-        disableAnimatedArtwork = false
-        moreContrast = false
-        lessTransparency = false
-        suggestionFilterData = Data()
+        SettingsRegistry.resetAll()
     }
 }
 

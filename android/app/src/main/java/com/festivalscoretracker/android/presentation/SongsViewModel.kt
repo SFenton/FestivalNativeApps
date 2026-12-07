@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.festivalscoretracker.android.core.service.ServiceRetryBackoff
 import com.festivalscoretracker.android.core.model.Song
 import com.festivalscoretracker.android.core.settings.AppSettings
+import com.festivalscoretracker.android.core.settings.SongSortPreference
 import com.festivalscoretracker.android.core.settings.MetadataField
 import com.festivalscoretracker.android.core.shop.ShopPayload
 import com.festivalscoretracker.android.core.shop.SongRelatedPublicationPolicy
@@ -156,6 +157,8 @@ internal data class ShopMatch(val offers: Map<String, com.festivalscoretracker.a
  * @param backoff Shared retry backoff.
  * @param sorter Catalogue sorter.
  * @param computeDispatcher Dispatcher for filtering/sorting.
+ * @param initialSettings Seeded launch settings.
+ * @param initialPreferences Seeded launch Songs preferences.
  */
 @OptIn(FlowPreview::class)
 class SongsViewModel(
@@ -168,6 +171,8 @@ class SongsViewModel(
     backoff: ServiceRetryBackoff,
     private val sorter: SongCatalogSort = SongCatalogSort(),
     computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    initialSettings: AppSettings? = null,
+    initialPreferences: SongsPreferencesState? = null,
 ) : ViewModel() {
     private val loader = RetryingLoader(viewModelScope, "songs", backoff, loadCatalog)
     private val catchUp = PublicationCatchUp(viewModelScope, loader, publication) { it.publicationId }
@@ -182,7 +187,25 @@ class SongsViewModel(
 
     private data class Related(val shop: LoadState<ShopPayload>, val player: SelectedProfileState, val current: Int?, val settled: Int?)
 
-    private val mutableUiState = MutableStateFlow(SongsUiState())
+    private val mutableUiState = MutableStateFlow(
+        initialSettings?.let { app ->
+            val saved = initialPreferences ?: SongsPreferencesState()
+            val filter = if (app.selectedPlayer == null) SongFilter() else saved.filter
+            val sort = SongSortPreference(app.songSort, app.songSortAscending)
+                .normalized(app.selectedPlayer != null, filter.scopedTo(app.visibleInstruments).instrument)
+            SongsUiState(
+                prefs = saved,
+                sort = sort.mode,
+                ascending = sort.ascending,
+                effectiveSort = sort.mode,
+                hasPlayer = app.selectedPlayer != null,
+                hideShop = app.hideShop,
+                filterInvalidScores = app.filterInvalidScores,
+                sortChart = filter.scopedTo(app.visibleInstruments).instrument,
+                visibleMetadata = app.visibleMetadata,
+            )
+        } ?: SongsUiState(),
+    )
 
     /** Derived screen state, built on `computeDispatcher` and published on the main thread. */
     val uiState: StateFlow<SongsUiState> = mutableUiState.asStateFlow()
@@ -216,9 +239,11 @@ class SongsViewModel(
     ): SongsUiState {
         // Selected Instrument Filters are player-only (web hides them without a profile).
         val filter = if (app.selectedPlayer == null) SongFilter() else saved.filter
+        val savedSort = SongSortPreference(app.songSort, app.songSortAscending)
+            .normalized(app.selectedPlayer != null, filter.scopedTo(app.visibleInstruments).instrument)
         val base = SongsUiState(
-            catalog = catalog, prefs = saved, sort = app.songSort, ascending = app.songSortAscending,
-            effectiveSort = app.songSort, hasPlayer = app.selectedPlayer != null, hideShop = app.hideShop,
+            catalog = catalog, prefs = saved, sort = savedSort.mode, ascending = savedSort.ascending,
+            effectiveSort = savedSort.mode, hasPlayer = app.selectedPlayer != null, hideShop = app.hideShop,
             filterInvalidScores = app.filterInvalidScores, sortChart = filter.scopedTo(app.visibleInstruments).instrument,
             visibleMetadata = app.visibleMetadata,
             availableSeasons = if (app.selectedPlayer == null) emptyList() else seasons(player),
@@ -246,8 +271,8 @@ class SongsViewModel(
                 filter = filter,
                 general = saved.general,
                 playerFilter = playerFilter,
-                sort = app.songSort,
-                ascending = app.songSortAscending,
+                sort = savedSort.mode,
+                ascending = savedSort.ascending,
                 visible = app.visibleInstruments,
                 hideShop = app.hideShop,
                 offers = match.offers,

@@ -10,6 +10,9 @@ public enum FestivalLaunchResets {
     /// Clears the settings each requested reset names. Debug builds only.
     public static func applyIfRequested() {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_PAGE_PREFERENCES"] == "1" {
+            PagePreferenceStore().resetAll()
+        }
         if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_VISUALS"] == "1" {
             for key in [
                 "fst.accessibility.reduceMotion",
@@ -42,10 +45,6 @@ public enum FestivalLaunchResets {
                 "fst.settings.metadataDifficulty",
                 "fst.settings.metadataStars",
                 "fst.settings.metadataLastPlayed",
-                SongGeneralFilter.legacyInShopKey,
-                SongGeneralFilter.legacyLeavingTomorrowKey,
-                SongGeneralFilter.storageKey,
-                SongPlayerScoreFilter.storageKey,
             ] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
@@ -60,5 +59,25 @@ public enum FestivalLaunchResets {
             )
         }
         #endif
+    }
+
+    /// Sanitizes page preferences synchronously before either app creates its first window.
+    public static func primePagePreferences() {
+        PagePreferenceStore().primeAtLaunch(visibleInstruments: visibleInstruments())
+    }
+
+    private static func visibleInstruments() -> Set<Instrument> {
+        let toggles: [(Instrument, String)] = [
+            (.lead, "fst.settings.showLead"), (.bass, "fst.settings.showBass"),
+            (.drums, "fst.settings.showDrums"), (.vocals, "fst.settings.showVocals"),
+            (.proLead, "fst.settings.showProLead"), (.proBass, "fst.settings.showProBass"),
+            (.karaoke, "fst.settings.showKaraoke"),
+            (.proCymbals, "fst.settings.showProCymbals"),
+            (.proDrums, "fst.settings.showProDrums"),
+        ]
+        return Set(toggles.compactMap { instrument, key in
+            let stored = UserDefaults.standard.object(forKey: key)
+            return stored == nil || UserDefaults.standard.bool(forKey: key) ? instrument : nil
+        })
     }
 }

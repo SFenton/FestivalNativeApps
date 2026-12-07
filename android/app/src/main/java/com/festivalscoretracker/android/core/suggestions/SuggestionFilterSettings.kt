@@ -1,6 +1,7 @@
 package com.festivalscoretracker.android.core.suggestions
 
 import com.festivalscoretracker.android.core.model.Instrument
+import com.festivalscoretracker.android.core.settings.SettingsRegistry
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -167,7 +168,7 @@ data class SuggestionFilterSettings(
 
     companion object {
         /** DataStore key (Apple `SuggestionFilterSettings.storageKey`). */
-        const val STORAGE_KEY = "fst.suggestions.filter"
+        const val STORAGE_KEY = SettingsRegistry.SUGGESTIONS_FILTER
 
         /** Largest stored value accepted; anything bigger is treated as corrupt. */
         const val MAX_STORED_LENGTH = 16_384
@@ -189,7 +190,17 @@ data class SuggestionFilterSettings(
          */
         fun decodeSaved(raw: String?): SuggestionFilterSettings {
             if (raw.isNullOrEmpty() || raw.length > MAX_STORED_LENGTH) return DEFAULTS
-            return runCatching { JSON.decodeFromString(serializer(), raw) }.getOrDefault(DEFAULTS)
+            val stored = runCatching { JSON.decodeFromString(serializer(), raw) }.getOrDefault(DEFAULTS)
+            val instruments = Instrument.entries.mapTo(HashSet()) { it.wireId }
+            val types = SuggestionCategoryType.entries.mapTo(HashSet()) { it.key }
+            return stored.copy(
+                instrumentOff = stored.instrumentOff.filterTo(LinkedHashSet()) { it in instruments },
+                globalTypeOff = stored.globalTypeOff.filterTo(LinkedHashSet()) { it in types },
+                perInstrumentTypeOff = stored.perInstrumentTypeOff.filterTo(LinkedHashSet()) { entry ->
+                    val parts = entry.split('|')
+                    parts.size == 2 && parts[0] in instruments && parts[1] in types
+                },
+            )
         }
     }
 }

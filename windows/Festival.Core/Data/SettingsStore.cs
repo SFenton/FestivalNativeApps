@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Festival.Core.Data;
 
@@ -63,18 +64,68 @@ public sealed class JsonFileSettingsStore(string path) : ISettingsStore
     public AppSettings Load()
     {
         RecoveredFromCorruption = false;
-        if (!File.Exists(FilePath)) return new AppSettings();
+        if (!File.Exists(FilePath))
+        {
+            var defaults = new AppSettings();
+            return File.Exists(LegacySuggestionFilterPath) ? MigrateSuggestionFilter(defaults) : defaults;
+        }
         try
         {
             var bytes = File.ReadAllBytes(FilePath);
             if (bytes.Length > 256_000) throw new JsonException("Settings file too large.");
-            return (JsonSerializer.Deserialize(bytes, FestivalJsonContext.Default.AppSettings) ?? new AppSettings()).Sanitized();
+            using var document = JsonDocument.Parse(bytes);
+            var settings = DeserializeSettings(bytes, document.RootElement);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.TryGetProperty("suggestionFilter", out _)
+                ? settings.Sanitized()
+                : MigrateSuggestionFilter(settings);
         }
         catch (Exception error) when (error is JsonException or IOException or NotSupportedException or UnauthorizedAccessException)
         {
             RecoveredFromCorruption = true;
             return new AppSettings();
         }
+    }
+
+    /// <summary>Replaces removed preference enum names before deserialization, preserving unrelated settings.</summary>
+    /// <param name="bytes">Saved JSON.</param>
+    /// <param name="root">Parsed JSON root.</param>
+    /// <returns>Deserialized settings.</returns>
+    private static AppSettings DeserializeSettings(byte[] bytes, JsonElement root)
+    {
+        JsonObject? repaired = null;
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in PagePreferenceRegistry.Entries.SelectMany(entry => entry.Properties))
+            {
+                if (property.DefaultValue is not Enum fallback ||
+                    !root.TryGetProperty(property.JsonName, out var value) ||
+                    value.ValueKind != JsonValueKind.String ||
+                    Enum.TryParse(fallback.GetType(), value.GetString(), true, out _)) continue;
+                repaired ??= JsonNode.Parse(bytes)!.AsObject();
+                repaired[property.JsonName] = fallback.ToString();
+            }
+        }
+        return (repaired is null
+            ? JsonSerializer.Deserialize(bytes, FestivalJsonContext.Default.AppSettings)
+            : JsonSerializer.Deserialize(repaired, FestivalJsonContext.Default.AppSettings)) ?? new AppSettings();
+    }
+
+    private string LegacySuggestionFilterPath =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(FilePath))!, "suggestions-filter.json");
+
+    /// <summary>Copies the legacy Suggestions filter into settings once and makes settings authoritative.</summary>
+    /// <param name="settings">Current settings loaded without a Suggestions preference.</param>
+    /// <returns>Sanitized settings with the migrated preference.</returns>
+    private AppSettings MigrateSuggestionFilter(AppSettings settings)
+    {
+        var migrated = settings with
+        {
+            SuggestionFilter = new JsonFileSuggestionFilterStore(LegacySuggestionFilterPath).Load(),
+        };
+        var sanitized = migrated.Sanitized();
+        Save(sanitized);
+        return sanitized;
     }
 
     /// <inheritdoc />

@@ -1,0 +1,14 @@
+{
+  "originHash" : "7ac19d99c8315d88fda684f80d1b1acacbfd32b38210366b59834ff0d2cddbc9",
+  "pins" : [
+    {
+      "identity" : "fentonplatform",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SFenton/FentonPlatform.git",
+      "state" : {
+        "revision" : "b84bcc910b34bb9481b1358662d1f579b2abe9e2"
+      }
+    }
+  ],
+  "version" : 3
+}

@@ -8,17 +8,15 @@ enum SettingDefault: Sendable, Equatable {
     case bool(Bool)
     case double(Double)
     case string(String)
-    /// A `Data`-backed `@AppStorage`, e.g. a Codable-JSON preference owned by
-    /// another lane (`SuggestionFilterSettings.storageKey`). Its default is empty
-    /// `Data()`, matching that type's own "untouched filter" contract.
+    /// A `Data`-backed `@AppStorage`.
     case data(Data)
 }
 
 /// Every app preference that Settings owns and "Reset App Settings" restores.
 ///
 /// Keys must match the `@AppStorage` declarations in `SettingsScreen` (and any reader
-/// elsewhere). Profile identity, Songs sort/filter state and navigation history are
-/// deliberately **not** listed: reset keeps them.
+/// elsewhere). Page preferences participate through ``PagePreferenceStore`` policies;
+/// profile identity and navigation history stay untouched.
 enum SettingsRegistry {
     /// Key → default, in display order.
     static let defaults: [(key: String, value: SettingDefault)] = [
@@ -33,7 +31,6 @@ enum SettingsRegistry {
         (ExperimentalRanks.storageKey, .bool(ExperimentalRanks.defaultValue)),
         ("fst.settings.hideShop", .bool(false)),
         ("fst.settings.disableShopHighlighting", .bool(false)),
-        (SuggestionFilterSettings.storageKey, .data(Data())),
         ("fst.settings.showLead", .bool(true)),
         ("fst.settings.showBass", .bool(true)),
         ("fst.settings.showDrums", .bool(true)),
@@ -89,12 +86,13 @@ enum SettingsRegistry {
         }
     }
 
-    /// Restore every registered preference to its default ("Reset App Settings"), in the
-    /// representation `@AppStorage` writes. Profile identity, Songs state and navigation
-    /// history are not registered and stay.
+    /// Restore every registered preference to its default ("Reset App Settings"), plus
+    /// page preferences that declare the matching policy. Profile identity and navigation
+    /// history stay.
     ///
     /// - Parameter store: Defaults domain to write.
     static func resetAll(in store: UserDefaults = .standard) {
         for (key, value) in defaults { write(value, for: key, in: store) }
+        PagePreferenceStore(defaults: store).resetForAppSettings()
     }
 }

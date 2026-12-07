@@ -13,6 +13,7 @@ namespace Festival.Core.ViewModels;
 /// </summary>
 public sealed partial class LeaderboardsViewModel : ObservableObject
 {
+    private RankingMetric? visitMetric;
     private readonly FestivalSession session;
     private readonly OwnRankingReader? reader;
     private readonly ComboRankingReader? comboReader;
@@ -88,9 +89,11 @@ public sealed partial class LeaderboardsViewModel : ObservableObject
     private string Key => $"{Metric.ServiceId()}|{string.Join(',', session.Settings.VisibleInstruments)}|{session.SelectedPlayer?.AccountId}";
 
     /// <summary>Starts following selection and Settings changes, loading if anything changed.</summary>
+    /// <param name="rankBy">Optional route metric for this visit, without changing the saved choice.</param>
     /// <returns>Load task.</returns>
-    public Task ActivateAsync()
+    public Task ActivateAsync(string? rankBy = null)
     {
+        visitMetric = rankBy is null ? null : RankingMetricInfo.Coerce(rankBy);
         SyncRankBy();
         if (!attached)
         {
@@ -121,8 +124,14 @@ public sealed partial class LeaderboardsViewModel : ObservableObject
     [RelayCommand]
     public Task SelectMetricAsync(RankingMetric value)
     {
+        if (!session.Settings.ExperimentalRanks) return Task.CompletedTask;
         value = value.Gate(session.Settings.ExperimentalRanks);
-        if (value == Metric && loadedKey == Key) return Task.CompletedTask;
+        visitMetric = null;
+        if (value == Metric && loadedKey == Key)
+        {
+            session.UpdateSettings(s => s with { LeaderboardRankBy = value.ServiceId() });
+            return Task.CompletedTask;
+        }
         Metric = value;
         // Start the load first so the settings-change notification sees an up-to-date key (it used to start a second,
         // cancelling load of every card).
@@ -227,7 +236,9 @@ public sealed partial class LeaderboardsViewModel : ObservableObject
     /// </summary>
     private void SyncRankBy()
     {
-        Metric = LeaderboardPreferences.RankBy(session);
+        Metric = visitMetric is { } requested
+            ? requested.Gate(session.Settings.ExperimentalRanks)
+            : LeaderboardPreferences.RankBy(session);
         OnPropertyChanged(nameof(ShowRankBy));
         OnPropertyChanged(nameof(MetricOptions));
     }

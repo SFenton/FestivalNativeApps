@@ -475,7 +475,7 @@ final class UKSuggestionsViewController:
         ) { [weak self] updated in
             guard let self else { return }
             self.viewModel.filter = updated
-            if let data = try? updated.encoded() { UserDefaults.standard.set(data, forKey: SuggestionFilterSettings.storageKey) }
+            PagePreferenceStore().set(PagePreferences.suggestionsFilter, updated)
         }
         UKSheet.present(sheet, from: self, title: "Filter Suggestions", closeIdentifier: "fst.suggestions.filter.done")
     }
@@ -486,7 +486,7 @@ final class UKSuggestionsViewController:
         mode = nil
         gate = nil
         inner = nil
-        viewModel.filter = SuggestionFilterSettings.decodeSaved(UserDefaults.standard.data(forKey: SuggestionFilterSettings.storageKey) ?? Data())
+        viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
         let accountId = session.selectedPlayer?.accountId
         if loadedAccountId != accountId {
             loadedAccountId = accountId
