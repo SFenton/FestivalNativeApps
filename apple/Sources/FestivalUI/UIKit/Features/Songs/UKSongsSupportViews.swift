@@ -167,6 +167,8 @@ final class UKSongsFilterActions: UIView {
     private var labelledFilterWidth: CGFloat?
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
+    private var overlayEdge: NSLayoutConstraint?
+    private var contentColumn: ContentColumnInsets = .standard
     private lazy var accessibilityIconWidths = [sort, filter].map { button in
         let width = button.widthAnchor.constraint(equalTo: button.heightAnchor)
         // Let the stack collapse an unavailable action.
@@ -187,8 +189,8 @@ final class UKSongsFilterActions: UIView {
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
         for (button, symbol) in [
-            (sort, "arrow.up.arrow.down"),
-            (filter, "line.3.horizontal.decrease"),
+            (sort, PageToolSymbols.sort),
+            (filter, PageToolSymbols.filter),
         ] {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: symbol)
@@ -223,9 +225,20 @@ final class UKSongsFilterActions: UIView {
     ///   - search: The leading pane's field, which sets the row's vertical anchor.
     ///   - host: The shared page view containing both panes.
     ///   - split: Whether the field and actions occupy opposite book panes.
-    func install(beside search: UKBottomSearchField, in host: UIView, split: Bool) {
+    ///   - column: The page's card column.
+    func install(
+        beside search: UKBottomSearchField,
+        in host: UIView,
+        split: Bool,
+        column: ContentColumnInsets = .standard
+    ) {
         let layoutDirection = host.effectiveUserInterfaceLayoutDirection
-        guard overlayHost !== host || field !== search.field || splitPresentation != split else {
+        let samePlacement = overlayHost === host
+            && field === search.field
+            && splitPresentation == split
+        if samePlacement {
+            contentColumn = column
+            updateOverlayEdge(layoutDirection: layoutDirection)
             maintainPresentation()
             return
         }
@@ -240,11 +253,11 @@ final class UKSongsFilterActions: UIView {
             edge = layoutDirection == .leftToRight
                 ? trailingAnchor.constraint(
                     equalTo: host.safeAreaLayoutGuide.trailingAnchor,
-                    constant: -BottomSearchFieldPlacement.margin
+                    constant: -column.trailing
                 )
                 : leadingAnchor.constraint(
                     equalTo: host.safeAreaLayoutGuide.leadingAnchor,
-                    constant: BottomSearchFieldPlacement.margin
+                    constant: column.leading
                 )
         } else {
             edge = layoutDirection == .leftToRight
@@ -262,6 +275,8 @@ final class UKSongsFilterActions: UIView {
             centerYAnchor.constraint(equalTo: search.centerYAnchor),
             heightAnchor.constraint(equalTo: search.heightAnchor),
         ]
+        overlayEdge = edge
+        contentColumn = column
         NSLayoutConstraint.activate(overlayConstraints)
         refreshAppearance()
     }
@@ -419,8 +434,16 @@ final class UKSongsFilterActions: UIView {
     private func detachOverlay() {
         NSLayoutConstraint.deactivate(overlayConstraints)
         overlayConstraints.removeAll()
+        overlayEdge = nil
         if overlayHost != nil { removeFromSuperview() }
         splitPresentation = false
+    }
+
+    private func updateOverlayEdge(layoutDirection: UIUserInterfaceLayoutDirection) {
+        guard splitPresentation, let overlayEdge else { return }
+        overlayEdge.constant = layoutDirection == .leftToRight
+            ? -contentColumn.trailing
+            : contentColumn.leading
     }
 
     private func maintainPresentation() {

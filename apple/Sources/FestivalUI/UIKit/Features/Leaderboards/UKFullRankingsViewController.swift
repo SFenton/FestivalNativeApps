@@ -663,6 +663,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func applyChrome(footer: UIView?) {
         let chrome = boardView.chrome
+        boardView.alignsToSearchRow = board != nil
         chrome.arrangedSubviews.forEach { chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
         let hasFooter = footer != nil
         let spacing = PinnedChromeSpacing.resolve(
@@ -677,7 +678,15 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             self.pager = pager
             pager.onChange = { [weak self] destination in self?.go(to: destination) }
             pager.show(RankingsPagerState(page: page, totalPages: board.totalPages))
-            chrome.addArrangedSubview(ukChromePadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(
+                pager,
+                UIEdgeInsets(
+                    top: spacing.pagerTop,
+                    left: 0,
+                    bottom: UKBoardView.pagerBottomPadding,
+                    right: 0
+                )
+            ))
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

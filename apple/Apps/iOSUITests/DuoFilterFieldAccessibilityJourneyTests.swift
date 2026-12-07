@@ -94,6 +94,38 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+    /// With the A–Z section index shown, the folded Duo tool row ends at the same
+    /// content-column edge as the song card instead of borrowing the scrubber reserve.
+    @MainActor
+    func testFoldedFilterRowEndsAtTheCardEdge() throws {
+        try XCTSkipUnless(
+            (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Needs the folded Duo card column"
+        )
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": Self.fixtureURL,
+            "FST_DEBUG_ANONYMOUS": "1",
+            "FST_DEBUG_TAB": "songs",
+        ])
+        app.launch()
+        defer { app.terminate() }
+        let filter = app.buttons[Self.filterAction]
+        XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(20)))
+        let card = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row.")
+        ).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(20)))
+        try XCTSkipUnless(card.isHittable, "The fixture did not reveal an indexed song card")
+        XCTAssertEqual(
+            filter.frame.maxX,
+            card.frame.maxX,
+            accuracy: 0.75,
+            "The trailing tool overextends the song card: \(filter.frame) vs \(card.frame)"
+        )
+        XCTAssertGreaterThanOrEqual(filter.frame.width, Self.minimumTarget)
+        XCTAssertGreaterThanOrEqual(filter.frame.height, Self.minimumTarget)
+    }
+
     /// The field in each unfolded pose at the default text size, then at AX5, where its
     /// target is taller than at the default size in the same pose (only a little in flat
     /// portrait, where the default is already the tab bar Search button's 62 pt).

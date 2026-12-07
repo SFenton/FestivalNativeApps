@@ -15,6 +15,17 @@ enum UKPageToolSurface: Equatable {
 /// The shared neutral/default and prominent/non-default appearance for page tools.
 @MainActor
 enum UKPageToolAppearance {
+    /// Resolves the shared metrics and surface for page tools in this chrome.
+    ///
+    /// - Parameter chrome: The window's section chrome.
+    /// - Returns: One row definition for shell tools and board pagers.
+    static func rowStyle(
+        for chrome: DeviceLayout.SectionChrome
+    ) -> (metrics: PageToolMetrics.Row, surface: UKPageToolSurface) {
+        let metrics = PageToolMetrics.row(for: chrome)
+        return (metrics, metrics.sharesSearchRow ? .bottomRow : .floating)
+    }
+
     /// Applies a stateful page tool's bar-item presentation.
     ///
     /// - Parameters:
@@ -52,6 +63,7 @@ enum UKPageToolAppearance {
     ///   - image: The tool's glyph.
     ///   - symbolConfiguration: The glyph's preferred symbol metrics.
     ///   - traits: The button's current accessibility and material traits.
+    ///   - enabled: Whether the control is currently available.
     /// - Returns: The correctly materialized button configuration.
     static func configuration(
         active: Bool,
@@ -59,7 +71,8 @@ enum UKPageToolAppearance {
         title: String?,
         image: UIImage?,
         symbolConfiguration: UIImage.SymbolConfiguration?,
-        traits: UITraitCollection
+        traits: UITraitCollection,
+        enabled: Bool = true
     ) -> UIButton.Configuration {
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *), UKAccessibility.glassSurface(traits) == .glass {
@@ -78,7 +91,9 @@ enum UKPageToolAppearance {
             configuration.background.strokeWidth = 1
         }
         configuration.cornerStyle = .capsule
-        configuration.baseForegroundColor = BrandUIColors.textPrimary
+        configuration.baseForegroundColor = enabled
+            ? BrandUIColors.textPrimary
+            : BrandUIColors.textDisabled
         configuration.image = image
         configuration.preferredSymbolConfigurationForImage = symbolConfiguration
         configuration.title = title
@@ -102,6 +117,50 @@ enum UKPageToolAppearance {
         } else {
             button.accessibilityTraits.subtract(.selected)
         }
+    }
+}
+
+/// The shared non-interactive background for grouped or textual page-tool chrome.
+@MainActor
+final class UKPageToolPlate: UIButton {
+    /// The resolved floating or bottom-row material.
+    var surface: UKPageToolSurface {
+        didSet { refresh() }
+    }
+
+    private var appearanceObserver: UKAccessibilityObserver?
+
+    /// Creates a plate with the supplied page-tool material.
+    ///
+    /// - Parameter surface: The floating or bottom-row placement.
+    init(surface: UKPageToolSurface) {
+        self.surface = surface
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        configuration = nil
+        refresh()
+        registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+            (plate: UKPageToolPlate, _) in plate.refresh()
+        }
+        appearanceObserver = UKAccessibilityObserver { [weak self] in self?.refresh() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func refresh() {
+        var updated = UKPageToolAppearance.configuration(
+            active: false,
+            surface: surface,
+            title: nil,
+            image: nil,
+            symbolConfiguration: nil,
+            traits: traitCollection
+        )
+        updated.contentInsets = .zero
+        configuration = updated
     }
 }
 #endif

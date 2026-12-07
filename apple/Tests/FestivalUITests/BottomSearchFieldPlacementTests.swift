@@ -199,6 +199,45 @@ struct BottomSearchFieldPlacementTests {
         #expect(PageToolMetrics.iconRowWidth(count: 0, height: 48) == 0)
     }
 
+    @Test func pageToolRowsUseOneMetricOwner() {
+        let vertical = PageToolMetrics.row(for: .verticalBar(.trailing))
+        #expect(vertical == PageToolMetrics.Row(
+            controlHeight: 48,
+            spacing: 8,
+            sharesSearchRow: true
+        ))
+        let horizontal = PageToolMetrics.row(for: .tabBar)
+        #expect(horizontal == PageToolMetrics.Row(
+            controlHeight: 44,
+            spacing: 10,
+            sharesSearchRow: false
+        ))
+    }
+
+    @Test func pagerChromeAlignsWithRailSearchOnlyWhenNeeded() {
+        #expect(BottomSearchFieldPlacement.railAlignedChromeOffset(
+            chrome: .verticalBar(.trailing),
+            safeBottom: 643,
+            windowBottom: 678,
+            controlHeight: 48,
+            slotBottomPadding: 8
+        ) == 19)
+        #expect(BottomSearchFieldPlacement.railAlignedChromeOffset(
+            chrome: .verticalBar(.trailing),
+            safeBottom: 643,
+            windowBottom: 678,
+            controlHeight: 56,
+            slotBottomPadding: 8
+        ) == 23)
+        #expect(BottomSearchFieldPlacement.railAlignedChromeOffset(
+            chrome: .tabBar,
+            safeBottom: 643,
+            windowBottom: 678,
+            controlHeight: 48,
+            slotBottomPadding: 8
+        ) == nil)
+    }
+
     @Test func railSearchCenterIsSharedByTheFieldAndItsToolRow() {
         #expect(BottomSearchFieldPlacement.railSearchButtonCenter(windowBottom: 669) == 621)
         #expect(BottomSearchFieldPlacement.railSearchButtonCenter(windowBottom: 678) == 630)

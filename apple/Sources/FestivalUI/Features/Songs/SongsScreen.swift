@@ -624,7 +624,7 @@ struct SongsScreen: View, Equatable {
         Button {
             sortPresented = true
         } label: {
-            Label("Sort", systemImage: "arrow.up.arrow.down")
+            Label("Sort", systemImage: PageToolSymbols.sort)
         }
         .catalogueSortPopover(isPresented: $sortPresented) { sortSheet }
         #if os(macOS)
@@ -646,7 +646,7 @@ struct SongsScreen: View, Equatable {
         Button {
             filterPresented = true
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
+            Label("Filter", systemImage: PageToolSymbols.filter)
         }
         #if os(macOS)
         .help("Filter Songs")
@@ -2090,17 +2090,17 @@ private struct SongsSortFilterMenu: View {
     var body: some View {
         PageToolMenu("Sort and Filter", choices: choices) {
             Button(action: presentSort) {
-                Label("Sort…", systemImage: "arrow.up.arrow.down")
+                Label("Sort…", systemImage: PageToolSymbols.sort)
             }
             .accessibilityIdentifier("fst.songs.tools.sort")
             if canPresentFilter {
                 Button(action: presentFilter) {
-                    Label("Filter…", systemImage: "line.3.horizontal.decrease")
+                    Label("Filter…", systemImage: PageToolSymbols.filter)
                 }
                 .accessibilityIdentifier("fst.songs.tools.filter")
             }
         } label: {
-            Label("Sort and Filter", systemImage: "slider.horizontal.3")
+            Label("Sort and Filter", systemImage: PageToolSymbols.sortAndFilter)
         }
         .menuOrder(.fixed)
         .tint(highlighted ? BrandTokens.gold : BrandTokens.accentBlue)
@@ -2113,13 +2113,13 @@ private struct SongsSortFilterMenu: View {
         var choices = [
             PageToolMenuChoice(
                 id: "fst.songs.tools.sort",
-                label: AnyView(Label("Sort…", systemImage: "arrow.up.arrow.down")), action: presentSort
+                label: AnyView(Label("Sort…", systemImage: PageToolSymbols.sort)), action: presentSort
             )
         ]
         if canPresentFilter {
             choices.append(PageToolMenuChoice(
                 id: "fst.songs.tools.filter",
-                label: AnyView(Label("Filter…", systemImage: "line.3.horizontal.decrease")),
+                label: AnyView(Label("Filter…", systemImage: PageToolSymbols.filter)),
                 action: presentFilter
             ))
         }

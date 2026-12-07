@@ -454,10 +454,11 @@ final class UKSuggestionsViewController:
     override var pageTools: [UKPageTool] {
         guard showsFilter else { return [] }
         var tool = Self.tool(
-            title: "Filter", symbol: "line.3.horizontal.decrease.circle", identifier: "fst.suggestions.filter-button"
+            title: "Filter", symbol: PageToolSymbols.filter, identifier: "fst.suggestions.filter-button"
         ) { [weak self] in self?.presentFilter() }
         UKPageToolAppearance.apply(active: viewModel.filter.isActive(), to: tool.item)
         tool.verticalBarPlacement = .bottomRail
+        tool.showsTitleInBottomRow = true
         return [tool]
     }
 

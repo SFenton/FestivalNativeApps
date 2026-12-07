@@ -194,6 +194,8 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
 @MainActor
 final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource {
     private static let headReuseIdentifierCapacity = 12
+    /// Padding under a pager inside its board chrome slot.
+    static let pagerBottomPadding: CGFloat = 8
     private enum Section: Hashable { case head, rows, tail }
     private struct Item: Hashable {
         let id: String
@@ -228,6 +230,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var restoringHeadOffset = false
     private var gatePageBottom: NSLayoutConstraint!
     private var gateChromeTop: NSLayoutConstraint!
+    private var chromeBottom: NSLayoutConstraint!
+    private lazy var rowAnchor = UKBottomRowAnchor(
+        bottom: chromeBottom,
+        slotBottomPadding: Self.pagerBottomPadding
+    )
     private var loadingAboveChrome = false
     private var debugAppliedMaterialCount = 0
     #if DEBUG
@@ -270,6 +277,13 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     var onLayout: (() -> Void)?
     /// Decides the number of columns for the board's width; nil keeps one.
     var columnsProvider: ((CGFloat) -> Int)?
+    /// Whether the current chrome contains a pager that shares the Duo Search row.
+    var alignsToSearchRow = false {
+        didSet {
+            guard alignsToSearchRow != oldValue else { return }
+            updateRowAnchor()
+        }
+    }
     /// Called when the chrome's measured height changed.
     var onChromeChange: (() -> Void)?
 
@@ -339,6 +353,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         gatePageBottom = gate.bottomAnchor.constraint(equalTo: bottomAnchor)
         gateChromeTop = gate.bottomAnchor.constraint(equalTo: chrome.topAnchor)
         gatePageBottom.isActive = true
+        chromeBottom = chrome.bottomAnchor.constraint(equalTo: bottom)
         NSLayoutConstraint.activate([
             gate.leadingAnchor.constraint(equalTo: leadingAnchor), gate.trailingAnchor.constraint(equalTo: trailingAnchor),
             gate.topAnchor.constraint(equalTo: topAnchor),
@@ -348,7 +363,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             collectionView.topAnchor.constraint(equalTo: listHost.topAnchor), collectionView.bottomAnchor.constraint(equalTo: listHost.bottomAnchor),
             chrome.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
             chrome.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
-            chrome.bottomAnchor.constraint(equalTo: bottom),
+            chromeBottom,
         ])
         bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: chrome)
         configureDataSource()
@@ -357,6 +372,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             guard let self else { return }
             let hingeChanged = windowLayout.splitHinge != latest.splitHinge
             windowLayout = latest
+            updateRowAnchor()
             if columns > 1 && hingeChanged {
                 collectionView.refitHorizontalColumns(animated: true)
                 setNeedsLayout()
@@ -631,7 +647,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     }
 
     private func updateChromeInset() {
-        let height = chrome.arrangedSubviews.isEmpty ? 0 : chrome.bounds.height
+        let visibleHeight = chrome.arrangedSubviews.isEmpty ? 0 : chrome.bounds.height
+        let height = max(0, visibleHeight - rowAnchor.offset)
         if abs(height - lastChromeHeight) > 0.5 {
             let list = collectionView
             let keepsEnd = height > 0 && isRestingAtEnd
@@ -648,6 +665,28 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             if keepsEnd { restoreEnd() }
             onChromeChange?()
         }
+    }
+
+    private func updateRowAnchor() {
+        guard window != nil else { return }
+        let changed = alignsToSearchRow
+            ? rowAnchor.update(
+                in: self,
+                chrome: windowLayout.sectionChrome,
+                controlHeight: PageToolMetrics.row(for: windowLayout.sectionChrome).controlHeight
+            )
+            : rowAnchor.reset()
+        if changed { updateChromeInset() }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        updateRowAnchor()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRowAnchor()
     }
 
     // MARK: Delegate

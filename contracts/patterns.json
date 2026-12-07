@@ -842,7 +842,7 @@
       "title": "Surface materials",
       "status": "current",
       "doc": ".agents/patterns/surface-materials.md",
-      "summary": "Use one native content surface for cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner decision, 2026-11-26: UIKit cards retain their tint and rim with no backdrop blur. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
+      "summary": "Use one native content surface for cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner decision, 2026-11-26: UIKit cards retain their tint and rim with no backdrop blur. Owner-approved S6.2: UIKit leaderboard pagers use UKPageToolAppearance/UKPageToolPlate with regular glass floating over rows, clear glass on the Duo Search row, and the shared opaque fallback. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
       "keywords": [
         "material",
         "glass",
@@ -913,6 +913,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
             "symbol": "UKBoardMaterialDecorationView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolPlate"
           }
         ],
         "android": [
@@ -988,6 +992,14 @@
           ],
           "debt": [],
           "message": "Shipping Liquid Glass is only the drawer, the owner-approved iPhone Duo bottom search field (#358) and iPhone floating page tools (#632); other controls use festivalCardCapsule (surface-materials R1/R2)."
+        },
+        {
+          "id": "apple-pager-page-tool-surface",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+          "regex": "UKCardView\\(",
+          "allow": [],
+          "debt": [],
+          "message": "UIKit pagers draw through UKPageToolAppearance/UKPageToolPlate (surface-materials S6.2 variant), never a row card."
         },
         {
           "id": "uikit-content-card-no-blur",
@@ -1081,7 +1093,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants.",
       "keywords": [
         "navigation",
         "page tools",
@@ -1115,7 +1127,10 @@
         "ownership",
         "own profile under Songs",
         "page tool metric",
-        "neutral active state"
+        "neutral active state",
+        "pager row alignment",
+        "content column",
+        "PageToolSymbols"
       ],
       "web": [
         {
@@ -1216,6 +1231,22 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
             "symbol": "UKPageToolAppearance"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolPlate"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKBottomRowAnchor.swift",
+            "symbol": "UKBottomRowAnchor"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Search/ContentColumn.swift",
+            "symbol": "ContentColumnInsets"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKContentColumn.swift",
+            "symbol": "UKContentColumnProviding"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageTools.swift",
@@ -1552,6 +1583,22 @@
           "regex": "SelectedMark|checkmark\\.circle\\.fill",
           "allow": [],
           "message": "Active page tools carry no badge; state is the fill, the selected trait and the spoken value (page-tools R33)."
+        },
+        {
+          "id": "apple-page-tool-symbol-literal",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "systemName:\\s*\"line\\.3\\.horizontal\\.decrease(?:\\.circle)?\"\\s*\\)",
+          "allow": [],
+          "debt": [],
+          "message": "Page-tool glyphs come from PageToolSymbols (page-tools R33)."
+        },
+        {
+          "id": "apple-bottom-field-muted",
+          "glob": "apple/Sources/FestivalUI/UIKit/App/Search/UKBottomSearchField.swift",
+          "regex": "icon\\.tintColor\\s*=\\s*BrandUIColors\\.textMuted|field\\.placeholder\\s*=",
+          "allow": [],
+          "debt": [],
+          "message": "The Duo field's glyph and placeholder are textPrimary (S6.4)."
         },
         {
           "id": "apple-single-leading-rail-control",

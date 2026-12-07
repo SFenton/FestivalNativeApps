@@ -943,7 +943,27 @@ final class BandsJourneyTests: XCTestCase {
         XCTAssertFalse(previous.isEnabled)
         XCTAssertLessThan(pageInfo.frame.width, 80, "The single-digit page badge hugs its label")
         for (left, right) in zip(controls, controls.dropFirst()) {
-            XCTAssertEqual(right.frame.minX - left.frame.maxX, 10, accuracy: 1)
+            XCTAssertEqual(right.frame.minX - left.frame.maxX, 8, accuracy: 1)
+        }
+        if (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            let search = app.buttons.matching(
+                NSPredicate(format: "label == %@", "Search")
+            ).firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            for control in controls {
+                XCTAssertEqual(
+                    control.frame.midY,
+                    search.frame.midY,
+                    accuracy: 1,
+                    "\(control.identifier) does not share the rail Search row"
+                )
+                XCTAssertEqual(
+                    control.frame.height,
+                    search.frame.height,
+                    accuracy: 1,
+                    "\(control.identifier) does not match Search's height"
+                )
+            }
         }
         SongsUITestSupport.record(app, name: "player-bands-page-1")
 

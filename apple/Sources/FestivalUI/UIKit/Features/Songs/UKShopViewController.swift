@@ -972,12 +972,12 @@ final class UKShopViewController:
         let token = [sort.accessibilityValue(paused: sortPaused), String(sort.isDefault), ShopScreen.filterAccessibilityValue(filter), String(filter.isActive), viewMode.rawValue, String(showsViewToggle)]
         guard token != toolsToken else { return }
         toolsToken = token
-        let sortItem = UIBarButtonItem(title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() })
+        let sortItem = UIBarButtonItem(title: "Sort", image: UIImage(systemName: PageToolSymbols.sort), primaryAction: UIAction { [weak self] _ in self?.presentSort() })
         sortItem.accessibilityLabel = "Sort Item Shop"
         sortItem.accessibilityValue = sort.accessibilityValue(paused: sortPaused)
         sortItem.accessibilityIdentifier = "fst.shop.sort"
         UKPageToolAppearance.apply(active: !sort.isDefault, to: sortItem)
-        let filterItem = UIBarButtonItem(title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"), primaryAction: UIAction { [weak self] _ in self?.presentFilter() })
+        let filterItem = UIBarButtonItem(title: "Filter", image: UIImage(systemName: PageToolSymbols.filter), primaryAction: UIAction { [weak self] _ in self?.presentFilter() })
         filterItem.accessibilityLabel = "Filter Item Shop"
         filterItem.accessibilityValue = ShopScreen.filterAccessibilityValue(filter)
         filterItem.accessibilityIdentifier = "fst.shop.filter"

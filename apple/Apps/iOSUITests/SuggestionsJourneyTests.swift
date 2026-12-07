@@ -311,6 +311,45 @@ final class SuggestionsJourneyTests: XCTestCase {
         return form
     }
 
+    /// On the folded Duo rail, Suggestions' shared Filter tool gains a visible label
+    /// only while the standard-size capsule still fits; AX3 returns to the icon.
+    @MainActor
+    func testDuoSuggestionsFilterShowsOnlyFittingLabel() throws {
+        continueAfterFailure = false
+        for (category, labelled) in [
+            (nil, true),
+            ("UICTContentSizeCategoryAccessibilityXL", false),
+        ] {
+            let app = launchFilterFixture(category: category)
+            defer { app.terminate() }
+            let filter = app.buttons["fst.suggestions.filter-button"]
+            XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(10)))
+            try XCTSkipUnless(
+                app.windows.firstMatch.frame.width > 450,
+                "The labelled tool is specific to the folded iPhone Duo rail"
+            )
+            XCTAssertEqual(filter.label, "Filter")
+            XCTAssertGreaterThanOrEqual(filter.frame.width, 43.5)
+            XCTAssertGreaterThanOrEqual(filter.frame.height, 43.5)
+            if labelled {
+                XCTAssertGreaterThan(filter.frame.width, filter.frame.height + 4)
+            } else {
+                XCTAssertLessThanOrEqual(abs(filter.frame.width - filter.frame.height), 1)
+            }
+            ShellUITestSupport.tapToolbarItem(
+                "fst.suggestions.filter-button",
+                overflowLabels: ["Filter", "Filter Suggestions"],
+                in: app
+            )
+            XCTAssertTrue(app.buttons["fst.suggestions.filter.done"].waitForExistence(timeout: 10))
+            app.buttons["fst.suggestions.filter.done"].tap()
+            record(
+                app,
+                name: labelled ? "suggestions-filter-duo-label" : "suggestions-filter-duo-ax3"
+            )
+        }
+    }
+
     /// Scroll the sheet's Form until a target (or its compact equivalent) is hittable.
     @MainActor
     private func reveal(_ targets: [XCUIElement], in form: XCUIElement, scrollingUp: Bool = true) {
