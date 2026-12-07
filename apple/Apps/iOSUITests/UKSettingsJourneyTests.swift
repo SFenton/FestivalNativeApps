@@ -327,6 +327,40 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
     }
 
+    #if FST_UIKIT_PORT
+    /// Rotating a split Settings page keeps every link description fully painted.
+    @MainActor
+    func testIPadSettingsLinkDescriptionsWrapAfterRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original }
+        device.orientation = .landscapeLeft
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer { app.terminate() }
+        WindowResize.fill(app)
+        let row = app.buttons["fst.settings.topic.appSettings"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        XCTAssertTrue(app.switches["fst.settings.show-instrument-icons"].waitForExistence(timeout: 10))
+
+        let description = "General Festival Score Tracker app settings."
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            device.orientation = orientation
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                row.exists && row.isHittable
+            }, "The Settings list did not settle after \(orientation)")
+            XCTAssertGreaterThan(row.frame.height, 44)
+            let reading = RecognizedText.recognize(row, label: description, frame: row.frame)
+            XCTAssertTrue(
+                RecognizedText.showsWhole(description, in: reading.text),
+                "\(orientation): \(reading.text ?? "No rendered description")"
+            )
+        }
+        SongsUITestSupport.record(app, name: "settings-ipad-link-description-rotated")
+    }
+    #endif
+
     /// Largest text overflows a phone's App Settings and remains reachable by scrolling.
     @MainActor
     func testAppSettingsScrollsAtLargestTextOnPhone() throws {
