@@ -109,7 +109,11 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         if self == .songPaths {
             guard scroll.accessibilityIdentifier?.hasPrefix("fst.paths.text.") == true else { return false }
         } else if let viewport {
-            guard scroll.accessibilityIdentifier == viewport else { return false }
+            let isUnidentifiedLegacySheet =
+                scroll.accessibilityIdentifier == nil
+                    && (self == .songsFilter || self == .songsSort
+                        || self == .suggestionsFilter || self == .songsFilterSub)
+            guard scroll.accessibilityIdentifier == viewport || isUnidentifiedLegacySheet else { return false }
         } else if self == .bandDetail {
             guard scroll.superview === controller.viewIfLoaded else { return false }
         } else if !(scroll is UICollectionView) { return false }

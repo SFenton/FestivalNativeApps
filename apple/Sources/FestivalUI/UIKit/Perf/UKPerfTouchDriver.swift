@@ -401,7 +401,11 @@ struct UKPerfTouchPage {
             index += 1
             guard !view.isHidden, view.alpha > 0.01 else { continue }
             if let scroll = view as? UIScrollView,
-               scrollIdentifier.map({ scroll.accessibilityIdentifier == $0 }) ?? true,
+               scrollIdentifier.map({
+                   scroll.accessibilityIdentifier == $0
+                       || (scroll.accessibilityIdentifier == nil
+                           && Self.isStaticSheetPage(observedPage))
+               }) ?? true,
                let controller = Self.controller(owning: scroll),
                UKObservedScrollPage.resolve(
                    type(of: controller), route: controller.ukRoute
@@ -411,6 +415,11 @@ struct UKPerfTouchPage {
             pending.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    private static func isStaticSheetPage(_ page: UKObservedScrollPage) -> Bool {
+        page == .songsFilter || page == .songsSort
+            || page == .suggestionsFilter || page == .songsFilterSub
     }
 
     /// Waits for the complete presented page, layout, initial rows and scroll range.

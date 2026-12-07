@@ -202,6 +202,10 @@ struct UKObservedPageDragTests {
         #expect(UKObservedScrollPage.songsSort.hasProof(
             scroll, in: controller, requireScrollable: false
         ))
+        scroll.accessibilityIdentifier = nil
+        #expect(UKObservedScrollPage.songsSort.hasProof(
+            scroll, in: controller, requireScrollable: false
+        ))
     }
 
     @Test func coastReleaseEvidenceUsesUIKitVelocityUnitsAndBoundedRate() {
