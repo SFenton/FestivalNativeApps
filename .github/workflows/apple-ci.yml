@@ -112,6 +112,11 @@ jobs:
         # Add a journey here only if it runs against one of these fixtures: testing/apple/xcuitest.md#ci-journeys.
         env:
           JOURNEYS: >-
+            ScrollIndicatorPolicyJourneyTests/testPrimaryTabsNeverExposeScrollBars
+            ScrollIndicatorPolicyJourneyTests/testSettingsNeverExposesScrollBars
+            ScrollIndicatorPolicyJourneyTests/testNotificationsNeverExposeScrollBars
+            ScrollIndicatorPolicyJourneyTests/testSongsSectionIndexStaysReachableWithoutScrollBars
+            TabBarStaysExpandedJourneyTests/testSongsScrollKeepsTheHorizontalTabBarExpanded
             SongsChromeJourneyTests/testScrollAwaySectionBarAccessibility
             SongsChromeJourneyTests/testScrollAwaySectionBarAccessibilityAtAX5
             SongsChromeJourneyTests/testSectionBarHeadingAtLargestText
@@ -171,6 +176,7 @@ jobs:
             DrawerAccessibilityJourneyTests/testClosingDrawerHandsThePageBackAtOnce
             DrawerAccessibilityJourneyTests/testClosingDrawerHandsThePageBackAtOnceDuoFolded
             SuggestionsAccessibilityJourneyTests/testCachedArtRowIsAccessibleAtDefaultSizeAndAX5
+            SuggestionsAccessibilityJourneyTests/testLoadMoreFooterIsAccessibleAtDefaultSizeAndAX5
             RivalsJourneyTests/testRivalDetailSongCardsAreAccessibleAtAX5
             FeedbackSentJourneyTests/testFiledReportClosesFormThenShowsSentAlert
             FeedbackSentJourneyTests/testFiledRequestClosesFormThenShowsSentAlert
@@ -427,6 +433,9 @@ jobs:
         # Debug Duo window simulation drives the split on this landscape iPad.
         env:
           JOURNEYS: >-
+            ScrollIndicatorPolicyJourneyTests/testPrimaryTabsNeverExposeScrollBars
+            ScrollIndicatorPolicyJourneyTests/testSettingsNeverExposesScrollBars
+            ScrollIndicatorPolicyJourneyTests/testNotificationsNeverExposeScrollBars
             DuoSplitBandAccessibilityJourneyTests/testFlatMidpointBandIsAccessibleAtAX5WithMoreContrastDuoUnfolded
             DuoSplitBandAccessibilityJourneyTests/testBookHingeBandIsAccessibleAtAX5WithMoreContrastDuoBook
             WhatsNewAccessibilityJourneyTests/testWhatsNewIsReadableAtAX5Portrait

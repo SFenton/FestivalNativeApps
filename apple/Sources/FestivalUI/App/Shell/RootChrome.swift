@@ -235,6 +235,43 @@ enum RootChromeTrailingGroups {
     }
 }
 
+/// Account controls shown by the shell for the current form factor.
+enum RootAccountChrome: Equatable {
+    /// Bell followed by Profile, optionally sharing one system glass pill.
+    case separate(bell: Bool, inAccountPill: Bool)
+    /// One avatar carrying the unread badge and a Profile/Notifications menu.
+    case combinedMenu
+
+    /// Resolves the account controls from layout policy rather than device names.
+    ///
+    /// - Parameters:
+    ///   - hasPlayer: A player is selected.
+    ///   - showsNotifications: The page offers Notifications.
+    ///   - floatsPageTools: Page tools float above a horizontal tab bar.
+    ///   - pose: The resolved window pose.
+    /// - Returns: The account controls to install.
+    static func resolve(
+        hasPlayer: Bool, showsNotifications: Bool, floatsPageTools: Bool,
+        pose: DeviceLayout.Pose
+    ) -> RootAccountChrome {
+        guard hasPlayer else {
+            return .separate(bell: false, inAccountPill: floatsPageTools)
+        }
+        if floatsPageTools, pose == .standard {
+            return showsNotifications
+                ? .combinedMenu
+                : .separate(bell: false, inAccountPill: false)
+        }
+        return .separate(bell: showsNotifications, inAccountPill: floatsPageTools)
+    }
+
+    /// Whether the selected-player avatar fills its standard system item.
+    var avatarFillsItem: Bool {
+        if case .separate(_, true) = self { return false }
+        return true
+    }
+}
+
 #if os(iOS)
 @available(iOS 27.0, *)
 extension ToolbarContent {
@@ -702,6 +739,18 @@ enum NotificationBadge {
     static func accessibilityLabel(unreadCount: Int) -> String {
         unreadCount > 0 ? "Notifications, \(unreadCount) unread" : "Notifications"
     }
+
+    /// VoiceOver label for an avatar that also carries the unread count.
+    ///
+    /// - Parameters:
+    ///   - displayName: The selected player's display name.
+    ///   - unreadCount: The exact unread count, not the capped badge text.
+    /// - Returns: The selected Profile label, including unread notifications when present.
+    static func accountAccessibilityLabel(displayName: String, unreadCount: Int) -> String {
+        unreadCount > 0
+            ? "Profile: \(displayName), \(unreadCount) unread notifications"
+            : "Profile: \(displayName)"
+    }
 }
 
 /// Notifications bell (web `HeaderActions` bell): unread-count badge, opens the native sheet.
@@ -810,6 +859,9 @@ struct RootProfileButton: View {
     static func accessibilityHint(hasPlayer: Bool) -> String {
         hasPlayer ? "Opens your statistics" : "Opens profile selection"
     }
+
+    /// VoiceOver hint for the selected-player account menu.
+    static let menuAccessibilityHint = "Shows Profile and Notifications"
 
     /// How the profile action is drawn for a player and section chrome.
     enum Presentation: Equatable {

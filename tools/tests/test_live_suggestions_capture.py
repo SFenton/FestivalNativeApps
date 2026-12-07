@@ -1092,6 +1092,9 @@ class MarkerTests(unittest.TestCase):
             ("7", "PerfSuggestionsBatchAppend",
              "added_height=100 remaining=900 velocity=2,000"),
             ("8", "PerfSuggestionsBoundaryWithMore", "index=4"),
+            ("9", "PerfSuggestionsClaim",
+             "reason=7 remaining=0 runway=5,244"),
+            ("10", "PerfSuggestionsLoadMoreFooter", ""),
         ]
         for stamp, name, message in rows:
             node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
@@ -1165,7 +1168,10 @@ class MarkerTests(unittest.TestCase):
         })
         self.assertEqual(parsed["range_wait_timeouts"], 1)
         self.assertEqual(parsed["coast_boundary_hits_with_more"], 1)
-        self.assertEqual(parsed["claims_by_reason"], {"fling": 1, "chain": 1})
+        self.assertEqual(parsed["load_more_footer_shown"], 1)
+        self.assertEqual(parsed["claims_by_reason"], {
+            "fling": 1, "chain": 1, "boundary": 1,
+        })
         self.assertEqual(parsed["append_to_boundary_ms"], {
             "count": 2, "p50": 400.0, "max": 450.0,
         })

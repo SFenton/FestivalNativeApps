@@ -11,7 +11,7 @@ import UIKit
 /// split), rows in the one group-card cell, the player's pinned footer and the pager over
 /// the bottom edge, and the pinned bar title once the header scrolls away.
 @MainActor
-class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
+class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackgroundProviding {
     /// The screen's context.
     let context: UKContext
     /// The board's song.
@@ -20,7 +20,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     let idPrefix: String
     /// The list scaffold; the gate retains its frame while a page reloads.
     let boardView: UKBoardView
-    private lazy var backgroundRegistration = UKBackgroundRegistration(session: context.session, mode: .song(song.albumArt))
     private var titleSlot: UKPinnedTitleSlot!
     private var pinnedKey: String?
     /// The header has scrolled under the bar.
@@ -30,6 +29,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     private var pager: UKRankingsPagerView?
     /// The pinned footer's measured height at the last render.
     private(set) var selectedRowHeight: CGFloat = 0
+    var ukBackgroundMode: ArtworkBackgroundMode { .song(song.albumArt) }
     /// Space between two rows and above the pinned chrome.
     var rowGap: CGFloat { 8 }
     /// Inset above the first and below the last row of the group card.
@@ -116,16 +116,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
         boardDidLoad()
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        backgroundRegistration.viewWillAppear()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        backgroundRegistration.viewDidDisappear()
     }
 
     /// Proves the visible board has bound song rows without scanning nested block-cell trees.
@@ -280,6 +270,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
     ///   - onPage: Receives the destination page.
     func applyChrome(footer: UIView?, pinned: Bool, pagerState: RankingsPagerState?, onPage: @escaping (Int) -> Void) {
         let chrome = boardView.chrome
+        boardView.alignsToSearchRow = pagerState != nil
         chrome.arrangedSubviews.forEach { chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
         let spacing = PinnedChromeSpacing.resolve(
             rowGap: Double(rowGap), rowBottomInset: Double(rowInset), edgePadding: 8,
@@ -293,7 +284,15 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding {
             self.pager = pager
             pager.onChange = onPage
             pager.show(pagerState)
-            chrome.addArrangedSubview(ukChromePadded(pager, UIEdgeInsets(top: spacing.pagerTop, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(
+                pager,
+                UIEdgeInsets(
+                    top: spacing.pagerTop,
+                    left: 0,
+                    bottom: UKBoardView.pagerBottomPadding,
+                    right: 0
+                )
+            ))
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

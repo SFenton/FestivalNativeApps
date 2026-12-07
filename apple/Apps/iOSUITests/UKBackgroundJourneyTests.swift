@@ -105,6 +105,54 @@ final class UKBackgroundJourneyTests: XCTestCase {
         XCTAssertEqual(back["mode"], "carousel")
     }
 
+    /// The owner repro: a song board's selected-player row opens the own profile under
+    /// Songs, restoring the animated carousel and preserving Back to the song board.
+    @MainActor
+    func testLeavingSongForProfileReturnsToCarousel() throws {
+        let app = launch([
+            "FST_API_BASE_URL": "http://127.0.0.1:28765",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+        ])
+        let probe = try probe(in: app)
+        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(song.waitForExistence(timeout: 20), "Songs fixture did not load")
+        song.tap()
+
+        let fullBoard = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]
+        XCTAssertTrue(fullBoard.waitForExistence(timeout: 15), "Song Detail did not load")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            self.state(probe)["mode"] == "song"
+        }, "Song Detail did not focus its cover")
+        fullBoard.tap()
+
+        let ownRow = app.buttons["fst.song-leaderboard.row.fixture-player-1"]
+        XCTAssertTrue(ownRow.waitForExistence(timeout: 20), "The leaderboard row did not load")
+        XCTAssertTrue(ownRow.isHittable, "The selected player's row is not hittable")
+        let ownAction = app.buttons["fst.song-leaderboard.spotlight-open"]
+        XCTAssertTrue(
+            ownAction.waitForExistence(timeout: 10),
+            "The selected player's leaderboard action did not load"
+        )
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+            self.state(probe)["mode"] == "song"
+        }, "The song leaderboard must keep the song cover")
+        ownAction.tap()
+
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            self.state(probe)["mode"] == "carousel"
+        }, "Leaving the song for the profile did not restore the carousel")
+        SongsUITestSupport.record(app, name: "song-profile-background-carousel")
+
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(ownRow.waitForExistence(timeout: 10), "Back did not return to the song board")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            self.state(probe)["mode"] == "song"
+        }, "Back did not restore the song cover")
+    }
+
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The native rail and page receive one window backdrop, including when a split opens.
     @MainActor

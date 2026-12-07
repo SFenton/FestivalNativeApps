@@ -134,6 +134,7 @@ extension UKRootViewController {
         refreshChrome()
         searchController?.refreshFieldPlacement()
         updateEdgeSwipe()
+        refreshBackground()
         drawer?.view.setNeedsLayout()
     }
 
@@ -175,6 +176,7 @@ extension UKRootViewController {
         }
         installTabs(flyout: flyout)
         drawerReload()
+        refreshBackground()
     }
 
     /// The tab (or flyout) container for the section set.

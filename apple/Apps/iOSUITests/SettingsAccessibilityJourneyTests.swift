@@ -142,6 +142,41 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+    /// Topic-only guidance follows the pane title, remains readable and precedes controls at AX5.
+    @MainActor
+    func testTopicNoteKeepsTitleOrderAndReadableTargetAtAX5() throws {
+        continueAfterFailure = false
+        let app = launchSettings(largeText: true)
+        defer { app.terminate() }
+        let row = app.buttons["fst.settings.topic.accessibility"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+
+        let bar = app.navigationBars["Accessibility"]
+        let note = app.staticTexts.matching(identifier: "fst.settings.topic-note").firstMatch
+        let motion = app.switches["fst.settings.reduce-motion"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 20), "The topic keeps its pane title")
+        XCTAssertTrue(note.waitForExistence(timeout: 20), "Page-specific guidance is present")
+        XCTAssertTrue(motion.waitForExistence(timeout: 20), "The first topic control follows the note")
+        XCTAssertGreaterThan(note.frame.minY, bar.frame.maxY - 1)
+        XCTAssertGreaterThan(motion.frame.minY, note.frame.maxY - 1)
+        XCTAssertGreaterThanOrEqual(note.frame.height, 44, "The note remains a readable full block")
+        XCTAssertTrue(note.isHittable)
+
+        var issues: [String] = []
+        try SongsUITestSupport.performAuditRetryingTimeout(
+            app, .all, name: "settings-topic-note-AX5", reset: { issues = [] }
+        ) { issue in
+            let identifier = issue.element?.identifier ?? ""
+            if identifier == "fst.settings.topic-note" || identifier == "fst.settings.reduce-motion" {
+                issues.append("\(identifier): \(issue.compactDescription)")
+            }
+            return true
+        }
+        XCTAssertEqual(issues, [], "The topic note or first control has an accessibility issue")
+        SongsUITestSupport.record(app, name: "settings-topic-note-ax5")
+    }
+
     // MARK: - Launch and Quick Links
 
     /// Launch Settings against the fixture with no selected profile.

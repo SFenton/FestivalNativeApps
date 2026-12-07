@@ -80,7 +80,8 @@ struct UKFormContentLayout {
 // MARK: - Form page
 
 /// The keyboard editing form used by ``UKFindRivalViewController``. New list-style filter and
-/// sort sheets use ``UKModalListViewController`` instead.
+/// sort sheets use ``UKModalListViewController`` instead. Direct rows fade under the sheet bar
+/// through ``UKPinnedFadeStack``.
 class UKFormViewController: UIViewController, UKModalScrollProviding {
     /// Vertical separation between adjacent form sections, including accordion sections.
     static let sectionSpacing: CGFloat = 35
@@ -88,11 +89,15 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     private static let beforeFooterSpacing: CGFloat = 7
     private static let afterFooterSpacing: CGFloat = 23
     private var contentLayout: UKFormContentLayout?
+    private var rowFade: UKPinnedFadeStack?
+    private var fadeObserver: UKAccessibilityObserver?
 
     /// A collection view with no items, so the scrolling form is addressable as the list the
     /// SwiftUI `Form` is (XCUITest finds `Form` content in a table or collection view).
     let scroll: UIScrollView = {
-        let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        let collection = UKPinnedFadeCollectionView(
+            frame: .zero, collectionViewLayout: UICollectionViewFlowLayout()
+        )
         collection.backgroundColor = .clear
         return collection
     }()
@@ -123,6 +128,11 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
             scroll.bottomAnchor.constraint(equalTo: scrollBottom),
         ])
         contentLayout = UKFormContentLayout(stack, in: scroll, bottom: 20)
+        rowFade = UKPinnedFadeStack(container: stack, in: scroll)
+        (scroll as? UKPinnedFadeCollectionView)?.didLayOutRows = { [weak self] in
+            self?.rowFade?.update()
+        }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.formBuild)
         defer { UIKitLayoutCostProbe.end(measurement) }
@@ -134,6 +144,19 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
         super.viewWillLayoutSubviews()
         contentLayout?.updateGutters(in: view, layout: ukWindowLayout)
     }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        rowFade?.update()
+    }
+
+    /// Re-applies the form's per-row fade after replacing dynamic content.
+    func updateRowFade() { rowFade?.update() }
+
+    #if DEBUG
+    /// Core Animation writes issued by the form's direct-row fades.
+    var debugRowFadeLayerWriteCount: Int { rowFade?.debugLayerWriteCount ?? 0 }
+    #endif
 
     /// Builds the form's sections; override.
     func build() {}

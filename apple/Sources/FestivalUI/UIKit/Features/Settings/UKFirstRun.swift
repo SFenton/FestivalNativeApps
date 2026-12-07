@@ -21,7 +21,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIScrollViewDele
     private let slides: [FirstRunSlide]
     private let session: FestivalSession
     private let onFinish: () -> Void
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let slideStack = UIStackView()
     private var slideViews: [UKFirstRunSlideView] = []
     private let dots: UKFirstRunDots
@@ -75,7 +75,6 @@ final class UKFirstRunCarouselViewController: UIViewController, UIScrollViewDele
         view.backgroundColor = .clear
         navigationItem.largeTitleDisplayMode = .never
         scroll.isPagingEnabled = true
-        scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.bounces = false
         scroll.delegate = self
@@ -320,7 +319,7 @@ final class UKFirstRunDots: UIView {
 final class UKFirstRunSlideView: UIView {
     private let slide: FirstRunSlide
     private let layoutProvider: () -> DeviceLayout
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let content = UIStackView()
     private let cataloguePreview: UKFirstRunSongListPreview?
     private let rankingsPreview: UKFirstRunRankingsPreview?
@@ -659,6 +658,7 @@ final class UKFirstRunControllerPreview: UIView {
     /// Shows the same example tabs and initial selection as the SwiftUI guide.
     private static func navigationDemo() -> UITabBarController {
         let tabs = UITabBarController()
+        if #available(iOS 26.0, *) { tabs.tabBarMinimizeBehavior = .never }
         tabs.viewControllers = FirstRunNativeNavigationDemo.tabs.enumerated().map { index, section in
             let page = UIViewController()
             page.view.backgroundColor = BrandUIColors.appBackground
@@ -683,7 +683,6 @@ final class UKFirstRunControllerPreview: UIView {
         if let scroll = (controller as? any UKModalScrollProviding)?.ukModalScrollView {
             scroll.contentInsetAdjustmentBehavior = .never
             scroll.isScrollEnabled = false
-            scroll.showsVerticalScrollIndicator = false
         }
         preview.layer.cornerRadius = 22
         preview.layer.cornerCurve = .continuous
@@ -775,7 +774,7 @@ final class UKFirstRunSettingsSection: UIView {
         self.session = session
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let section = UKSettingsSection("First Run Guides", subtitle: "Re-visit the first run experience for each page.", titled: titled)
+        let section = UKSettingsSection("First Run Guides", titled: titled)
         section.setRows(FirstRunSettingsSection.settingsOrder.map(row))
         section.translatesAutoresizingMaskIntoConstraints = false
         addSubview(section)

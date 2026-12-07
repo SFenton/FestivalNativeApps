@@ -70,7 +70,7 @@ enum UKPrivacyPolicyContent {
 
 /// Selectable policy prose with native inline links; the policy page owns scrolling.
 @MainActor
-private final class UKPolicyTextView: UITextView {
+private final class UKPolicyTextView: UKTextView {
     private let policyText: AttributedString
 
     /// Creates a read-only, wrapping paragraph from the policy's styled text.
@@ -131,11 +131,14 @@ private final class UKPolicyTextView: UITextView {
 final class UKPrivacyPolicyViewController:
     UIViewController, UKModalScrollProviding, UKScrollReflowSource {
     private let containment = FentonContentContainmentView()
-    private let scrollView = UIScrollView()
+    private let scrollView = UKPinnedFadeScrollView()
     private let policy: PrivacyPolicy
     private lazy var content = UKPrivacyPolicyContent.make(policy: policy, includeSections: false)
+    private var rowFade: UKPinnedFadeStack?
+    private var fadeObserver: UKAccessibilityObserver?
     private var nextSection = 0
     private var opening: Task<Void, Never>?
+    private var settledWidth: CGFloat = 0
     var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the page.
@@ -169,6 +172,9 @@ final class UKPrivacyPolicyViewController:
             content, in: scrollView, side: 20, top: 8, bottom: 32,
             readableWidth: scrollView.safeAreaLayoutGuide.widthAnchor
         )
+        rowFade = UKPinnedFadeStack(container: content, in: scrollView)
+        scrollView.didLayOutRows = { [weak self] in self?.rowFade?.update() }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         ukRegisterScrollReflow(scrollView, source: self)
         if UKAccessibility.reduceMotion || UIAccessibility.isVoiceOverRunning { appendRemainder(); return }
         if nextSection < policy.sections.count { appendNext() }
@@ -184,8 +190,13 @@ final class UKPrivacyPolicyViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if UKSettingsScrollPage.remeasureLabels(in: scrollView) { scrollView.setNeedsLayout() }
+        let width = scrollView.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if UKSettingsScrollPage.settleWrappedText(in: scrollView) { scrollView.setNeedsLayout() }
+        }
         scrollView.ukScrollReflowLayoutDidFinish()
+        rowFade?.update()
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -215,6 +226,8 @@ final class UKPrivacyPolicyViewController:
         let section = policy.sections[nextSection]
         nextSection += 1
         UKPrivacyPolicyContent.append(section, to: content)
+        scrollView.layoutIfNeeded()
+        rowFade?.update()
     }
 
     private func appendRemainder() {
@@ -256,8 +269,6 @@ final class UKPrivacyPolicyViewController:
 @MainActor
 final class UKLicensesViewController: UKSettingsScrollPage {
     private let entries: [SoftwareLicense]
-    private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
-
     /// Creates the page.
     ///
     /// - Parameters:
@@ -290,16 +301,10 @@ final class UKLicensesViewController: UKSettingsScrollPage {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        background.viewWillAppear()
         ukInstallAccountItems()
         if let section = column.arrangedSubviews.first, section.alpha == 1 {
             UKFadeIn.fadeIn(section, staggerIndex: 0)
         }
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     private func licenseRow(_ entry: SoftwareLicense) -> UIView {
@@ -357,7 +362,7 @@ final class UKLicensesViewController: UKSettingsScrollPage {
 @MainActor
 final class UKLicenseDetailViewController: UIViewController, UKModalScrollProviding {
     private let entry: SoftwareLicense
-    private let text = UITextView()
+    private let text = UKTextView()
     var ukModalScrollView: UIScrollView? { text }
 
     /// Creates the page.

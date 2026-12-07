@@ -28,8 +28,10 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = UKLabel(title, style: .headline).asHeader()
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.accessibilityIdentifier = identifier
         let subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
+        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         subtitleLabel.isHidden = subtitle == nil
         let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         stack.axis = .vertical
@@ -73,7 +75,7 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
 /// A native collection supplementary that keeps ``UKSectionHeaderView``'s heading
 /// semantics and hinge lane while UIKit performs the sticky handoff.
 @MainActor
-final class UKPinnedSectionHeaderView: UICollectionReusableView {
+final class UKPinnedSectionHeaderView: UICollectionReusableView, UKPinnedFadeHeading {
     /// Collection reusable-view kind.
     static let kind = "UKPinnedSectionHeader"
     private let horizontalInset: CGFloat = 16

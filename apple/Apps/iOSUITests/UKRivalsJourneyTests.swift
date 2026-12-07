@@ -338,6 +338,60 @@ final class UKRivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Enter at least two characters to search for a rival."].exists)
     }
 
+    /// Find Rival's direct form rows fade under the system bar while Close and the field stay reachable.
+    @MainActor
+    func testFindRivalResultsScrollUnderBarStayReachable() throws {
+        let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        defer { app.terminate() }
+        let find = app.buttons["fst.rivals.findRival"]
+        XCTAssertTrue(find.waitForExistence(timeout: FestivalApp.budget(20)))
+        find.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -20)).tap()
+        let field = app.textFields["fst.rivals.findRival.search"]
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(10)))
+        field.typeText("ab")
+        let firstResult = app.buttons[
+            "fst.rivals.findRival.result.fixture-rival-scroll-1"
+        ]
+        XCTAssertTrue(firstResult.waitForExistence(timeout: FestivalApp.budget(15)))
+        let form = app.collectionViews["fst.rivals.findRival.form"]
+        XCTAssertTrue(form.exists)
+        form.swipeUp(velocity: .slow)
+
+        let close = app.buttons["fst.rivals.findRival.close"]
+        XCTAssertTrue(close.exists && close.isEnabled && close.isHittable)
+        XCTAssertEqual(close.label, "Close")
+        XCTAssertTrue(field.exists, "The visual-only row fade must keep the field in the tree")
+        XCTAssertTrue(firstResult.exists, "The covered result remains a named element")
+
+        let identifiers = [
+            close.identifier,
+            field.identifier,
+            firstResult.identifier,
+        ]
+        let nodes = try FestivalApp.snapshotNodes(in: app) {
+            identifiers.contains($0.identifier)
+        }
+        let order = nodes.map(\.identifier)
+        for identifier in identifiers {
+            XCTAssertTrue(order.contains(identifier), "Missing \(identifier) from the sheet order: \(order)")
+        }
+        XCTAssertLessThan(
+            try XCTUnwrap(order.firstIndex(of: close.identifier)),
+            try XCTUnwrap(order.firstIndex(of: field.identifier)),
+            "Close remains before form content: \(order)"
+        )
+        try app.performAccessibilityAudit(
+            for: [.hitRegion, .dynamicType, .textClipped, .sufficientElementDescription]
+        ) { issue in
+            let identifier = issue.element?.identifier ?? ""
+            let ours = identifier == close.identifier
+                || identifier.hasPrefix("fst.rivals.findRival.")
+            return !ours
+        }
+        SongsUITestSupport.record(app, name: "find-rival-scrolled-under-bar")
+    }
+
     // MARK: - Comparison
 
     /// Rank pills use separate lines when they would crowd the delta badge. The comparison

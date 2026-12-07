@@ -28,6 +28,31 @@ struct UKSplitSelectionAccessibilityTests {
         #expect(!row.accessibilityTraits.contains(.selected))
     }
 
+    @Test("Settings link rows grow instead of clipping their wrapped description")
+    func settingsLinkRowHugsWrappedDescription() {
+        let row = UKSettingsLinkRow(
+            title: "Song Row Visual Order",
+            subtitle: "When filtering to a single instrument in the song list, extra metadata is displayed. "
+                + "Choose the order it appears in on the bottom row.",
+            label: "Song Row Visual Order",
+            identifier: "fst.settings.topic.song-row-order"
+        ) {}
+        let fitting = row.systemLayoutSizeFitting(
+            CGSize(width: 260, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+
+        row.frame.size = fitting
+        row.layoutIfNeeded()
+        let labels = descendants(of: UILabel.self, in: row)
+
+        #expect(fitting.height > 44)
+        #expect(labels.allSatisfy {
+            $0.bounds.height >= $0.intrinsicContentSize.height - 0.5
+        })
+    }
+
     @Test("Shared split binding keeps state without adding a visual view")
     func sharedSelectionIsProgrammaticOnly() {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
@@ -46,6 +71,10 @@ struct UKSplitSelectionAccessibilityTests {
             #expect(control.subviews.isEmpty)
             #expect(control.backgroundColor == nil || control.backgroundColor == .clear)
         }
+    }
+
+    private func descendants<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+        [root as? T].compactMap { $0 } + root.subviews.flatMap { descendants(of: type, in: $0) }
     }
 }
 #endif

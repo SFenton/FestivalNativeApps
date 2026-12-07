@@ -12,26 +12,102 @@ import UIKit
 private final class TestUKChromeActions: UKChromeActions {
     let chromeSession: FestivalSession
     var chromeLayout: DeviceLayout
-    let chromeInAccountPill = false
+    var chromeFloatsPageTools: Bool
+    var pressedProfile = 0
+    var openedNotifications = 0
 
-    init(layout: DeviceLayout) {
-        let suite = "fst.tests.uk-root-chrome.\(UUID().uuidString)"
-        let storage = UserDefaults(suiteName: suite)!
-        storage.set(
-            Data("""
-            {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
-            """.utf8),
-            forKey: SelectedPlayerIdentity.storageKey
-        )
-        chromeSession = FestivalSession(
-            factory: { throw FestivalAPIError.invalidResource }, selectionStorage: storage
-        )
+    init(
+        layout: DeviceLayout, floatsPageTools: Bool = false, session: FestivalSession? = nil
+    ) {
+        if let session {
+            chromeSession = session
+        } else {
+            let suite = "fst.tests.uk-root-chrome.\(UUID().uuidString)"
+            let storage = UserDefaults(suiteName: suite)!
+            storage.set(
+                Data("""
+                {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
+                """.utf8),
+                forKey: SelectedPlayerIdentity.storageKey
+            )
+            chromeSession = FestivalSession(
+                factory: { throw FestivalAPIError.invalidResource }, selectionStorage: storage
+            )
+        }
         chromeLayout = layout
+        chromeFloatsPageTools = floatsPageTools
     }
 
     func chromeOpenDrawer() {}
-    func chromeOpenNotifications() {}
-    func chromePressProfile() {}
+    func chromeOpenNotifications() { openedNotifications += 1 }
+    func chromePressProfile() { pressedProfile += 1 }
+}
+
+/// Single owner for the selected-player account controls in each window layout.
+@MainActor
+@Suite("Root account chrome")
+struct RootAccountChromeTests {
+    @Test("Standard horizontal tab bars combine the selected account controls")
+    func standardHorizontalBarsUseTheMenu() {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let compactIPad = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 375, height: 820), widthClass: .compact
+        ))
+        for layout in [phone, compactIPad] {
+            #expect(RootAccountChrome.resolve(
+                hasPlayer: true, showsNotifications: true, floatsPageTools: true,
+                pose: layout.pose
+            ) == .combinedMenu)
+        }
+    }
+
+    @Test("Anonymous, Duo and flyout chrome keeps its existing separate controls")
+    func otherLayoutsKeepSeparateControls() {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let folded = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let innerPortrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        let flyout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: false, showsNotifications: true, floatsPageTools: true,
+            pose: phone.pose
+        ) == .separate(bell: false, inAccountPill: true))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: false,
+            pose: folded.pose
+        ) == .separate(bell: true, inAccountPill: false))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: true,
+            pose: innerPortrait.pose
+        ) == .separate(bell: true, inAccountPill: true))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: true, floatsPageTools: false,
+            pose: flyout.pose
+        ) == .separate(bell: true, inAccountPill: false))
+        #expect(RootAccountChrome.resolve(
+            hasPlayer: true, showsNotifications: false, floatsPageTools: true,
+            pose: phone.pose
+        ) == .separate(bell: false, inAccountPill: false))
+    }
+
+    @Test("Avatar fill follows the resolved account mode")
+    func avatarFillUsesResolvedMode() {
+        #expect(RootAccountChrome.combinedMenu.avatarFillsItem)
+        #expect(!RootAccountChrome.separate(bell: true, inAccountPill: true).avatarFillsItem)
+        #expect(RootAccountChrome.separate(bell: true, inAccountPill: false).avatarFillsItem)
+    }
 }
 
 @MainActor
@@ -252,16 +328,282 @@ struct UIKitRootChromeInstallationTests {
     }
 }
 
+/// Rendering coverage for the two native UIKit Close surfaces.
+@MainActor
+@Suite("UKSystemClose rendering")
+struct UKSystemCloseRenderTests {
+    @Test("Flyout Close is primary text while sheet Close stays prominent")
+    func flyoutAndSheetHaveDistinctRenderedStyles() throws {
+        let flyout = render(.navigationFlyout)
+        let sheet = render(.sheet)
+
+        #expect(flyout.bounds.width >= 44)
+        #expect(flyout.bounds.height >= 44)
+        #expect(sheet.bounds.width >= 44)
+        #expect(sheet.bounds.height >= 44)
+        if #available(iOS 26.0, *) {
+            #expect(flyout.configuration?.baseForegroundColor == BrandUIColors.textPrimary)
+            #expect(sheet.configuration?.baseForegroundColor != BrandUIColors.textPrimary)
+            #expect(flyout.configuration?.cornerStyle == .capsule)
+            #expect(sheet.configuration?.cornerStyle == .capsule)
+        }
+    }
+
+    private func render(_ surface: UKSystemClose.Surface) -> UIButton {
+        let button = UKSystemClose.button(
+            label: "Close", identifier: "fst.test.close", surface: surface
+        ) {}
+        let host = UIViewController()
+        host.view.backgroundColor = .black
+        button.translatesAutoresizingMaskIntoConstraints = false
+        host.view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: host.view.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: host.view.centerYAnchor)
+        ])
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
+        window.tintColor = BrandUIColors.accentBlue
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+        return button
+    }
+}
+
+/// Visibility geometry shared with the Notifications sheet.
+@MainActor
+@Suite("Notification seen visibility")
+struct NotificationSeenVisibilityTests {
+    @Test("The threshold is inclusive, tall rows use the viewport, and candidates are strict")
+    func visibilityRules() {
+        let viewport = CGRect(x: 0, y: 40, width: 100, height: 160)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 60, width: 100, height: 100), viewport: CGRect(x: 0, y: 50, width: 100, height: 100)
+        ) >= NotificationSeenVisibility.threshold)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 60.1, width: 100, height: 100), viewport: CGRect(x: 0, y: 50, width: 100, height: 100)
+        ) < NotificationSeenVisibility.threshold)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 0, width: 100, height: 0), viewport: viewport
+        ) == 0)
+        #expect(NotificationSeenVisibility.visibleRatio(
+            row: CGRect(x: 0, y: 40, width: 100, height: 300), viewport: viewport
+        ) == 1)
+        #expect(NotificationSeenVisibility.observed(
+            rows: [
+                (id: "header", frame: CGRect(x: 0, y: 30, width: 100, height: 20)),
+                (id: "visible", frame: CGRect(x: 0, y: 40, width: 100, height: 40)),
+                (id: "other", frame: CGRect(x: 0, y: 80, width: 100, height: 40))
+            ],
+            viewport: viewport, candidates: ["header", "visible"]
+        ) == ["visible"])
+    }
+}
+
+/// Keyless notifications fixture for the hosted iOS visibility test.
+private actor S2NotificationsTransport: HTTPTransport {
+    private let rowCount: Int
+
+    init(rowCount: Int = 24) {
+        self.rowCount = rowCount
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let url = request.url, request.httpMethod == "GET" else {
+            throw FestivalAPIError.invalidResponse
+        }
+        let headers = ["X-FST-Publication-Id": "7"]
+        switch url.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/songs":
+            return HTTPResult(status: 200, data: Data("""
+            {"count":1,"currentSeason":40,"songs":[
+              {"songId":"fixture-song","title":"Fixture Anthem","artist":"The Fixtures",
+               "album":null,"year":2024,"durationSeconds":180,"albumArt":null,
+               "difficulty":null,"pathArtifactGenerationId":null}
+            ]}
+            """.utf8), headers: headers)
+        case "/api/player/fixture-1/notifications":
+            let rows = (0..<rowCount).map { index in
+                """
+                {"eventId":\(index + 1),"notificationGuid":"s2-guid-\(index)",
+                 "accountId":"fixture-1","eventKind":"player_fc_achieved",
+                 "songId":"fixture-song","instrument":"Solo_Bass",
+                 "detectedAt":"2024-01-04T00:00:00Z",
+                 "expiresAt":"2024-02-04T00:00:00Z"}
+                """
+            }
+            return HTTPResult(status: 200, data: Data("""
+            {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,
+             "sourceRunId":1,"sourceCompletedAt":"2024-01-05T00:00:00Z",
+             "notificationsGenerated":true,"items":[\(rows.joined(separator: ","))]}
+            """.utf8), headers: headers)
+        default:
+            throw FestivalAPIError.httpStatus(404)
+        }
+    }
+}
+
+/// Hosted iOS coverage for visibility collection and no-op seen persistence.
+@MainActor
+@Suite("UIKit notification seen visibility")
+struct UIKitNotificationSeenTests {
+    @Test("Observed rows flush at idle and the open snapshot stays stable")
+    func observedRowsFlushAtIdle() async throws {
+        let (session, defaults, suite) = try makeSession()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = session.notificationsCenter
+        await center.refresh(session: session)
+        #expect(center.unreadCount == 24)
+
+        let controller = UKNotificationsViewController(session: session) { _, _ in }
+        let navigation = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 520))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        controller.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        controller.view.setNeedsLayout()
+        navigation.view.layoutIfNeeded()
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        controller.collectObservedRowsForTesting()
+
+        let initiallyObserved = controller.pendingSeenForTesting
+        #expect(!initiallyObserved.isEmpty)
+        #expect(initiallyObserved.count < 24)
+        #expect(center.unreadCount == 24)
+        let originalItems = controller.renderedItemIDsForTesting
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        #expect(controller.renderedItemIDsForTesting == originalItems)
+
+        let collection = try #require(controller.ukModalScrollView as? UICollectionView)
+        collection.setContentOffset(
+            CGPoint(x: 0, y: collection.contentOffset.y + collection.bounds.height), animated: false
+        )
+        collection.layoutIfNeeded()
+        controller.collectObservedRowsForTesting()
+        let afterScroll = controller.pendingSeenForTesting
+        #expect(!afterScroll.isEmpty)
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.union(afterScroll).count)
+    }
+
+    /// The retained slab-iPhone avatar is the one system account menu.
+    @MainActor
+    @Suite("UIKit account menu")
+    struct UIKitAccountMenuTests {
+        @Test("The selected avatar carries its badge and fixed Profile/Notifications menu")
+        func selectedAvatarInstallsMenu() async throws {
+            let client = try FestivalAPI(
+                baseURL: URL(string: "http://localhost")!,
+                transport: S2NotificationsTransport(rowCount: 3)
+            )
+            let suite = "fst.tests.s2-menu.\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(
+                Data(#"{"accountId":"fixture-1","displayName":"Fixture Player 1"}"#.utf8),
+                forKey: SelectedPlayerIdentity.storageKey
+            )
+            let session = FestivalSession(factory: { client }, selectionStorage: defaults)
+            await session.notificationsCenter.refresh(session: session)
+            let phone = DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 402, height: 874), widthClass: .compact
+            ))
+            let actions = TestUKChromeActions(
+                layout: phone, floatsPageTools: true, session: session
+            )
+            let controller = UIViewController()
+
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+
+            let items = try #require(controller.navigationItem.rightBarButtonItems)
+            #expect(items.count == 1)
+            let profile = try #require(items.first)
+            #expect(profile.accessibilityIdentifier == "fst.shell.profile")
+            #expect(profile.menu?.children.map(\.title) == ["Profile", "Notifications"])
+            #expect((profile.menu?.children.last as? UIAction)?.subtitle == "3 unread")
+            #expect(profile.primaryAction == nil)
+            #expect(profile.preferredMenuElementOrder == .fixed)
+            #expect(profile.accessibilityLabel ==
+                    "Profile: Fixture Player 1, 3 unread notifications")
+            #expect(profile.accessibilityValue == "")
+            #expect(profile.accessibilityHint == "Shows Profile and Notifications")
+            #expect(profile.image?.size.width == 44)
+            #expect(profile.image?.alignmentRectInsets.left == -10)
+            if #available(iOS 26.0, *) {
+                #expect(profile.badge == UIBarButtonItem.Badge.string("3"))
+                #expect(profile.hidesSharedBackground)
+            }
+
+            let originalMenu = try #require(profile.menu)
+            (profile.menu?.children.first as? UIAction)?.performWithSender(nil, target: nil)
+            (profile.menu?.children.last as? UIAction)?.performWithSender(nil, target: nil)
+            #expect(actions.pressedProfile == 1)
+            #expect(actions.openedNotifications == 1)
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu === originalMenu)
+
+            session.notificationsCenter.markSeen(["s2-guid-0"])
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu !== originalMenu)
+            #expect((profile.menu?.children.last as? UIAction)?.subtitle == "2 unread")
+
+            session.deselectPlayer()
+            UKRootChrome.install(on: controller, actions: actions, drawer: true)
+            #expect(profile.menu == nil)
+            #expect(profile.primaryAction != nil)
+            #expect(profile.accessibilityLabel == "Choose Profile")
+            if #available(iOS 26.0, *) { #expect(profile.badge == nil) }
+        }
+    }
+
+    private func makeSession() throws -> (FestivalSession, UserDefaults, String) {
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://localhost")!,
+            transport: S2NotificationsTransport()
+        )
+        let suite = "fst.tests.s2-seen.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(
+            Data(#"{"accountId":"fixture-1","displayName":"Fixture Player"}"#.utf8),
+            forKey: SelectedPlayerIdentity.storageKey
+        )
+        return (
+            FestivalSession(factory: { client }, selectionStorage: defaults),
+            defaults,
+            suite
+        )
+    }
+}
+
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {
-    @Test("Drawer Close keeps the shared system style, label and 44 pt target")
-    func drawerCloseUsesSharedSystemButton() throws {
-        let item = UKSystemClose.barButton(identifier: "fst.test.sheet.close") {}
+    @Test("Sheet and flyout Close use one factory with per-surface styles")
+    func closeUsesSharedFactoryWithSurfaceStyle() throws {
+        let sheet = UKSystemClose.barButton(identifier: "fst.test.sheet.close") {}
+        let flyout = UKSystemClose.barButton(
+            identifier: "fst.test.flyout.close", surface: .navigationFlyout
+        ) {}
         if #available(iOS 26.0, *) {
-            #expect(item.style == (UKSystemClose.usesProminentStyle ? .prominent : .plain))
+            #expect(sheet.style == .prominent)
+            #expect(flyout.style == .plain)
+            #expect(flyout.tintColor == BrandUIColors.textPrimary)
         } else {
-            #expect(item.style == .done)
+            #expect(sheet.style == .done)
+            #expect(flyout.style == .plain)
+            #expect(flyout.tintColor == BrandUIColors.textPrimary)
         }
         let actions = TestUKChromeActions(layout: .standardPhone)
         let drawer = UKDrawerViewController(
@@ -285,6 +627,7 @@ struct UIKitDrawerMotionPolicyTests {
         #expect(button.bounds.height >= 44)
         if #available(iOS 26.0, *) {
             #expect(button.configuration?.cornerStyle == .capsule)
+            #expect(button.configuration?.baseForegroundColor == BrandUIColors.textPrimary)
         }
     }
 

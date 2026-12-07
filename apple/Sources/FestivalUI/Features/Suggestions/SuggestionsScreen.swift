@@ -75,7 +75,7 @@ struct SuggestionsScreen: View {
         Button {
             filterPresented = true
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
+            Label("Filter", systemImage: PageToolSymbols.filter)
         }
         .tint(viewModel.filter.isActive() ? BrandTokens.gold : BrandTokens.textPrimary)
         .accessibilityIdentifier("fst.suggestions.filter-button")

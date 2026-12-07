@@ -15,7 +15,9 @@ Status: **current**, 2026-11-27. Provenance: owner performance decision (no issu
    row/card primary line is one line, uses `.byTruncatingTail`, allows the
    system's default tightening, and never shrinks its font. The shared
    `UKRowLabel` supplies the font through `UKFont`, colour, line limit and
-   truncation; rows do not configure these properties independently.
+   truncation; rows do not configure these properties independently. Supporting
+   descriptions (Settings rows and section headers) are not primary lines: they
+   always wrap.
 2. **R2. Accessibility text grows the row.** At the same
    `UKFont.isAccessibilitySize` threshold already used by each row, `UKRowLabel`
    switches to unlimited lines and word wrapping. Layout, estimated height and

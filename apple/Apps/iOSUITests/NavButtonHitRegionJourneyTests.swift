@@ -16,6 +16,8 @@ import XCTest
 /// exported as `TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL`; Quick Links checks skip on
 /// the two-song fixture, which has a single Year section.
 final class NavButtonHitRegionJourneyTests: XCTestCase {
+    private static let selectedProfileLabel =
+        "Profile: Fixture Player 1, 2 unread notifications"
     /// Offsets from a button's centre, all inside a 44 × 44 pt square.
     private static let nearMisses: [CGVector] = [
         CGVector(dx: -20, dy: 0), CGVector(dx: 20, dy: 0),
@@ -130,14 +132,11 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         XCTAssertEqual(controls[controls.count - 1].frame.maxX, app.frame.maxX - 16, accuracy: 1,
                        "the last tool is not 16 pt from the trailing edge")
         XCTAssertFalse(tools.buttons["fst.shell.notifications"].exists, "Notifications is still a page tool")
-        let bell = bar.buttons["fst.shell.notifications"]
         let profile = bar.buttons["fst.shell.profile"]
-        XCTAssertTrue(bell.exists, "Notifications is not in the navigation bar")
         XCTAssertTrue(profile.exists, "Profile is not in the navigation bar")
         XCTAssertFalse(tools.buttons["fst.shell.profile"].exists, "Profile is a page tool")
-        XCTAssertTrue(bell.isHittable, "Notifications not hittable")
         XCTAssertTrue(profile.isHittable, "Profile not hittable")
-        XCTAssertLessThanOrEqual(bell.frame.maxX, profile.frame.minX + 0.5, "Notifications is not before Profile")
+        XCTAssertFalse(bar.buttons["fst.shell.notifications"].exists)
         let trailing = bar.buttons.allElementsBoundByIndex
             .filter { $0.frame.minY < bar.frame.minY + 50 }
             .map(\.frame.maxX).max() ?? 0
@@ -154,13 +153,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         assertNearMissesOpen(app, "fst.shell.drawer.open", opens: app.buttons["fst.shell.drawer.close"]) {
             app.buttons["fst.shell.drawer.close"].tap()
         }
-        assertNearMissesOpen(app, "fst.shell.notifications", opens: app.buttons["fst.notifications.close"]) {
-            app.buttons["fst.notifications.close"].tap()
-        }
-        // With a player selected the avatar opens their Statistics page (issue #290).
-        assertNearMissesOpen(app, "fst.shell.profile", opens: SongsUITestSupport.playerPage(in: app)) {
-            let back = app.navigationBars.buttons["BackButton"]
-            (back.exists ? back : app.navigationBars.buttons.element(boundBy: 0)).tap()
+        // With a player selected the avatar opens the native account menu.
+        assertNearMissesOpen(app, "fst.shell.profile", opens: accountMenuProfile(in: app)) {
+            dismissAccountMenu(in: app)
         }
     }
 
@@ -185,10 +180,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         }
     }
 
-    /// Issue #632: scrolling minimizes the tab bar, but the floating tools stay put (no
-    /// inline morph): the same items (Sort, Filter, Quick Links), each a 44 pt circle in
-    /// the same place without overlap, still accept near-miss taps; Quick Links opens its
-    /// choices as a sheet.
+    /// Issue #632: scrolling keeps the floating tools and tab bar in place (no inline
+    /// morph): the same items (Sort, Filter, Quick Links), each a 44 pt circle without
+    /// overlap, still accept near-miss taps; Quick Links opens its choices as a sheet.
     @MainActor
     func testSongsFloatingToolsStayPutWhileScrolled() throws {
         continueAfterFailure = false
@@ -217,7 +211,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) \(frame)")
             XCTAssertGreaterThan(frame.minY, app.navigationBars.firstMatch.frame.maxY, "\(id) in the header")
             XCTAssertEqual(frame.minX, start.minX, accuracy: 0.5, "\(id) moved sideways while scrolled")
-            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "\(id) moved while the tab bar minimized")
+            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "\(id) moved while the list scrolled")
         }
         for index in frames.indices.dropLast() {
             XCTAssertLessThanOrEqual(frames[index].maxX, frames[index + 1].minX, "\(ids[index]) overlaps its neighbour")
@@ -233,7 +227,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
     /// Issues #300, #632: at an accessibility text size Sort and Filter stay two fixed
     /// 44 pt floating circles (they no longer fold: the circles do not grow with text,
     /// and long-press shows the Large Content Viewer), the item set never changes while
-    /// the tab bar minimizes, and each still accepts near-miss taps.
+    /// the list scrolls, and each still accepts near-miss taps.
     @MainActor
     func testAccessibilityTextKeepsTheFloatingToolsWhileScrolled() throws {
         continueAfterFailure = false
@@ -257,7 +251,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         for (frame, start) in zip([sort.frame, filter.frame], before) {
             XCTAssertEqual(frame.width, 44, accuracy: 1, "\(frame)")
             XCTAssertEqual(frame.height, 44, accuracy: 1, "\(frame)")
-            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "a tool moved while the tab bar minimized")
+            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "a tool moved while the list scrolled")
         }
         assertNearMissesOpen(app, "fst.songs.filter", opens: app.buttons["fst.songs.filter.done"]) {
             app.buttons["fst.songs.filter.done"].tap()
@@ -279,24 +273,21 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ]
         app.launch()
-        let bell = app.buttons["fst.shell.notifications"]
         let profile = app.navigationBars.buttons["fst.shell.profile"]
-        XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(15)), "Notifications missing at AX text size")
         XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(10)), "Profile missing at AX text size")
-        XCTAssertTrue(bell.label.hasPrefix("Notifications"), "bell label '\(bell.label)'")
-        XCTAssertEqual(profile.label, "Profile: Fixture Player 1")
-        for (id, button) in [("bell", bell), ("profile", profile)] {
-            XCTAssertTrue(button.isHittable, "\(id) not hittable")
-            XCTAssertGreaterThanOrEqual(button.frame.height, 30, "\(id) \(button.frame)")
-        }
+        XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
+        XCTAssertEqual(profile.label, Self.selectedProfileLabel)
+        XCTAssertTrue(profile.isHittable, "Profile not hittable")
+        XCTAssertGreaterThanOrEqual(profile.frame.height, 44, "profile \(profile.frame)")
         // Both are system bar items whose elements are their glass item (36 pt, the
         // monogram 30 pt); the bar extends each hit region past its element, so the 44 pt
         // regions are proven by the near-miss taps and the `.hitRegion` audit below.
-        XCTAssertFalse(bell.frame.intersects(profile.frame), "bell \(bell.frame) overlaps profile \(profile.frame)")
         SongsUITestSupport.record(app, name: "account-buttons-ax-xxxl")
-        try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
+        try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
 
-        let account: Set<String> = ["fst.shell.notifications", "fst.shell.profile"]
+        let account: Set<String> = ["fst.shell.profile"]
         try app.performAccessibilityAudit(
             for: [.hitRegion, .sufficientElementDescription, .dynamicType, .textClipped]
         ) { issue in
@@ -305,12 +296,8 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             return false
         }
 
-        assertNearMissesOpen(app, "fst.shell.notifications", opens: app.buttons["fst.notifications.close"]) {
-            app.buttons["fst.notifications.close"].tap()
-        }
-        assertNearMissesOpen(app, "fst.shell.profile", opens: SongsUITestSupport.playerPage(in: app)) {
-            let back = app.navigationBars.buttons["BackButton"]
-            (back.exists ? back : app.navigationBars.buttons.element(boundBy: 0)).tap()
+        assertNearMissesOpen(app, "fst.shell.profile", opens: accountMenuProfile(in: app)) {
+            dismissAccountMenu(in: app)
         }
     }
 
@@ -326,13 +313,15 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp(profile: true)
         app.launch()
-        XCTAssertTrue(app.buttons["fst.shell.notifications"].waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(app.navigationBars.buttons["fst.shell.profile"].waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(app.buttons["fst.songs.filter"].waitForExistence(timeout: FestivalApp.budget(10)))
-        let order = try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
-        // Songs: drawer → bell → Profile in the bar; Sort → Filter (→ Quick Links) floating.
+        XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
+        let order = try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
+        // Songs: drawer → Profile in the bar; Sort → Filter (→ Quick Links) floating.
         XCTAssertEqual(
-            order.navigationBar, ["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"],
+            order.navigationBar, ["fst.shell.drawer.open", "fst.shell.profile"],
             "navigation bar buttons \(order)"
         )
         XCTAssertEqual(order.tools, Self.songsTools(in: app), "floating tools \(order)")
@@ -356,11 +345,12 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp(profile: true, route: "fullRankings:Solo_Guitar")
         app.launch()
-        XCTAssertTrue(app.buttons["fst.shell.notifications"].waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(app.navigationBars.buttons["fst.shell.profile"].waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertFalse(app.navigationBars.buttons["fst.shell.drawer.open"].exists, "a pushed page shows the drawer")
-        let order = try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
-        XCTAssertGreaterThanOrEqual(order.navigationBar.count, 3, "no Back before the bell and Profile \(order)")
+        let order = try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
+        XCTAssertGreaterThanOrEqual(order.navigationBar.count, 2, "no Back before Profile \(order)")
     }
 
     /// Anonymous: no bell anywhere, and Choose Profile is the navigation bar's last button.
@@ -386,7 +376,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let app = fixtureApp(profile: true)
         app.launch()
         try openSongDetail(in: app)
-        let order = try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
+        let order = try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
         XCTAssertFalse(order.navigationBar.contains("fst.shell.drawer.open"), "a pushed page shows the drawer \(order)")
         // #85's case: the page has its own actions, and none of them follows Profile.
         let actions = ["fst.song-detail.paths", "fst.song-detail.shop", "fst.quick-links.open"]
@@ -403,9 +395,11 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let back = app.navigationBars.buttons["BackButton"]
         (back.exists ? back : app.navigationBars.buttons.element(boundBy: 0)).tap()
         XCTAssertTrue(app.buttons["fst.songs.sort"].waitForExistence(timeout: FestivalApp.budget(10)))
-        let songs = try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
+        let songs = try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
         XCTAssertEqual(
-            songs.navigationBar, ["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"],
+            songs.navigationBar, ["fst.shell.drawer.open", "fst.shell.profile"],
             "after Back \(songs)"
         )
     }
@@ -421,7 +415,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         continueAfterFailure = false
         let pages: [(route: String, ready: String, actions: [String])] = [
             ("shop", "fst.shop.sort", ["fst.shop.sort", "fst.shop.filter", "fst.shop.view-toggle", "fst.quick-links.open"]),
-            ("player:fixture-player-1", "fst.shell.notifications", []),
+            ("player:fixture-player-1", "fst.shell.profile", []),
         ]
         for page in pages {
             let app = fixtureApp(profile: true, route: page.route)
@@ -431,7 +425,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             )
             XCTAssertTrue(app.navigationBars.buttons["fst.shell.profile"].waitForExistence(timeout: FestivalApp.budget(10)))
             let order = try assertAccountReadingOrder(
-                in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true
+                in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
             )
             XCTAssertFalse(order.navigationBar.contains("fst.shell.drawer.open"), "\(page.route) shows the drawer \(order)")
             assertProfileTarget(in: app, monogram: true)
@@ -458,17 +452,16 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(control.isEnabled)
         XCTAssertEqual(control.label, "Switch To This Profile")
-        let bell = bar.buttons["fst.shell.notifications"]
         let profile = bar.buttons["fst.shell.profile"]
-        XCTAssertTrue(bell.isHittable)
         XCTAssertTrue(profile.isHittable)
-        XCTAssertTrue(bell.label.hasPrefix("Notifications"))
-        XCTAssertEqual(profile.label, "Profile: Fixture Player 1")
+        XCTAssertFalse(bar.buttons["fst.shell.notifications"].exists)
+        XCTAssertEqual(profile.label, Self.selectedProfileLabel)
         let ids = bar.buttons.allElementsBoundByIndex.map(\.identifier)
-        XCTAssertEqual(Array(ids.suffix(3)), [control.identifier, bell.identifier, profile.identifier])
-        XCTAssertLessThan(control.frame.midX, bell.frame.midX)
-        XCTAssertLessThan(bell.frame.midX, profile.frame.midX)
-        let order = try assertAccountReadingOrder(in: app, profileLabel: "Profile: Fixture Player 1", expectsBell: true)
+        XCTAssertEqual(Array(ids.suffix(2)), [control.identifier, profile.identifier])
+        XCTAssertLessThan(control.frame.midX, profile.frame.midX)
+        let order = try assertAccountReadingOrder(
+            in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
+        )
         XCTAssertTrue(order.tools.contains("fst.quick-links.open"), order.description)
         control.tap()
         XCTAssertTrue(app.buttons["Switch Profile"].waitForExistence(timeout: FestivalApp.budget(10)))
@@ -579,7 +572,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         let profile = app.navigationBars.buttons["fst.shell.profile"]
-        XCTAssertEqual(profile.label, "Profile: Fixture Player 1", file: file, line: line)
+        XCTAssertEqual(profile.label, Self.selectedProfileLabel, file: file, line: line)
         let shown = actions.map { app.buttons.matching(identifier: $0).firstMatch }
             .filter { $0.exists && $0.frame.width > 0 }
         XCTAssertFalse(shown.isEmpty, "none of the page actions \(actions) shows", file: file, line: line)
@@ -592,16 +585,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             // Audit only Profile; each page has its own audit journeys.
             issue.element?.identifier != "fst.shell.profile"
         }
-        assertNearMissesOpen(
-            app, "fst.shell.profile", opens: SongsUITestSupport.playerPage(in: app),
-            close: {
-                let back = app.navigationBars.buttons["BackButton"]
-                (back.exists ? back : app.navigationBars.buttons.element(boundBy: 0)).tap()
-                XCTAssertTrue(page.waitForExistence(timeout: FestivalApp.budget(10)), "Back did not return",
-                              file: file, line: line)
-            },
-            file: file, line: line
-        )
+        assertNearMissesOpen(app, "fst.shell.profile", opens: accountMenuProfile(in: app)) {
+            dismissAccountMenu(in: app)
+        }
     }
 
     /// Account buttons as read from the app's accessibility hierarchy.
@@ -729,7 +715,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             node.label.range(of: #"^Notifications(, [0-9]+ unread)?$"#, options: .regularExpression),
             "bell label '\(node.label)'", file: file, line: line
         )
-        XCTAssertTrue(FestivalApp.isAllowedBellValue(node.value, label: node.label),
+        XCTAssertTrue(FestivalApp.isAllowedBadgeValue(node.value, label: node.label),
                       "bell value '\(String(describing: node.value))' with label '\(node.label)'",
                       file: file, line: line)
         XCTAssertTrue(ancestors(of: bell).contains(bar), "the bell is not in the navigation bar", file: file, line: line)
@@ -799,6 +785,23 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             )
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(0.6)))
         }
+    }
+
+    /// Profile action in the selected-avatar's native pull-down menu.
+    @MainActor
+    private func accountMenuProfile(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND (elementType == %d OR elementType == %d)",
+            "Profile", XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue
+        )).firstMatch
+    }
+
+    /// Dismiss the transient account menu without choosing a destination.
+    @MainActor
+    private func dismissAccountMenu(in app: XCUIApplication) {
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 20, dy: 320))
+            .tap()
     }
 
     /// Any row of the open Quick Links menu.

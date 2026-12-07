@@ -295,8 +295,8 @@ struct SoloLeaderboardScreen: View {
         // Pinned outside the reload gate so the player's footer and the pager stay put
         // while another page loads and only the rows fade (web portals both outside
         // its LoadGate, issue #93). A bottom safe-area inset, not a VStack sibling: the
-        // tab bar minimizes on scroll down, and a sibling made the List's own frame grow
-        // and shrink at the end of the page, which read as a bounce. As an inset the
+        // shell height changes made a sibling grow and shrink the List's own frame at
+        // the end of the page, which read as a bounce. As an inset the
         // List keeps its frame and only its content inset changes. Read after the
         // header and rows (#461).
         .boardBottomChrome {

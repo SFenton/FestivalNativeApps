@@ -2,6 +2,7 @@
 
 > **What:** iPad-specific Songs behavior and open gaps. **Read when:** the iPadOS phase, or when a change affects split-view Songs. Behavior: [spec.md](spec.md); iPhone: [ios.md](ios.md).
 
+- The UIKit Songs root declares page-tools R38's `role: .root`, so regular iPad keeps its leading inline-large title in every scroll state; compact iPad uses the phone's leading inline chrome. A visible Statistics sidebar row leaves own-profile routing in the opening context rather than moving it to Songs.
 - Split navigation recreates Songs on a section switch, so its initial `.loading` task recovers independently of the iPhone retained-error fix; the instrument filter is scene-owned and survives section switches.
 - The detail pane wraps nine status chips 5+4; the 820px web tablet shows one row. Explicit platform-layout gap, not a match.
 - Sort sheet is centered; Reset may need a Form scroll above the pinned footer.

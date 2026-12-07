@@ -264,10 +264,9 @@ struct SongsScreen: View, Equatable {
     /// Whether two Songs pages show the same thing, so a parent that re-creates the page
     /// without changing it skips its body (mounted with `.equatable()`).
     ///
-    /// The iOS 26 tab bar minimizes as the list scrolls down and expands as it returns
-    /// to the top, and each change re-runs the section's navigation stack, which builds
-    /// a new `SongsScreen`. Its `openShop` closure made every copy compare unequal, so
-    /// each pass re-ran the whole filter/sort pipeline and List on the main thread in the
+    /// A shell transition can change the container height and re-run the section's
+    /// navigation stack, which builds a new `SongsScreen`. Its `openShop` closure made
+    /// every copy compare unequal, so each pass re-ran the filter/sort pipeline and List in the
     /// middle of the gesture, and the large title and first rows jumped (issue #325).
     /// `openShop` compares always-equal, like `SplitOpenReporter`: the parent re-creates
     /// it every pass and it only writes parent-owned navigation state. The bindings and
@@ -623,7 +622,7 @@ struct SongsScreen: View, Equatable {
         Button {
             sortPresented = true
         } label: {
-            Label("Sort", systemImage: "arrow.up.arrow.down")
+            Label("Sort", systemImage: PageToolSymbols.sort)
         }
         .catalogueSortPopover(isPresented: $sortPresented) { sortSheet }
         #if os(macOS)
@@ -645,7 +644,7 @@ struct SongsScreen: View, Equatable {
         Button {
             filterPresented = true
         } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
+            Label("Filter", systemImage: PageToolSymbols.filter)
         }
         #if os(macOS)
         .help("Filter Songs")
@@ -2089,17 +2088,17 @@ private struct SongsSortFilterMenu: View {
     var body: some View {
         PageToolMenu("Sort and Filter", choices: choices) {
             Button(action: presentSort) {
-                Label("Sort…", systemImage: "arrow.up.arrow.down")
+                Label("Sort…", systemImage: PageToolSymbols.sort)
             }
             .accessibilityIdentifier("fst.songs.tools.sort")
             if canPresentFilter {
                 Button(action: presentFilter) {
-                    Label("Filter…", systemImage: "line.3.horizontal.decrease")
+                    Label("Filter…", systemImage: PageToolSymbols.filter)
                 }
                 .accessibilityIdentifier("fst.songs.tools.filter")
             }
         } label: {
-            Label("Sort and Filter", systemImage: "slider.horizontal.3")
+            Label("Sort and Filter", systemImage: PageToolSymbols.sortAndFilter)
         }
         .menuOrder(.fixed)
         .tint(highlighted ? BrandTokens.gold : BrandTokens.accentBlue)
@@ -2112,13 +2111,13 @@ private struct SongsSortFilterMenu: View {
         var choices = [
             PageToolMenuChoice(
                 id: "fst.songs.tools.sort",
-                label: AnyView(Label("Sort…", systemImage: "arrow.up.arrow.down")), action: presentSort
+                label: AnyView(Label("Sort…", systemImage: PageToolSymbols.sort)), action: presentSort
             )
         ]
         if canPresentFilter {
             choices.append(PageToolMenuChoice(
                 id: "fst.songs.tools.filter",
-                label: AnyView(Label("Filter…", systemImage: "line.3.horizontal.decrease")),
+                label: AnyView(Label("Filter…", systemImage: PageToolSymbols.filter)),
                 action: presentFilter
             ))
         }

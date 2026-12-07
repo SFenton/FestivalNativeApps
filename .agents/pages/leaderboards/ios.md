@@ -5,6 +5,8 @@
 Source: `FortniteFestivalWeb/src/pages/leaderboards/LeaderboardsOverviewPage.tsx`, `.../components/RankingCard.tsx`, `.../components/BandRankingCard.tsx`, `.../helpers/rankingHelpers.ts`, `.../helpers/bandRankingHelpers.ts`. Service: `FSTService/Api/RankingsEndpoints.cs:187` (`/api/rankings/{instrument}`) and `:680` (`/api/rankings/bands/{bandType}`) — both pure, keyless `GET`s (read-only DB query, no writes), confirmed by reading the handler bodies.
 
 - On iPhone and compact iPhone Duo windows, drawer navigation selects the Compete tab and resets it to Compete › Leaderboards; it never leaves the overview on whichever tab happened to be selected (page-tools R36).
+- Leaderboards declares page-tools R38's root title role even when pushed under Compete, so its title stays leading and root-sized in every pose. Instrument and Band Rankings remain ordinary `.page` titles and retain their pane-title behavior.
+- Paged Full/Band destinations keep their pager in board chrome. UIKit follows the S6 surface variant: shared Liquid Glass controls on iPhone/iPad, and on a Duo vertical bar the 48 pt controls align with Search without becoming rail items. See [leaderboard-row R5](../../patterns/leaderboard-row.md#rules), [surface-materials R2](../../patterns/surface-materials.md#rules), and [full-rankings](../full-rankings/ios.md).
 - When only the card width changes, refit the mounted cards without removing
   their row containers. Detaching those containers can collapse the scroll
   range and lose the leading pane's reading position even when the cards

@@ -64,6 +64,7 @@ PERF_SUGGESTIONS_LOADING_MARKERS = {
     "PerfSuggestionsClaim": "claim",
     "PerfSuggestionsBatchAppend": "batch-append",
     "PerfSuggestionsBoundaryWithMore": "boundary-with-more",
+    "PerfSuggestionsLoadMoreFooter": "load-more-footer",
 }
 PAGE_MARKER_FORMAT_VERSION = 4
 MAX_HOLD_RELEASE_MATCH_NS = 100_000_000
@@ -763,6 +764,7 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
     claims = {}
     appends = []
     boundary_hits = 0
+    load_more_footer_shown = 0
     reasons = {
         1: "scroll",
         2: "prefetch",
@@ -770,6 +772,7 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
         4: "fling",
         5: "chain",
         6: "fill",
+        7: "boundary",
     }
     for stamp, fields, image in scoped_signposts(
         raw, pid, PERF_SUGGESTIONS_LOADING_MARKERS, subsystem=PAGE_SUBSYSTEM
@@ -798,7 +801,7 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
             })
         elif kind == "claim":
             match = re.fullmatch(
-                r"reason=([1-6]) remaining=(-?\d+(?:,\d{3})*) "
+                r"reason=([1-7]) remaining=(-?\d+(?:,\d{3})*) "
                 r"runway=(\d+(?:,\d{3})*)",
                 message,
             )
@@ -822,6 +825,8 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
             match = re.fullmatch(r"index=(\d+)", message)
             require(match, "Invalid Suggestions boundary marker.")
             boundary_hits += 1
+        elif kind == "load-more-footer":
+            load_more_footer_shown += 1
     return {
         "range_waits": {
             "count": len(range_waits),
@@ -833,6 +838,7 @@ def named_suggestions_loading_metrics(raw, pid, expected_image):
         },
         "range_wait_timeouts": len(range_wait_timeouts),
         "coast_boundary_hits_with_more": boundary_hits,
+        "load_more_footer_shown": load_more_footer_shown,
         "claims_by_reason": claims,
         "append_to_boundary_ms": {
             "count": len(appends),
@@ -1838,6 +1844,7 @@ def save_flick_markdown(path, report, *, replace=False):
             f"- Range wait timeouts: `{loading.get('range_wait_timeouts', 0)}`",
             "- Coast boundary hits with more content: "
             f"`{loading.get('coast_boundary_hits_with_more', 0)}`",
+            f"- Load-more footer shows: `{loading.get('load_more_footer_shown', 0)}`",
             f"- Claims by reason: `{loading.get('claims_by_reason', {})}`",
             f"- Append-to-boundary: `{boundary.get('count', 0)}` samples; "
             f"p50 `{boundary.get('p50')}` ms; max `{boundary.get('max')}` ms",

@@ -20,9 +20,10 @@ protocol UKSongPreviewCard: UIView {
 /// Trios and Quads previews.
 ///
 /// Page tools are Item Shop, Paths and Quick Links (all after the first load); the song's
-/// cover is the shared backdrop while the page is on screen (``UKBackgroundRegistration``).
+/// cover is the shared backdrop while the page is on screen (``UKBackgroundProviding``).
 final class UKSongDetailViewController:
-    UIViewController, UKPageToolsProviding, UIScrollViewDelegate, UKPageMenuProviding, UKScrollReflowSource {
+    UIViewController, UKPageToolsProviding, UKBackgroundProviding, UIScrollViewDelegate,
+    UKPageMenuProviding, UKScrollReflowSource {
     private let song: Song
     private let context: UKContext
     private var session: FestivalSession { context.session }
@@ -87,7 +88,7 @@ final class UKSongDetailViewController:
     private var needsInitialOffset = true
 
     // Seams
-    private lazy var background = UKBackgroundRegistration(session: session, mode: .song(song.albumArt))
+    var ukBackgroundMode: ArtworkBackgroundMode { .song(song.albumArt) }
     private lazy var quickLinks = UKQuickLinks(controller: QuickLinksController(), title: "Quick Links", sections: [])
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
@@ -175,7 +176,6 @@ final class UKSongDetailViewController:
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        background.viewWillAppear()
         ukSetPageTitle(song.title, mode: .inline, keepsNavigationBarVisible: true)
         applyBarTitle(animated: false)
         ukInstallAccountItems()
@@ -187,7 +187,6 @@ final class UKSongDetailViewController:
         super.viewDidDisappear(animated)
         firstMount?.cancel()
         firstMount = nil
-        background.viewDidDisappear()
         quickLinks.willDisappear()
     }
 

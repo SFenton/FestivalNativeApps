@@ -18,8 +18,8 @@ protocol UKChromeActions: AnyObject {
     var chromeSession: FestivalSession { get }
     /// The window layout (vertical bar or horizontal bar).
     var chromeLayout: DeviceLayout { get }
-    /// The bell and profile share one glass pill (page tools float above the tab bar).
-    var chromeInAccountPill: Bool { get }
+    /// Page tools float above a horizontal tab bar (never the iPad flyout).
+    var chromeFloatsPageTools: Bool { get }
 }
 
 // MARK: - Bar items
@@ -67,12 +67,20 @@ enum UKRootChrome {
     ) -> [UIBarButtonItem] {
         let session = actions.chromeSession
         let layout = actions.chromeLayout
+        let mode = RootAccountChrome.resolve(
+            hasPlayer: session.selectedPlayer != nil,
+            showsNotifications: showsNotifications,
+            floatsPageTools: actions.chromeFloatsPageTools,
+            pose: layout.pose
+        )
         var items: [UIBarButtonItem] = []
-        if showsNotifications, session.selectedPlayer != nil {
+        if case .separate(bell: true, _) = mode {
             let bell = configureBellItem(installation.bell, actions: actions)
             items.append(bell)
         }
-        let profile = configureProfileItem(installation.profile, actions: actions)
+        let profile = configureProfileItem(
+            installation.profile, actions: actions, mode: mode, installation: installation
+        )
         items.append(profile)
         for item in items {
             applyRailPlacement(highPriority: true, to: item, chrome: layout.sectionChrome)
@@ -107,7 +115,8 @@ enum UKRootChrome {
 
     /// Updates a stable profile item as identity and rail presentation change.
     private static func configureProfileItem(
-        _ item: UIBarButtonItem, actions: any UKChromeActions
+        _ item: UIBarButtonItem, actions: any UKChromeActions, mode: RootAccountChrome,
+        installation: UKRootChromeInstallation
     ) -> UIBarButtonItem {
         let session = actions.chromeSession
         let layout = actions.chromeLayout
@@ -117,7 +126,7 @@ enum UKRootChrome {
         let action = UIAction { [weak actions] _ in actions?.chromePressProfile() }
         if let name {
             let metrics = RootProfileButton.MonogramMetrics.current(
-                inAccountPill: isVertical || actions.chromeInAccountPill
+                inAccountPill: isVertical || !mode.avatarFillsItem
             )
             action.title = "Profile: \(name)"
             item.image = UKMonogram.image(
@@ -131,16 +140,62 @@ enum UKRootChrome {
         item.primaryAction = action
         item.tintColor = BrandUIColors.textPrimary
         if #available(iOS 26.0, *) {
-            item.hidesSharedBackground = name != nil && !isVertical && !actions.chromeInAccountPill
+            item.hidesSharedBackground = name != nil && !isVertical && mode.avatarFillsItem
         }
-        item.accessibilityLabel = action.title
-        item.accessibilityHint = RootProfileButton.accessibilityHint(hasPlayer: name != nil)
         item.accessibilityIdentifier = "fst.shell.profile"
         assignIdentifier("fst.shell.profile", to: item)
         item.largeContentSizeImage = UIImage(systemName: "person.crop.circle")
-        // Without an explicit menu action, the Duo's More menu names the symbol "account".
-        action.image = isVertical ? item.image : item.largeContentSizeImage
-        item.menuRepresentation = action
+
+        if case .combinedMenu = mode, let name {
+            let count = session.notificationsCenter.unreadCount
+            let key = "\(name)|\(count)"
+            if installation.profileMenuKey != key {
+                let profileAction = UIAction(
+                    title: "Profile",
+                    image: UIImage(systemName: "person.crop.circle"),
+                    identifier: UIAction.Identifier("fst.shell.account.profile")
+                ) { [weak actions] _ in
+                    actions?.chromePressProfile()
+                }
+                let notificationsAction = UIAction(
+                    title: "Notifications",
+                    image: UIImage(systemName: count > 0 ? "bell.badge" : "bell"),
+                    identifier: UIAction.Identifier("fst.shell.account.notifications")
+                ) { [weak actions] _ in
+                    actions?.chromeOpenNotifications()
+                }
+                notificationsAction.subtitle = count > 0 ? "\(count) unread" : nil
+                let menu = UIMenu(children: [profileAction, notificationsAction])
+                item.menu = menu
+                item.menuRepresentation = UIMenu(
+                    title: "Profile: \(name)", children: [profileAction, notificationsAction]
+                )
+                installation.profileMenuKey = key
+            }
+            item.primaryAction = nil
+            item.preferredMenuElementOrder = .fixed
+            if #available(iOS 26.0, *) {
+                item.badge = NotificationBadge.text(unreadCount: count)
+                    .map { UIBarButtonItem.Badge.string($0) }
+            }
+            item.accessibilityLabel = NotificationBadge.accountAccessibilityLabel(
+                displayName: name, unreadCount: count
+            )
+            item.accessibilityValue = ""
+            item.accessibilityHint = RootProfileButton.menuAccessibilityHint
+        } else {
+            item.menu = nil
+            if #available(iOS 26.0, *) { item.badge = nil }
+            installation.profileMenuKey = nil
+            item.preferredMenuElementOrder = .automatic
+            item.primaryAction = action
+            item.accessibilityLabel = action.title
+            item.accessibilityValue = nil
+            item.accessibilityHint = RootProfileButton.accessibilityHint(hasPlayer: name != nil)
+            // Without an explicit menu action, the Duo's More menu names the symbol "account".
+            action.image = isVertical ? item.image : item.largeContentSizeImage
+            item.menuRepresentation = action
+        }
         return item
     }
 
@@ -320,7 +375,7 @@ nonisolated(unsafe) private var chromeInstallationKey: UInt8 = 0
 /// refreshing state; matching transition/accessibility identifiers update the retained
 /// object instead of removing the menu's anchor from the rail.
 @MainActor
-private final class UKRootChromeInstallation {
+fileprivate final class UKRootChromeInstallation {
     let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
@@ -329,6 +384,7 @@ private final class UKRootChromeInstallation {
     let pageGroup: UIBarButtonItemGroup
     let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     let leadingGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
+    var profileMenuKey: String?
     private var pageItems: [String: UIBarButtonItem] = [:]
     private var leadingItems: [String: UIBarButtonItem] = [:]
 

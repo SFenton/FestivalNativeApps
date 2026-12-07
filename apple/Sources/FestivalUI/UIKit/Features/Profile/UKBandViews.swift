@@ -223,7 +223,10 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
     // MARK: Header
 
     private func makeHeader() -> UIView {
-        let title = UKSectionHeaderView("\(displayName)'s Bands")
+        let title = UKSectionHeaderView(
+            "\(displayName)'s Bands",
+            hingeProvider: { [weak self] in self?.layoutProvider().splitHinge }
+        )
         let viewAll = UKViewAllButton(identifier: "fst.player.bands-link", listName: "\(displayName)'s Bands") { [weak self] in
             guard let self else { return }
             self.navigate(.playerBands(accountId: self.accountId, displayName: self.routeDisplayName ?? self.displayName, group: .all))
@@ -267,7 +270,9 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
     }
 
     private func groups(_ preview: PlayerBandsPreview) -> UIView {
-        let grid = UKProfileColumnGrid(columns: .regularWidthPair(compactRowSpacing: 12), spacing: 20)
+        let grid = UKProfileColumnGrid(
+            columns: .readablePair, spacing: 20, stackedRowSpacing: 12
+        )
         grid.layoutProvider = layoutProvider
         grid.setCells(preview.groups.map(groupSection))
         return grid

@@ -1213,7 +1213,7 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertEqual(sort.value as? String, "Title, ascending")
     }
 
-    /// Select a root even when the system removes the minimized tab bar from the snapshot.
+    /// Select a root from its native tab or, in a non-tab chrome, from the drawer.
     @MainActor
     private func selectSection(_ name: String, in app: XCUIApplication) {
         let tab = SongsUITestSupport.rootControl(name, app: app)

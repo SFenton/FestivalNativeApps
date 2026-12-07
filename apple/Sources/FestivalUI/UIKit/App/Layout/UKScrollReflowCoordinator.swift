@@ -148,7 +148,7 @@ enum UKHorizontalReflow {
 /// A collection view that reports native layout events and keeps retained visible cells
 /// on the shared horizontal-only reflow path.
 @MainActor
-final class UKScrollReflowCollectionView: UICollectionView {
+final class UKScrollReflowCollectionView: UKCollectionView {
     private struct VisibleFrame {
         let cell: UICollectionViewCell
         let path: IndexPath

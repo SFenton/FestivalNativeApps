@@ -29,7 +29,8 @@ enum ProfileButtonAction: Equatable {
     ///   - topRoute: The page on top of the selected section's stack, if any.
     /// - Returns: ``chooseProfile`` without a selection; otherwise a transition that
     ///   selects the Statistics section where it is visible, or pushes Statistics on the
-    ///   current stack unless the selected player's own page is already frontmost.
+    ///   shell's route funnel unless the selected player's own page is already frontmost.
+    ///   Compact shells resolve that push under Songs through `FestivalTabPolicy.ownership`.
     static func resolve(
         selectedPlayer: SelectedPlayerIdentity?,
         statisticsVisible: Bool,

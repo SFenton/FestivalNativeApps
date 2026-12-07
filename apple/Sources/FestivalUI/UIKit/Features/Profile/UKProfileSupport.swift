@@ -181,8 +181,6 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     enum Columns: Equatable {
         /// A fixed count, split evenly (two flexible columns).
         case fixed(Int)
-        /// Profile sections pair at regular width and stack at compact width.
-        case regularWidthPair(compactRowSpacing: CGFloat)
         /// Landscape sections pair only if both measured columns can fit their content.
         case readablePair
         /// The stat-tile grid's adaptive rule (``StatGridColumns``).
@@ -210,6 +208,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     var cellFits: (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
     private let spacing: CGFloat
     private let rowSpacing: CGFloat
+    private let stackedRowSpacing: CGFloat?
     private let stretches: Bool
     private let rows = UIStackView()
     private var cells: [UIView] = []
@@ -233,11 +232,16 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     ///   - columns: The column rule.
     ///   - spacing: Gap between columns (and the narrowest clearance over a fold).
     ///   - rowSpacing: Gap between rows; defaults to `spacing`.
+    ///   - stackedRowSpacing: Gap between rows in one column; defaults to `rowSpacing`.
     ///   - stretchesCells: Whether every cell fills its row's height (tiles) or keeps its own.
-    init(columns: Columns, spacing: CGFloat, rowSpacing: CGFloat? = nil, stretchesCells: Bool = false) {
+    init(
+        columns: Columns, spacing: CGFloat, rowSpacing: CGFloat? = nil,
+        stackedRowSpacing: CGFloat? = nil, stretchesCells: Bool = false
+    ) {
         self.columns = columns
         self.spacing = spacing
         self.rowSpacing = rowSpacing ?? spacing
+        self.stackedRowSpacing = stackedRowSpacing
         self.stretches = stretchesCells
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -260,6 +264,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
         cells = newCells
         replan(force: true)
     }
+
+    /// The cells in reading order.
+    var cellViews: [UIView] { cells }
 
     func prepare(width: CGFloat) {
         self.width = width
@@ -305,10 +312,6 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             count = max(1, fixed)
             band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(max(1, count / 2))
-        case .regularWidthPair:
-            count = layout.widthClass == .regular ? 2 : 1
-            band = count == 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
-            perSide = .columns(1)
         case .readablePair:
             let fold = hingeBand(in: layout, minimumSide: 0)
             let single: Plan
@@ -445,11 +448,7 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
 
     private func rebuild(_ plan: Plan) {
         let count = max(1, plan.widths.count)
-        if case let .regularWidthPair(compactRowSpacing) = columns, count == 1 {
-            rows.spacing = compactRowSpacing
-        } else {
-            rows.spacing = rowSpacing
-        }
+        rows.spacing = count == 1 ? (stackedRowSpacing ?? rowSpacing) : rowSpacing
         if appliedColumnCount == count, placements.count == cells.count,
            zip(placements, cells).allSatisfy({ $0.cell === $1 }) {
             let refit = {

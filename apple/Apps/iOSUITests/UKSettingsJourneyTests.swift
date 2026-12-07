@@ -327,6 +327,86 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
     }
 
+    #if FST_UIKIT_PORT
+    /// Rotating a split Settings page keeps every link description fully painted.
+    @MainActor
+    func testIPadSettingsLinkDescriptionsWrapAfterRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original }
+        device.orientation = .landscapeLeft
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer { app.terminate() }
+        WindowResize.fill(app)
+        let row = app.buttons["fst.settings.topic.appSettings"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        XCTAssertTrue(app.switches["fst.settings.show-instrument-icons"].waitForExistence(timeout: 10))
+
+        let description = "General Festival Score Tracker app settings."
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            device.orientation = orientation
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                let frame = app.windows.firstMatch.frame
+                return orientation == .portrait ? frame.height > frame.width : frame.width > frame.height
+            }, "The iPad did not rotate to \(orientation)")
+            if orientation == .portrait {
+                // Portrait pushes the topic instead of showing the split list.
+                let back = ShellUITestSupport.backButton(in: app)
+                XCTAssertTrue(back.waitForExistence(timeout: 10))
+                back.tap()
+            }
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+                row.exists && row.isHittable
+            }, "The Settings list did not settle after \(orientation)")
+            if orientation == .landscapeLeft {
+                row.tap()
+                XCTAssertTrue(app.switches["fst.settings.show-instrument-icons"].waitForExistence(timeout: 10))
+                XCTAssertTrue(row.isHittable, "The Settings list is not visible beside its topic")
+            }
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+            let reading = RecognizedText.recognize(row, label: description, frame: row.frame)
+            XCTAssertTrue(
+                RecognizedText.showsWhole(description, in: reading.text),
+                "\(orientation): \(reading.text ?? "No rendered description")"
+            )
+            if orientation == .landscapeLeft {
+                let longRow = app.buttons["fst.settings.topic.serviceInfo"]
+                let longDescription = "Live leaderboard update status, exact phase progress when available, and publication timing."
+                XCTAssertTrue(longRow.waitForExistence(timeout: 10))
+                let list = app.scrollViews.containing(.button, identifier: longRow.identifier).firstMatch
+                XCTAssertTrue(list.exists)
+                for _ in 0..<6 {
+                    if longRow.isHittable, list.frame.contains(longRow.frame),
+                       SongsUITestSupport.clearsBottomChrome(longRow, in: app) { break }
+                    list.swipeUp()
+                }
+                XCTAssertTrue(longRow.isHittable)
+                let capture = longRow.screenshot()
+                let attachment = XCTAttachment(screenshot: capture)
+                attachment.name = "settings-ipad-long-description"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                let readings = [
+                    RecognizedText.lines(in: capture, orientation: .right),
+                    RecognizedText.lines(in: capture, orientation: .left),
+                    RecognizedText.lines(in: capture),
+                ]
+                let lines = readings.first {
+                    RecognizedText.showsWhole(longDescription, in: $0.map(\.text).joined(separator: " "))
+                } ?? readings[0]
+                XCTAssertTrue(
+                    RecognizedText.showsWhole(longDescription, in: lines.map(\.text).joined(separator: " ")),
+                    "Description is not wholly painted: \(lines)"
+                )
+                XCTAssertGreaterThanOrEqual(lines.count, 3, "The split-list description did not wrap: \(lines)")
+            }
+        }
+        SongsUITestSupport.record(app, name: "settings-ipad-link-description-rotated")
+    }
+    #endif
+
     /// Largest text overflows a phone's App Settings and remains reachable by scrolling.
     @MainActor
     func testAppSettingsScrollsAtLargestTextOnPhone() throws {
@@ -1999,9 +2079,8 @@ final class UKSettingsJourneyTests: XCTestCase {
     @MainActor
     func testNotificationsSheetOpensAndCloses() throws {
         let app = launch(["FST_DEBUG_PROFILE": "fixture-player-1:FixturePlayer", "FST_UI_TEST_CLEAR_PROFILE": "0"])
-        let bell = app.buttons["fst.shell.notifications"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 25))
-        bell.tap()
+        XCTAssertTrue(app.buttons["fst.shell.profile"].waitForExistence(timeout: 25))
+        ShellUITestSupport.openNotifications(in: app)
         let close = app.buttons["fst.notifications.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         XCTAssertTrue(app.navigationBars["Notifications"].exists || app.staticTexts["Notifications"].exists)
