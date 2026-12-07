@@ -160,14 +160,20 @@ Every owner bullet maps to exactly one item ID.
 | S2 Account chrome/badge | running | pending | pending | |
 | S3 Nav ownership/headers/background | running | pending | pending | |
 | S4 Settings layout | running | pending | pending | |
-| S5 Headings/fades | running | pending | pending | |
-| S6 Page tools/rail/glass | running | pending | pending | |
-| S7 Suggestions loading | running | pending | pending | |
+| S5 Headings/fades | done ([S5](research/S5.md)) | running | pending | |
+| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | pending | pending | |
+| S7 Suggestions loading | done ([S7](research/S7.md)) | running | pending | |
 | S8 Band pages | running | pending | pending | |
 
 ## 4. Answers and decisions
 
-(filled in after research)
+### Orchestrator decisions (2026-12-07)
+
+- **Host note:** the `apple-hig` skill is not installed on this host; research cites public HIG pages and the HIG passages already quoted in repo docs. Implementers re-route with the skill if their host has it.
+- **S5:** accepted as written. Option (a) for modal headings (align with row content, 36 pt from the sheet edge on the 16 pt gutter). One `UKPinnedRowFade` engine for pages and modals; Find Rival, What's New, Feedback and Privacy adopt it; the new guard requires every `UKModalScrollProviding` conformer to adopt or be listed as exempt.
+- **S6:** the pager stays page-owned board chrome and is placed on the Duo Search row by `BottomSearchFieldPlacement` (no shell "pager" tool kind). `UKPageToolAppearance` is the single glass owner for pager, Songs/Shop/Suggestions tools. Glass on the pager is an owner-approved variant of surface-materials R1/R2. One `ContentColumnInsets`/`UKContentColumnProviding` guide aligns bottom rows to cards (shared with S4).
+- **S7:** accepted as written (2-batch look-ahead, runway 6/10 viewports, chain budget 6, `.boundary` trigger, zero-yield cap 10, shared `UKLoadMoreFooter` under load-transition R17 with 150/400/500 ms timings).
+- **Waves:** S7 and S5 implement first (independent). S2 rebases on S5 (both touch `UKNotifications.swift`). S6 waits for S4's rail-inset design (shared content-column guide).
 
 ## 5. Log
 
