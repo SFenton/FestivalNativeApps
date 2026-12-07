@@ -114,6 +114,7 @@ targets:
       - path: Tests/FestivalUITests/UKPageToolAppearanceTests.swift
       - path: Tests/FestivalUITests/UKPagerAppearanceTests.swift
       - path: Tests/FestivalUITests/UKBottomRowAnchorTests.swift
+      - path: Tests/FestivalUITests/UKBottomSearchFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift

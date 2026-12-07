@@ -59,6 +59,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var contentTrailing: NSLayoutConstraint?
     private var clearWidth: NSLayoutConstraint?
     private weak var host: UIViewController?
+    private var prompt: String
     private var layoutProvider: (() -> DeviceLayout)?
     private var reportedTop: CGFloat?
     private var reportedControlHeight: CGFloat?
@@ -81,17 +82,18 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     ///   - identifier: Accessibility identifier of the text field.
     ///   - clearIdentifier: Accessibility identifier of the clear button.
     init(prompt: String, label: String, identifier: String, clearIdentifier: String) {
+        self.prompt = prompt
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
-        icon.tintColor = BrandUIColors.textMuted
+        icon.tintColor = BrandUIColors.textPrimary
         refreshIconSymbol()
         icon.adjustsImageSizeForAccessibilityContentSizeCategory = true
         icon.contentMode = .center
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.isAccessibilityElement = false
-        field.placeholder = prompt
+        applyPrompt(prompt)
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.textColor = BrandUIColors.textPrimary
@@ -157,6 +159,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             (field: UKBottomSearchField, _) in
             field.refreshIconSymbol()
             field.refreshClearSymbol()
+            field.applyPrompt(field.prompt)
         }
     }
 
@@ -205,7 +208,15 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     ///
     /// - Parameter prompt: Placeholder text.
     func setPrompt(_ prompt: String) {
-        field.placeholder = prompt
+        self.prompt = prompt
+        applyPrompt(prompt)
+    }
+
+    private func applyPrompt(_ prompt: String) {
+        field.attributedPlaceholder = NSAttributedString(
+            string: prompt,
+            attributes: [.foregroundColor: BrandUIColors.textPrimary]
+        )
     }
 
     /// Adds the field to a controller's view, pinned above the bottom safe area and the
