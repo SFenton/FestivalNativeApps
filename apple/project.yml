@@ -112,6 +112,7 @@ targets:
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UKPageToolAppearanceTests.swift
+      - path: Tests/FestivalUITests/UKPagerAppearanceTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
