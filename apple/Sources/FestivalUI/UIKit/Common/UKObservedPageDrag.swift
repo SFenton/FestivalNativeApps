@@ -129,8 +129,8 @@ enum UKObservedScrollPage: Int32, CaseIterable {
             index += 1
             guard !view.isHidden, view.alpha > 0.01 else { continue }
             if let id = view.accessibilityIdentifier, prefixes.contains(where: id.hasPrefix) { return true }
-            if depth < 8, queue.count < 96 {
-                queue.append(contentsOf: view.subviews.prefix(96 - queue.count).map { ($0, depth + 1) })
+            if depth < 32, queue.count < 512 {
+                queue.append(contentsOf: view.subviews.prefix(512 - queue.count).map { ($0, depth + 1) })
             }
         }
         return false

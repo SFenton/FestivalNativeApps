@@ -38,6 +38,25 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
     }
 
+    @Test func deepModalProofRemainsBoundedForPreflowStackRows() {
+        let page = UIViewController()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        scroll.contentSize = CGSize(width: 320, height: 900)
+        scroll.accessibilityIdentifier = "fst.songs.filter.form"
+        page.view.addSubview(scroll)
+        var parent = scroll as UIView
+        for _ in 0..<12 {
+            let nested = UIView()
+            parent.addSubview(nested)
+            parent = nested
+        }
+        let proof = UIView()
+        proof.accessibilityIdentifier = "fst.songs.filter.year"
+        parent.addSubview(proof)
+
+        #expect(UKObservedScrollPage.songsFilter.hasProof(scroll, in: page))
+    }
+
     @Test func songBoardProvesVisibleChunkedRowsWithoutGenericTreeDepth() throws {
         let song = try JSONDecoder().decode(Song.self, from: Data(
             """
