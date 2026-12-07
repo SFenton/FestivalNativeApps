@@ -19,6 +19,13 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
         case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: false
         }
     }
+    var transitionWindowsPerAction: Int {
+        switch self {
+        case .sheetCycle, .subpageCycle: 2
+        case .toggleCycle: 1
+        case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: 0
+        }
+    }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -91,6 +98,23 @@ struct UKPerfTouchRangePolicy {
         direction: UKPerfTouchDirection
     ) -> Double {
         direction == .forward ? minimumOffset : maximumOffset
+    }
+
+    /// Resolves whether one finite range supports contact plus modeled coast travel.
+    ///
+    /// - Parameters:
+    ///   - minimumOffset: Lower adjusted-content bound.
+    ///   - maximumOffset: Upper adjusted-content bound.
+    ///   - requiredTravel: Total modeled contact and coast travel.
+    /// - Returns: Whether the complete bounded range can satisfy the plan.
+    static func supportsDeepPlan(
+        minimumOffset: Double,
+        maximumOffset: Double,
+        requiredTravel: Double
+    ) -> Bool {
+        minimumOffset.isFinite && maximumOffset.isFinite && requiredTravel.isFinite
+            && minimumOffset <= maximumOffset
+            && maximumOffset - minimumOffset + 0.5 >= requiredTravel
     }
 }
 
@@ -549,11 +573,11 @@ struct UKPerfTouchPlan: Sendable {
             )
         }
         if raw.workload.isTransition {
-            guard (raw.gestures ?? []).isEmpty, (1...20).contains(raw.actionCount ?? 0) else {
+            guard (raw.gestures ?? []).isEmpty, (1...100).contains(raw.actionCount ?? 0) else {
                 throw DecodingError.dataCorrupted(
                     .init(
                         codingPath: [CodingKeys.gestures],
-                        debugDescription: "Expected 1-20 transition actions and no gestures."
+                        debugDescription: "Expected 1-100 transition actions and no gestures."
                     )
                 )
             }

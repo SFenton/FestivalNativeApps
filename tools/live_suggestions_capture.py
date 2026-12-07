@@ -131,6 +131,11 @@ TRANSITION_WORKLOADS = frozenset((
 ))
 # Must match `UKPerfTouchTrace.transitionKindCode` in the in-app driver.
 TRANSITION_KIND_CODES = {"sheet-cycle": 1, "toggle-cycle": 2, "subpage-cycle": 3}
+TRANSITION_WINDOWS_PER_ACTION = {
+    "sheet-cycle": 2,
+    "subpage-cycle": 2,
+    "toggle-cycle": 1,
+}
 
 
 def canonical_page(page):
@@ -140,6 +145,15 @@ def canonical_page(page):
         require(identifier in SONGS_FILTER_SUBPAGE_IDS, "Unknown Songs Filter sub-page.")
         return "songs-filter-sub"
     return PAGE_ALIASES.get(page, page)
+
+
+def transition_marker_count(workload, action_count):
+    """Return the visual transition windows emitted for one action plan."""
+    require(
+        workload in TRANSITION_WINDOWS_PER_ACTION,
+        "Unknown transition workload.",
+    )
+    return action_count * TRANSITION_WINDOWS_PER_ACTION[workload]
 
 
 def is_registered_page(page):
@@ -411,15 +425,28 @@ def named_perf_terminal_events(raw, pid, expected_image):
             })
             continue
         match = re.fullmatch(
-            r"page=(\d+) reason=([1]) guidance=([1])", message
+            r"page=(\d+) reason=([12]) guidance=([12])", message
         )
         require(match, "Invalid in-app perf not-applicable marker.")
+        reason = int(match[2])
+        guidance = int(match[3])
+        require(reason == guidance, "In-app perf not-applicable guidance mismatch.")
+        outcome = {
+            1: (
+                "sheet-fits-no-scroll-range",
+                "measure-at-ax3-and-gate-transitions-at-default-size",
+            ),
+            2: (
+                "deep-flicks-range-insufficient",
+                "use-sized-scroll-plan-or-transition-workload",
+            ),
+        }[reason]
         values.append({
             "time_ns": stamp,
             "kind": kind,
             "page": int(match[1]),
-            "reason": "sheet-fits-no-scroll-range",
-            "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+            "reason": outcome[0],
+            "guidance": outcome[1],
         })
     values.sort(key=lambda value: value["time_ns"])
     require(len(values) <= 1, "In-app perf driver emitted more than one terminal outcome.")
@@ -521,14 +548,19 @@ def named_perf_range_primes(raw, pid, expected_image):
     return values
 
 
-def named_perf_receipt(raw, pid, expected_image, page, plan=None):
+def named_perf_receipt(
+    raw, pid, expected_image, page, plan=None, gesture_windows=None
+):
     """Reconstruct a perf receipt, preferring exact motion start or a bounded plan fallback."""
     if plan is not None and plan.get("workload") in TRANSITION_WORKLOADS:
+        expected_count = transition_marker_count(
+            plan["workload"], plan["action_count"]
+        )
         transitions, conditions = named_perf_transitions(
-            raw, pid, expected_image, expected_count=plan["action_count"],
+            raw, pid, expected_image, expected_count=expected_count,
             workload=plan["workload"],
         )
-        require(len(transitions) == plan["action_count"],
+        require(len(transitions) == expected_count,
                 "In-app transition receipt count mismatch.")
         return {
             "version": 2,
@@ -597,6 +629,12 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
             index = int(match[1])
             require(index > 0 and index not in endings, "Duplicate in-app gesture end marker.")
             endings[index] = int(match[2].replace(",", ""))
+            if gesture_windows is not None:
+                require(index in beginnings, "In-app gesture end precedes its begin.")
+                gesture_windows[index] = {
+                    "start_ns": beginnings[index]["began_ns"],
+                    "end_ns": stamp,
+                }
     require(beginnings and set(beginnings) == set(endings), "Unpaired in-app gesture markers.")
     require(
         not move_starts or set(move_starts) == set(beginnings),
@@ -840,7 +878,9 @@ def named_drag_rate_holds(raw, pid, expected_image):
     return sorted(holds, key=lambda value: value["start_ns"])
 
 
-def named_page_intervals(raw, pid, expected_image, page):
+def named_page_intervals(
+    raw, pid, expected_image, page, gesture_windows=None
+):
     """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
             "Expected marker Mach-O UUID is invalid.")
@@ -926,12 +966,39 @@ def named_page_intervals(raw, pid, expected_image, page):
         values.sort(key=lambda item: item["start_ns"])
         for index, value in enumerate(values, 1):
             value["index"] = index
-    require(finished["contact"], "Missing shared page contact intervals.")
-    from live_flick_score import paired_page_intervals
-    try:
-        paired_page_intervals(finished["contact"], finished["coast"])
-    except ValueError as error:
-        raise CaptureError(str(error)) from error
+    require(
+        finished["contact"] or gesture_windows,
+        "Missing shared page contact intervals.",
+    )
+    missing_contact_gestures = []
+    if gesture_windows is not None:
+        require(
+            gesture_windows
+            and sorted(gesture_windows) == list(range(1, len(gesture_windows) + 1)),
+            "In-app gesture windows are incomplete.",
+        )
+        matched_contacts = set()
+        for contact in finished["contact"]:
+            candidates = [
+                index
+                for index, window in gesture_windows.items()
+                if window["start_ns"] <= contact["start_ns"] <= window["end_ns"]
+            ]
+            require(len(candidates) == 1, "Shared page contact has no gesture.")
+            gesture_index = candidates[0]
+            require(
+                gesture_index not in matched_contacts,
+                "Gesture produced more than one shared page contact.",
+            )
+            matched_contacts.add(gesture_index)
+            contact["index"] = gesture_index
+        missing_contact_gestures = sorted(set(gesture_windows) - matched_contacts)
+    if not missing_contact_gestures:
+        from live_flick_score import paired_page_intervals
+        try:
+            paired_page_intervals(finished["contact"], finished["coast"])
+        except ValueError as error:
+            raise CaptureError(str(error)) from error
     coasts_by_identifier = {
         value["_identifier"]: value for value in finished["coast"]
     }
@@ -982,22 +1049,42 @@ def named_page_intervals(raw, pid, expected_image, page):
     reset_wait_timeouts = named_perf_reset_wait_timeouts(raw, pid, expected_image)
     range_primes = named_perf_range_primes(raw, pid, expected_image)
     if range_primes:
+        first_start_ns = (
+            finished["contact"][0]["start_ns"]
+            if finished["contact"]
+            else gesture_windows[1]["start_ns"]
+        )
         require(
-            range_primes[0]["time_ns"] <= finished["contact"][0]["start_ns"],
+            range_primes[0]["time_ns"] <= first_start_ns,
             "Perf range-prime marker follows the first gesture.",
         )
     for marker in [*resets, *reset_wait_timeouts]:
         index = marker["gesture_index"]
-        require(index <= len(finished["contact"]), "Perf driver marker has no matching gesture.")
-        require(
-            marker["time_ns"] <= finished["contact"][index - 1]["start_ns"],
-            "Perf driver marker follows its gesture contact.",
-        )
-        if index > 1:
+        if gesture_windows is not None:
+            require(index in gesture_windows, "Perf driver marker has no matching gesture.")
             require(
-                marker["time_ns"] >= finished["contact"][index - 2]["end_ns"],
-                "Perf driver marker overlaps an earlier gesture contact.",
+                marker["time_ns"] <= gesture_windows[index]["start_ns"],
+                "Perf driver marker follows its gesture contact.",
             )
+            if index > 1:
+                require(
+                    marker["time_ns"] >= gesture_windows[index - 1]["end_ns"],
+                    "Perf driver marker overlaps an earlier gesture contact.",
+                )
+        else:
+            require(
+                index <= len(finished["contact"]),
+                "Perf driver marker has no matching gesture.",
+            )
+            require(
+                marker["time_ns"] <= finished["contact"][index - 1]["start_ns"],
+                "Perf driver marker follows its gesture contact.",
+            )
+            if index > 1:
+                require(
+                    marker["time_ns"] >= finished["contact"][index - 2]["end_ns"],
+                    "Perf driver marker overlaps an earlier gesture contact.",
+                )
     for reset in resets:
         if reset["timed_out"]:
             require(
@@ -1019,6 +1106,8 @@ def named_page_intervals(raw, pid, expected_image, page):
         result["range_primes"] = range_primes
     if matched_holds:
         result["holds"] = matched_holds
+    if missing_contact_gestures:
+        result["missing_contact_gestures"] = missing_contact_gestures
     return result
 
 
@@ -1087,7 +1176,7 @@ def validated_gesture_plan(
     if value is None and workload in TRANSITION_WORKLOADS:
         value = {
             "workload": workload,
-            "action_count": 12 if workload == "toggle-cycle" else 10,
+            "action_count": 48 if workload == "toggle-cycle" else 10,
             "settle_duration": 0.35,
             **({"control": control} if control else {}),
         }
@@ -1163,8 +1252,8 @@ def validated_gesture_plan(
         count = value["action_count"]
         settle = value.get("settle_duration", 0.35)
         selected_control = value.get("control")
-        require(type(count) is int and 1 <= count <= 20,
-                "Transition action count must be 1-20.")
+        require(type(count) is int and 1 <= count <= 100,
+                "Transition action count must be 1-100.")
         require(
             isinstance(settle, (int, float))
             and not isinstance(settle, bool)
@@ -1282,9 +1371,14 @@ def write_inapp_receipt(data, directory, *, page, plan):
         clean.append({key: gesture[key] for key in expected_keys})
         require(not clean[:-1] or clean[-2]["end_mach"] < clean[-1]["start_mach"],
                 "In-app perf gestures are not ordered.")
+    expected_condition_count = (
+        transition_marker_count(plan["workload"], plan["action_count"])
+        if plan["workload"] in TRANSITION_WORKLOADS
+        else len(clean)
+    )
     require(
         isinstance(conditions, list)
-        and len(conditions) == (plan.get("action_count") or len(clean))
+        and len(conditions) == expected_condition_count
         and all(
             isinstance(value, dict)
             and (
@@ -1486,10 +1580,17 @@ def inapp_record(
         conditions = []
         loading = None
     else:
+        gesture_windows = {}
+        receipt = named_perf_receipt(
+            raw, pid, expected_marker_uuid, page, plan,
+            gesture_windows=gesture_windows,
+        )
         if plan["workload"] in TRANSITION_WORKLOADS:
             transitions, _ = named_perf_transitions(
                 raw, pid, expected_marker_uuid,
-                expected_count=plan["action_count"],
+                expected_count=transition_marker_count(
+                    plan["workload"], plan["action_count"]
+                ),
                 workload=plan["workload"],
             )
             page_markers = {
@@ -1500,12 +1601,10 @@ def inapp_record(
             }
         else:
             page_markers = named_page_intervals(
-                raw, pid, expected_marker_uuid, page
+                raw, pid, expected_marker_uuid, page,
+                gesture_windows=gesture_windows,
             )
         perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
-        receipt = named_perf_receipt(
-            raw, pid, expected_marker_uuid, page, plan
-        )
         conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
         loading = (
             named_suggestions_loading_metrics(

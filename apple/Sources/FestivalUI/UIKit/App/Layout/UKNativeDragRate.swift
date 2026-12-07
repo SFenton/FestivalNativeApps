@@ -170,11 +170,13 @@ private final class UKPassiveNativeDragRatePreference {
                         self.observedDrag?.finish(scrollView: list, completed: false)
                         self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
                     case .ended:
-                        // UIKit reports willEndDragging after this state change; close a release it never reports.
+                        // UIKit normally reports willEndDragging, but compositional collection
+                        // pans can end without the delegate callback. The pan end still proves
+                        // contact completion; retain coast as unobserved in that case.
                         if let drag = self.observedDrag {
                             DispatchQueue.main.async { [weak self, weak list] in
                                 guard let self, self.observedDrag === drag else { return }
-                                drag.finish(scrollView: list, completed: false)
+                                drag.finish(scrollView: list, completed: true)
                                 self.observedDrag = nil
                             }
                         }

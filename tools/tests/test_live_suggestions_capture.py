@@ -54,7 +54,19 @@ class ReportTests(unittest.TestCase):
             page="songs-sort",
             control="fst.songs.sort.direction.descending",
         )
-        self.assertEqual(toggle["action_count"], 12)
+        self.assertEqual(toggle["action_count"], 48)
+        self.assertEqual(
+            capture.transition_marker_count(
+                toggle["workload"], toggle["action_count"]
+            ),
+            48,
+        )
+        self.assertEqual(
+            capture.transition_marker_count(
+                sheet["workload"], sheet["action_count"]
+            ),
+            20,
+        )
         self.assertEqual(
             toggle["control"], "fst.songs.sort.direction.descending"
         )
@@ -1148,6 +1160,23 @@ class MarkerTests(unittest.TestCase):
         )
 
         self.assertEqual(parsed["contacts"][0]["travel"], 180)
+        self.assertEqual(parsed["coasts"], [])
+
+    def test_missing_contact_is_attributed_to_its_gesture_not_list_position(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        parsed = capture.named_page_intervals(
+            self.page_export(image, coast=False),
+            12,
+            image,
+            "suggestions",
+            gesture_windows={
+                1: {"start_ns": 9, "end_ns": 21},
+                2: {"start_ns": 30, "end_ns": 40},
+            },
+        )
+
+        self.assertEqual(parsed["contacts"][0]["index"], 1)
+        self.assertEqual(parsed["missing_contact_gestures"], [2])
         self.assertEqual(parsed["coasts"], [])
 
     def test_shared_coast_boundary_is_attributed_by_signpost_identity(self):

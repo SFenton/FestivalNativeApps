@@ -714,20 +714,30 @@ private final class UKPerfTouchRun {
             toggleControl = control
         }
         var conditions: [UKPerfTouchCondition] = []
-        for index in 1...plan.actionCount {
-            let condition = UKPerfTouchCondition.current(in: root)
-            UKPerfTouchTrace.transitionBegan(
-                kind: plan.workload.rawValue, index: index, condition: condition
-            )
-            conditions.append(condition)
-            do {
-                switch plan.workload {
-                case .sheetCycle:
+        var transitionIndex = 0
+        for _ in 1...plan.actionCount {
+            switch plan.workload {
+            case .sheetCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
                     try await page.open(on: root)
                     let scroll = try await readyScroll()
-                    try await settleTransition(of: scroll, on: root)
+                    try await settlePresentationTransition(of: scroll, on: root)
+                }
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
                     try await dismissPresentation(on: root)
-                case .subpageCycle:
+                }
+            case .subpageCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
                     guard case let .sheet(.songsFilterSubpage(identifier)) = page.destination
                     else {
                         preconditionFailure(
@@ -737,8 +747,19 @@ private final class UKPerfTouchRun {
                     try page.pushSongsFilterSubpage(identifier, on: root)
                     let scroll = try await readyScroll()
                     try await settleSubpageTransition(of: scroll)
+                }
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
                     try await popSubpage(on: root)
-                case .toggleCycle:
+                }
+            case .toggleCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
                     guard let toggleControl else {
                         preconditionFailure("toggle-cycle did not resolve its control")
                     }
@@ -748,23 +769,16 @@ private final class UKPerfTouchRun {
                     } else {
                         toggleControl.sendActions(for: .primaryActionTriggered)
                     }
-                case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
-                    preconditionFailure("transition branch received a gesture workload")
+                    await waitForVisualAnimations(in: toggleControl)
                 }
-                if plan.workload != .subpageCycle {
-                    try await Task.sleep(for: .seconds(plan.settleDuration))
-                }
-                await UKPerfNextFrame.wait()
-                UKPerfTouchTrace.transitionEnded(
-                    kind: plan.workload.rawValue, index: index
-                )
-            } catch {
-                UKPerfTouchTrace.transitionEnded(
-                    kind: plan.workload.rawValue, index: index
-                )
-                throw error
+            case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
+                preconditionFailure("transition branch received a gesture workload")
             }
+            try await Task.sleep(for: .seconds(plan.settleDuration))
         }
+        precondition(
+            transitionIndex == plan.actionCount * plan.workload.transitionWindowsPerAction
+        )
         if plan.workload == .toggleCycle || plan.workload == .subpageCycle {
             root.presentedViewController?.dismiss(animated: true)
         }
@@ -778,7 +792,52 @@ private final class UKPerfTouchRun {
         )
     }
 
-    private func settleTransition(of scroll: UIScrollView, on root: UKRootViewController) async throws {
+    private func performTransition(
+        index: Int,
+        on root: UKRootViewController,
+        conditions: inout [UKPerfTouchCondition],
+        action: () async throws -> Void
+    ) async throws {
+        let condition = UKPerfTouchCondition.current(in: root)
+        conditions.append(condition)
+        UKPerfTouchTrace.transitionBegan(
+            kind: plan.workload.rawValue, index: index, condition: condition
+        )
+        do {
+            try await action()
+            await UKPerfNextFrame.wait()
+            UKPerfTouchTrace.transitionEnded(
+                kind: plan.workload.rawValue, index: index
+            )
+        } catch {
+            UKPerfTouchTrace.transitionEnded(
+                kind: plan.workload.rawValue, index: index
+            )
+            throw error
+        }
+    }
+
+    private func waitForVisualAnimations(in view: UIView) async {
+        let deadline = CACurrentMediaTime() + 1.5
+        var stableFrames = 0
+        repeat {
+            await UKPerfNextFrame.wait()
+            if Self.hasActiveAnimations(in: view.layer) {
+                stableFrames = 0
+            } else {
+                stableFrames += 1
+            }
+        } while stableFrames < 2 && CACurrentMediaTime() < deadline
+    }
+
+    private static func hasActiveAnimations(in layer: CALayer) -> Bool {
+        if layer.animationKeys?.isEmpty == false { return true }
+        return (layer.sublayers ?? []).contains(where: hasActiveAnimations)
+    }
+
+    private func settlePresentationTransition(
+        of scroll: UIScrollView, on root: UKRootViewController
+    ) async throws {
         if let coordinator = root.presentedViewController?.transitionCoordinator {
             await withCheckedContinuation { continuation in
                 coordinator.animate(alongsideTransition: nil) { _ in
@@ -787,7 +846,6 @@ private final class UKPerfTouchRun {
             }
         }
         scroll.layoutIfNeeded()
-        try await Task.sleep(for: .seconds(plan.settleDuration))
     }
 
     private func dismissPresentation(on root: UKRootViewController) async throws {
@@ -812,7 +870,6 @@ private final class UKPerfTouchRun {
             }
         }
         scroll.layoutIfNeeded()
-        try await Task.sleep(for: .seconds(plan.settleDuration))
     }
 
     private func popSubpage(on root: UKRootViewController) async throws {
@@ -901,6 +958,18 @@ private final class UKPerfTouchRun {
                 modeledCoastDistance: modeledCoastDistance
             )
             : contactTravel
+        if plan.workload.isDeep,
+           !page.canExtendContent(for: scroll),
+           !UKPerfTouchRangePolicy.supportsDeepPlan(
+               minimumOffset: range.minimum,
+               maximumOffset: range.maximum,
+               requiredTravel: required
+           ) {
+            throw UKPerfTouchNotApplicable(
+                page: page.observedPage.rawValue,
+                reason: .deepFlickRangeInsufficient
+            )
+        }
         var offset = scroll.contentOffset.y
         var needsReset = UKPerfTouchRangePolicy.remaining(
             offset: offset,
@@ -1487,8 +1556,10 @@ private final class UKPerfTouchInjector {
         call(touch, timestampSelector, timestamp, as: Timestamp.self)
         call(touch, phaseSelector, phase.rawValue, as: Phase.self)
         call(touch, windowSelector, window, as: Object.self)
-        let view = window.hitTest(point, with: event) ?? window
-        call(touch, viewSelector, view, as: Object.self)
+        if phase == .began {
+            let view = window.hitTest(point, with: event) ?? window
+            call(touch, viewSelector, view, as: Object.self)
+        }
         call(touch, firstTouchSelector, ObjCBool(phase == .began), as: BoolValue.self)
 
         let bounds = window.screen.bounds
@@ -1865,12 +1936,12 @@ enum UKPerfTouchTrace {
         os_signpost(
             .event, log: log, name: "PerfDriverNotApplicable",
             "page=%{public}d reason=%{public}d guidance=%{public}d",
-            page, reason.rawValue, Int32(1)
+            page, reason.rawValue, reason.guidanceCode
         )
         write(
             "FST_PERF_DRIVER_NOT_APPLICABLE page=\(page) "
                 + "reason=\(reason.name) "
-                + "guidance=measure-at-ax3-and-gate-transitions-at-default-size"
+                + "guidance=\(reason.guidance)"
         )
     }
 
@@ -2021,11 +2092,26 @@ private struct UKPerfTouchError: Error, CustomStringConvertible {
 private struct UKPerfTouchNotApplicable: Error {
     enum Reason: Int32 {
         case sheetFitsNoScrollRange = 1
+        case deepFlickRangeInsufficient = 2
 
         var name: String {
             switch self {
             case .sheetFitsNoScrollRange: "sheet-fits-no-scroll-range"
+            case .deepFlickRangeInsufficient: "deep-flicks-range-insufficient"
             }
+        }
+
+        var guidance: String {
+            switch self {
+            case .sheetFitsNoScrollRange:
+                "measure-at-ax3-and-gate-transitions-at-default-size"
+            case .deepFlickRangeInsufficient:
+                "use-sized-scroll-plan-or-transition-workload"
+            }
+        }
+
+        var guidanceCode: Int32 {
+            rawValue
         }
     }
 

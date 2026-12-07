@@ -43,17 +43,20 @@ struct UKPerfTouchPlanTests {
         #expect(sheet.workload == .sheetCycle)
         #expect(sheet.actionCount == 10 && sheet.gestures.isEmpty)
         #expect(sheet.settleDuration == 0.35)
+        #expect(sheet.workload.transitionWindowsPerAction == 2)
 
         let toggle = try UKPerfTouchPlan.decode(Data(
             """
             {
               "workload": "toggle-cycle",
-              "action_count": 12,
+              "action_count": 48,
               "control": "fst.songs.sort.direction.descending"
             }
             """.utf8
         ))
         #expect(toggle.control == "fst.songs.sort.direction.descending")
+        #expect(toggle.actionCount == 48)
+        #expect(toggle.workload.transitionWindowsPerAction == 1)
 
         let subpage = try UKPerfTouchPlan.decode(Data(
             """
@@ -67,6 +70,7 @@ struct UKPerfTouchPlanTests {
         #expect(subpage.workload == .subpageCycle)
         #expect(subpage.actionCount == 10 && subpage.gestures.isEmpty)
         #expect(subpage.control == nil)
+        #expect(subpage.workload.transitionWindowsPerAction == 2)
 
         #expect(throws: DecodingError.self) {
             try UKPerfTouchPlan.decode(Data(
@@ -599,6 +603,24 @@ struct UKPerfTouchPlanTests {
         #expect(withEstimate == 2_779)
         #expect(withoutEstimate == 1_464)
         #expect(UKPerfTouchRangePolicy.fallbackViewportAllowance == 1)
+    }
+
+    @Test func shortFiniteDeepRangeIsExplicitlyUnsupported() {
+        #expect(!UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: -116,
+            maximumOffset: 427,
+            requiredTravel: 1_296
+        ))
+        #expect(UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: -116,
+            maximumOffset: 1_180,
+            requiredTravel: 1_296
+        ))
+        #expect(!UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: 0,
+            maximumOffset: 1_000,
+            requiredTravel: .nan
+        ))
     }
 
     @Test func deepRangeWaitResetsFinitePagesInBothDirections() {

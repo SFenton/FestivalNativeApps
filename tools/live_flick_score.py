@@ -1994,6 +1994,47 @@ def _score(directory: Path) -> dict:
     gestures = receipt["gestures"]
     if not gestures:
         return _score_transitions(Path(directory), page)
+    marker_document = _read_json(directory, "page-markers.json")
+    missing_contacts = (
+        marker_document.get("missing_contact_gestures")
+        if isinstance(marker_document, dict)
+        else None
+    )
+    if missing_contacts is not None:
+        if (
+            not isinstance(missing_contacts, list)
+            or not missing_contacts
+            or len(set(missing_contacts)) != len(missing_contacts)
+            or any(
+                not _integer(index)
+                or index < 1
+                or index > len(gestures)
+                for index in missing_contacts
+            )
+        ):
+            raise EvidenceError("invalid-missing-contact-markers")
+        return {
+            "status": "inconclusive",
+            "page": page,
+            "page_code": page_code,
+            "gesture_count": len(gestures),
+            "gestures": [],
+            "pooled": {},
+            "issues": [
+                f"gesture-produced-no-drag:{index}"
+                for index in sorted(missing_contacts)
+            ],
+            "missing_contact_gestures": sorted(missing_contacts),
+            "slow_interval_evidence": {
+                "display_swap": "not-applicable",
+                "commit_signposts": "available",
+                "move_start": "not-applicable",
+            },
+            "assumptions": [
+                "a receipt gesture without a shared-page contact cannot be graded",
+                "missing gesture contacts are attributed by signpost time, never by list index",
+            ],
+        }
     (
         contacts,
         coasts,
@@ -2756,15 +2797,31 @@ def driver_terminal_score(page: str | None, outcome: dict) -> dict:
                 "a driver failure takes precedence over an unmatched transition interval",
             ],
         }
+    not_applicable = {
+        (
+            "sheet-fits-no-scroll-range",
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+        ): (
+            "the populated topmost sheet remained laid out with no vertical range",
+            "this result does not invent an AX3 capture path or alter cadence gates",
+        ),
+        (
+            "deep-flicks-range-insufficient",
+            "use-sized-scroll-plan-or-transition-workload",
+        ): (
+            "the finite scroll range cannot contain the modeled deep-flick contact and coast",
+            "a short-range scroll plan or transition workload is required; no drag was injected",
+        ),
+    }
+    terminal_key = (outcome.get("reason"), outcome.get("guidance"))
     if (
         kind != "not-applicable"
-        or outcome.get("reason") != "sheet-fits-no-scroll-range"
-        or outcome.get("guidance")
-        != "measure-at-ax3-and-gate-transitions-at-default-size"
+        or terminal_key not in not_applicable
         or not _integer(outcome.get("page"))
         or outcome["page"] != PAGES.index(native_page) + 1
     ):
         raise EvidenceError("invalid-driver-not-applicable")
+    assumptions = not_applicable[terminal_key]
     return {
         "status": "not-applicable",
         "page": native_page,
@@ -2772,17 +2829,14 @@ def driver_terminal_score(page: str | None, outcome: dict) -> dict:
         "gesture_count": 0,
         "gestures": [],
         "pooled": {},
-        "issues": ["sheet-fits-no-scroll-range"],
-        "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+        "issues": [terminal_key[0]],
+        "guidance": terminal_key[1],
         "slow_interval_evidence": {
             "display_swap": "not-applicable",
             "commit_signposts": "not-applicable",
             "move_start": "not-applicable",
         },
-        "assumptions": [
-            "the populated topmost sheet remained laid out with no vertical range",
-            "this result does not invent an AX3 capture path or alter cadence gates",
-        ],
+        "assumptions": list(assumptions),
     }
 
 
