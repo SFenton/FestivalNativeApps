@@ -924,6 +924,12 @@ class MockServiceTests(unittest.TestCase):
             self.assertEqual(len(json.load(response)["results"]), 1)
         with urlopen(self.base + "/api/account/search?q=missing&limit=10") as response:
             self.assertEqual(json.load(response), {"results": []})
+        with urlopen(self.base + "/api/account/search?q=ab&limit=10") as response:
+            players = json.load(response)["results"]
+        self.assertEqual(len(players), 10)
+        self.assertTrue(all(player["accountId"].startswith("fixture-rival-scroll-")
+                            for player in players))
+        self.assertTrue(all(len(player["displayName"]) > 80 for player in players))
         with urlopen(self.base + "/api/account/search?q=C%2B%2B&limit=10") as response:
             self.assertEqual(
                 [player["accountId"] for player in json.load(response)["results"]],
