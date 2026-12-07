@@ -29,6 +29,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let scroll = UIScrollView()
     private let column = UIStackView()
     private var contentLayout: UKFormContentLayout?
+    private var settledWidth: CGFloat = 0
     private let formHolder = UIView()
     private let formPanes = UKHingeColumnsView()
     private var library: UKFeedbackPhotoLibrary?
@@ -184,7 +185,11 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         if formPanes.showsTrailingContent, photoLibraryPlacement == .presented { showLibrary(false) }
         formPanes.setNeedsLayout()
         if mediaHint.text != mediaDetail { mediaHint.text = mediaDetail }
-        if UKSettingsScrollPage.remeasureLabels(in: scroll) { scroll.setNeedsLayout() }
+        let width = scroll.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if UKSettingsScrollPage.settleWrappedText(in: scroll) { scroll.setNeedsLayout() }
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {

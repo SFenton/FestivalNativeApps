@@ -73,6 +73,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     /// The context the page was created in.
     let context: UKContext
 
+    private var settledWidth: CGFloat = 0
     var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the page.
@@ -107,6 +108,11 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
         ])
         Self.install(column, in: scrollView, side: 16, top: 8, bottom: 32)
         ukRegisterScrollReflow(scrollView, source: self)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKSettingsScrollPage, _) in
+            self.settledWidth = 0
+            self.column.setNeedsLayout()
+            self.scrollView.setNeedsLayout()
+        }
     }
 
     /// Places `content` in `scrollView` as one centred column: `side` from each edge, at most
@@ -147,12 +153,29 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Wrapped text measures at the width the column settled on: lay out again when it moves.
-        if Self.remeasureLabels(in: column) {
-            column.setNeedsLayout()
-            scrollView.setNeedsLayout()
+        let width = scrollView.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if Self.settleWrappedText(in: scrollView) { scrollView.setNeedsLayout() }
         }
         scrollView.ukScrollReflowLayoutDidFinish()
+    }
+
+    /// Lays out `root`, gives wrapping labels their settled width and lays out again (at most two passes).
+    ///
+    /// - Parameter root: The view tree containing wrapping labels.
+    /// - Returns: Whether any label height changed.
+    @discardableResult
+    static func settleWrappedText(in root: UIView) -> Bool {
+        var changed = false
+        for _ in 0..<2 {
+            root.layoutIfNeeded()
+            guard remeasureLabels(in: root) else { break }
+            changed = true
+            root.setNeedsLayout()
+        }
+        if changed { root.layoutIfNeeded() }
+        return changed
     }
 
     /// Gives every wrapping label the width it was laid out at as its wrap width, so its height
@@ -161,7 +184,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     /// - Parameter view: The root to walk.
     /// - Returns: Whether any label changed.
     @discardableResult
-    static func remeasureLabels(in view: UIView) -> Bool {
+    private static func remeasureLabels(in view: UIView) -> Bool {
         var changed = false
         if let label = view as? UILabel, label.numberOfLines != 1, label.bounds.width > 0,
            abs(label.preferredMaxLayoutWidth - label.bounds.width) > 0.5 {
@@ -179,6 +202,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     func setCards(_ views: [UIView]) {
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         views.forEach(column.addArrangedSubview)
+        settledWidth = 0
     }
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {

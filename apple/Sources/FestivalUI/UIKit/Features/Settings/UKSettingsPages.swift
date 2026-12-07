@@ -136,6 +136,7 @@ final class UKPrivacyPolicyViewController:
     private lazy var content = UKPrivacyPolicyContent.make(policy: policy, includeSections: false)
     private var nextSection = 0
     private var opening: Task<Void, Never>?
+    private var settledWidth: CGFloat = 0
     var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the page.
@@ -184,7 +185,11 @@ final class UKPrivacyPolicyViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if UKSettingsScrollPage.remeasureLabels(in: scrollView) { scrollView.setNeedsLayout() }
+        let width = scrollView.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if UKSettingsScrollPage.settleWrappedText(in: scrollView) { scrollView.setNeedsLayout() }
+        }
         scrollView.ukScrollReflowLayoutDidFinish()
     }
 
