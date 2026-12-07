@@ -207,16 +207,21 @@ final class UKObservedPageDrag {
         finished = true
         var valid: Int32 = 0
         var delta: CGFloat = 0
+        if let scrollView, scrollView === originalView {
+            let raw = scrollView.contentOffset.y - initialOffset
+            if raw.isFinite, abs(raw) < CGFloat(Int32.max) {
+                delta = raw
+            }
+        }
         if completed, let scrollView, scrollView === originalView, scrollView.window === originalWindow,
            let (controller, endPage, endRange) = Self.eligibility(scrollView), controller === originalController,
            endPage == page, scrollView.bounds.size == viewport,
            Self.provesTravel(from: initialOffset, to: scrollView.contentOffset.y, was: range, now: endRange) {
             valid = 1
-            delta = scrollView.contentOffset.y - initialOffset
         }
         os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
                     "route=%{public}d completed=%{public}d travel=%{public}d",
-                    page.rawValue, valid, valid == 1 ? Int32(delta.rounded()) : 0)
+                   page.rawValue, valid, Int32(delta.rounded()))
     }
 
     /// Self-sizing can refine an offscreen bottom by a few points. Neither measured offset may have been clamped.
