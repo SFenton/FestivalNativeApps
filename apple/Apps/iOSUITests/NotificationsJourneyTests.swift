@@ -56,9 +56,12 @@ final class NotificationsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_LIVE_PUBLICATION_UPDATES"] = liveUpdates ? "1" : "0"
         app.launch()
         defer { app.terminate() }
-        let bell = app.buttons["fst.shell.notifications"].firstMatch
-        XCTAssertTrue(bell.waitForExistence(timeout: FestivalApp.budget(15)))
-        XCTAssertTrue(bell.wait(for: \.label, toEqual: "Notifications, 1 unread", timeout: FestivalApp.budget(15)))
+        let account = app.buttons["fst.shell.profile"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(account.wait(
+            for: \.label, toEqual: "Profile: Notifications Fixture, 1 unread notifications",
+            timeout: FestivalApp.budget(15)
+        ))
 
         if !liveUpdates {
             // Pressing Home on Duo can leave the scene live in the app switcher.
@@ -72,11 +75,14 @@ final class NotificationsJourneyTests: XCTestCase {
         try await SongsUITestSupport.advanceFixturePublication(port: port)
         if !liveUpdates { app.activate() }
 
-        XCTAssertTrue(bell.wait(for: \.label, toEqual: "Notifications, 2 unread", timeout: FestivalApp.budget(45)))
-        XCTAssertTrue(FestivalApp.isAllowedBellValue(bell.value, label: bell.label))
-        XCTAssertTrue(bell.isHittable)
+        XCTAssertTrue(account.wait(
+            for: \.label, toEqual: "Profile: Notifications Fixture, 2 unread notifications",
+            timeout: FestivalApp.budget(45)
+        ))
+        XCTAssertTrue(FestivalApp.isAllowedBadgeValue(account.value, label: account.label))
+        XCTAssertTrue(account.isHittable)
         XCTAssertFalse(app.buttons["fst.notifications.close"].exists, "The count updates before opening the sheet")
-        bell.tap()
+        ShellUITestSupport.openNotifications(in: app)
         let first = app.buttons["fst.notifications.row.fixture-notif-1"]
         let second = app.buttons["fst.notifications.row.fixture-notif-2"]
         XCTAssertTrue(first.waitForExistence(timeout: FestivalApp.budget(15)))
@@ -92,15 +98,15 @@ final class NotificationsJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        let bell = app.buttons["fst.shell.notifications"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 15))
+        let account = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(account.waitForExistence(timeout: 15))
         XCTAssertEqual(
-            bell.label, "Notifications, 2 unread",
+            account.label, "Profile: Fixture Player 1, 2 unread notifications",
             "Two unseen fixture notifications must be announced with their count"
         )
         let songsRow = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(songsRow.waitForExistence(timeout: 15), "Songs is the page under the sheet")
-        bell.tap()
+        ShellUITestSupport.openNotifications(in: app)
         let sheetBar = app.navigationBars["Notifications"]
         XCTAssertTrue(sheetBar.waitForExistence(timeout: 15))
         let rankRow = app.buttons["fst.notifications.row.fixture-notif-1"]
@@ -120,7 +126,73 @@ final class NotificationsJourneyTests: XCTestCase {
         back.tap()
         XCTAssertTrue(songsRow.waitForExistence(timeout: 10), "Back returns to Songs")
         XCTAssertFalse(app.navigationBars["Notifications"].exists, "Back does not reopen the sheet")
-        XCTAssertEqual(bell.label, "Notifications", "Opening a row and closing the sheet marks rows seen")
+        XCTAssertEqual(
+            account.label, "Profile: Fixture Player 1",
+            "Opening a row and closing the sheet marks rows seen"
+        )
+    }
+
+    /// Opening and scrolling the sheet decrements the badge live at scroll-idle.
+    /// PLAN section 4 S2 keeps the bell separate on the Duo vertical bar.
+    @MainActor
+    func testBadgeDecrementsAsRowsAreSeen() throws {
+        continueAfterFailure = false
+        let app = fixtureApp(profile: "fixture-notify-many:Notify Many")
+        app.launch()
+        defer { app.terminate() }
+        let account = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(15)))
+        let bell = app.buttons["fst.shell.notifications"]
+        let separateBell = bell.exists
+        if (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            XCTAssertTrue(separateBell, "Duo keeps separate Notifications and Profile controls")
+        }
+        let badge = separateBell ? bell : account
+        let initialLabel = separateBell
+            ? "Notifications, 24 unread" : "Profile: Notify Many, 24 unread notifications"
+        let clearedLabel = separateBell ? "Notifications" : "Profile: Notify Many"
+        XCTAssertTrue(badge.wait(
+            for: \.label, toEqual: initialLabel,
+            timeout: FestivalApp.budget(15)
+        ))
+        if separateBell {
+            XCTAssertEqual(account.label, "Profile: Notify Many")
+        }
+        ShellUITestSupport.openNotifications(in: app)
+        let list = app.collectionViews["fst.notifications.list"]
+        XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(15)))
+
+        Thread.sleep(forTimeInterval: 1)
+        let firstObserved = unreadCount(from: badge.label)
+        XCTAssertNotNil(firstObserved)
+        XCTAssertGreaterThan(try XCTUnwrap(firstObserved), 0)
+        XCTAssertLessThan(try XCTUnwrap(firstObserved), 24)
+        XCTAssertTrue(
+            app.staticTexts["New"].exists,
+            "Rows keep their New grouping while the open sheet decrements the badge"
+        )
+
+        list.swipeUp()
+        list.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        let afterScroll = unreadCount(from: badge.label)
+        XCTAssertNotNil(afterScroll)
+        XCTAssertLessThan(
+            try XCTUnwrap(afterScroll), try XCTUnwrap(firstObserved),
+            "An idle scroll flush observes another visible batch"
+        )
+
+        app.buttons["fst.notifications.close"].tap()
+        XCTAssertTrue(badge.wait(
+            for: \.label, toEqual: clearedLabel,
+            timeout: FestivalApp.budget(10)
+        ))
+    }
+
+    private func unreadCount(from label: String) -> Int? {
+        guard let comma = label.firstIndex(of: ","),
+              let unread = label.range(of: " unread") else { return 0 }
+        return Int(label[label.index(after: comma)..<unread.lowerBound].trimmingCharacters(in: .whitespaces))
     }
 
     /// Dismissal marks the rows seen. Reopening an entirely read feed still shows both
@@ -130,15 +202,15 @@ final class NotificationsJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        let bell = app.buttons["fst.shell.notifications"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 15))
-        XCTAssertEqual(bell.label, "Notifications, 2 unread")
+        let account = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(account.waitForExistence(timeout: 15))
+        XCTAssertEqual(account.label, "Profile: Fixture Player 1, 2 unread notifications")
         // Empty, or on iOS 27 only the system badge's own phrase for this count (#678).
         XCTAssertTrue(
-            FestivalApp.isAllowedBellValue(bell.value, label: bell.label),
-            "The system badge's count must not be read twice (label already has it): '\(String(describing: bell.value))'"
+            FestivalApp.isAllowedBadgeValue(account.value, label: account.label),
+            "The system badge's count must not be read twice (label already has it): '\(String(describing: account.value))'"
         )
-        bell.tap()
+        ShellUITestSupport.openNotifications(in: app)
         XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 15))
         let unreadRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.notifications.row."))
         XCTAssertTrue(unreadRows.firstMatch.waitForExistence(timeout: 10))
@@ -146,13 +218,15 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["New"].firstMatch.exists, "Preparing the first viewport must not mark the feed seen")
         XCTAssertFalse(app.staticTexts["Older"].firstMatch.exists)
         app.buttons["fst.notifications.close"].tap()
-        XCTAssertTrue(bell.waitForExistence(timeout: 10))
-        XCTAssertEqual(bell.label, "Notifications", "Viewing the sheet must mark rows seen")
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
         XCTAssertEqual(
-            bell.value as? String ?? "", "",
+            account.label, "Profile: Fixture Player 1", "Viewing the sheet must mark rows seen"
+        )
+        XCTAssertEqual(
+            account.value as? String ?? "", "",
             "A cleared badge must not leave a stale count for VoiceOver"
         )
-        bell.tap()
+        ShellUITestSupport.openNotifications(in: app)
         let first = app.buttons["fst.notifications.row.fixture-notif-1"]
         let second = app.buttons["fst.notifications.row.fixture-notif-2"]
         XCTAssertTrue(first.waitForExistence(timeout: 15))
@@ -169,7 +243,7 @@ final class NotificationsJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp(profile: "fixture-notify-aggregate:Notifications Fixture")
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let aggregate = app.buttons["fst.notifications.row.fixture-notif-2"]
         XCTAssertTrue(aggregate.waitForExistence(timeout: 15))
         XCTAssertTrue(aggregate.label.contains("total score increased to 1,500 points"), aggregate.label)
@@ -192,7 +266,7 @@ final class NotificationsJourneyTests: XCTestCase {
         let rowID = "fst.notifications.row.fixture-notify-multi-1"
         func openRow() -> XCUIElement {
             app.launch()
-            ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+            ShellUITestSupport.openNotifications(in: app)
             let row = app.buttons[rowID]
             XCTAssertTrue(row.waitForExistence(timeout: 15))
             XCTAssertTrue(app.staticTexts["New"].exists)
@@ -228,7 +302,7 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let first = app.buttons["fst.notifications.row.fixture-notif-1"]
         let second = app.buttons["fst.notifications.row.fixture-notif-2"]
         XCTAssertTrue(first.waitForExistence(timeout: 15))
@@ -263,7 +337,7 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let window = app.windows.firstMatch
         XCTAssertEqual(window.frame.size, CGSize(width: 466, height: 678), "Expected the cover viewport")
         let full = app.buttons["fst.notifications.row.fixture-notify-multi-1"]
@@ -321,7 +395,7 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let row = app.buttons["fst.notifications.row.fixture-notif-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         XCTAssertTrue(row.isHittable)
@@ -351,7 +425,7 @@ final class NotificationsJourneyTests: XCTestCase {
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
         ]
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let row = app.buttons["fst.notifications.row.fixture-notif-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons.matching(identifier: row.identifier).count, 1)
@@ -380,7 +454,7 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let row = app.buttons["fst.notifications.row.fixture-notif-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         XCTAssertTrue(row.isHittable)
@@ -422,7 +496,7 @@ final class NotificationsJourneyTests: XCTestCase {
         for (account, phrase) in cases {
             let app = fixtureApp(profile: "\(account):Notifications Fixture")
             app.launch()
-            ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+            ShellUITestSupport.openNotifications(in: app)
             let explanation = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", phrase)).firstMatch
             XCTAssertTrue(explanation.waitForExistence(timeout: 15))
             let empty = app.descendants(matching: .any)["fst.notifications.empty"].firstMatch
@@ -457,7 +531,7 @@ final class NotificationsJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp(profile: "fixture-notify-rankings:Notifications Fixture")
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let row = app.buttons["fst.notifications.row.fixture-notify-rankings-1"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         XCTAssertTrue(row.label.contains("Total Score Rank"), row.label)
@@ -481,7 +555,7 @@ final class NotificationsJourneyTests: XCTestCase {
         try await setNotificationFixturePhase("hold")
         let app = fixtureApp(profile: "fixture-notify-retry:Notifications Fixture")
         app.launch()
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let loading = app.descendants(matching: .any)["Loading Notifications"].firstMatch
         XCTAssertTrue(loading.waitForExistence(timeout: 10))
         try await setNotificationFixturePhase("fail")

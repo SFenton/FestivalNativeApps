@@ -299,22 +299,18 @@ final class ShellJourneyTests: XCTestCase {
 
     // MARK: - Trailing capsule order
 
-    /// With a profile selected, the bell sits left of the avatar in the trailing
-    /// capsule (avatar rightmost), per the toolbar order rule in
-    /// `.agents/controls/app-navigation/ios.md`.
+    /// The standard phone tab bar carries the unread badge on its one avatar.
     @MainActor
-    func testBellSitsLeftOfAvatarInTrailingCapsule() throws {
+    func testSelectedAvatarIsTheOnlyAccountItem() throws {
         continueAfterFailure = false
         let app = fixtureApp(profile: true)
         app.launch()
-        let bell = app.buttons["fst.shell.notifications"]
         let avatar = app.buttons["fst.shell.profile"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 15))
         XCTAssertTrue(avatar.waitForExistence(timeout: 10))
-        XCTAssertLessThan(
-            bell.frame.minX, avatar.frame.minX,
-            "The profile avatar must stay rightmost of the shared trailing capsule"
-        )
+        XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
+        XCTAssertEqual(avatar.label, "Profile: Fixture Player 1, 2 unread notifications")
+        XCTAssertGreaterThanOrEqual(avatar.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(avatar.frame.height, 43.5)
     }
 
     /// The folded Duo keeps Back/Hamburger, the unread bell and selected identity on the

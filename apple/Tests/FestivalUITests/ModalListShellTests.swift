@@ -9,11 +9,15 @@ struct ModalListShellTests {
     private final class ListFixture: UKModalListViewController {
         let rows: [UIView]
         let titled: Bool
+        let footer: String?
         var navRow: UIView?
         var destination: UKModalSubpage?
         var refreshCount = 0
 
-        init(rows: Int = 12, titled: Bool = true, navigates: Bool = false) {
+        init(
+            rows: Int = 12, titled: Bool = true, navigates: Bool = false,
+            footer: String? = nil
+        ) {
             self.rows = (0..<rows).map { index in
                 let label = UKLabel("Row \(index)")
                 label.heightAnchor.constraint(equalToConstant: 52).isActive = true
@@ -21,6 +25,7 @@ struct ModalListShellTests {
                 return label
             }
             self.titled = titled
+            self.footer = footer
             super.init(nibName: nil, bundle: nil)
             if navigates {
                 destination = UKModalSubpage { page in
@@ -44,7 +49,8 @@ struct ModalListShellTests {
             }
             addSection(
                 titled ? "Section" : nil,
-                identifier: titled ? "fst.modal.section" : nil, rows: content
+                identifier: titled ? "fst.modal.section" : nil,
+                rows: content, footer: footer
             )
         }
 
@@ -115,6 +121,33 @@ struct ModalListShellTests {
         #expect(header.accessibilityTraits.contains(.staticText))
         #expect(header.accessibilityLabel == "Details")
         #expect(header.accessibilityIdentifier == "fst.modal.header")
+    }
+
+    @Test("Modal headings and footers align with the row content")
+    func headingAndFooterAlignWithRowContent() throws {
+        let fixture = ListFixture(rows: 1, footer: "Supporting footer text")
+        let window = host(fixture, width: 402, height: 280)
+        defer { window.isHidden = true }
+        fixture.collection.layoutIfNeeded()
+
+        let row = try #require(fixture.rows.first)
+        let rowFrame = row.convert(row.bounds, to: fixture.collection)
+        let header = try #require(fixture.collection.visibleSupplementaryViews(
+            ofKind: UICollectionView.elementKindSectionHeader
+        ).first)
+        let heading = try #require(descendants(of: UKLabel.self, in: header)
+            .first { $0.text == "Section" })
+        let footer = try #require(fixture.collection.visibleSupplementaryViews(
+            ofKind: UICollectionView.elementKindSectionFooter
+        ).first)
+        let footerLabel = try #require(descendants(of: UKLabel.self, in: footer)
+            .first { $0.text == "Supporting footer text" })
+
+        let headingFrame = heading.convert(heading.bounds, to: fixture.collection)
+        let footerFrame = footerLabel.convert(footerLabel.bounds, to: fixture.collection)
+        #expect(abs(headingFrame.minX - rowFrame.minX) <= 0.5)
+        #expect(abs(footerFrame.minX - rowFrame.minX) <= 0.5)
+        #expect(abs(rowFrame.minX - 36) <= 0.5)
     }
 
     @Test("A modal header's icon scales with its heading text")
@@ -341,8 +374,10 @@ struct ModalListShellTests {
         }
     }
 
-    private func host(_ controller: UIViewController, height: CGFloat = 500) -> UIWindow {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: height))
+    private func host(
+        _ controller: UIViewController, width: CGFloat = 390, height: CGFloat = 500
+    ) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.setNeedsLayout()

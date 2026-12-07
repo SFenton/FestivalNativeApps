@@ -11,7 +11,7 @@ import UIKit
 /// the control whose detail is open in the split on screen (``UKSplitSelection``), as a
 /// list keeps its selected row: at AX5 the narrower reflow otherwise pushed Song Detail's
 /// selected band link thousands of points below the viewport (#710).
-final class UKControlScrollView: UIScrollView {
+final class UKControlScrollView: UKScrollView {
     private var laidOutWidth: CGFloat = 0
     private var revealUntil: Date?
 

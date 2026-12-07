@@ -13,8 +13,12 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.placeholder = "Filter Songs"
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.overrideUserInterfaceStyle = .dark
-        searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
-        searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
+        let field = searchController.searchBar.searchTextField
+        UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
+        field.textColor = BrandUIColors.textPrimary
+        field.leftView?.tintColor = BrandUIColors.textPrimary
+        field.accessibilityIdentifier = "fst.songs.filter-field"
+        field.accessibilityLabel = "Filter Songs"
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true
@@ -166,7 +170,7 @@ extension UKSongsViewController {
                 content = empty
             } else {
                 stack.addArrangedSubview(empty)
-                let scroll = UIScrollView()
+                let scroll = UKScrollView()
                 stack.translatesAutoresizingMaskIntoConstraints = false
                 scroll.addSubview(stack)
                 NSLayoutConstraint.activate([
@@ -229,7 +233,7 @@ extension UKSongsViewController {
         stack.spacing = 16
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let scroll = UIScrollView()
+        let scroll = UKScrollView()
         scroll.accessibilityIdentifier = "fst.songs.filter-invalid"
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -433,11 +437,9 @@ extension UKSongsViewController {
             let inset = max(0, view.bounds.maxY - view.convert(field.bounds, from: field).minY - view.safeAreaInsets.bottom)
             if collectionView.contentInset.bottom != inset {
                 collectionView.contentInset.bottom = inset
-                collectionView.verticalScrollIndicatorInsets.bottom = inset
             }
         } else if collectionView.contentInset.bottom != 0 {
             collectionView.contentInset.bottom = 0
-            collectionView.verticalScrollIndicatorInsets.bottom = 0
         }
         layoutIndex()
     }
@@ -793,8 +795,13 @@ extension UKSongsViewController {
         let labels = canLabelFilterActions
         if lastPlacement == .bottom {
             if let bottomFilterActions, let bottomField {
+                let column = ukContentColumn
+                bottomField.contentColumn = column
                 bottomFilterActions.install(
-                    beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+                    beside: bottomField,
+                    in: view,
+                    split: bottomField.bookActionWidth != nil,
+                    column: column
                 )
                 updateFilterActions(
                     bottomFilterActions, preferLabels: labels,
@@ -830,11 +837,11 @@ extension UKSongsViewController {
         let highlighted = sortCustomized || filterActive
         var built: [UKPageTool] = []
         if folds {
-            let sort = UIAction(title: "Sort…", image: UIImage(systemName: "arrow.up.arrow.down")) { [weak self] _ in self?.presentSort() }
+            let sort = UIAction(title: "Sort…", image: UIImage(systemName: PageToolSymbols.sort)) { [weak self] _ in self?.presentSort() }
             sort.accessibilityIdentifier = "fst.songs.tools.sort"
             var children: [UIMenuElement] = [sort]
             if canFilter {
-                let filter = UIAction(title: "Filter…", image: UIImage(systemName: "line.3.horizontal.decrease")) { [weak self] _ in self?.presentFilter() }
+                let filter = UIAction(title: "Filter…", image: UIImage(systemName: PageToolSymbols.filter)) { [weak self] _ in self?.presentFilter() }
                 filter.accessibilityIdentifier = "fst.songs.tools.filter"
                 children.append(filter)
             }
@@ -847,7 +854,7 @@ extension UKSongsViewController {
                 built.append(UKPageTool(order: PageToolOrder.primary, item: item))
             } else {
                 let item = UIBarButtonItem(
-                    title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"),
+                    title: "Sort and Filter", image: UIImage(systemName: PageToolSymbols.sortAndFilter),
                     menu: UIMenu(children: children)
                 )
                 item.preferredMenuElementOrder = .fixed
@@ -858,7 +865,7 @@ extension UKSongsViewController {
             }
         } else {
             let sort = UIBarButtonItem(
-                title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
+                title: "Sort", image: UIImage(systemName: PageToolSymbols.sort), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
             )
             sort.accessibilityLabel = "Sort"
             sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
@@ -868,7 +875,7 @@ extension UKSongsViewController {
             built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
             if canFilter {
                 let filter = UIBarButtonItem(
-                    title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"),
+                    title: "Filter", image: UIImage(systemName: PageToolSymbols.filter),
                     primaryAction: UIAction { [weak self] _ in self?.presentFilter() }
                 )
                 filter.accessibilityLabel = "Filter Songs"

@@ -31,6 +31,7 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     private static let dateGap: CGFloat = 4
     private var measuredFont: UIFont?
     private var measuredLabels: (leading: CGFloat, trailing: CGFloat, dates: [CGFloat]) = (0, 0, [])
+    private var heightConstraint: NSLayoutConstraint?
     private typealias PageFit = (count: Int, readable: Bool)
     private var pageFits: [CGFloat: PageFit] = [:]
 
@@ -60,7 +61,9 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         backgroundColor = .clear
         contentMode = .redraw
         isOpaque = false
-        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        let heightConstraint = heightAnchor.constraint(equalToConstant: Self.height(for: traitCollection))
+        heightConstraint.isActive = true
+        self.heightConstraint = heightConstraint
         chartElement.accessibilityContainer = self
         chartElement.accessibilityIdentifier = identifier
         for axis in [leadingAxis, trailingAxis, bottomAxis] {
@@ -70,6 +73,7 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         accessibilityElements = [chartElement, leadingAxis, trailingAxis, bottomAxis]
         isAccessibilityElement = false
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKRankHistoryPlotView, _) in
+            view.heightConstraint?.constant = Self.height(for: view.traitCollection)
             view.setNeedsLayout()
         }
     }
@@ -109,6 +113,16 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
 
     // MARK: Geometry
 
+    /// Preserves the plot area while accessibility text enlarges the date band.
+    ///
+    /// - Parameter traits: Text traits proposed for the chart.
+    /// - Returns: Total plot-view height at those traits.
+    private static func height(for traits: UITraitCollection) -> CGFloat {
+        let standard = UITraitCollection(preferredContentSizeCategory: .large)
+        let growth = max(0, axisFont(for: traits).lineHeight - axisFont(for: standard).lineHeight)
+        return height + ceil(growth)
+    }
+
     private var valueTicks: [Double] { HistoryAxisTicks.linear(top: scale.valueTop, intervals: 4) }
 
     private func labelWidths(font: UIFont) -> (leading: CGFloat, trailing: CGFloat, dates: [CGFloat]) {
@@ -144,7 +158,7 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     /// - Returns: The number of visible entries, and whether a single bar and its date fit.
     func pageFit(width: CGFloat, traits: UITraitCollection) -> (count: Int, readable: Bool) {
         let font = Self.axisFont(for: traits)
-        let frame = CGRect(x: 0, y: 0, width: width, height: Self.height)
+        let frame = CGRect(x: 0, y: 0, width: width, height: Self.height(for: traits))
         let plot = plotFrame(in: frame, font: font)
         if let fit = pageFits[width] { return fit }
         let fit = measurePage(in: frame, plot: plot, widths: measuredLabels.dates)

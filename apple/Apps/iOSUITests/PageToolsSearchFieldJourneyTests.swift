@@ -531,7 +531,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         }
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
             nativeTabChoice(hiddenDestination) != nil
-        }, "Holding the collapsed \(holdTarget.label) tab exposed no \(hiddenDestination) choice")
+        }, "Holding the selected \(holdTarget.label) tab exposed no \(hiddenDestination) choice")
         let tabChoice = try XCTUnwrap(nativeTabChoice(hiddenDestination),
                                       "The native chooser lost its \(hiddenDestination) choice")
         try recordPhysicalR30State(

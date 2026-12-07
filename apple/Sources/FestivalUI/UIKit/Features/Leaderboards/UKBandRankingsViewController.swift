@@ -30,7 +30,6 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var board: BoardSummary?
     private var loadTask: Task<Void, Never>?
     private let boardView: UKBoardView
-    private lazy var background = UKBackgroundRegistration(session: session, mode: .carousel)
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var bar: UKRankingsFloatingBar?
     private var lastRankBy: BandRankingMetric?
@@ -107,16 +106,6 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         }
         lastRankBy = rankBy
         startLoad()
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        background.viewWillAppear()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     // MARK: Tools
@@ -330,6 +319,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func applyChrome() {
         let chrome = boardView.chrome
+        boardView.alignsToSearchRow = board != nil
         let bar = self.bar ?? UKRankingsFloatingBar(
             idPrefix: "fst.band-rankings", menuIdentifier: "fst.band-rankings.band-type-menu",
             menuIcon: "person.3.fill", shell: context.shell
@@ -341,7 +331,15 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
         if bar.superview == nil {
-            chrome.addArrangedSubview(ukChromePadded(bar, UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)))
+            chrome.addArrangedSubview(ukChromePadded(
+                bar,
+                UIEdgeInsets(
+                    top: 0,
+                    left: 0,
+                    bottom: UKBoardView.pagerBottomPadding,
+                    right: 0
+                )
+            ))
         }
     }
 }

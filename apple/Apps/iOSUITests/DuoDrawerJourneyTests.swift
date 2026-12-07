@@ -182,14 +182,12 @@ final class DuoDrawerJourneyTests: XCTestCase {
         return reachable
     }
 
-    /// The anonymous shell's tabs once they are on screen (expanding a minimized bar).
+    /// The anonymous shell's tabs once they are on screen.
     @MainActor
     private func waitForTabs(in app: XCUIApplication) -> [Tab] {
         let deadline = Date().addingTimeInterval(15)
         var tabs: [Tab] = []
         repeat {
-            let collapsed = app.tabBars.buttons.matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch
-            if collapsed.exists { collapsed.tap() }
             tabs = anonymousTabs.compactMap { title in
                 ShellUITestSupport.tabButtons(title, in: app).first.map {
                     Tab(title: title, frame: $0.frame, isSelected: $0.isSelected)

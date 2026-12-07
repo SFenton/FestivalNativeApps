@@ -1842,17 +1842,31 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 else:
                     self._json(200, {"results": []})
                 return
-            candidates = (
-                {"accountId": _edge_profile["accountId"],
-                 "displayName": _edge_profile["displayName"]},
-            ) if self.fixture.metadata_edge else (
-                {"accountId": "fixture-player-1", "displayName": "Fixture Player 1"},
-                {"accountId": "fixture-player-2", "displayName": "Fixture Player 2"},
-                {"accountId": "fixture-cpp", "displayName": "C++"},
-                {"accountId": "fixture-syncing", "displayName": "Syncing Player"},
-                {"accountId": "fixture-empty", "displayName": "Empty Player"},
-                {"accountId": "fixture-denied", "displayName": "Denied Player"},
-            )
+            if term == "ab":
+                candidates = tuple(
+                    {
+                        "accountId": f"fixture-rival-scroll-{index}",
+                        "displayName": (
+                            f"AB Fixture Rival {index} with a long synthetic search name "
+                            "for scrolling and large-text layout"
+                        ),
+                    }
+                    for index in range(1, 11)
+                )
+            elif self.fixture.metadata_edge:
+                candidates = (
+                    {"accountId": _edge_profile["accountId"],
+                     "displayName": _edge_profile["displayName"]},
+                )
+            else:
+                candidates = (
+                    {"accountId": "fixture-player-1", "displayName": "Fixture Player 1"},
+                    {"accountId": "fixture-player-2", "displayName": "Fixture Player 2"},
+                    {"accountId": "fixture-cpp", "displayName": "C++"},
+                    {"accountId": "fixture-syncing", "displayName": "Syncing Player"},
+                    {"accountId": "fixture-empty", "displayName": "Empty Player"},
+                    {"accountId": "fixture-denied", "displayName": "Denied Player"},
+                )
             matches = [
                 player for player in candidates
                 if (player["displayName"].casefold().startswith(term) if len(term) <= 2

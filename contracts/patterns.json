@@ -19,6 +19,8 @@
           {"path": "apple/Sources/FestivalUI/Background/ArtworkBackground.swift", "symbol": "ArtworkCarouselEngine"},
           {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"},
+          {"path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Background.swift", "symbol": "refreshBackground"},
+          {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundProviding.swift", "symbol": "UKBackgroundProviding"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift", "symbol": "UKArtworkTileView"},
           {"path": "apple/Sources/FestivalUI/App/FestivalSession.swift", "symbol": "prefetchArtwork"},
           {"path": "apple/Sources/FestivalUI/Features/Songs/SongsArtworkLookahead.swift", "symbol": "SongsArtworkLookaheadPlan"}
@@ -33,11 +35,22 @@
           {"path": "windows/Festival.App/Controls/ArtworkBackground.cs", "symbol": "ArtworkBackground"}
         ]
       },
-      "guards": [],
+      "guards": [
+        {
+          "id": "apple-uikit-background-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKBackgroundRegistration\\(",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/UKRootViewController.swift"
+          ],
+          "debt": [],
+          "message": "Pages declare UKBackgroundProviding; only the window owns UKBackgroundRegistration (artwork-background R4)."
+        }
+      ],
       "related": {
         "patterns": ["song-leaderboard-header", "split-panes", "modal-shell"],
         "controls": ["artwork-background"],
-        "pages": ["songs", "song-detail", "song-leaderboard", "song-band-leaderboard", "settings"]
+        "pages": ["songs", "song-detail", "song-leaderboard", "song-band-leaderboard", "player-profile", "settings"]
       },
       "supersedes": [],
       "supersededBy": null,
@@ -123,8 +136,20 @@
             "symbol": "UKPinnedHeaderEdgeFade"
           },
           {
-            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
-            "symbol": "UKModalPinnedRows"
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeCollectionView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeScrollView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeStack"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
@@ -214,6 +239,36 @@
           "message": "Configure system scroll-edge effects only in the canonical page or modal helper (scroll-edge R1, R6)."
         },
         {
+          "id": "apple-uikit-layer-mask",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\.layer\\.mask\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift"
+          ],
+          "debt": [],
+          "message": "Draw UIKit fades through UKEdgeFadeMask/UKPinnedHeaderEdgeFade (UKPinnedRowFade for pinned edges); no ad-hoc layer masks."
+        },
+        {
+          "id": "apple-uikit-sheet-row-fade",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "var ukModalScrollView\\s*:",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKWhatsNew.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFeedback.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsPages.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsSupport.swift",
+            "apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKPageToolMenu.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKDesignGalleryViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongPathsViewController.swift"
+          ],
+          "debt": [],
+          "message": "New sheet scroll: fade rows with UKPinnedRowFade/UKPinnedFadeStack (scroll-edge S5.3) or add a documented exemption."
+        },
+        {
           "id": "apple-board-chrome",
           "glob": "apple/Sources/**/*.swift",
           "regex": "\\.reportsBottomChromeTop\\(",
@@ -284,16 +339,22 @@
     },
     {
       "id": "scroll-indicators",
-      "title": "Scroll indicators: system bars on every page",
+      "title": "Scroll indicators: none on iOS, system bars on macOS",
       "status": "current",
       "doc": ".agents/patterns/scroll-indicators.md",
-      "summary": "Every page and sheet keeps the platform's own scroll indicators (Apple SwiftUI .automatic: shown while scrolling, macOS follows System Settings' Show scroll bars); no in-app scroll-bar setting (HIG Settings: don't duplicate global scrolling options; #356 agent decision); only paged carousels, the feedback attachment strip and the Paths chart hide theirs, with .hidden so macOS 'Always' still wins. UIKit vertical scrolling is overflow-only through UKScrollOverflow; forced bounce is reserved for installed refresh controls and owned pull gestures, including pull-to-dismiss.",
+      "summary": "iOS/iPadOS/Duo show no scroll indicator on any app-owned UIKit scroll surface: every UIScrollView/UICollectionView/UITextView is constructed as, or subclasses, UKScrollView/UKCollectionView/UKTextView, whose init applies UKScrollIndicators (owner 2026-12-07); scrollability is shown by scroll-edge fades (R4). macOS keeps the system's Show scroll bars preference with .hidden only on carousels, the attachment strip and the Paths chart; no in-app scroll-bar setting. UIKit vertical scrolling is overflow-only through UKScrollOverflow.",
       "keywords": [
         "scroll bar",
         "scrollbar",
         "scroll indicator",
         "scrollIndicators",
         "showsIndicators",
+        "showsVerticalScrollIndicator",
+        "showsHorizontalScrollIndicator",
+        "UKScrollView",
+        "UKCollectionView",
+        "UKTextView",
+        "hide scroll bar",
         "always show scroll bars",
         "indicator",
         "bounce",
@@ -308,6 +369,10 @@
       ],
       "canonical": {
         "apple": [
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift",
+            "symbol": "UKScrollView"
+          },
           {
             "path": "apple/Sources/FestivalUI/Common/HorizontalCarousel.swift",
             "symbol": "HorizontalCarousel"
@@ -333,7 +398,27 @@
             "apple/Sources/FestivalUI/Features/SongDetail/SongPathsSheet.swift"
           ],
           "debt": [],
-          "message": "Pages keep the system scroll indicators; only paged carousels, the attachment strip and the Paths chart hide theirs (scroll-indicators R1, R3)."
+          "message": "macOS keeps the system scroll indicators; only paged carousels, the attachment strip and the Paths chart hide theirs (scroll-indicators R3)."
+        },
+        {
+          "id": "apple-uikit-indicator-write",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\bshows(Vertical|Horizontal)ScrollIndicator\\s*=(?!=)|ScrollIndicatorInsets\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift"
+          ],
+          "debt": [],
+          "message": "iOS scroll surfaces never show indicators; construct UKScrollView/UKCollectionView/UKTextView instead of writing indicator flags or insets (scroll-indicators R1)."
+        },
+        {
+          "id": "apple-uikit-raw-scroll-surface",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\b(UIScrollView|UICollectionView|UITableView|UITextView)(\\.init)?\\s*\\(|\\bclass\\s+\\w+\\s*:\\s*(UIScrollView|UICollectionView|UITableView|UITextView)\\b|\\b(UICollectionViewController|UITableViewController)\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift"
+          ],
+          "debt": [],
+          "message": "Construct or subclass UKScrollView, UKCollectionView or UKTextView so the iOS no-indicator policy applies (scroll-indicators R1)."
         },
         {
           "id": "apple-forced-bounce",
@@ -591,6 +676,10 @@
             "symbol": "UKModalSectionHeader"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
             "symbol": "UKPinnedSectionHeaderView"
           },
@@ -667,6 +756,20 @@
           ],
           "debt": [],
           "message": "Rivals sticky headings use the shared UKPinnedSectionHeaderView; UKRivalsSectionLayoutTests owns its accessible-heading guard (section-headers R7, R6.5)."
+        },
+        {
+          "id": "apple-uikit-pinned-fade-engine",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "pinToVisibleBounds\\s*=\\s*true|UKSongsSectionBar\\.pin\\(|UKModalSectionHeader\\.pin\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift"
+          ],
+          "debt": [],
+          "message": "A list that pins section headings must fade rows with UKPinnedRowFade (or Songs' approved edge) and be listed here."
         },
         {
           "id": "android-sticky-header",
@@ -769,7 +872,7 @@
       "title": "Surface materials",
       "status": "current",
       "doc": ".agents/patterns/surface-materials.md",
-      "summary": "Use one native content surface for cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner decision, 2026-11-26: UIKit cards retain their tint and rim with no backdrop blur. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
+      "summary": "Use one native content surface for cards, rows and custom floating controls; reserve Liquid Glass and system materials for navigation and chrome; opaque fallbacks win for contrast and reduced transparency. Owner decision, 2026-11-26: UIKit cards retain their tint and rim with no backdrop blur. Owner-approved S6.2: UIKit leaderboard pagers use UKPageToolAppearance/UKPageToolPlate with regular glass floating over rows, clear glass on the Duo Search row, and the shared opaque fallback. Owner-approved #596 variant: the Apple profile's Duos, Trios and Quads band previews are one grouped card each (rows with hairlines, purple View All inside), unlike the web's per-band frosted cards. Android draws a long lazy list as one card from GlassCardSegment pieces (All Rivals, Rivalry, #603).",
       "keywords": [
         "material",
         "glass",
@@ -840,6 +943,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
             "symbol": "UKBoardMaterialDecorationView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolPlate"
           }
         ],
         "android": [
@@ -915,6 +1022,14 @@
           ],
           "debt": [],
           "message": "Shipping Liquid Glass is only the drawer, the owner-approved iPhone Duo bottom search field (#358) and iPhone floating page tools (#632); other controls use festivalCardCapsule (surface-materials R1/R2)."
+        },
+        {
+          "id": "apple-pager-page-tool-surface",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+          "regex": "UKCardView\\(",
+          "allow": [],
+          "debt": [],
+          "message": "UIKit pagers draw through UKPageToolAppearance/UKPageToolPlate (surface-materials S6.2 variant), never a row card."
         },
         {
           "id": "uikit-content-card-no-blur",
@@ -1008,7 +1123,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants. The Apple tab bar explicitly never minimizes on scroll (R40). On standard horizontal tab bars one avatar carries the unread badge and opens a Profile/Notifications menu through RootAccountChrome (R41).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1017,6 +1132,7 @@
         "floating toolbar",
         "floating buttons",
         "account pill",
+        "account menu",
         "leading title",
         "global search",
         "quick links",
@@ -1039,8 +1155,14 @@
         "bottomRail",
         "verticalBarPlacement",
         "hostSection",
+        "ownership",
+        "own profile under Songs",
         "page tool metric",
-        "neutral active state"
+        "neutral active state",
+        "pager row alignment",
+        "content column",
+        "PageToolSymbols",
+        "tab bar minimize"
       ],
       "web": [
         {
@@ -1141,6 +1263,22 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
             "symbol": "UKPageToolAppearance"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolPlate"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKBottomRowAnchor.swift",
+            "symbol": "UKBottomRowAnchor"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Search/ContentColumn.swift",
+            "symbol": "ContentColumnInsets"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKContentColumn.swift",
+            "symbol": "UKContentColumnProviding"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageTools.swift",
@@ -1346,6 +1484,15 @@
       },
       "guards": [
         {
+          "id": "apple-uikit-account-chrome",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "hidesSharedBackground\\s*=|\"fst\\.shell\\.(notifications|profile)\"",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"
+          ],
+          "message": "Account items and their glass are built only by UKRootChrome from RootAccountChrome (R41, R8)."
+        },
+        {
           "id": "apple-uikit-pane-title",
           "glob": "apple/**/*.swift",
           "regex": "UKPaneTitleView",
@@ -1355,7 +1502,26 @@
             "apple/Tests/FestivalUITests/UKPaneTitleTests.swift"
           ],
           "debt": [],
-          "message": "Visible-pane centring lives in UKPaneTitleView and UKPaneTitleTests, replacing rather than duplicating the native title."
+          "message": "Visible-pane centring lives in UKPaneTitleView and UKPaneTitleTests for non-root pages; root pages use ukSetPageTitle(role:) (page-tools-and-nav-chrome R38)."
+        },
+        {
+          "id": "apple-uikit-title-style",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "navigationItem\\.style\\s*=|largeTitleDisplayMode\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift"
+          ],
+          "debt": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKPlaceholderViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKDesignGalleryViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongPathsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Shell/UKShellSheets.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRun.swift"
+          ],
+          "message": "Page title metrics come from ukSetPageTitle(role:) and UKPageTitlePolicy.resolve (page-tools-and-nav-chrome R38)."
         },
         {
           "id": "apple-tab-accessory",
@@ -1363,6 +1529,14 @@
           "regex": "tabViewBottomAccessory",
           "allow": [],
           "message": "Page tools float as individual glass buttons drawn by FloatingPageToolsBar wherever there is a horizontal tab bar, never a tab-bar accessory (owner-approved, page-tools-and-nav-chrome R28, #632, #633)."
+        },
+        {
+          "id": "apple-tab-bar-never-minimizes",
+          "glob": "apple/Sources/**/*.swift",
+          "regex": "tabBarMinimizeBehavior\\s*=\\s*\\.(onScrollDown|onScrollUp|automatic)|\\.tabBarMinimizeBehavior\\(\\s*\\.(onScrollDown|onScrollUp|automatic)",
+          "allow": [],
+          "debt": [],
+          "message": "The tab bar never minimizes on scroll; use .never (page-tools-and-nav-chrome R40)."
         },
         {
           "id": "apple-menu-bar-page-tools",
@@ -1460,6 +1634,22 @@
           "message": "Active page tools carry no badge; state is the fill, the selected trait and the spoken value (page-tools R33)."
         },
         {
+          "id": "apple-page-tool-symbol-literal",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "systemName:\\s*\"line\\.3\\.horizontal\\.decrease(?:\\.circle)?\"\\s*\\)",
+          "allow": [],
+          "debt": [],
+          "message": "Page-tool glyphs come from PageToolSymbols (page-tools R33)."
+        },
+        {
+          "id": "apple-bottom-field-muted",
+          "glob": "apple/Sources/FestivalUI/UIKit/App/Search/UKBottomSearchField.swift",
+          "regex": "icon\\.tintColor\\s*=\\s*BrandUIColors\\.textMuted|field\\.placeholder\\s*=",
+          "allow": [],
+          "debt": [],
+          "message": "The Duo field's glyph and placeholder are textPrimary (S6.4)."
+        },
+        {
           "id": "apple-single-leading-rail-control",
           "glob": "apple/Sources/FestivalUI/UIKit/App/Chrome/*.swift",
           "regex": "centerItemGroups\\s*=\\s*\\[(?!\\])",
@@ -1532,7 +1722,7 @@
       "title": "Modal shell",
       "status": "current",
       "doc": ".agents/patterns/modal-shell.md",
-      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565). Apple UIKit's UKSystemClose factory shares the prominent/plain system appearance between UKSheet bar items and the leading non-modal navigation flyout's custom header (owner request, 2026-12-06); the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it. Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
+      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565). Apple UIKit's UKSystemClose owns per-surface appearance: prominent UKSheet bars and plain Liquid Glass on the leading non-modal navigation flyout's custom header (owner, 2026-12); the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it. Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
       "keywords": [
         "modal",
         "sheet",
@@ -1653,8 +1843,12 @@
             "symbol": "UKModalSectionHeader"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
-            "symbol": "UKModalPinnedRows"
+            "symbol": "rowContentInset"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
@@ -1735,6 +1929,16 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-system-close",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "systemItem:\\s*\\.close|barButtonSystemItem:\\s*\\.close|Configuration\\.prominentGlass\\(\\)|\\.prominentGlass\\(\\)",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKCloseButton.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift"
+          ],
+          "message": "UIKit Close comes from UKSystemClose with its Surface (modal-shell R4)."
+        },
         {
           "id": "uikit-reset-destructive",
           "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
@@ -2377,7 +2581,10 @@
         "expand",
         "collapse",
         "expander",
-        "disclosure"
+        "disclosure",
+        "load more",
+        "infinite scroll",
+        "pagination footer"
       ],
       "web": [
         {
@@ -2498,6 +2705,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
             "symbol": "UKArcView"
+          },
+          {
+            "path": "apple/Sources/FestivalCore/LoadMoreFooterTransition.swift",
+            "symbol": "LoadMoreFooterTransition"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift",
+            "symbol": "UKLoadMoreFooter"
           }
         ],
         "android": [
@@ -2661,6 +2876,14 @@
           "allow": [],
           "debt": [],
           "message": "Artwork tiles use one prebuilt UKArcView and toggle visibility; do not create a system activity indicator per load (load-transition R16)."
+        },
+        {
+          "id": "apple-load-more-footer",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKLoadingView\\([^)]*\"Loading more",
+          "allow": [],
+          "debt": [],
+          "message": "Paginated UIKit lists show loading-more through UKLoadMoreFooter (load-transition R17); do not build a per-list loading footer."
         },
         {
           "id": "apple-reload-gate",
@@ -2977,6 +3200,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
             "symbol": "UKSectionStack"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKPageSafeAreaPolicy.swift",
+            "symbol": "UKPageSafeAreaPolicy"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift",
@@ -4715,6 +4942,10 @@
             "symbol": "UKHinge"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "rowGroup"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift",
             "symbol": "UKScrollReflowCoordinator"
           },
@@ -4741,6 +4972,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
             "symbol": "UKProfileColumnGrid"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "symbol": "setProfileBody"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Profile/PlayerStatGrid.swift",
@@ -4802,7 +5037,10 @@
           "suggestions",
           "songs",
           "song-detail",
-          "compete"
+          "compete",
+          "band-detail",
+          "player-bands",
+          "bands"
         ]
       },
       "guards": [
@@ -4893,6 +5131,14 @@
             "symbol": "UKProfileColumnGrid"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "symbol": "setProfileBody"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "rowGroup"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Mac/MacRootView.swift",
             "symbol": "searchSheetSize"
           },
@@ -4979,7 +5225,9 @@
           "song-leaderboard",
           "band-rankings",
           "song-band-leaderboard",
-          "shop"
+          "shop",
+          "band-detail",
+          "player-bands"
         ]
       },
       "guards": [
@@ -4992,6 +5240,17 @@
           ],
           "debt": [],
           "message": "Wide UIKit boards use UKBoardView.rowsAreCards; UKBoardMaterialTests and WideBoardColumnsJourneyTests keep each row-major pair as individual cards."
+        },
+        {
+          "id": "apple-profile-pair-scaffold",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKProfileColumnGrid\\(\\s*columns:\\s*\\.readablePair",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift"
+          ],
+          "debt": [],
+          "message": "Profile-family pages pair cards only through UKProfileScrollViewController.setProfileBody so Profile, Statistics and Band Detail share one layout owner (wide-columns R10, S8); the Bands preview nests its own pair inside the footer."
         }
       ],
       "supersedes": [],
@@ -5168,6 +5427,16 @@
           ],
           "debt": [],
           "message": "UIKit split chrome and panes go through the one UKSectionStack/FentonCoverSplitViewController host; never add a parallel split container (split-panes R4, R8)."
+        },
+        {
+          "id": "apple-page-safe-area-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "additionalSafeAreaInsets(\\.(left|right))?\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift"
+          ],
+          "debt": [],
+          "message": "Horizontal page safe areas (Duo rail, divider) are owned by UKSectionStack; read safeAreaLayoutGuide instead."
         },
         {
           "id": "android-vertical-divider",
@@ -5751,7 +6020,7 @@
       "title": "Rival rows",
       "status": "current",
       "doc": ".agents/patterns/rival-rows.md",
-      "summary": "Rows inside Rivals cards: the hub's rival rows and the song comparison rows on Rival Detail, Rivalry and the Duo category cards. One row component per kind on every surface, one shared red/green status capsule with text (readable red text), album art leading every song row through the shared ArtworkTile (art vertically centred alone, above the instrument icon when both, owner #558), one spoken element per row that names who leads, and pills that stack and wrap at accessibility sizes. Apple, Android and Windows song rows show '#rank Name' pills for both sides, the leader green and the trailer red, with a rank-delta badge and no scores (agent decisions #558, #603, owner may override). Each rival list is one card of rows with hairlines, never a card per row (R6, owner #603): the hub and Compete rivals cards with View All inside, each Rival Detail category, and All Rivals and Rivalry (Android lazy card segments, Windows grouped ListView slices).",
+      "summary": "Rows inside Rivals cards: the hub's rival rows and the song comparison rows on Rival Detail, Rivalry and the Duo category cards. One row component per kind on every surface, one shared red/green status capsule with text (readable red text), album art leading every song row through the shared ArtworkTile (art vertically centred alone, above the instrument icon when both, owner #558), one spoken element per row that names who leads, and pills that stack and wrap at accessibility sizes. Apple, Android and Windows song rows show '#rank Name' pills for both sides, the leader green and the trailer red, with a rank-delta badge and no scores (agent decisions #558, #603, owner may override). Each rival list is one card of rows with hairlines, never a card per row (R6, owner #603): the hub and Compete rivals cards with View All inside, each Rival Detail category, and All Rivals and Rivalry (Android lazy card segments, Windows grouped ListView slices). UIKit hub cards fade under their pinned Song/Instrument/Leaderboard headings through UKPinnedRowFade with section-relative landing depth and the shared covered-card accessibility policy.",
       "keywords": [
         "rival",
         "rivals",
@@ -5798,6 +6067,14 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
             "symbol": "RivalStatusText"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "symbol": "UKRivalsSectionCell"
           }
         ],
         "android": [

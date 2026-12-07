@@ -63,39 +63,22 @@ final class UKSuggestionInitialBatchCell: UKFittedCardBatchCell<UKSuggestionCard
     }
 }
 
-/// The list's last cell: a fixed-height spinner slot while more pages exist, else the
-/// "seen every suggestion" message with Start New Mix.
+/// The exhausted mix's "seen every suggestion" message with Start New Mix.
 private final class UKSuggestionFooterCell: UKSelfSizingCell {
     static let reuse = "UKSuggestionFooterCell"
     private var content: UIView?
 
-    func configure(hasMore: Bool, isLoadingMore: Bool, startNewMix: @escaping () -> Void) {
+    func configure(startNewMix: @escaping () -> Void) {
         content?.removeFromSuperview()
-        let view: UIView
-        if hasMore {
-            let loading = UKLoadingView(accessibilityLabel: "Loading more suggestions")
-            loading.alpha = isLoadingMore ? 1 : 0
-            loading.accessibilityElementsHidden = !isLoadingMore
-            let holder = UIView()
-            loading.translatesAutoresizingMaskIntoConstraints = false
-            holder.addSubview(loading)
-            NSLayoutConstraint.activate([
-                loading.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-                loading.topAnchor.constraint(equalTo: holder.topAnchor, constant: 12),
-                loading.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -12),
-            ])
-            view = holder
-        } else {
-            let label = UKLabel("You've seen every current suggestion.", style: .subheadline, alignment: .center)
-            let button = UKProminentButton(title: "Start New Mix", identifier: "fst.suggestions.start-new-mix", onTap: startNewMix)
-            let stack = UIStackView(arrangedSubviews: [label, button])
-            stack.axis = .vertical
-            stack.spacing = 12
-            stack.alignment = .center
-            stack.isLayoutMarginsRelativeArrangement = true
-            stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
-            view = stack
-        }
+        let label = UKLabel("You've seen every current suggestion.", style: .subheadline, alignment: .center)
+        let button = UKProminentButton(title: "Start New Mix", identifier: "fst.suggestions.start-new-mix", onTap: startNewMix)
+        let stack = UIStackView(arrangedSubviews: [label, button])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
+        let view = stack
         view.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(view)
         view.ukPin(to: contentView)
@@ -197,24 +180,29 @@ final class UKSuggestionsViewController:
     private var renderedBoundary: SuggestionsPaginationPolicy.Token?
     private struct FooterState: Equatable {
         let more: Bool
-        let loading: Bool
     }
     private var renderedFooter: FooterState?
+    private var loadMoreFooter: UKLoadMoreFooter?
+    private var zeroYieldAppends = 0
+    private var boundaryPaused = false
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
     #if DEBUG
     private let drivesPerfContinuation =
         ProcessInfo.processInfo.environment["FST_PERF_PROBE_CONTINUATION"] == "1"
+    private let forcesLoadMoreBoundary =
+        ProcessInfo.processInfo.environment["FST_DEBUG_SUGGESTIONS_FORCE_BOUNDARY"] == "1"
     private let perfWarmupInterruption =
         ProcessInfo.processInfo.environment["FST_PERF_SUGGESTIONS_INTERRUPT"]
     private var didPerfInterruptWarmup = false
+    private var didForceLoadMoreBoundary = false
     #endif
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
     private var handledPublication: Int?
 
     enum ContinuationReason: String {
-        case scroll, prefetch, settle, fling, chain, fill
+        case scroll, prefetch, settle, fling, chain, fill, boundary
 
         var perfCode: Int32 {
             switch self {
@@ -224,6 +212,7 @@ final class UKSuggestionsViewController:
             case .fling: 4
             case .chain: 5
             case .fill: 6
+            case .boundary: 7
             }
         }
     }
@@ -236,7 +225,7 @@ final class UKSuggestionsViewController:
     override init(context: UKContext) {
         viewModel = SuggestionsViewModel(filter: .defaults())
         super.init(context: context)
-        ukSetPageTitle("Suggestions")
+        ukSetPageTitle("Suggestions", role: .root)
     }
 
     #if DEBUG
@@ -250,7 +239,7 @@ final class UKSuggestionsViewController:
             filter: .defaults(), fixedDisplayCount: fixedDisplayCount
         )
         super.init(context: context)
-        ukSetPageTitle("Suggestions")
+        ukSetPageTitle("Suggestions", role: .root)
     }
     #endif
 
@@ -309,6 +298,7 @@ final class UKSuggestionsViewController:
         presentationGeneration &+= 1
         artworkVisible = true
         if groupSize > 1 { refreshVisibleBatch() }
+        loadMoreFooter?.layoutSlot()
         updateArtworkWindow()
         scheduleContinuationCheck()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.refresh() }
@@ -330,6 +320,7 @@ final class UKSuggestionsViewController:
             }
         }
         if groupSize > 1 { refreshVisibleBatch() }
+        loadMoreFooter?.layoutSlot()
     }
 
     override func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
@@ -385,6 +376,7 @@ final class UKSuggestionsViewController:
         groupedDrag = nil
         cancelContinuationCheck()
         cancelCardWarmup()
+        loadMoreFooter?.reset()
         artworkVisible = false
         cancelArtworkWindow()
     }
@@ -462,10 +454,11 @@ final class UKSuggestionsViewController:
     override var pageTools: [UKPageTool] {
         guard showsFilter else { return [] }
         var tool = Self.tool(
-            title: "Filter", symbol: "line.3.horizontal.decrease.circle", identifier: "fst.suggestions.filter-button"
+            title: "Filter", symbol: PageToolSymbols.filter, identifier: "fst.suggestions.filter-button"
         ) { [weak self] in self?.presentFilter() }
         UKPageToolAppearance.apply(active: viewModel.filter.isActive(), to: tool.item)
         tool.verticalBarPlacement = .bottomRail
+        tool.showsTitleInBottomRow = true
         return [tool]
     }
 
@@ -588,6 +581,18 @@ final class UKSuggestionsViewController:
             return control
         }()
         collection.ukScrollsOnlyWhenOverflowing()
+        loadMoreFooter?.reset()
+        let loadMore = UKLoadMoreFooter(
+            scrollView: collection,
+            accessibilityLabel: "Loading more suggestions",
+            identifier: "fst.suggestions.loading-more"
+        )
+        loadMore.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
+        loadMore.onReachEnd = { [weak self] in self?.footerReachedEnd() }
+        loadMore.onHandOff = { [weak self] fades, announces in
+            self?.applyHandOff(fades: fades, announces: announces)
+        }
+        loadMoreFooter = loadMore
         configureDataSource()
     }
 
@@ -615,23 +620,29 @@ final class UKSuggestionsViewController:
             mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration,
             filter: viewModel.filter, visibleInstruments: visibleInstruments
         )
-        let footer = FooterState(more: viewModel.hasMore, loading: viewModel.isLoadingMore)
+        let sameView = renderedBoundary.map {
+            $0.mixGeneration == token.mixGeneration
+                && $0.filter == token.filter
+                && $0.visibleInstruments == token.visibleInstruments
+        } == true && renderedRevision == session.publicationRevision
+        if loadMoreFooter?.isActive == true, !sameView {
+            loadMoreFooter?.reset()
+        }
+        let footer = FooterState(more: viewModel.hasMore)
+        if loadMoreFooter?.defersContent == true, sameView,
+           renderedBoundary?.batchGeneration != token.batchGeneration
+                || renderedFooter?.more != footer.more {
+            loadMoreFooter?.contentReady()
+            return
+        }
         if renderedBoundary == token, renderedRevision == session.publicationRevision,
-           groupSize == desiredGroupSize, usesCompactRows, !collection.isHidden, inner == nil,
-           viewModel.loadState == .loaded, let dataSource {
-            if footer != renderedFooter {
-                if renderedFooter?.more != footer.more {
-                    heights[.footer] = nil
-                    collection.collectionViewLayout.invalidateLayout()
-                }
-                if let path = dataSource.indexPath(for: .footer),
-                   let cell = collection.cellForItem(at: path) as? UKSuggestionFooterCell {
-                    cell.configure(hasMore: footer.more, isLoadingMore: footer.loading) { [weak self] in
-                        Task { @MainActor in await self?.refresh() }
-                    }
-                }
-                renderedFooter = footer
-            }
+           groupSize == desiredGroupSize, footer == renderedFooter, !collection.isHidden,
+           inner == nil, viewModel.loadState == .loaded, dataSource != nil {
+            loadMoreFooter?.update(
+                hasMore: footer.more,
+                isLoading: viewModel.isLoadingMore,
+                enabled: true
+            )
             return
         }
         cancelCardWarmup()
@@ -683,6 +694,8 @@ final class UKSuggestionsViewController:
             cancelContinuationCheck()
             continuationBudget.noteTouchDown()
             lastContinuationReason = nil
+            zeroYieldAppends = 0
+            boundaryPaused = false
         }
         let fillEligible = previousBoundary == nil
             || previousBoundary?.mixGeneration != token.mixGeneration
@@ -693,6 +706,11 @@ final class UKSuggestionsViewController:
             initialBatch = (mix, generation)
         }
         guard showsCollection, let dataSource else {
+            loadMoreFooter?.update(
+                hasMore: viewModel.hasMore,
+                isLoading: viewModel.isLoadingMore,
+                enabled: false
+            )
             if viewModel.loadState == .loaded, visibleList.isEmpty {
                 if appendedBatch,
                    lastContinuationReason == .chain || lastContinuationReason == .fill {
@@ -760,11 +778,13 @@ final class UKSuggestionsViewController:
         snapshot.appendSections(usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
         snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
-        snapshot.appendItems([.footer], toSection: .footer)
+        if !footer.more { snapshot.appendItems([.footer], toSection: .footer) }
         if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
             collection.ukScrollReflowIntentDidChange()
         }
-        snapshot.reconfigureItems(existing.contains(.footer) ? changed + [.footer] : changed)
+        let reconfiguredFooter: [Item] = existing.contains(.footer)
+            && snapshot.itemIdentifiers.contains(.footer) ? [.footer] : []
+        snapshot.reconfigureItems(changed + reconfiguredFooter)
         for removed in existing.subtracting(snapshot.itemIdentifiers) {
             heights[removed] = nil
             if case let .heading(id) = removed { headings[id] = nil }
@@ -776,14 +796,17 @@ final class UKSuggestionsViewController:
             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
         }
         let previousContentHeight = collection.contentSize.height
+        let previousPrefix = previousItems.last == .footer
+            ? Array(previousItems.dropLast())
+            : previousItems
         if #available(iOS 17.4, *), usesCompactRows, appendedBatch, !inputsChanged, changed.isEmpty,
            let previous = renderedBoundary, continuationClaims.latest == previous,
            previous.mixGeneration == token.mixGeneration, previous.filter == token.filter,
            previous.visibleInstruments == token.visibleInstruments,
            !collection.isTracking, !collection.isDragging, !collection.isDecelerating, !collection.isScrollAnimating,
            !collection.ukScrollReflowIsActive, !collection.isHidden, collection.window != nil,
-           previousItems.last == .footer, snapshot.numberOfItems > previousItems.count,
-           snapshot.itemIdentifiers.starts(with: previousItems.dropLast()) {
+           snapshot.numberOfItems > previousPrefix.count,
+           snapshot.itemIdentifiers.starts(with: previousPrefix) {
             // UIKit may keep the visible footer in place by scrolling by the full height of the appended rows.
             // Restore the reader before the update is painted, never while a gesture or scroll animation is active.
             let offset = collection.contentOffset
@@ -818,11 +841,40 @@ final class UKSuggestionsViewController:
             )
             lastContinuationReason = nil
         }
+        var repeatsBoundary = false
+        if appendedBatch, lastContinuationReason == .boundary {
+            if addedHeight < 1 {
+                zeroYieldAppends += 1
+                if zeroYieldAppends < SuggestionsPaginationPolicy.zeroYieldLimit {
+                    repeatsBoundary = true
+                } else {
+                    boundaryPaused = true
+                    loadMoreFooter?.reset()
+                }
+            } else {
+                zeroYieldAppends = 0
+            }
+            lastContinuationReason = nil
+        }
         if !usesCompactRows { warmAppendedCards(after: existing, appendedBatch: appendedBatch, mix: mix, batch: generation) }
         renderedBoundary = token
         renderedFooter = footer
+        loadMoreFooter?.update(
+            hasMore: footer.more,
+            isLoading: viewModel.isLoadingMore,
+            enabled: showsCollection && viewModel.loadState == .loaded
+        )
         updateArtworkWindow()
         if fillEligible { scheduleContinuationCheck() }
+        #if DEBUG
+        forceLoadMoreBoundaryIfRequested()
+        #endif
+        if repeatsBoundary, !boundaryPaused {
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                self?.requestContinuation(reason: .boundary)
+            }
+        }
     }
 
     private func overlay(_ view: UIView) {
@@ -871,7 +923,7 @@ final class UKSuggestionsViewController:
                 return cell
             case .footer:
                 let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionFooterCell.reuse, for: indexPath) as! UKSuggestionFooterCell
-                cell.configure(hasMore: self.viewModel.hasMore, isLoadingMore: self.viewModel.isLoadingMore) { [weak self] in
+                cell.configure { [weak self] in
                     Task { @MainActor in await self?.refresh() }
                 }
                 return cell
@@ -1076,8 +1128,15 @@ final class UKSuggestionsViewController:
             }
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = UKSuggestionInitialBatchCell.spacing
-            section.contentInsets = NSDirectionalEdgeInsets(
-                top: sectionIndex == 0 ? 16 : 0, leading: 16, bottom: sectionIndex == 0 ? 20 : 16, trailing: 16
+            let sectionIDs = self?.dataSource?.snapshot().sectionIdentifiers ?? []
+            let sectionID = sectionIDs.indices.contains(sectionIndex) ? sectionIDs[sectionIndex] : nil
+            let isEmptyFooter = sectionID == .footer
+                && self?.dataSource?.snapshot().numberOfItems(inSection: .footer) == 0
+            section.contentInsets = isEmptyFooter ? .zero : NSDirectionalEdgeInsets(
+                top: sectionIndex == 0 ? 16 : 0,
+                leading: 16,
+                bottom: sectionIndex == 0 ? 20 : 16,
+                trailing: 16
             )
             return section
         }
@@ -1096,8 +1155,17 @@ final class UKSuggestionsViewController:
     /// The compact feed keeps the measured first batch intact and virtualizes each subsequent song.
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
                         insetForSectionAt section: Int) -> UIEdgeInsets {
-        .init(top: section == 0 ? 16 : 0, left: 16,
-              bottom: section == 0 ? UKSuggestionInitialBatchCell.spacing : (section == compactItems.count - 1 ? 16 : 0), right: 16)
+        guard compactItems.indices.contains(section), !compactItems[section].isEmpty else {
+            return .zero
+        }
+        return .init(
+            top: section == 0 ? 16 : 0,
+            left: 16,
+            bottom: section == 0
+                ? UKSuggestionInitialBatchCell.spacing
+                : (section == compactItems.count - 1 ? 16 : 0),
+            right: 16
+        )
     }
 
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
@@ -1143,7 +1211,7 @@ final class UKSuggestionsViewController:
                 + (segment.isLast ? UKSuggestionInitialBatchCell.spacing : 0)
         case .footer:
             let footer = UKSuggestionFooterCell()
-            footer.configure(hasMore: viewModel.hasMore, isLoadingMore: viewModel.isLoadingMore, startNewMix: {})
+            footer.configure(startNewMix: {})
             height = UKSelfSizing.fittingHeight(of: footer.contentView, width: width)
         }
         heights[item] = height
@@ -1206,6 +1274,8 @@ final class UKSuggestionsViewController:
         guard scrollView === collection, mode == .list, !visibleList.isEmpty,
               collection.window != nil, !collection.isHidden else { return }
         continuationBudget.noteTouchDown()
+        zeroYieldAppends = 0
+        boundaryPaused = false
         lastProjectedCoast = 0
         lastReleaseVelocityPointsPerSecond = 0
         cancelContinuationCheck()
@@ -1250,6 +1320,7 @@ final class UKSuggestionsViewController:
               collection.window != nil, !collection.isHidden else { return }
         ProductionEventSignposts.suggestionsDragEnded()
         if !decelerate {
+            loadMoreFooter?.noteSettled()
             prefetchSettledFirstBatch()
             scheduleContinuationCheck()
         }
@@ -1257,6 +1328,7 @@ final class UKSuggestionsViewController:
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === collection else { return }
+        loadMoreFooter?.noteSettled()
         prefetchSettledFirstBatch()
         scheduleContinuationCheck()
     }
@@ -1283,6 +1355,7 @@ final class UKSuggestionsViewController:
             super.scrollViewDidScroll(scrollView)
             return
         }
+        loadMoreFooter?.noteScroll()
         entranceScopes.values.forEach { $0.noteContentOffset(scrollView.contentOffset.y) }
         let offset = scrollView.contentOffset.y
         if let lastArtworkOffset, let next = SongsArtworkDirection.changed(from: lastArtworkOffset, to: offset), next != artworkDirection {
@@ -1398,6 +1471,9 @@ final class UKSuggestionsViewController:
 
     /// Clears UI-owned reuse and continuation state after a mix or account change.
     private func resetRenderedMix() {
+        loadMoreFooter?.reset()
+        zeroYieldAppends = 0
+        boundaryPaused = false
         headings.removeAll()
         heights.removeAll()
         rowHeights.removeAll()
@@ -1416,6 +1492,9 @@ final class UKSuggestionsViewController:
         lastReleaseVelocityPointsPerSecond = 0
         lastContinuationReason = nil
         continuationClaims.reset()
+        #if DEBUG
+        didForceLoadMoreBoundary = false
+        #endif
     }
 
     // MARK: Local pagination
@@ -1423,8 +1502,64 @@ final class UKSuggestionsViewController:
     private var continuationRemainingHeight: CGFloat {
         guard !collection.isHidden else { return 0 }
         let visibleBottom = collection.contentOffset.y + collection.bounds.height
-            - collection.adjustedContentInset.bottom
+            - (collection.adjustedContentInset.bottom - (loadMoreFooter?.appliedSlot ?? 0))
         return max(0, collection.contentSize.height - visibleBottom)
+    }
+
+    private func footerReachedEnd() {
+        guard !boundaryPaused else { return }
+        requestContinuation(reason: .boundary)
+    }
+
+    #if DEBUG
+    private func forceLoadMoreBoundaryIfRequested() {
+        guard forcesLoadMoreBoundary, !didForceLoadMoreBoundary, viewModel.hasMore else { return }
+        didForceLoadMoreBoundary = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, mode == .list, !collection.isHidden else { return }
+            collection.layoutIfNeeded()
+            let maximum = max(
+                -collection.adjustedContentInset.top,
+                collection.contentSize.height + collection.adjustedContentInset.bottom
+                    - collection.bounds.height
+            )
+            collection.setContentOffset(
+                CGPoint(x: collection.contentOffset.x, y: maximum),
+                animated: false
+            )
+            loadMoreFooter?.noteScroll()
+        }
+    }
+    #endif
+
+    private func applyHandOff(fades: Bool, announces: Bool) {
+        let before = Set(dataSource?.snapshot().itemIdentifiers ?? [])
+        let previousCount = renderedCategories.count
+        updateList()
+        collection.layoutIfNeeded()
+        if fades, let dataSource {
+            for cell in collection.visibleCells {
+                guard let path = collection.indexPath(for: cell),
+                      let item = dataSource.itemIdentifier(for: path),
+                      !before.contains(item) else { continue }
+                finishSuggestionEntrance(cell)
+                entranceTasks[cell.contentView] = UKFadeIn.handOffEntrance(
+                    cell.contentView,
+                    after: loadMoreFooter?.resizeSeconds ?? 0
+                )
+            }
+        }
+        guard announces else { return }
+        let text = viewModel.hasMore
+            ? Self.loadedText(renderedCategories.count - previousCount)
+            : "You've seen every current suggestion."
+        loadMoreFooter?.announce(text)
+    }
+
+    private static func loadedText(_ count: Int) -> String {
+        count == 1
+            ? "Loaded 1 more suggestion"
+            : "Loaded \(count) more suggestions"
     }
 
     private func continuationShouldRun(

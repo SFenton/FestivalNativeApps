@@ -28,7 +28,6 @@ class UKRivalsPageViewController:
     /// Tasks that end with the page's current content (cancelled on a rebuild).
     var tasks: [Task<Void, Never>] = []
 
-    private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private var stateView: UIView?
     private weak var stateScrollView: UIScrollView?
     private var shownAccountId: String??
@@ -54,7 +53,7 @@ class UKRivalsPageViewController:
     /// - Parameter context: The context it was created in.
     init(context: UKContext) {
         self.context = context
-        self.scrollView = UIScrollView()
+        self.scrollView = UKScrollView()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -118,7 +117,6 @@ class UKRivalsPageViewController:
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if context.surface == .page { background.viewWillAppear() }
         quickLinks?.didAppear()
         refreshSheetTools()
         // A pushed page shows the bell and profile (`.pageTrailingItems()`); a section root
@@ -131,7 +129,6 @@ class UKRivalsPageViewController:
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if context.surface == .page { background.viewDidDisappear() }
         quickLinks?.willDisappear()
     }
 

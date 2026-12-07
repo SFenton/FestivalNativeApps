@@ -52,9 +52,8 @@ extension UKRootViewController: UKChromeActions {
     func chromePressProfile() { pressProfileButton() }
     var chromeSession: FestivalSession { session }
     var chromeLayout: DeviceLayout { layout }
-    /// The bell and profile share one glass pill where page tools float above the iPhone
-    /// tab bar (issue #632).
-    var chromeInAccountPill: Bool { floatsPageTools }
+    /// Page tools float above a horizontal tab bar (never the iPad flyout).
+    var chromeFloatsPageTools: Bool { floatsPageTools }
 }
 
 // MARK: - Installing and refreshing
@@ -184,13 +183,14 @@ extension UKRootViewController {
         #endif
         let page = frontPage
         let tools = rowTools(of: page)
-        let vertical = layout.sectionChrome.isVerticalBar
-        let controlHeight = vertical
-            ? PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
-            : FloatingPageToolsFit.slot
+        let style = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
+        let controlHeight = style.metrics.controlHeight
         floatingTools.configure(
             controlHeight: controlHeight,
-            surface: vertical ? .bottomRow : .floating
+            surface: style.surface,
+            spacing: style.metrics.spacing,
+            allowsTitles: style.metrics.sharesSearchRow
+                && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         )
         placeFloatingToolsInSelectedStack()
         let covered = searchActive || presentedViewController != nil || drawer != nil
@@ -212,31 +212,51 @@ extension UKRootViewController {
         let stack = !rowTools(of: frontPage).isEmpty && !searchActive
             ? stacks[selected]?.viewIfLoaded : nil
         let host = stack.flatMap { $0.isDescendant(of: root) ? $0 : nil } ?? root
-        guard floatingTools.superview !== host else { return }
+        guard floatingTools.superview !== host else {
+            positionFloatingTools()
+            return
+        }
         NSLayoutConstraint.deactivate(floatingConstraints)
         host.addSubview(floatingTools)
         let bottom = floatingTools.bottomAnchor.constraint(equalTo: host.bottomAnchor)
         floatingBottom = bottom
-        floatingConstraints = [
-            floatingTools.trailingAnchor.constraint(equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: -FloatingPageToolsFit.margin),
-            floatingTools.leadingAnchor.constraint(greaterThanOrEqualTo: host.safeAreaLayoutGuide.leadingAnchor, constant: FloatingPageToolsFit.margin),
-            bottom,
-        ]
+        let leading = floatingTools.leadingAnchor.constraint(
+            greaterThanOrEqualTo: host.safeAreaLayoutGuide.leadingAnchor,
+            constant: FloatingPageToolsFit.margin
+        )
+        let trailing = floatingTools.trailingAnchor.constraint(
+            equalTo: host.safeAreaLayoutGuide.trailingAnchor,
+            constant: -FloatingPageToolsFit.margin
+        )
+        floatingLeading = leading
+        floatingTrailing = trailing
+        floatingConstraints = [trailing, leading, bottom]
         positionFloatingTools()
         NSLayoutConstraint.activate(floatingConstraints)
     }
 
-    /// Keeps the row above the tab bar, which is measured expanded so the buttons stay put
-    /// while scrolling minimizes the bar. A vertical system bar (the folded Duo's rail, kept
-    /// while a Debug Duo window simulates an unfolded pose) is beside the row, not under it,
-    /// so only a bar wider than tall counts (#710).
+    /// Keeps the row above the expanded tab-bar measurement. The bar never minimizes, and
+    /// retaining that measurement also guards transient tab-switch animations. A vertical
+    /// system bar (the folded Duo's rail, kept while a Debug Duo window simulates an unfolded
+    /// pose) is beside the row, not under it, so only a bar wider than tall counts (#710).
     func positionFloatingTools() {
         guard let host = floatingTools.superview else { return }
+        let column = layout.sectionChrome.isVerticalBar
+            ? frontPage?.ukResolvedContentColumn ?? .standard
+            : .standard
+        if floatingLeading?.constant != column.leading {
+            floatingLeading?.constant = column.leading
+        }
+        if floatingTrailing?.constant != -column.trailing {
+            floatingTrailing?.constant = -column.trailing
+        }
         if layout.sectionChrome.isVerticalBar {
             let centre = BottomSearchFieldPlacement.railSearchButtonCenter(
                 windowBottom: view.bounds.maxY
             )
-            let controlHeight = PageToolMetrics.rowControlHeight(for: layout.sectionChrome)
+            let controlHeight = UKPageToolAppearance.rowStyle(
+                for: layout.sectionChrome
+            ).metrics.controlHeight
             let rowBottom = centre + controlHeight / 2 + FloatingPageToolsFit.verticalPadding
             let hostY = view.convert(
                 CGPoint(x: view.bounds.midX, y: rowBottom), to: host

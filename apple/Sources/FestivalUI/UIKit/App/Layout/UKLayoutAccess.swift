@@ -87,6 +87,51 @@ enum UKHinge {
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         return band.gap + (rtl ? band.leadingWidth : band.trailingWidth)
     }
+
+    /// A row-major group of self-sizing cards that leaves the gutter over an active fold.
+    ///
+    /// - Parameters:
+    ///   - view: The collection or host containing the group.
+    ///   - layout: The window layout.
+    ///   - columns: The selected column count.
+    ///   - contentFrame: The group's frame inside `view`.
+    ///   - estimatedHeight: Estimated height for one row group.
+    ///   - spacing: Gap between columns.
+    /// - Returns: A horizontal collection group for one row.
+    static func rowGroup(
+        in view: UIView, layout: DeviceLayout, columns: Int, contentFrame: CGRect,
+        estimatedHeight: CGFloat, spacing: CGFloat = WideColumns.spacing
+    ) -> NSCollectionLayoutGroup {
+        let count = max(1, columns)
+        let height = NSCollectionLayoutDimension.estimated(estimatedHeight)
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
+        if count == 2, let band = self.band(
+            in: view, layout: layout, gutter: spacing, contentFrame: contentFrame
+        ) {
+            let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let widths = rtl ? [band.trailingWidth, band.leadingWidth] : [band.leadingWidth, band.trailingWidth]
+            let group = NSCollectionLayoutGroup.horizontal(
+                layoutSize: size,
+                subitems: widths.map {
+                    NSCollectionLayoutItem(layoutSize: .init(
+                        widthDimension: .absolute($0), heightDimension: height
+                    ))
+                }
+            )
+            group.interItemSpacing = .fixed(band.gap)
+            return group
+        }
+        let items = (0..<count).map { _ in
+            NSCollectionLayoutItem(layoutSize: .init(
+                widthDimension: .fractionalWidth(1 / CGFloat(count)), heightDimension: height
+            ))
+        }
+        let group = NSCollectionLayoutGroup.horizontal(
+            layoutSize: size, subitems: items
+        )
+        group.interItemSpacing = .fixed(spacing)
+        return group
+    }
 }
 
 /// Two columns that meet at a book-pose fold, or split evenly otherwise: the container the

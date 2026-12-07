@@ -543,8 +543,9 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private func systemBadgeFrame(in app: XCUIApplication) -> CGRect {
         let bell = app.buttons["fst.shell.notifications"]
-        guard bell.exists, bell.label.hasSuffix("unread") else { return .null }
-        return bell.frame
+        let account = bell.exists ? bell : app.buttons["fst.shell.profile"]
+        guard account.exists, account.label.contains("unread") else { return .null }
+        return account.frame
     }
 
     /// Whether a flagged element lies on the bell's system badge.

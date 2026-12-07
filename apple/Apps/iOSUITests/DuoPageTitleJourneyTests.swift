@@ -124,6 +124,66 @@ final class DuoPageTitleJourneyTests: XCTestCase {
         try assertPhysicalCoverTitles(opaqueAX5: true)
     }
 
+    /// PLAN S3: root destinations use Songs' leading title metrics on the unfolded Duo.
+    @MainActor
+    func testPhysicalUnfoldedRootsKeepLeadingRootSize() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let roots: [(tab: String, title: String, route: String?, player: Bool)] = [
+            ("songs", "Songs", nil, false),
+            ("suggestions", "Suggestions", nil, true),
+            ("songs", "Item Shop", "shop", false),
+            ("compete", "Compete", nil, true),
+            ("compete", "Rivals", "rivals", true),
+            ("compete", "Leaderboards", "leaderboards", true),
+            ("settings", "Settings", nil, false),
+            ("songs", Self.player.displayName, "statistics", true),
+            ("compete", "Band 1 Member A + Band 1 Member B", "bandRankings:Band_Duets", false),
+        ]
+        var rootHeight: CGFloat?
+        for root in roots {
+            var extra: [String: String] = [:]
+            if let route = root.route { extra["FST_DEBUG_ROUTE"] = route }
+            let app = launch(tab: root.tab, withPlayer: root.player, extraEnvironment: extra)
+            defer { app.terminate() }
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                window.frame.width > window.frame.height
+            }, "Expected the physical unfolded Duo window")
+            if root.route == "bandRankings:Band_Duets" {
+                let band = app.collectionViews["fst.band-rankings.rows"]
+                    .buttons["fst.band-rankings.row.fixture-team-1"]
+                XCTAssertTrue(band.waitForExistence(timeout: 20), "Band Rankings row is missing")
+                band.tap()
+            }
+            let title = titleElement(root.title, in: app)
+            XCTAssertTrue(title.waitForExistence(timeout: 20), "\(root.title) is missing")
+            let bar = app.navigationBars[root.title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(root.title) navigation bar is missing")
+            if let rootHeight {
+                XCTAssertEqual(title.frame.height, rootHeight, accuracy: 1, "\(root.title) title size")
+            } else {
+                rootHeight = title.frame.height
+            }
+            let leadingDistance = abs(title.frame.minX - bar.frame.minX)
+            let centerDistance = abs(title.frame.midX - bar.frame.midX)
+            XCTAssertLessThan(leadingDistance, centerDistance, "\(root.title) is not leading in \(bar.frame)")
+            SongsUITestSupport.record(app, name: "duo-unfolded-root-\(root.tab)-\(root.route ?? "root")")
+        }
+    }
+
     @MainActor
     private func assertPhysicalCoverTitles(opaqueAX5: Bool) throws {
         let environment = ProcessInfo.processInfo.environment

@@ -13,8 +13,10 @@ import UIKit
 final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     private let version: String
     private let onDismiss: () -> Void
-    private let scroll = UIScrollView()
+    private let scroll = UKPinnedFadeScrollView()
     private let column = UIStackView()
+    private var rowFade: UKPinnedFadeStack?
+    private var fadeObserver: UKAccessibilityObserver?
     private let pending = UKLoadingView(
         accessibilityLabel: "Getting notes for this install", identifier: "fst.whats-new.pending", size: .large
     )
@@ -84,6 +86,9 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
             column.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
             column.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
         ])
+        rowFade = UKPinnedFadeStack(container: column, in: scroll)
+        scroll.didLayOutRows = { [weak self] in self?.rowFade?.update() }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         pull = UKPullDownToDismiss(scrollView: scroll) { [weak self] in self?.onDismiss() }
         scroll.ukScrollsOnlyWhenOverflowing(keepsPullGesture: true)
         observations.observe { [weak self] in
@@ -101,6 +106,7 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateDismissBar()
+        rowFade?.update()
     }
 
     private func updateDismissBar() {
@@ -119,6 +125,10 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     }
 
     private func render(entries: [ChangelogEntry]?) {
+        defer {
+            scroll.layoutIfNeeded()
+            rowFade?.update()
+        }
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let entries else {
             let holder = UIView()

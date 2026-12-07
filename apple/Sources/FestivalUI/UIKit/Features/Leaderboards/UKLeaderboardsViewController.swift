@@ -59,12 +59,11 @@ final class UKLeaderboardsViewController:
     UIViewController, UKPageToolsProviding, UKPageMenuProviding, UKScrollReflowSource {
     private let context: UKContext
     private var session: FestivalSession { context.session }
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let content = UIStackView()
     private lazy var gate = UKReloadGate(
         key: "", isLoading: true, spinnerLabel: "Loading Leaderboards", spinnerIdentifier: "fst.leaderboards.loading"
     )
-    private lazy var background = UKBackgroundRegistration(session: session, mode: .carousel)
     private let quickLinks: UKQuickLinks
     private var instrumentStates: [Instrument: RankLoadState<RankingsPayload>] = [:]
     private var bandStates: [BandType: RankLoadState<BandRankingsPayload>] = [:]
@@ -133,7 +132,7 @@ final class UKLeaderboardsViewController:
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        ukSetPageTitle("Leaderboards")
+        ukSetPageTitle("Leaderboards", role: .root)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.delegate = self
         scroll.backgroundColor = .clear
@@ -198,11 +197,6 @@ final class UKLeaderboardsViewController:
         keyMayHaveChanged()
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        background.viewWillAppear()
-    }
-
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if showsCardLinks { quickLinks.didAppear() }
@@ -211,7 +205,6 @@ final class UKLeaderboardsViewController:
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        background.viewDidDisappear()
         quickLinks.willDisappear()
         UKRefreshCommands.shared.unregister(self)
     }

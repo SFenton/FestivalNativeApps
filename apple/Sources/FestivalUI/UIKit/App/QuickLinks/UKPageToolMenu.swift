@@ -122,7 +122,7 @@ final class UKPageToolMenuViewController: UIViewController, UICollectionViewDele
         configuration.backgroundColor = .clear
         configuration.showsSeparators = true
         let layout = UICollectionViewCompositionalLayout.list(using: configuration)
-        collection = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collection = UKCollectionView(frame: view.bounds, collectionViewLayout: layout)
         collection.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collection.backgroundColor = .clear
         collection.delegate = self

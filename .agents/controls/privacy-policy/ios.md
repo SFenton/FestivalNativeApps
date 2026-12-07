@@ -27,6 +27,8 @@
   not a smaller viewport, keep the beginning and end of the policy clear of system chrome.
   The prose column uses the horizontal safe-area width so it wraps clear of the Duo cover's
   native vertical bar, including Close.
+  Its direct policy sections use `UKPinnedFadeStack` on `UKPinnedFadeScrollView`, preserving
+  selectable/linkable prose while it visually fades under the sheet bar.
   [HIG Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
   recommends showing partial content at the edge to indicate that more content is available.
 - The Contact address opens the system browser; no in-app web view and no network call.

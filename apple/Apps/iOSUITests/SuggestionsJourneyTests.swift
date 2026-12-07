@@ -311,6 +311,45 @@ final class SuggestionsJourneyTests: XCTestCase {
         return form
     }
 
+    /// On the folded Duo rail, Suggestions' shared Filter tool gains a visible label
+    /// only while the standard-size capsule still fits; AX3 returns to the icon.
+    @MainActor
+    func testDuoSuggestionsFilterShowsOnlyFittingLabel() throws {
+        continueAfterFailure = false
+        for (category, labelled) in [
+            (nil, true),
+            ("UICTContentSizeCategoryAccessibilityXL", false),
+        ] {
+            let app = launchFilterFixture(category: category)
+            defer { app.terminate() }
+            let filter = app.buttons["fst.suggestions.filter-button"]
+            XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(10)))
+            try XCTSkipUnless(
+                app.windows.firstMatch.frame.width > 450,
+                "The labelled tool is specific to the folded iPhone Duo rail"
+            )
+            XCTAssertEqual(filter.label, "Filter")
+            XCTAssertGreaterThanOrEqual(filter.frame.width, 43.5)
+            XCTAssertGreaterThanOrEqual(filter.frame.height, 43.5)
+            if labelled {
+                XCTAssertGreaterThan(filter.frame.width, filter.frame.height + 4)
+            } else {
+                XCTAssertLessThanOrEqual(abs(filter.frame.width - filter.frame.height), 1)
+            }
+            ShellUITestSupport.tapToolbarItem(
+                "fst.suggestions.filter-button",
+                overflowLabels: ["Filter", "Filter Suggestions"],
+                in: app
+            )
+            XCTAssertTrue(app.buttons["fst.suggestions.filter.done"].waitForExistence(timeout: 10))
+            app.buttons["fst.suggestions.filter.done"].tap()
+            record(
+                app,
+                name: labelled ? "suggestions-filter-duo-label" : "suggestions-filter-duo-ax3"
+            )
+        }
+    }
+
     /// Scroll the sheet's Form until a target (or its compact equivalent) is hittable.
     @MainActor
     private func reveal(_ targets: [XCUIElement], in form: XCUIElement, scrollingUp: Bool = true) {
@@ -343,8 +382,11 @@ final class SuggestionsJourneyTests: XCTestCase {
         try XCTSkipUnless(tabBar.exists && tabBar.frame.width > tabBar.frame.height * 2, "Needs a horizontal tab bar")
         let bar = app.navigationBars.firstMatch
         let filter = app.buttons["fst.suggestions.filter-button"]
+        let accountIDs = bar.buttons["fst.shell.notifications"].exists
+            ? ["fst.shell.notifications", "fst.shell.profile"]
+            : ["fst.shell.profile"]
         func assertPlacement(_ state: String) {
-            for id in ["fst.shell.notifications", "fst.shell.profile"] {
+            for id in accountIDs {
                 let control = bar.buttons[id]
                 XCTAssertTrue(control.waitForExistence(timeout: 10), "\(id) missing \(state)")
                 XCTAssertTrue(control.isHittable, "\(id) not hittable \(state)")
@@ -528,6 +570,134 @@ final class SuggestionsJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)
+    }
+
+    /// A delayed local batch exposes the inset-backed footer, then hands off to new rows.
+    @MainActor
+    func testLoadMoreFooterShowsSpinnerThenFadesInRows() throws {
+        continueAfterFailure = false
+        let app = try delayedLoadMoreApp(
+            profile: "fixture-suggestions-dense:Dense Suggestions",
+            delayMilliseconds: 30_000
+        )
+        app.launch()
+        defer { app.terminate() }
+
+        let list = awaitSuggestionsSettled(in: app)
+        XCTAssertEqual(list.identifier, "fst.suggestions.list")
+        let categoryQuery = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+        let before = Set(categoryQuery.allElementsBoundByIndex.map(\.identifier))
+        let indicator = app.activityIndicators["fst.suggestions.loading-more"]
+        for _ in 0..<24 {
+            if indicator.exists,
+               list.frame.intersection(app.windows.firstMatch.frame).contains(
+                   CGPoint(x: indicator.frame.midX, y: indicator.frame.midY)
+               ) {
+                break
+            }
+            list.swipeUp(velocity: .fast)
+        }
+        XCTAssertTrue(indicator.waitForExistence(timeout: FestivalApp.budget(3)),
+                      "The delayed continuation never exposed its busy indicator")
+        XCTAssertEqual(indicator.label, "Loading more suggestions")
+        let listFrame = list.frame.intersection(app.windows.firstMatch.frame)
+        let indicatorFrame = indicator.frame
+        XCTAssertTrue(listFrame.contains(CGPoint(x: indicatorFrame.midX, y: indicatorFrame.midY)))
+        XCTAssertEqual(indicatorFrame.midX, listFrame.midX, accuracy: 1)
+        record(app, name: "suggestions-load-more-spinner")
+
+        XCTAssertTrue(indicator.waitForNonExistence(timeout: FestivalApp.budget(40)))
+        let landed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                categoryQuery.allElementsBoundByIndex.contains {
+                    !before.contains($0.identifier)
+                }
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: FestivalApp.budget(3)), .completed)
+        XCTAssertFalse(app.buttons["fst.suggestions.start-new-mix"].exists)
+        record(app, name: "suggestions-load-more-landed")
+    }
+
+    /// Exhaustion hands the slot over to Start New Mix rather than removing the list footer silently.
+    @MainActor
+    func testLoadMoreFooterEndsWithStartNewMix() throws {
+        continueAfterFailure = false
+        let app = try delayedLoadMoreApp(
+            profile: "fixture-player-1:Fixture Player 1",
+            delayMilliseconds: 30_000
+        )
+        app.launch()
+        defer { app.terminate() }
+
+        let list = awaitSuggestionsSettled(in: app)
+        try XCTSkipUnless(list.identifier == "fst.suggestions.list",
+                          "This catalogue did not generate a finite fixture mix")
+        let indicator = app.activityIndicators["fst.suggestions.loading-more"]
+        let start = app.buttons["fst.suggestions.start-new-mix"]
+        var sawSpinner = false
+        for _ in 0..<48 where !start.isHittable {
+            list.swipeUp(velocity: .fast)
+            if indicator.exists {
+                sawSpinner = true
+                _ = indicator.waitForNonExistence(timeout: FestivalApp.budget(3))
+            }
+        }
+        XCTAssertTrue(sawSpinner, "The finite mix exhausted without showing load-more progress")
+        XCTAssertTrue(start.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(start.isHittable)
+        XCTAssertFalse(indicator.exists)
+        record(app, name: "suggestions-load-more-exhausted")
+    }
+
+    /// The generated look-ahead keeps ordinary fast flicks away from the loading footer.
+    @MainActor
+    func testFastScrollRarelyReachesEnd() throws {
+        continueAfterFailure = false
+        let app = try delayedLoadMoreApp(
+            profile: "fixture-suggestions-dense:Dense Suggestions",
+            delayMilliseconds: nil
+        )
+        app.launch()
+        defer { app.terminate() }
+
+        let list = awaitSuggestionsSettled(in: app)
+        XCTAssertEqual(list.identifier, "fst.suggestions.list")
+        let indicator = app.activityIndicators["fst.suggestions.loading-more"]
+        var samples = 0
+        for _ in 0..<12 {
+            list.swipeUp(velocity: .fast)
+            if indicator.exists { samples += 1 }
+        }
+        XCTAssertLessThanOrEqual(samples, 1, "Fast scrolling repeatedly outran the rendered runway")
+    }
+
+    /// Launch Suggestions against the dense loopback fixture with a local generation delay.
+    @MainActor
+    private func delayedLoadMoreApp(
+        profile: String,
+        delayMilliseconds: Int? = 5_000
+    ) throws -> XCUIApplication {
+        guard let origin = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+            ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
+        else {
+            throw XCTSkip("Set FST_SONGS_SCROLL_FIXTURE_URL to mock_service.py --large-catalogue")
+        }
+        let components = try XCTUnwrap(URLComponents(string: origin))
+        XCTAssertEqual(components.scheme, "http")
+        XCTAssertEqual(components.host, "127.0.0.1")
+        XCTAssertNotNil(components.port)
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = profile
+        app.launchEnvironment["FST_DEBUG_TAB"] = "suggestions"
+        if let delayMilliseconds {
+            app.launchEnvironment["FST_DEBUG_SUGGESTIONS_BATCH_DELAY_MS"] = "\(delayMilliseconds)"
+            app.launchEnvironment["FST_DEBUG_SUGGESTIONS_FORCE_BOUNDARY"] = "1"
+        }
+        return app
     }
 
     /// Appending after a sheet closes preserves the first card's row identities and reading

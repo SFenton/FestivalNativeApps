@@ -770,9 +770,8 @@ enum SongsUITestSupport {
 
     /// Select the native sidebar on iPad or a horizontal or vertical tab on iPhone.
     ///
-    /// On iPhone iOS 26.1+ the tab bar minimizes on scroll (issue #42) and then exposes
-    /// only the selected tab, valued "Collapsed"; that button is tapped first to expand
-    /// the bar so the requested tab exists.
+    /// The root tab bar never minimizes, so every tab stays directly addressable after a
+    /// scroll. A vertical Duo bar is resolved through the shell's native tab buttons.
     ///
     /// - Parameters:
     ///   - name: Root section's visible label.
@@ -788,12 +787,6 @@ enum SongsUITestSupport {
         if tab.exists { return tab }
         if let railTab = ShellUITestSupport.tabButtons(name, in: app).first(where: \.isHittable) {
             return railTab
-        }
-        let collapsed = app.tabBars.buttons
-            .matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch
-        if collapsed.exists {
-            collapsed.tap()
-            _ = tab.waitForExistence(timeout: 3)
         }
         return tab
     }

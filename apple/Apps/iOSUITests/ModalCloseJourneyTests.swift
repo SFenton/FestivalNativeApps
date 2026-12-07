@@ -341,7 +341,7 @@ final class ModalCloseJourneyTests: XCTestCase {
             "FST_DEBUG_PROFILE": "fixture-riv:Fixture Riv",
         ])
         app.launch()
-        tap("fst.shell.notifications", in: app)
+        ShellUITestSupport.openNotifications(in: app)
         closeWithSystemClose("fst.notifications.close", in: app)
     }
 }

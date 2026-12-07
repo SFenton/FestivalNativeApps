@@ -5,7 +5,7 @@ import UIKit
 
 // MARK: - Layout and data source
 
-extension UKSongsViewController {
+extension UKSongsViewController: UKContentColumnProviding {
     private var usesDuoInnerDisplay: Bool {
         ukLayout.pose == .unfolded || ukLayout.pose == .partiallyFolded
     }
@@ -39,8 +39,20 @@ extension UKSongsViewController {
         return max(0, reserve - 16)
     }
 
+    var ukContentColumn: ContentColumnInsets {
+        ContentColumnInsets(
+            leading: BottomSearchFieldPlacement.margin,
+            trailing: BottomSearchFieldPlacement.margin + scrubberExtraInset
+        )
+    }
+
     private var songRowInsets: NSDirectionalEdgeInsets {
-        NSDirectionalEdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16 + scrubberExtraInset)
+        NSDirectionalEdgeInsets(
+            top: 2,
+            leading: ukContentColumn.leading,
+            bottom: 2,
+            trailing: ukContentColumn.trailing
+        )
     }
 
     /// The gap between a section's native header and its first row.

@@ -53,11 +53,44 @@ import FestivalCore
     ) == nil)
 }
 
-@Test func parentPolicyMatchesPhoneDrawerRouting() {
-    #expect(FestivalTabPolicy.parent(of: .leaderboards) == .compete)
-    #expect(FestivalTabPolicy.parent(of: .rivals) == .compete)
-    #expect(FestivalTabPolicy.parent(of: .shop) == .songs)
-    #expect(FestivalTabPolicy.parent(of: .settings) == nil)
+@Test func routeOwnershipUsesPhoneHostsWithoutMovingNestedPlayers() {
+    let visible = FestivalTabPolicy.fittingSearchTab(
+        FestivalTabPolicy.sections(profile: .player, regularWidth: false)
+    )
+    #expect(FestivalTabPolicy.ownership(
+        for: .statistics, visible: visible, selectedAccountId: "selected"
+    ) == RouteOwnership(host: .songs, route: .statistics, resetsHostTrail: false))
+    #expect(FestivalTabPolicy.ownership(
+        for: .player(accountId: "selected", displayName: "Selected"),
+        visible: visible, selectedAccountId: "selected"
+    ) == RouteOwnership(host: .songs, route: .statistics, resetsHostTrail: false))
+    #expect(FestivalTabPolicy.ownership(
+        for: .player(accountId: "other", displayName: "Other"),
+        visible: visible, selectedAccountId: "selected"
+    ) == nil)
+    #expect(FestivalTabPolicy.ownership(
+        for: .shop, visible: visible, selectedAccountId: nil
+    ) == RouteOwnership(host: .songs, route: .shop, resetsHostTrail: true))
+    #expect(FestivalTabPolicy.ownership(
+        for: .leaderboards, visible: visible, selectedAccountId: nil
+    ) == RouteOwnership(host: .compete, route: .leaderboards, resetsHostTrail: true))
+    #expect(FestivalTabPolicy.ownership(
+        for: .rivals, visible: visible, selectedAccountId: nil
+    ) == RouteOwnership(host: .compete, route: .rivals, resetsHostTrail: true))
+}
+
+@Test func routeOwnershipKeepsVisibleAndUnavailableHomesInContext() {
+    let regular = FestivalTabPolicy.sections(profile: .player, regularWidth: true)
+    #expect(FestivalTabPolicy.ownership(
+        for: .statistics, visible: regular, selectedAccountId: "selected"
+    ) == nil)
+    #expect(FestivalTabPolicy.ownership(
+        for: .player(accountId: "selected", displayName: nil),
+        visible: regular, selectedAccountId: "selected"
+    ) == nil)
+    #expect(FestivalTabPolicy.ownership(
+        for: .statistics, visible: [.settings], selectedAccountId: "selected"
+    ) == nil)
 }
 
 /// Bands get Suggestions and Statistics but keep Leaderboards (no Compete/Rivals).

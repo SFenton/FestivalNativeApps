@@ -15,11 +15,16 @@ import UIKit
 final class UKNotificationsViewController:
     UIViewController, UICollectionViewDelegate, UKModalScrollProviding, UKScrollReflowSource {
     private enum Section: Hashable { case new, older, allRead }
+    private struct AppliedRows: Equatable {
+        let notifications: [AppNotification]
+        let unreadIDs: Set<String>
+        let hasNew: Bool
+    }
 
     private let session: FestivalSession
     private let openRoute: (AppRoute, UIViewController) -> Void
     private var center: NotificationsCenter { session.notificationsCenter }
-    private var collection: UKModalCollectionView!
+    private var collection: UKPinnedFadeCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>!
     private var stateView: UIView?
     private let observations = UKObservationBag()
@@ -35,6 +40,11 @@ final class UKNotificationsViewController:
     )
     private var startsAtCoverPinLine = false
     private var needsVisibleEntrance = false
+    private var tracksVisibility = false
+    private var reportedThisOpen: Set<String> = []
+    private var pendingSeen: Set<String> = []
+    private var flushTask: Task<Void, Never>?
+    private var appliedRows: AppliedRows?
 
     var ukModalScrollView: UIScrollView? { collection }
 
@@ -53,6 +63,7 @@ final class UKNotificationsViewController:
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
+        flushTask?.cancel()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
     }
 
@@ -91,14 +102,14 @@ final class UKNotificationsViewController:
                 .forEach(UKModalSectionHeader.pin)
             return layoutSection
         }
-        collection = UKModalCollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = UKPinnedFadeCollectionView(frame: .zero, collectionViewLayout: layout)
         collection.didLayOutRows = { [weak self] in
             self?.collection.ukScrollReflowLayoutDidFinish()
             self?.updatePinnedRows()
+            self?.collectObservedRows()
         }
         if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = true }
         collection.backgroundColor = .clear
-        collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = false
         collection.delegate = self
         collection.translatesAutoresizingMaskIntoConstraints = false
@@ -212,8 +223,18 @@ final class UKNotificationsViewController:
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        tracksVisibility = true
+        reportedThisOpen = []
+        collectObservedRows()
+        scheduleSeenFlush()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        tracksVisibility = false
+        flushTask?.cancel()
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
             markVisibleNotificationsSeen()
         }
@@ -221,6 +242,8 @@ final class UKNotificationsViewController:
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        tracksVisibility = false
+        flushTask?.cancel()
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
             markVisibleNotificationsSeen()
         }
@@ -244,6 +267,7 @@ final class UKNotificationsViewController:
         }
         if key != shownKey {
             shownKey = key
+            appliedRows = nil
             stateView?.removeFromSuperview()
             stateView = nil
             collection.isHidden = false
@@ -282,10 +306,17 @@ final class UKNotificationsViewController:
         if sessionUnread == nil { sessionUnread = center.unreadIds }
         sessionUnread?.formUnion(center.unreadIds)
         let unreadIDs = sessionUnread ?? center.unreadIds
-        notificationsByID = Dictionary(notifications.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        unread = unreadIDs
         let new = notifications.filter { unreadIDs.contains($0.id) }.map(\.id)
         let older = notifications.filter { !unreadIDs.contains($0.id) }.map(\.id)
+        let nextRows = AppliedRows(
+            notifications: notifications, unreadIDs: unreadIDs, hasNew: !new.isEmpty
+        )
+        guard appliedRows != nextRows else { return }
+        appliedRows = nextRows
+        notificationsByID = Dictionary(
+            notifications.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        unread = unreadIDs
         var snapshot = NSDiffableDataSourceSnapshot<Section, String>()
         if !new.isEmpty {
             snapshot.appendSections([.new])
@@ -308,7 +339,7 @@ final class UKNotificationsViewController:
 
     private func updatePinnedRows() {
         guard !collection.isHidden else { return }
-        UKModalPinnedRows.update(in: collection)
+        UKPinnedRowFade.update(in: collection)
     }
 
     private func show(_ state: UIView) {
@@ -331,6 +362,54 @@ final class UKNotificationsViewController:
         }
     }
 
+    /// Collects the unread rows meeting the visibility threshold without mutating state.
+    private func collectObservedRows() {
+        guard tracksVisibility, !collection.isHidden, view.window != nil else { return }
+        let candidates = center.unreadIds
+            .subtracting(reportedThisOpen)
+            .subtracting(pendingSeen)
+        guard !candidates.isEmpty else { return }
+        var viewport = collection.bounds
+        viewport.origin.y += collection.adjustedContentInset.top
+        viewport.size.height -= collection.adjustedContentInset.top
+            + collection.adjustedContentInset.bottom
+        guard viewport.height > 0 else { return }
+        let rows = collection.indexPathsForVisibleItems.compactMap {
+            indexPath -> (id: String, frame: CGRect)? in
+            guard let id = dataSource.itemIdentifier(for: indexPath),
+                  let frame = collection.layoutAttributesForItem(at: indexPath)?.frame else {
+                return nil
+            }
+            return (id, frame)
+        }
+        let observed = NotificationSeenVisibility.observed(
+            rows: rows, viewport: viewport, candidates: candidates
+        )
+        guard !observed.isEmpty else { return }
+        pendingSeen.formUnion(observed)
+        reportedThisOpen.formUnion(observed)
+        if !collection.isTracking, !collection.isDecelerating {
+            scheduleSeenFlush()
+        }
+    }
+
+    /// Debounces one persistence write after scrolling settles.
+    private func scheduleSeenFlush() {
+        flushTask?.cancel()
+        flushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.flushSeen()
+        }
+    }
+
+    /// Persists the rows collected since the previous scroll-idle boundary.
+    private func flushSeen() {
+        guard !pendingSeen.isEmpty else { return }
+        center.markSeen(pendingSeen)
+        pendingSeen.removeAll()
+    }
+
     /// Marks the loaded rows seen while the badge can still update during dismissal.
     private func markVisibleNotificationsSeen() {
         center.markSeen(center.notifications.map(\.id))
@@ -348,6 +427,7 @@ final class UKNotificationsViewController:
     /// dismiss the sheet. A row without a destination, or whose song is gone, keeps it open.
     private func open(_ notification: AppNotification) async {
         center.markSeen([notification.id])
+        reportedThisOpen.insert(notification.id)
         guard !opening else { return }
         opening = true
         defer { opening = false }
@@ -357,6 +437,47 @@ final class UKNotificationsViewController:
         ) else { return }
         openRoute(route, navigationController ?? self)
     }
+
+    func scrollViewDidEndDragging(
+        _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+    ) {
+        if !decelerate { scheduleSeenFlush() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        scheduleSeenFlush()
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        scheduleSeenFlush()
+    }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
+        scheduleSeenFlush()
+    }
+
+    #if DEBUG
+    /// Flushes collected row IDs immediately for a hosted test.
+    func flushPendingSeenForTesting() {
+        flushTask?.cancel()
+        flushSeen()
+    }
+
+    /// Unpersisted row IDs collected by the visibility tracker.
+    var pendingSeenForTesting: Set<String> { pendingSeen }
+
+    /// Collects the current visible rows immediately for a hosted test.
+    func collectObservedRowsForTesting() {
+        collection.setNeedsLayout()
+        collection.layoutIfNeeded()
+        collectObservedRows()
+    }
+
+    /// Stable item IDs in the currently applied rendered snapshot.
+    var renderedItemIDsForTesting: [String] {
+        dataSource.snapshot().itemIdentifiers
+    }
+    #endif
 }
 
 // MARK: - Row
@@ -365,7 +486,7 @@ final class UKNotificationsViewController:
 /// with bold runs, flag chips, and the trailing unread dot / chevron column. The row reads as
 /// one element, "title. message", followed by the flag labels.
 @MainActor
-final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedRow {
+final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFadeRow {
     private enum Layout {
         static let horizontalInset: CGFloat = 16
         static let verticalInset: CGFloat = 21 // SwiftUI row padding (6) plus the plain List's inset (15).

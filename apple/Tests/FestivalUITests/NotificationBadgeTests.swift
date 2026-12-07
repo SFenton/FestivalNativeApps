@@ -23,3 +23,12 @@ func countsAboveNineCapLikeWeb(count: Int) {
     #expect(NotificationBadge.accessibilityLabel(unreadCount: 2) == "Notifications, 2 unread")
     #expect(NotificationBadge.accessibilityLabel(unreadCount: 14) == "Notifications, 14 unread")
 }
+
+@Test func accountLabelCarriesTheExactCount() {
+    #expect(NotificationBadge.accountAccessibilityLabel(
+        displayName: "Fixture Player", unreadCount: 0
+    ) == "Profile: Fixture Player")
+    #expect(NotificationBadge.accountAccessibilityLabel(
+        displayName: "Fixture Player", unreadCount: 12
+    ) == "Profile: Fixture Player, 12 unread notifications")
+}

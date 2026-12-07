@@ -68,7 +68,7 @@ If a matched baseline and candidate both show 16.67 ms intervals for an animated
 
 ## Loading
 
-The Suggestions receipt reports successful range waits, timeouts, coast-boundary hits while more content remains, claims by trigger and append-to-boundary timing. A cadence pass with a loading boundary hit is not a Suggestions loading pass.
+The Suggestions receipt reports successful range waits, timeouts, coast-boundary hits while more content remains, load-more footer shows (`load_more_footer_shown`), claims by trigger (including boundary reason 7) and append-to-boundary timing. Deep-flick loading passes require zero boundary hits and zero footer shows.
 
 ## Gates and exclusions
 

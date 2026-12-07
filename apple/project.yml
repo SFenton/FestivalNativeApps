@@ -112,19 +112,28 @@ targets:
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
       - path: Tests/FestivalUITests/UKPageToolAppearanceTests.swift
+      - path: Tests/FestivalUITests/UKPagerAppearanceTests.swift
+      - path: Tests/FestivalUITests/UKBottomRowAnchorTests.swift
+      - path: Tests/FestivalUITests/UKBottomSearchFieldAccessibilityTests.swift
+      - path: Tests/FestivalUITests/SongsBottomFilterFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+      - path: Tests/FestivalUITests/ProfilePageBodyHostedTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
       - path: Tests/FestivalUITests/PerfProbeTests.swift
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
+      - path: Tests/FestivalUITests/UKLoadMoreFooterTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
+      - path: Tests/FestivalUITests/UIKitSettingsLayoutTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
+      - path: Tests/FestivalUITests/UKScrollSurfacesTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKBoardMaterialTests.swift
       - path: Tests/FestivalUITests/UKPaneTitleTests.swift
+      - path: Tests/FestivalUITests/UKBackgroundOwnerTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsSectionHeaderPaintTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
@@ -170,6 +179,7 @@ targets:
       - path: Apps/iOSUITests/FeedbackUITestSupport.swift
       # Shared pinned-heading row-mask and Notifications accessibility journeys.
       - path: Apps/iOSUITests/SongsChromeJourneyTests.swift
+      - path: Apps/iOSUITests/ScrollIndicatorPolicyJourneyTests.swift
       - path: Apps/iOSUITests/ScrollEdgeFadeAccessibilityJourneyTests.swift
       - path: Apps/iOSUITests/NotificationsAccessibilityJourneyTests.swift
       # Issue #565: a filed report closes its form, then the sent alert shows.
@@ -187,6 +197,8 @@ targets:
       - path: Apps/iOSUITests/SplitBandUITestSupport.swift
       # D16/D17: reflow and accessibility beside the Rankings split.
       - path: Apps/iOSUITests/LeaderboardsJourneyTests.swift
+      # S8 Band Detail pairs and Player Bands read in row-major order on iPad.
+      - path: Apps/iOSUITests/BandsJourneyTests.swift
       # Issue #649: the Paths audit checks the Karaoke notice follows the loaded chart.
       - path: Apps/iOSUITests/PathsUITestSupport.swift
     dependencies:

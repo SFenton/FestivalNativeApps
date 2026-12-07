@@ -5,6 +5,37 @@ import XCTest
 /// Shell chrome lookups shared by the phone and iPhone Duo journeys (tabs in a
 /// horizontal or system vertical bar, toolbar items that may sit in the bar's overflow).
 enum ShellUITestSupport {
+    /// Open Notifications from the standalone bell or the slab avatar's account menu.
+    @MainActor
+    static func openNotifications(
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        tapAccountDestination(
+            directIdentifier: "fst.shell.notifications", menuLabel: "Notifications",
+            in: app, file: file, line: line
+        )
+    }
+
+    /// Open the selected player's Profile from the slab avatar menu or other Profile item.
+    @MainActor
+    static func openOwnProfile(
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let profile = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(
+            profile.waitForExistence(timeout: FestivalApp.budget(10)),
+            "No account avatar is visible", file: file, line: line
+        )
+        profile.tap()
+        if app.buttons["fst.shell.notifications"].exists { return }
+        let menu = menuAccountAction("Profile", in: app)
+        XCTAssertTrue(
+            menu.waitForExistence(timeout: FestivalApp.budget(5)),
+            "The account menu has no Profile", file: file, line: line
+        )
+        menu.tap()
+    }
+
     /// The native Back control, including the folded rail outside the navigation bar.
     @MainActor
     static func backButton(in app: XCUIApplication) -> XCUIElement {
@@ -94,6 +125,43 @@ enum ShellUITestSupport {
         let entry = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", identifier, labels)).firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "The overflow has no \(identifier) entry", file: file, line: line)
         entry.tap()
+    }
+
+    /// Tap a direct account item, otherwise open the retained avatar menu first.
+    @MainActor
+    private static func tapAccountDestination(
+        directIdentifier: String?, menuLabel: String, in app: XCUIApplication,
+        file: StaticString, line: UInt
+    ) {
+        if let directIdentifier {
+            let direct = app.buttons[directIdentifier]
+            if direct.waitForExistence(timeout: FestivalApp.budget(2)), direct.isHittable {
+                direct.tap()
+                return
+            }
+        }
+        let profile = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(
+            profile.waitForExistence(timeout: FestivalApp.budget(10)),
+            "No account avatar is visible", file: file, line: line
+        )
+        profile.tap()
+        let action = menuAccountAction(menuLabel, in: app)
+        XCTAssertTrue(
+            action.waitForExistence(timeout: FestivalApp.budget(5)),
+            "The account menu has no \(menuLabel)", file: file, line: line
+        )
+        action.tap()
+    }
+
+    @MainActor
+    private static func menuAccountAction(
+        _ label: String, in app: XCUIApplication
+    ) -> XCUIElement {
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", label)
+        let button = app.buttons.matching(predicate).firstMatch
+        if button.waitForExistence(timeout: 3) { return button }
+        return app.menuItems.matching(predicate).firstMatch
     }
 
     /// The bar's More button: the bottom toolbar's, or the navigation bar's where the

@@ -143,7 +143,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var searchDrawerAccessibility: UKAccessibilityObserver?
     var scrollChromeAccessibility: UKAccessibilityObserver?
     var scrollChromeUsesHardEdge = false
-    lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     let observations = UKObservationBag()
     private var listObservation: UKObservation?
     var quickLinks: UKQuickLinks?
@@ -191,7 +190,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.songs.page"
-        ukSetPageTitle("Songs")
+        ukSetPageTitle("Songs", role: .root)
         buildViews()
         configureDataSource()
         configureSearch()
@@ -235,7 +234,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         observeVisibleList()
         publicationMayHaveChanged()
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
-        background.viewWillAppear()
         quickLinks?.didAppear()
         artworkPolicyMayHaveChanged()
         restartTasks()
@@ -255,11 +253,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         quickLinks?.willDisappear()
         cancelSongArtworkPrefetches()
         cancelTasks()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        background.viewDidDisappear()
     }
 
     override func viewDidLayoutSubviews() {
@@ -327,7 +320,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func buildViews() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.showsHorizontalScrollIndicator = false
         indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"

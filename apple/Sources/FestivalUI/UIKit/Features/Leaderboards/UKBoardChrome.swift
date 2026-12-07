@@ -32,11 +32,22 @@ final class UKRankingsCountHeader: UIView {
 
 // MARK: - Pager button
 
-/// A 44 pt frosted circle arrow (web `arrowBtnBase`), faded when disabled.
+/// A page-tool-styled pager arrow (web `arrowBtnBase`).
 final class UKPagerArrowButton: UIButton {
-    private let card = UKCardView(cornerRadius: 22, capsule: true)
-    private let glyph = UIImageView()
     private let symbol: String
+    private let framed: Bool
+    private lazy var width = widthAnchor.constraint(equalToConstant: 44)
+    private lazy var minimumHeight = heightAnchor.constraint(equalToConstant: 44)
+    private var appearanceObserver: UKAccessibilityObserver?
+
+    /// The control's current shared row metrics and surface.
+    var style: (height: CGFloat, surface: UKPageToolSurface) = (44, .floating) {
+        didSet {
+            width.constant = framed ? style.height : 44
+            minimumHeight.constant = style.height
+            setNeedsUpdateConfiguration()
+        }
+    }
 
     /// Creates the arrow.
     ///
@@ -47,54 +58,59 @@ final class UKPagerArrowButton: UIButton {
     ///   - framed: Draw the arrow on its own frosted circle (the text pager); the floating bar's arrows sit on the bar's capsule.
     init(symbol: String, label: String, identifier: String, framed: Bool) {
         self.symbol = symbol
+        self.framed = framed
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        if framed {
-            card.isUserInteractionEnabled = false
-            card.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(card)
-            NSLayoutConstraint.activate([
-                card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
-                card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-        }
-        glyph.isUserInteractionEnabled = false
-        glyph.isAccessibilityElement = false
-        glyph.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glyph)
-        updateGlyph()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKPagerArrowButton, _) in
-            self.updateGlyph()
+        configurationUpdateHandler = { button in
+            guard let arrow = button as? UKPagerArrowButton else { return }
+            arrow.refreshConfiguration()
         }
         accessibilityLabel = label
         accessibilityIdentifier = identifier
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 44), heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            glyph.centerXAnchor.constraint(equalTo: centerXAnchor), glyph.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+        NSLayoutConstraint.activate([width, minimumHeight])
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitAccessibilityContrast.self,
+        ]) { (button: UKPagerArrowButton, _) in
+            button.setNeedsUpdateConfiguration()
+        }
+        appearanceObserver = UKAccessibilityObserver { [weak self] in
+            self?.setNeedsUpdateConfiguration()
+        }
+        setNeedsUpdateConfiguration()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private func updateGlyph() {
-        let configuration = UIImage.SymbolConfiguration(font: UKFont.font(.body, weight: .semibold))
-        glyph.image = UIImage(systemName: symbol, withConfiguration: configuration)?.withRenderingMode(.alwaysTemplate)
-        updateGlyphTint()
-    }
-
-    private func updateGlyphTint() {
-        glyph.tintColor = isEnabled ? BrandUIColors.textPrimary : BrandUIColors.textDisabled
-    }
-
-    override var isEnabled: Bool {
-        didSet { updateGlyphTint() }
-    }
-
-    override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.6 : 1 }
+    private func refreshConfiguration() {
+        let image = UIImage(systemName: symbol)
+        let symbolConfiguration = UIImage.SymbolConfiguration(
+            font: UKFont.font(.body, weight: .semibold)
+        )
+        if framed {
+            configuration = UKPageToolAppearance.configuration(
+                active: false,
+                surface: style.surface,
+                title: nil,
+                image: image,
+                symbolConfiguration: symbolConfiguration,
+                traits: traitCollection,
+                enabled: isEnabled
+            )
+        } else {
+            var plain = UIButton.Configuration.plain()
+            plain.image = image
+            plain.preferredSymbolConfigurationForImage = symbolConfiguration
+            plain.baseForegroundColor = isEnabled
+                ? BrandUIColors.textPrimary
+                : BrandUIColors.textDisabled
+            plain.background.backgroundColor = .clear
+            plain.contentInsets = .zero
+            configuration = plain
+        }
     }
 }
 
@@ -102,8 +118,18 @@ final class UKPagerArrowButton: UIButton {
 /// ("Page, 2 of 48"), swiped up or down to page.
 final class UKPagerBadge: UIView {
     private let label = UKLabel(nil, style: .body, weight: .semibold, monospacedDigit: true, lines: 1, alignment: .center)
-    private let card: UKCardView?
+    private let plate: UKPageToolPlate?
+    private lazy var minimumHeight = heightAnchor.constraint(equalToConstant: 44)
+    private lazy var minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
     private var state = RankingsPagerState(page: 1, totalPages: 1)
+    /// The control's current shared row metrics and surface.
+    var style: (height: CGFloat, surface: UKPageToolSurface) = (44, .floating) {
+        didSet {
+            minimumHeight.constant = style.height
+            minimumWidth.constant = style.height
+            plate?.surface = style.surface
+        }
+    }
     /// Called with the destination page when VoiceOver adjusts.
     var onChange: ((Int) -> Void)?
 
@@ -113,19 +139,18 @@ final class UKPagerBadge: UIView {
     ///   - identifier: Accessibility identifier.
     ///   - framed: Sit on a 12 pt corner card (the text pager); the floating bar's badge is bare.
     init(identifier: String, framed: Bool) {
-        card = framed ? UKCardView(cornerRadius: 12) : nil
+        plate = framed ? UKPageToolPlate(surface: .floating) : nil
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = framed ? 0.7 : 0.5
         if !framed { label.font = UKFont.font(.subheadline, weight: .semibold, monospacedDigit: true) }
-        if let card {
-            card.isUserInteractionEnabled = false
-            card.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(card)
+        if let plate {
+            plate.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(plate)
             NSLayoutConstraint.activate([
-                card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
-                card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
+                plate.leadingAnchor.constraint(equalTo: leadingAnchor), plate.trailingAnchor.constraint(equalTo: trailingAnchor),
+                plate.topAnchor.constraint(equalTo: topAnchor), plate.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
         }
         addSubview(label)
@@ -133,7 +158,7 @@ final class UKPagerBadge: UIView {
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             label.topAnchor.constraint(equalTo: topAnchor), label.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 44), widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            minimumHeight, minimumWidth,
         ])
         label.setContentCompressionResistancePriority(UILayoutPriority(250), for: .horizontal)
         setContentCompressionResistancePriority(UILayoutPriority(250), for: .horizontal)
@@ -176,6 +201,8 @@ private final class UKPagerPlacement {
     private var right: NSLayoutConstraint?
     private var layout: DeviceLayout = .standardPhone
     private var observation: UKObservation?
+    /// Runs for the initial and subsequent shell layout observations.
+    var onLayout: ((DeviceLayout) -> Void)?
 
     /// Installs the controls and observes pose changes even when the window doesn't resize.
     ///
@@ -202,7 +229,9 @@ private final class UKPagerPlacement {
             content.bottomAnchor.constraint(equalTo: host.bottomAnchor),
         ])
         observation = UKObservation { [weak self, weak host] in
-            self?.layout = shell?.layout ?? .standardPhone
+            guard let self else { return }
+            self.layout = shell?.layout ?? .standardPhone
+            self.onLayout?(self.layout)
             host?.setNeedsLayout()
         }
     }
@@ -237,6 +266,11 @@ final class UKRankingsPagerView: UKChromeContainerView {
     private let badge: UKPagerBadge
     private var buttons: [RankingsPagerAction: UKPagerArrowButton] = [:]
     private var state = RankingsPagerState(page: 1, totalPages: 1)
+    private var rowStyle = UKPageToolAppearance.rowStyle(
+        for: DeviceLayout.standardPhone.sectionChrome
+    )
+    /// The shared control height used to align page-owned chrome with Search.
+    var rowControlHeight: CGFloat { rowStyle.metrics.controlHeight }
     /// Called with the destination page.
     var onChange: ((Int) -> Void)?
 
@@ -250,7 +284,7 @@ final class UKRankingsPagerView: UKChromeContainerView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
-        stack.spacing = 10
+        stack.spacing = rowStyle.metrics.spacing
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -269,6 +303,7 @@ final class UKRankingsPagerView: UKChromeContainerView {
         stack.addArrangedSubview(arrow(.next))
         stack.addArrangedSubview(arrow(.last))
         badge.onChange = { [weak self] in self?.onChange?($0) }
+        placement.onLayout = { [weak self] in self?.applyStyle(for: $0) }
         placement.install(content: stack, in: self, shell: shell)
         isAccessibilityElement = false
         accessibilityContainerType = .semanticGroup
@@ -282,6 +317,14 @@ final class UKRankingsPagerView: UKChromeContainerView {
     override func layoutSubviews() {
         super.layoutSubviews()
         placement.update(in: self)
+    }
+
+    private func applyStyle(for layout: DeviceLayout) {
+        rowStyle = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
+        stack.spacing = rowStyle.metrics.spacing
+        let controlStyle = (rowStyle.metrics.controlHeight, rowStyle.surface)
+        for button in buttons.values { button.style = controlStyle }
+        badge.style = controlStyle
     }
 
     private func go(_ action: RankingsPagerAction) {
@@ -330,12 +373,13 @@ enum UKRankingsPagerSymbols {
 /// with the menu's title, one row with an icon-only menu, then pager above menu.
 final class UKRankingsFloatingBar: UKChromeContainerView {
     private let placement = UKPagerPlacement()
-    private let capsule = UKCardView(cornerRadius: 22, capsule: true)
+    private let capsule = UIView()
+    private let capsulePlate = UKPageToolPlate(surface: .floating)
     private let capsuleStack = UIStackView()
     private let badge: UKPagerBadge
     private var buttons: [RankingsPagerAction: UKPagerArrowButton] = [:]
     private let menuButton = UIButton(type: .custom)
-    private let pillCard = UKCardView(cornerRadius: 22, capsule: true)
+    private let pillPlate = UKPageToolPlate(surface: .floating)
     private let pillStack = UIStackView()
     private let pillIcon = UIImageView()
     private let pillTitle = UKLabel(nil, style: .subheadline, weight: .semibold, lines: 1)
@@ -344,6 +388,9 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
     private lazy var menuMinWidth = menuButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
     private var state: RankingsPagerState?
     private var verticalBar = false
+    private var rowStyle = UKPageToolAppearance.rowStyle(
+        for: DeviceLayout.standardPhone.sectionChrome
+    )
     private let pagerHolder = UKChromeContainerView()
     /// Called with the destination page.
     var onChange: ((Int) -> Void)?
@@ -362,13 +409,18 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
         capsuleStack.axis = .horizontal
         capsuleStack.alignment = .fill
         capsuleStack.translatesAutoresizingMaskIntoConstraints = false
-        capsule.isUserInteractionEnabled = true
-        capsule.contentView.addSubview(capsuleStack)
+        capsulePlate.translatesAutoresizingMaskIntoConstraints = false
+        capsule.addSubview(capsulePlate)
+        capsule.addSubview(capsuleStack)
         NSLayoutConstraint.activate([
-            capsuleStack.leadingAnchor.constraint(equalTo: capsule.contentView.leadingAnchor, constant: 4),
-            capsuleStack.trailingAnchor.constraint(equalTo: capsule.contentView.trailingAnchor, constant: -4),
-            capsuleStack.topAnchor.constraint(equalTo: capsule.contentView.topAnchor),
-            capsuleStack.bottomAnchor.constraint(equalTo: capsule.contentView.bottomAnchor),
+            capsulePlate.leadingAnchor.constraint(equalTo: capsule.leadingAnchor),
+            capsulePlate.trailingAnchor.constraint(equalTo: capsule.trailingAnchor),
+            capsulePlate.topAnchor.constraint(equalTo: capsule.topAnchor),
+            capsulePlate.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
+            capsuleStack.leadingAnchor.constraint(equalTo: capsule.leadingAnchor, constant: 4),
+            capsuleStack.trailingAnchor.constraint(equalTo: capsule.trailingAnchor, constant: -4),
+            capsuleStack.topAnchor.constraint(equalTo: capsule.topAnchor),
+            capsuleStack.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
         ])
         func arrow(_ action: RankingsPagerAction) -> UKPagerArrowButton {
             let button = UKPagerArrowButton(
@@ -393,10 +445,9 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
             capsule.topAnchor.constraint(equalTo: pagerHolder.topAnchor), capsule.bottomAnchor.constraint(equalTo: pagerHolder.bottomAnchor),
         ])
         // Switcher pill.
-        pillCard.isUserInteractionEnabled = false
-        pillCard.translatesAutoresizingMaskIntoConstraints = false
+        pillPlate.translatesAutoresizingMaskIntoConstraints = false
         menuButton.translatesAutoresizingMaskIntoConstraints = false
-        menuButton.addSubview(pillCard)
+        menuButton.addSubview(pillPlate)
         pillIcon.image = UIImage(systemName: menuIcon, withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.title3)))
         pillIcon.tintColor = BrandUIColors.textPrimary
         pillIcon.contentMode = .scaleAspectFit
@@ -412,8 +463,8 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
         menuButton.addSubview(pillStack)
         let labelArea = menuButton.layoutMarginsGuide
         NSLayoutConstraint.activate([
-            pillCard.leadingAnchor.constraint(equalTo: menuButton.leadingAnchor), pillCard.trailingAnchor.constraint(equalTo: menuButton.trailingAnchor),
-            pillCard.topAnchor.constraint(equalTo: menuButton.topAnchor), pillCard.bottomAnchor.constraint(equalTo: menuButton.bottomAnchor),
+            pillPlate.leadingAnchor.constraint(equalTo: menuButton.leadingAnchor), pillPlate.trailingAnchor.constraint(equalTo: menuButton.trailingAnchor),
+            pillPlate.topAnchor.constraint(equalTo: menuButton.topAnchor), pillPlate.bottomAnchor.constraint(equalTo: menuButton.bottomAnchor),
             pillStack.leadingAnchor.constraint(greaterThanOrEqualTo: labelArea.leadingAnchor),
             pillStack.trailingAnchor.constraint(lessThanOrEqualTo: labelArea.trailingAnchor),
             pillStack.centerXAnchor.constraint(equalTo: labelArea.centerXAnchor), pillStack.centerYAnchor.constraint(equalTo: menuButton.centerYAnchor),
@@ -433,6 +484,7 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
         holder.alignment = .center
         holder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(holder)
+        placement.onLayout = { [weak self] in self?.applyStyle(for: $0) }
         placement.install(content: holder, in: self, shell: shell)
         isAccessibilityElement = false
         arrange(width: nil)
@@ -447,9 +499,23 @@ final class UKRankingsFloatingBar: UKChromeContainerView {
 
     /// The pill's minimum size scales with the text (``RankingsSwitcherPillLabel``'s scaled 44).
     private func scaleMenuMinimum() {
-        let side = UKFont.scaled(44, relativeTo: .body, traits: traitCollection)
+        let side = max(
+            rowStyle.metrics.controlHeight,
+            UKFont.scaled(44, relativeTo: .body, traits: traitCollection)
+        )
         menuMinHeight.constant = side
         menuMinWidth.constant = side
+    }
+
+    private func applyStyle(for layout: DeviceLayout) {
+        rowStyle = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
+        capsulePlate.surface = rowStyle.surface
+        pillPlate.surface = rowStyle.surface
+        let controlStyle = (rowStyle.metrics.controlHeight, rowStyle.surface)
+        for button in buttons.values { button.style = controlStyle }
+        badge.style = controlStyle
+        scaleMenuMinimum()
+        setNeedsLayout()
     }
 
     /// Updates the bar.

@@ -16,9 +16,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         return FestivalApp.makeApp(env)
     }
 
-    /// The bell shows only with a selected profile; the Search tab and avatar always show.
+    /// The avatar remains alone; selecting a profile adds the unread count to it.
     @MainActor
-    func testBellNeedsSelectedProfile() throws {
+    func testAvatarCarriesCountOnlyAfterProfileSelection() throws {
         continueAfterFailure = false
         let anonymous = fixtureApp(profile: false)
         anonymous.launch()
@@ -29,7 +29,10 @@ final class SongsChromeJourneyTests: XCTestCase {
 
         let selected = fixtureApp(profile: true)
         selected.launch()
-        XCTAssertTrue(selected.buttons["fst.shell.notifications"].waitForExistence(timeout: 15))
+        let profile = selected.buttons["fst.shell.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        XCTAssertFalse(selected.buttons["fst.shell.notifications"].exists)
+        XCTAssertTrue(profile.label.contains("2 unread notifications"))
     }
 
     /// Scrolled to the end, the last song row ends above the tab bar.
@@ -91,6 +94,40 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertEqual(rows.count, before)
         XCTAssertTrue(pulse.exists)
         XCTAssertTrue(orbit.exists)
+    }
+
+    /// S6.4: the native field paints a white placeholder and keeps its search role.
+    @MainActor
+    func testNativeFilterPlaceholderIsPrimaryAndAccessible() throws {
+        continueAfterFailure = false
+        let fixture = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
+            ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
+            ?? "http://127.0.0.1:8765"
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": fixture,
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        app.launch()
+        defer { app.terminate() }
+        let field = app.searchFields["fst.songs.filter-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(field.isHittable)
+        XCTAssertEqual(field.label, "Filter Songs")
+        XCTAssertEqual(field.placeholderValue, "Filter Songs")
+        XCTAssertGreaterThanOrEqual(field.frame.height, 44)
+
+        let shot = field.screenshot()
+        let line = try XCTUnwrap(RecognizedText.lines(in: shot, matching: ["Filter Songs"]).first)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let scaleX = CGFloat(image.width) / shot.image.size.width
+        let scaleY = CGFloat(image.height) / shot.image.size.height
+        let crop = try XCTUnwrap(image.cropping(to: CGRect(
+            x: line.frame.minX * scaleX, y: line.frame.minY * scaleY,
+            width: line.frame.width * scaleX, height: line.frame.height * scaleY
+        ).integral))
+        let painted = try SongsUITestSupport.measuredTextContrast(in: SongsUITestSupport.bitmapPixels(crop))
+        XCTAssertGreaterThan(painted.text, 0.8, "Filter Songs placeholder is not white: \(painted)")
     }
 
     /// Issue #544: after Back from Song Detail, the Filter Songs field is ready at once.
@@ -426,9 +463,8 @@ final class SongsChromeJourneyTests: XCTestCase {
 
     /// Issue #92, #632: Sort and Filter float above the tab bar, not in the navigation
     /// bar, and stay reachable while the Songs list scrolls; the pinned Filter Songs field
-    /// remains present for local filtering. Issue #300: the row shows the same items
-    /// while the tab bar minimizes (no fold mid-scroll), and Profile stays the navigation
-    /// bar's trailing button.
+    /// remains present for local filtering. Issue #300: the row and tab bar stay unchanged
+    /// while the page scrolls, and Profile stays the navigation bar's trailing button.
     ///
     /// Needs a catalogue that scrolls (`TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL`, as for
     /// ``testScrollingBackToTopNearTheTopStaysResponsive``); skips on the two-song fixture.
@@ -485,13 +521,15 @@ final class SongsChromeJourneyTests: XCTestCase {
             }
         }
         assertFloating(tools, "at the top")
+        let tabBarFrame = app.tabBars.firstMatch.frame
         app.swipeUp()
-        // Above the minimized tab bar the same items stay put (issues #300, #632).
+        // Above the full tab bar the same items stay put (issues #300, #632).
         for _ in 0..<100 {
             if tools.allSatisfy({ accessory.buttons[$0].isHittable }) { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         assertFloating(tools, "while scrolled")
+        XCTAssertEqual(app.tabBars.firstMatch.frame, tabBarFrame, "\(who): tab bar moved or minimized")
         XCTAssertTrue(field.exists, "\(who): Filter Songs hid while scrolled")
         SongsUITestSupport.record(app, name: "songs-tools-floating-\(who)")
     }

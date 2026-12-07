@@ -91,6 +91,51 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
         _ = try pathsJourney(Self.ax5Run, baseline: baseline)
     }
 
+    /// Songs Filter headings paint on the same leading edge as their row text at Large and AX5.
+    @MainActor
+    func testSongsFilterHeadingAlignsWithRowTextAtDefaultAndAX5() throws {
+        for run in [Self.defaultRun, Self.ax5Run] {
+            let app = launch(run, profile: false, extra: [
+                "FST_DEBUG_SHEET": "songs-filter",
+            ])
+            defer { app.terminate() }
+            let form = app.collectionViews["fst.songs.filter.form"]
+            XCTAssertTrue(form.waitForExistence(timeout: FestivalApp.budget(15)))
+            let heading = app.descendants(matching: .any)["fst.songs.filter.general"]
+            let year = app.buttons["fst.songs.filter.year"]
+            XCTAssertTrue(heading.waitForExistence(timeout: FestivalApp.budget(10)))
+            XCTAssertTrue(year.waitForExistence(timeout: FestivalApp.budget(10)))
+
+            // PLAN S5 compares the painted leading edges in one coordinate space.
+            let screenshot = app.screenshot()
+            let lines = RecognizedText.lines(in: screenshot, matching: ["Song Details", "Year"])
+            record(app, name: "songs-filter-heading-alignment-\(run.name)")
+            let headingLine = try XCTUnwrap(
+                lines.first(where: { $0.text == "Song Details" }),
+                "The Song Details heading paints in \(run.name)"
+            )
+            let yearLine = try XCTUnwrap(
+                lines.first(where: { $0.text == "Year" }),
+                "The Year row paints in \(run.name)"
+            )
+            let headingX = headingLine.frame.minX
+            let yearX = yearLine.frame.minX
+            XCTAssertEqual(
+                headingX, yearX, accuracy: 2,
+                "Song Details aligns with row text at \(run.name): \(headingX) vs \(yearX)"
+            )
+            try app.performAccessibilityAudit(
+                for: [.dynamicType, .hitRegion, .textClipped, .sufficientElementDescription]
+            ) { issue in
+                let identifier = issue.element?.identifier ?? ""
+                let ours = identifier.hasPrefix("fst.songs.filter.")
+                    || issue.element?.label == "Song Details"
+                    || issue.element?.label == "Year"
+                return !ours
+            }
+        }
+    }
+
     // MARK: - Notifications
 
     /// Open the Notifications sheet on `fixture-player-1` (two rows), measure the title and
@@ -107,7 +152,7 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
     private func notificationsJourney(_ run: Run, baseline: TextSizes? = nil, measureOnly: Bool = false) throws -> TextSizes {
         let app = launch(run, profile: true)
         defer { app.terminate() }
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        ShellUITestSupport.openNotifications(in: app)
         let bar = app.navigationBars["Notifications"]
         XCTAssertTrue(bar.waitForExistence(timeout: FestivalApp.budget(15)), "No Notifications sheet")
         let rows = ["fst.notifications.row.fixture-notif-1", "fst.notifications.row.fixture-notif-2"]
@@ -491,13 +536,16 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
     ///   - profile: Select `fixture-player-1` (Notifications needs a player).
     /// - Returns: The running app.
     @MainActor
-    private func launch(_ run: Run, profile: Bool) -> XCUIApplication {
+    private func launch(
+        _ run: Run, profile: Bool, extra: [String: String] = [:]
+    ) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         var environment = [
             "FST_API_BASE_URL": Self.origin,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
         ]
+        environment.merge(extra) { $1 }
         if profile { environment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1" }
         let app = FestivalApp.makeApp(environment)
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", run.contentSize]

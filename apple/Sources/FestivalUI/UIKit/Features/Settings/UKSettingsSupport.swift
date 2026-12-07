@@ -73,6 +73,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     /// The context the page was created in.
     let context: UKContext
 
+    private var settledWidth: CGFloat = 0
     var ukModalScrollView: UIScrollView? { scrollView }
 
     /// Creates the page.
@@ -107,6 +108,11 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
         ])
         Self.install(column, in: scrollView, side: 16, top: 8, bottom: 32)
         ukRegisterScrollReflow(scrollView, source: self)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKSettingsScrollPage, _) in
+            self.settledWidth = 0
+            self.column.setNeedsLayout()
+            self.scrollView.setNeedsLayout()
+        }
     }
 
     /// Places `content` in `scrollView` as one centred column: `side` from each edge, at most
@@ -147,12 +153,29 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Wrapped text measures at the width the column settled on: lay out again when it moves.
-        if Self.remeasureLabels(in: column) {
-            column.setNeedsLayout()
-            scrollView.setNeedsLayout()
+        let width = scrollView.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if Self.settleWrappedText(in: scrollView) { scrollView.setNeedsLayout() }
         }
         scrollView.ukScrollReflowLayoutDidFinish()
+    }
+
+    /// Lays out `root`, gives wrapping labels their settled width and lays out again (at most two passes).
+    ///
+    /// - Parameter root: The view tree containing wrapping labels.
+    /// - Returns: Whether any label height changed.
+    @discardableResult
+    static func settleWrappedText(in root: UIView) -> Bool {
+        var changed = false
+        for _ in 0..<2 {
+            root.layoutIfNeeded()
+            guard remeasureLabels(in: root) else { break }
+            changed = true
+            root.setNeedsLayout()
+        }
+        if changed { root.layoutIfNeeded() }
+        return changed
     }
 
     /// Gives every wrapping label the width it was laid out at as its wrap width, so its height
@@ -161,7 +184,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     /// - Parameter view: The root to walk.
     /// - Returns: Whether any label changed.
     @discardableResult
-    static func remeasureLabels(in view: UIView) -> Bool {
+    private static func remeasureLabels(in view: UIView) -> Bool {
         var changed = false
         if let label = view as? UILabel, label.numberOfLines != 1, label.bounds.width > 0,
            abs(label.preferredMaxLayoutWidth - label.bounds.width) > 0.5 {
@@ -179,6 +202,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     func setCards(_ views: [UIView]) {
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         views.forEach(column.addArrangedSubview)
+        settledWidth = 0
     }
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
@@ -379,6 +403,7 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
 /// A standalone link row (``SettingsScreen``'s `chevronRow`): the section title and
 /// description with a trailing chevron, no card, the whole row tappable. In a split it
 /// exposes the open state to assistive technologies without a visual selection marker.
+/// Grows to fit its wrapped description (Dynamic Type up to AX5).
 @MainActor
 final class UKSettingsLinkRow: UIControl {
     private var action: () -> Void
@@ -425,12 +450,17 @@ final class UKSettingsLinkRow: UIControl {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         let inset: CGFloat = inCard ? 0 : 4
+        let hugTop = row.topAnchor.constraint(equalTo: topAnchor)
+        hugTop.priority = .init(999)
+        let hugBottom = row.bottomAnchor.constraint(equalTo: bottomAnchor)
+        hugBottom.priority = .init(999)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
             row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             row.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            hugTop, hugBottom,
             heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         isAccessibilityElement = true
@@ -549,10 +579,9 @@ enum UKSettingsButtons {
 // MARK: - Section card
 
 /// A Settings section on the shared group card (``SettingsSectionCard`` over
-/// ``FestivalGlassSection``): titled with its description above the card, or untitled with
-/// only the description above (a topic page, whose pane title names it). Rows are separated
-/// by inset hairlines; an accordion row (``UKSettingsAccordionRow``) joins the card only
-/// while it is open, as ``FestivalAccordionContent`` does.
+/// ``FestivalGlassSection``): titled with its description above the card, or untitled on
+/// a topic page whose pane title names it. Untitled pages can show page-specific `note`
+/// guidance; they never repeat their list row's subtitle.
 @MainActor
 final class UKSettingsSection: UIView {
     /// The card; rows live in it.
@@ -563,9 +592,10 @@ final class UKSettingsSection: UIView {
     ///
     /// - Parameters:
     ///   - title: Title Case section title.
-    ///   - subtitle: Sentence-case description.
-    ///   - titled: False on a topic page: no header, only the description.
-    init(_ title: String, subtitle: String? = nil, titled: Bool = true) {
+    ///   - subtitle: Sentence-case description for a titled section.
+    ///   - note: Page-specific guidance shown on an untitled topic page.
+    ///   - titled: False on a topic page: no header or repeated list-row subtitle.
+    init(_ title: String, subtitle: String? = nil, note: String? = nil, titled: Bool = true) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         rowStack.axis = .vertical
@@ -576,8 +606,10 @@ final class UKSettingsSection: UIView {
         outer.translatesAutoresizingMaskIntoConstraints = false
         if titled {
             outer.addArrangedSubview(Self.inset(UKSectionHeaderView(title, subtitle: subtitle)))
-        } else if let subtitle {
-            outer.addArrangedSubview(Self.inset(UKLabel(subtitle, style: .subheadline)))
+        } else if let note {
+            let label = UKLabel(note, style: .subheadline)
+            label.accessibilityIdentifier = "fst.settings.topic-note"
+            outer.addArrangedSubview(Self.inset(label))
         }
         outer.addArrangedSubview(card)
         addSubview(outer)

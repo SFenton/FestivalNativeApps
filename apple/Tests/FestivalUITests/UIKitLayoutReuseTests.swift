@@ -98,7 +98,7 @@ struct UIKitLayoutReuseTests {
             safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
-        let chromeInAccountPill = false
+        let chromeFloatsPageTools = false
 
         func chromeOpenDrawer() {}
         func chromeOpenNotifications() {}
@@ -125,6 +125,82 @@ struct UIKitLayoutReuseTests {
         ) -> CGRect? {
             UKScrollReflowStack.frame(for: anchor, in: scrollView)
         }
+    }
+
+    @Test("A readable pair uses distinct one-column and paired row gaps")
+    func readablePairUsesStackedRowSpacing() {
+        var layout = RailActions().chromeLayout
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let grid = UKProfileColumnGrid(
+            columns: .readablePair, spacing: 20, stackedRowSpacing: 12
+        )
+        grid.layoutProvider = { layout }
+        grid.frame = CGRect(x: 16, y: 20, width: 835, height: 400)
+        grid.translatesAutoresizingMaskIntoConstraints = true
+        owner.view.addSubview(grid)
+        let cells = (0..<4).map { index -> UIView in
+            let cell = UIView()
+            cell.accessibilityIdentifier = "fst.test.profile-spacing.\(index)"
+            cell.heightAnchor.constraint(equalToConstant: 80).isActive = true
+            return cell
+        }
+        grid.setCells(cells)
+        grid.prepare(width: grid.bounds.width)
+        owner.view.layoutIfNeeded()
+        grid.layoutIfNeeded()
+        let rows = try? #require(grid.subviews.first as? UIStackView)
+        #expect(rows?.spacing == 20)
+
+        layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular,
+            heightClass: .regular, hinge: .fullyOpen
+        ))
+        grid.prepare(width: grid.bounds.width)
+        owner.view.layoutIfNeeded()
+        grid.layoutIfNeeded()
+        #expect(rows?.spacing == 12)
+    }
+
+    @Test("The shared row group keeps equal flat slots and fold-sized book slots, including RTL")
+    func rowGroupKeepsFlatBookAndRTLWidths() throws {
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let flat = RailActions().chromeLayout
+        let frame = CGRect(x: 16, y: 0, width: 919, height: 300)
+        let flatGroup = UKHinge.rowGroup(
+            in: owner.view, layout: flat, columns: 2, contentFrame: frame, estimatedHeight: 80
+        )
+        let flatWidths = flatGroup.subitems.map(\.layoutSize.widthDimension.dimension)
+        #expect(flatWidths.count == 2)
+        #expect(zip(flatWidths, [0.5, 0.5]).allSatisfy { abs($0 - $1) < 0.001 })
+
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        let expected = try #require(UKHinge.band(
+            in: owner.view, layout: book, gutter: WideColumns.spacing, contentFrame: frame
+        ))
+        func widths() -> [CGFloat] {
+            UKHinge.rowGroup(
+                in: owner.view, layout: book, columns: 2, contentFrame: frame, estimatedHeight: 80
+            ).subitems.map(\.layoutSize.widthDimension.dimension)
+        }
+        let ltr = widths()
+        #expect(abs(ltr[0] - expected.leadingWidth) <= 0.5)
+        #expect(abs(ltr[1] - expected.trailingWidth) <= 0.5)
+
+        owner.view.semanticContentAttribute = .forceRightToLeft
+        let rtl = widths()
+        #expect(abs(rtl[0] - expected.trailingWidth) <= 0.5)
+        #expect(abs(rtl[1] - expected.leadingWidth) <= 0.5)
     }
 
     @Test("Two native boards recover independent recycled rows after their offsets clamp")
@@ -602,6 +678,42 @@ struct UIKitLayoutReuseTests {
         #expect(harness.splitBackItemCount == 0)
         #expect(harness.listBackItemCount == 0)
         #expect(harness.detailControllerWasReleased)
+    }
+
+    @Test("Folding an unfolded detail clears the stale inset on the revealed root")
+    func foldAfterUnfoldedDetailClearsStaleInsetOnRevealedRoot() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.openRootDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == -71)
+
+        harness.foldUnfolded()
+        harness.pop()
+        try await Task.sleep(for: .milliseconds(450))
+
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == 0)
+        #expect(abs(harness.pageSafeAreaInsets(at: 0, pane: .leading).right - 84) < 0.5)
+    }
+
+    @Test("Every page in a split pane shares its divider correction")
+    func everyPageInPaneGetsCorrection() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        harness.openListDetail()
+        try await Task.sleep(for: .milliseconds(450))
+
+        let correction = harness.pageAdditionalInsets(at: 1, pane: .leading).right
+        var stale = harness.pageAdditionalInsets(at: 0, pane: .leading)
+        stale.right = -71
+        harness.setPageAdditionalInsets(stale, at: 0, pane: .leading)
+        harness.refreshPageSafeAreas()
+
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == correction)
+        #expect(harness.pageAdditionalInsets(at: 1, pane: .leading).right == correction)
     }
 
     @Test("A vertical-bar split keeps one rail Back and restores native Back on close")

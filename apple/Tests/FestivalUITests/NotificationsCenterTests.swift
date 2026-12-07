@@ -1,5 +1,8 @@
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import FestivalCore
 @testable import FestivalUI
 
@@ -15,6 +18,7 @@ private actor GatedNotificationsTransport: HTTPTransport {
     var notificationsStatus = 200
     /// Adds an experimental (Weighted) rank-improvement row to the feed.
     var includesWeightedRank = false
+    var rowCount = 1
 
     /// Hold subsequent notification reads until `open()`.
     func close() { gated = true }
@@ -36,6 +40,11 @@ private actor GatedNotificationsTransport: HTTPTransport {
 
     /// Serve a Weighted rank-improvement row after the FC row from now on.
     func includeWeightedRank() { includesWeightedRank = true }
+
+    /// Serve this many ordinary rows, keeping the first ID compatible with existing tests.
+    ///
+    /// - Parameter count: Number of ordinary notification rows.
+    func setRowCount(_ count: Int) { rowCount = max(0, count) }
 
     func send(_ request: URLRequest) async throws -> HTTPResult {
         guard let url = request.url, request.httpMethod == "GET",
@@ -73,12 +82,8 @@ private actor GatedNotificationsTransport: HTTPTransport {
             }
             return HTTPResult(status: 200, data: Data("""
             {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,"sourceRunId":1,
-             "sourceCompletedAt":"2024-01-05T00:00:00Z","notificationsGenerated":true,"items":[
-               {"eventId":2,"notificationGuid":"guid-2","accountId":"fixture-1",
-                "eventKind":"player_fc_achieved","songId":"fixture-song",
-                "instrument":"Solo_Bass",
-                "detectedAt":"2024-01-04T00:00:00Z","expiresAt":"2024-02-04T00:00:00Z"}\(weightedRow)
-            ]}
+             "sourceCompletedAt":"2024-01-05T00:00:00Z","notificationsGenerated":true,
+             "items":[\(ordinaryRows)\(weightedRow)]}
             """.utf8), headers: headers)
         default:
             throw FestivalAPIError.httpStatus(404)
@@ -93,6 +98,17 @@ private actor GatedNotificationsTransport: HTTPTransport {
           "oldRank":9,"newRank":4,
           "detectedAt":"2024-01-04T00:00:00Z","expiresAt":"2024-02-04T00:00:00Z"}
         """
+    }
+
+    private var ordinaryRows: String {
+        (0..<rowCount).map { index in
+            """
+            {"eventId":\(index + 2),"notificationGuid":"guid-\(index + 2)","accountId":"fixture-1",
+             "eventKind":"player_fc_achieved","songId":"fixture-song",
+             "instrument":"Solo_Bass",
+             "detectedAt":"2024-01-04T00:00:00Z","expiresAt":"2024-02-04T00:00:00Z"}
+            """
+        }.joined(separator: ",")
     }
 }
 
@@ -112,6 +128,19 @@ private func gatedSession(_ transport: GatedNotificationsTransport) throws -> Fe
 private func isolatedSeenDefaults() throws -> (UserDefaults, String) {
     let suite = "fst.tests.notifications-center.\(UUID().uuidString)"
     return (try #require(UserDefaults(suiteName: suite)), suite)
+}
+
+/// Thread-safe counters for notification callbacks that use `@Sendable` closures.
+private final class NotificationChangeCounts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writes = 0
+    private var observed = false
+
+    func recordWrite() { lock.withLock { writes += 1 } }
+    func writeCount() -> Int { lock.withLock { writes } }
+    func recordObservation() { lock.withLock { observed = true } }
+    func resetObservation() { lock.withLock { observed = false } }
+    func observationFired() -> Bool { lock.withLock { observed } }
 }
 
 /// Yield until the transport has seen `count` notification reads.
@@ -332,4 +361,94 @@ func notificationsCenterKeepsNewerFeedWhenEarlierReadFinishes(status: Int) async
     #expect(NotificationSeenStore.seenIds(
         accountId: "fixture-1", defaults: defaults
     ) == ["old-seen"])
+}
+
+/// Repeated writes to an already-seen ID neither publish Observation nor touch defaults.
+@MainActor
+@Suite("Notification center seen-state")
+struct NotificationsCenterSeenTests {
+    @Test("Repeated IDs neither publish nor write")
+    func notificationsCenterIgnoresAlreadySeenIDs() async throws {
+        let transport = GatedNotificationsTransport()
+        let session = try gatedSession(transport)
+        let (defaults, suite) = try isolatedSeenDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = NotificationsCenter(seenDefaults: defaults)
+
+        await center.refresh(session: session)
+        let changes = NotificationChangeCounts()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: .main
+        ) { _ in changes.recordWrite() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        withObservationTracking {
+            _ = center.unreadIds
+        } onChange: {
+            changes.recordObservation()
+        }
+        center.markSeen(["guid-2"])
+        #expect(center.unreadCount == 0)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(changes.observationFired())
+        let writes = changes.writeCount()
+
+        changes.resetObservation()
+        withObservationTracking {
+            _ = center.unreadIds
+        } onChange: {
+            changes.recordObservation()
+        }
+        center.markSeen(["guid-2"])
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!changes.observationFired())
+        #expect(changes.writeCount() == writes)
+    }
+
+    #if os(iOS)
+    /// The UIKit sheet collects initial and scrolled rows without changing the badge until idle.
+    @Test("UIKit flushes observed rows at scroll idle")
+    func notificationsSheetFlushesObservedRowsAtIdle() async throws {
+        let transport = GatedNotificationsTransport()
+        await transport.setRowCount(24)
+        let session = try gatedSession(transport)
+        let center = session.notificationsCenter
+        await center.refresh(session: session)
+        #expect(center.unreadCount == 24)
+
+        let controller = UKNotificationsViewController(session: session) { _, _ in }
+        let navigation = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 520))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+        controller.viewDidAppear(false)
+        try await Task.sleep(for: .milliseconds(50))
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        controller.collectObservedRowsForTesting()
+
+        let initiallyObserved = controller.pendingSeenForTesting
+        #expect(!initiallyObserved.isEmpty)
+        #expect(initiallyObserved.count < 24)
+        #expect(center.unreadCount == 24)
+        let originalItems = controller.renderedItemIDsForTesting
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        #expect(controller.renderedItemIDsForTesting == originalItems)
+
+        let collection = try #require(controller.ukModalScrollView as? UICollectionView)
+        collection.setContentOffset(
+            CGPoint(x: 0, y: collection.contentOffset.y + collection.bounds.height), animated: false
+        )
+        collection.layoutIfNeeded()
+        controller.collectObservedRowsForTesting()
+        let afterScroll = controller.pendingSeenForTesting
+        #expect(afterScroll.count > 0)
+        #expect(center.unreadCount == 24 - initiallyObserved.count)
+        controller.flushPendingSeenForTesting()
+        #expect(center.unreadCount == 24 - initiallyObserved.union(afterScroll).count)
+    }
+    #endif
 }

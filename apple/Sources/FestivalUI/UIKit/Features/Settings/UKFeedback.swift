@@ -26,9 +26,12 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let session: FestivalSession
     private let onSent: (FeedbackSentNotice) -> Void
     private let model: FeedbackFormModel
-    private let scroll = UIScrollView()
+    private let scroll = UKPinnedFadeScrollView()
     private let column = UIStackView()
     private var contentLayout: UKFormContentLayout?
+    private var rowFade: UKPinnedFadeStack?
+    private var fadeObserver: UKAccessibilityObserver?
+    private var settledWidth: CGFloat = 0
     private let formHolder = UIView()
     private let formPanes = UKHingeColumnsView()
     private var library: UKFeedbackPhotoLibrary?
@@ -53,7 +56,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let validation = UKLabel(style: .footnote)
     private let validationSection = UKGroupSectionView(surface: .form)
     private let strip = UIStackView()
-    private let stripScroll = UIScrollView()
+    private let stripScroll = UKScrollView()
     private let attachMenuButton = UIButton(type: .system)
     private let attachProgress = UKLoadingView(status: "Adding media…")
     private let attachMessage = UKLabel(style: .footnote, color: BrandUIColors.statusRed)
@@ -167,6 +170,9 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         column.axis = .vertical
         column.spacing = 28
         contentLayout = UKFormContentLayout(column, in: scroll, bottom: 40, maximumWidth: UKSettingsScrollPage.columnWidth)
+        rowFade = UKPinnedFadeStack(container: column, in: scroll)
+        scroll.didLayOutRows = { [weak self] in self?.rowFade?.update() }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         buildForm()
         buildStatus()
         installMediaDrop()
@@ -184,7 +190,12 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         if formPanes.showsTrailingContent, photoLibraryPlacement == .presented { showLibrary(false) }
         formPanes.setNeedsLayout()
         if mediaHint.text != mediaDetail { mediaHint.text = mediaDetail }
-        if UKSettingsScrollPage.remeasureLabels(in: scroll) { scroll.setNeedsLayout() }
+        rowFade?.update()
+        let width = scroll.bounds.width
+        if abs(width - settledWidth) > 0.5 {
+            settledWidth = width
+            if UKSettingsScrollPage.settleWrappedText(in: scroll) { scroll.setNeedsLayout() }
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -299,7 +310,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     }
 
     private func textBox(_ label: String, detail: String, identifier: String, keyPath: ReferenceWritableKeyPath<UKFeedbackFormViewController, String>) -> UIView {
-        let view = UITextView()
+        let view = UKTextView()
         view.backgroundColor = .clear
         view.font = UKFont.font(.body)
         view.adjustsFontForContentSizeCategory = true
@@ -328,7 +339,6 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         strip.axis = .horizontal
         strip.spacing = 12
         strip.isLayoutMarginsRelativeArrangement = true
-        stripScroll.showsHorizontalScrollIndicator = false
         stripScroll.contentInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         stripScroll.translatesAutoresizingMaskIntoConstraints = false
         strip.translatesAutoresizingMaskIntoConstraints = false

@@ -151,7 +151,7 @@ final class ProfileJourneyTests: XCTestCase {
         XCTAssertTrue(profile.label.contains("Fixture Player 1"), profile.label)
         let page = SongsUITestSupport.playerPage(in: app)
         for attempt in 1...2 {
-            profile.tap()
+            ShellUITestSupport.openOwnProfile(in: app)
             XCTAssertTrue(page.waitForExistence(timeout: 15), "Press \(attempt) did not open the selected profile")
             XCTAssertFalse(app.buttons["fst.profile.close"].exists, "Press \(attempt) opened profile search")
             if UIDevice.current.userInterfaceIdiom == .pad {
@@ -160,7 +160,7 @@ final class ProfileJourneyTests: XCTestCase {
                 XCTAssertTrue(page.waitForNonExistence(timeout: 10))
             } else {
                 // Already on the selected player's page: nothing more is pushed.
-                app.buttons["fst.shell.profile"].firstMatch.tap()
+                ShellUITestSupport.openOwnProfile(in: app)
                 XCTAssertFalse(app.buttons["fst.profile.close"].waitForExistence(timeout: 2))
                 assertSingleBackReturnsToRoot(in: app)
             }

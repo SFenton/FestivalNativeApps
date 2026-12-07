@@ -8,6 +8,9 @@ constraint so the remaining notes occupy the body without compressing a 44 pt co
 UIKit release notes wrap with the shared Dynamic Type-scaled `UKFont.swiftUILeading`,
 and the compact Dismiss capsule preserves the SwiftUI cover's padded height.
 The scroll view uses the modal's horizontal safe area so notes wrap before the Duo rail.
+Its `UKPinnedFadeScrollView` adapts the direct release/group rows through
+`UKPinnedFadeStack`, so they fade under the native sheet bar without masking the
+viewport or the Dismiss bar.
 Entry and section stacks align leading like the SwiftUI `VStack(alignment: .leading)`:
 a heading hugs its text, and only section views and note rows are pinned to the column
 width so notes wrap there. A heading stretched across a 794 pt iPad column read back as

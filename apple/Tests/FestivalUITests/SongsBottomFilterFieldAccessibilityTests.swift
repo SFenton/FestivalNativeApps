@@ -174,3 +174,80 @@ struct SongsBottomFilterFieldAccessibilityTests {
     }
 }
 #endif
+
+#if os(iOS)
+import FestivalCore
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+@Suite("UIKit Songs bottom filter column", .serialized)
+struct SongsBottomFilterFieldUIKitAccessibilityTests {
+    @Test("The field actions end where a scrubber-reserved song card ends")
+    func actionsFollowTheContentColumn() {
+        let layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678),
+            widthClass: .compact,
+            verticalBarEdge: .trailing,
+            hinge: .closed
+        ))
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs",
+            label: "Filter Songs",
+            identifier: "fst.test.songs.filter-field",
+            clearIdentifier: "fst.test.songs.filter-clear"
+        )
+        field.contentColumn = ContentColumnInsets(leading: 16, trailing: 30.7)
+        field.install(in: owner, layout: { layout })
+        let actions = UKSongsFilterActions()
+        actions.setControlHeight(48)
+        actions.update(
+            showLabels: false,
+            canFilter: true,
+            sortValue: "Title, ascending",
+            filterValue: "No filters",
+            sortActive: false,
+            filterActive: false
+        )
+        field.trailingActionWidth = actions.intrinsicContentSize.width
+        actions.install(
+            beside: field,
+            in: owner.view,
+            split: false,
+            column: field.contentColumn
+        )
+        owner.view.layoutIfNeeded()
+
+        let safe = owner.view.convert(
+            owner.view.safeAreaLayoutGuide.layoutFrame,
+            to: window
+        )
+        let rowEnd = actions.convert(actions.bounds, to: window).maxX
+        #expect(abs(rowEnd - (safe.maxX - field.contentColumn.trailing)) <= 0.5)
+        #expect(actions.bounds.height >= 44)
+        #expect(actions.orderedAccessibilityElements.map(\.accessibilityIdentifier) == [
+            "fst.songs.sort",
+            "fst.songs.filter",
+        ])
+
+        field.contentColumn = .standard
+        actions.install(
+            beside: field,
+            in: owner.view,
+            split: false,
+            column: .standard
+        )
+        owner.view.layoutIfNeeded()
+        let compactEnd = actions.convert(actions.bounds, to: window).maxX
+        #expect(abs(compactEnd - (safe.maxX - 16)) <= 0.5)
+        #expect(compactEnd > rowEnd)
+    }
+}
+#endif
