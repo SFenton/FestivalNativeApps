@@ -13,6 +13,7 @@ import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.model.SelectedPlayer
 import com.festivalscoretracker.android.core.settings.AppSettings
 import com.festivalscoretracker.android.core.settings.MetadataField
+import com.festivalscoretracker.android.core.settings.PagePreferences
 import com.festivalscoretracker.android.core.settings.PathColumnKey
 import com.festivalscoretracker.android.core.settings.PathDisplayMode
 import com.festivalscoretracker.android.core.settings.ScoreLeeway
@@ -36,6 +37,9 @@ import kotlinx.coroutines.flow.map
  * @property store Preferences store (a temp-file store in tests).
  */
 class SettingsRepository(private val store: DataStore<Preferences>) {
+    /** Registry-backed page preferences sharing this exact DataStore. */
+    val pagePreferences = PagePreferencesStore(store)
+
     private val safeData: Flow<Preferences> = store.data
         .catch { error -> if (error is IOException) emit(emptyPreferences()) else throw error }
 
@@ -76,10 +80,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
      * @param ascending Direction.
      */
     suspend fun setSongSort(mode: SongSortMode, ascending: Boolean) {
-        store.edit { prefs ->
-            prefs[KEY_SONG_SORT] = mode.name
-            prefs[KEY_SONG_SORT_ASCENDING] = ascending
-        }
+        pagePreferences.set(PagePreferences.songsSort, com.festivalscoretracker.android.core.settings.SongSortPreference(mode, ascending))
     }
 
     /**
@@ -215,11 +216,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         fun decode(prefs: Preferences): AppSettings {
             val accountId = prefs[KEY_ACCOUNT_ID]
             val displayName = prefs[KEY_DISPLAY_NAME]
+            val selectedPlayer = if (accountId != null && displayName != null) SelectedPlayer.validated(accountId, displayName) else null
+            val visibleInstruments = SettingsCodec.decodeInstruments(prefs[KEY_VISIBLE_INSTRUMENTS])
+            val songSort = PagePreferences.songsSort.decode(prefs)
             return AppSettings(
-                selectedPlayer = if (accountId != null && displayName != null) SelectedPlayer.validated(accountId, displayName) else null,
-                visibleInstruments = SettingsCodec.decodeInstruments(prefs[KEY_VISIBLE_INSTRUMENTS]),
-                songSort = SongSortMode.fromStored(prefs[KEY_SONG_SORT]),
-                songSortAscending = prefs[KEY_SONG_SORT_ASCENDING] ?: true,
+                selectedPlayer = selectedPlayer,
+                visibleInstruments = visibleInstruments,
+                songSort = songSort.mode,
+                songSortAscending = songSort.ascending,
                 increaseContrast = prefs[KEY_INCREASE_CONTRAST] ?: false,
                 reduceMotion = prefs[KEY_REDUCE_MOTION] ?: false,
                 reduceTransparency = prefs[KEY_REDUCE_TRANSPARENCY] ?: false,

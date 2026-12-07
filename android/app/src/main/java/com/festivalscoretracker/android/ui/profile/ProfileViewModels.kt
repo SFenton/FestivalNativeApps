@@ -5,6 +5,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.festivalscoretracker.android.AppContainer
 import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.nav.PlayerHistoryRoute
+import com.festivalscoretracker.android.core.settings.PagePreferences
 import com.festivalscoretracker.android.data.bands.playerBands
 import com.festivalscoretracker.android.data.profile.applyPreset
 import com.festivalscoretracker.android.data.profile.playerHistory
@@ -73,6 +74,9 @@ fun playerHistoryViewModel(container: AppContainer, shell: ShellViewModel, route
             settings = shell.settings,
             backoff = container.backoff,
             currentSeason = { api.catalog().catalog.currentSeason },
+            savedSort = container.pagePreferences.flow(PagePreferences.historySort),
+            saveSort = { sort -> container.pagePreferences.set(PagePreferences.historySort, sort) },
+            initialSort = container.pagePreferences.current(PagePreferences.historySort),
         )
     }
 }

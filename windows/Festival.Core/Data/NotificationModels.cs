@@ -225,7 +225,7 @@ public abstract record NotificationDestination
     /// <param name="Instrument">Chart, or <see langword="null"/> for multi-instrument rows.</param>
     public sealed record Song(string SongId, Instrument? Instrument) : NotificationDestination;
 
-    /// <summary>Leaderboards hub with the Rank By metric saved first (web <c>/leaderboards?rankBy=</c>).</summary>
+    /// <summary>Leaderboards hub with a visit-only metric (web <c>/leaderboards?rankBy=</c>).</summary>
     /// <param name="RankBy">Ranking metric.</param>
     public sealed record Rankings(string RankBy) : NotificationDestination;
 }

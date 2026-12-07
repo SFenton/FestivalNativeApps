@@ -12,9 +12,9 @@ public struct ShopSortChoice: Sendable, Equatable {
     /// score modes: the Shop has no selected-player dimension.
     public static let modes: [SongSortMode] = [.title, .artist, .year, .duration]
     /// `UserDefaults` key of the saved mode (a ``SongSortMode`` raw value).
-    public static let modeKey = "fst.shop.sortMode"
+    public static var modeKey: String { PagePreferences.shopSortModeKey }
     /// `UserDefaults` key of the saved direction.
-    public static let ascendingKey = "fst.shop.sortAscending"
+    public static var ascendingKey: String { PagePreferences.shopSortAscendingKey }
 
     /// One of ``modes``.
     public let mode: SongSortMode

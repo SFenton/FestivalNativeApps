@@ -1,7 +1,12 @@
+using Festival.Core.ViewModels;
+
 namespace Festival.Core.Data;
 
 #region Store abstraction
-/// <summary>Loads and saves the Suggestions filter, separately from <see cref="AppSettings"/>.</summary>
+/// <summary>
+/// Suggestions-filter adapter. Production uses <see cref="SessionSuggestionFilterStore"/>; the JSON implementation
+/// remains only to migrate the pre-registry <c>suggestions-filter.json</c> file.
+/// </summary>
 public interface ISuggestionFilterStore
 {
     /// <summary>Loads the saved filter; missing or corrupt data yields defaults.</summary>
@@ -11,6 +16,18 @@ public interface ISuggestionFilterStore
     /// <summary>Persists the filter (an untouched filter removes the saved copy).</summary>
     /// <param name="filter">Filter.</param>
     void Save(SuggestionFilterSettings filter);
+}
+
+/// <summary>Thin Suggestions adapter over the launch-loaded <see cref="FestivalSession"/> settings.</summary>
+/// <param name="session">Shared process session.</param>
+public sealed class SessionSuggestionFilterStore(FestivalSession session) : ISuggestionFilterStore
+{
+    /// <inheritdoc />
+    public SuggestionFilterSettings Load() => session.Settings.SuggestionFilter;
+
+    /// <inheritdoc />
+    public void Save(SuggestionFilterSettings filter) =>
+        session.UpdateSettings(settings => settings with { SuggestionFilter = filter });
 }
 
 /// <summary>Non-persistent store for tests and previews.</summary>
@@ -37,8 +54,8 @@ public sealed class InMemorySuggestionFilterStore(SuggestionFilterSettings? init
 
 #region JSON file store
 /// <summary>
-/// The filter as <c>%LOCALAPPDATA%\FestivalScoreTracker\suggestions-filter.json</c>, written atomically; an
-/// untouched filter deletes the file.
+/// Legacy Suggestions filter at <c>%LOCALAPPDATA%\FestivalScoreTracker\suggestions-filter.json</c>. New launches
+/// migrate this file into <see cref="AppSettings"/> and no longer use it as the authoritative store.
 /// </summary>
 /// <param name="path">File path.</param>
 public sealed class JsonFileSuggestionFilterStore(string path) : ISuggestionFilterStore

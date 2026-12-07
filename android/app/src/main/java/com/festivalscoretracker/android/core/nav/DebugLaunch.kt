@@ -4,6 +4,7 @@ import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.model.SelectedPlayer
 import com.festivalscoretracker.android.core.rivals.RivalCombo
 import com.festivalscoretracker.android.core.rivals.RivalRoutes
+import com.festivalscoretracker.android.core.rankings.RankingMetric
 import com.festivalscoretracker.android.core.search.SearchScope
 
 // region Debug launch
@@ -41,6 +42,7 @@ import com.festivalscoretracker.android.core.search.SearchScope
  * @property firstRun `FST_DEBUG_FIRST_RUN=off|on|force` (debug default off so automation is never blocked).
  * @property whatsNew `FST_DEBUG_WHATS_NEW=off|on|fresh|force` (debug default off, like [firstRun]).
  * @property distribution `FST_DEBUG_DISTRIBUTION=store|tester`: which What's New notes to show (default: by installer).
+ * @property resetPagePreferences `FST_DEBUG_RESET_PAGE_PREFERENCES=1` clears the page registry once before launch.
  */
 data class DebugLaunch(
     val section: FestivalSection? = null,
@@ -61,6 +63,7 @@ data class DebugLaunch(
     val firstRun: String? = null,
     val whatsNew: String? = null,
     val distribution: String? = null,
+    val resetPagePreferences: Boolean = false,
 ) {
     companion object {
         /** An empty launch (release builds, or no extras). */
@@ -98,6 +101,7 @@ data class DebugLaunch(
                 firstRun = extras["FST_DEBUG_FIRST_RUN"],
                 whatsNew = extras["FST_DEBUG_WHATS_NEW"],
                 distribution = extras["FST_DEBUG_DISTRIBUTION"],
+                resetPagePreferences = extras["FST_DEBUG_RESET_PAGE_PREFERENCES"] == "1",
             )
         }
 
@@ -132,7 +136,12 @@ data class DebugLaunch(
                 }
                 "fullComboRankings" -> arg?.split(":")?.let { pieces ->
                     val instruments = RivalCombo.rankingComboInstruments(pieces[0]) ?: return null
-                    FullRankingsRoute(instruments.first().wireId, page = pieces.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1, combo = RivalCombo.comboId(instruments))
+                    FullRankingsRoute(
+                        instruments.first().wireId,
+                        RankingMetric.DEFAULT.wireId,
+                        pieces.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                        RivalCombo.comboId(instruments),
+                    )
                 }
                 "bandRankings" -> arg?.split(":").let { pieces ->
                     BandRankingsRoute(pieces?.getOrNull(0) ?: "Band_Duets", pieces?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1)

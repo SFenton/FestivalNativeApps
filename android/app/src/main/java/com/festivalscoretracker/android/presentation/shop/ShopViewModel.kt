@@ -87,6 +87,10 @@ data class ShopUiState(
  * @param backoff Shared retry backoff.
  * @param savedSort Persisted Item Shop sort.
  * @param saveSort Persist a sort.
+ * @param savedFilter Persisted offer filter.
+ * @param saveFilter Persist an offer filter.
+ * @param initialSort Seeded launch sort.
+ * @param initialFilter Seeded launch filter.
  */
 class ShopViewModel(
     shop: Flow<LoadState<ShopPayload>>,
@@ -95,11 +99,15 @@ class ShopViewModel(
     backoff: ServiceRetryBackoff,
     savedSort: Flow<ShopSortChoice> = flowOf(ShopSortChoice()),
     private val saveSort: suspend (ShopSortChoice) -> Unit = {},
+    savedFilter: Flow<ShopOfferFilter> = flowOf(ShopOfferFilter()),
+    private val saveFilter: suspend (ShopOfferFilter) -> Unit = {},
+    initialSort: ShopSortChoice = ShopSortChoice(),
+    initialFilter: ShopOfferFilter = ShopOfferFilter(),
 ) : ViewModel() {
     private val catalog = RetryingLoader(viewModelScope, "shop-catalog", backoff, loadCatalog)
 
-    // Page-scoped: kept while the Shop stays on the back stack, so a reopened sheet shows it (not persisted).
-    private val filter = MutableStateFlow(ShopOfferFilter())
+    private val chosenFilter = MutableStateFlow<ShopOfferFilter?>(null)
+    private val filter = combine(savedFilter, chosenFilter) { saved, chosen -> chosen ?: saved }
 
     // The sheet's latest choice applies at once while it is being saved.
     private val chosenSort = MutableStateFlow<ShopSortChoice?>(null)
@@ -132,7 +140,11 @@ class ShopViewModel(
             )
         }
         ShopUiState(shopState, offers, app.hideShop, catalogState is LoadState.Failed, offerFilter, all.size, choice, sorted.paused, sorted.waiting)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ShopUiState())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ShopUiState(filter = initialFilter, sort = initialSort),
+    )
 
     init {
         catalog.ensureStarted()
@@ -151,7 +163,8 @@ class ShopViewModel(
      * @param next New filter.
      */
     fun setFilter(next: ShopOfferFilter) {
-        filter.value = next
+        chosenFilter.value = next
+        viewModelScope.launch { saveFilter(next) }
     }
 
     /** Show every offer again (Reset). */

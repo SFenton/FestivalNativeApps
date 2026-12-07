@@ -552,6 +552,7 @@ public sealed partial class RivalryViewModel : RivalPageViewModel
     {
         Route = route;
         rivalName = route.Name;
+        sort = session.Settings.RivalrySort;
     }
 
     /// <summary>Route.</summary>
@@ -600,7 +601,9 @@ public sealed partial class RivalryViewModel : RivalPageViewModel
         get => (int)Sort;
         set
         {
-            if (Enum.IsDefined((RivalrySort)value)) Sort = (RivalrySort)value;
+            if (!Enum.IsDefined((RivalrySort)value)) return;
+            Sort = (RivalrySort)value;
+            Session.UpdateSettings(settings => settings with { RivalrySort = Sort });
         }
     }
 

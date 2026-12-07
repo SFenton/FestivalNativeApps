@@ -24,7 +24,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 // region Paging helper
@@ -146,6 +148,10 @@ data class BandSongsState(val response: BandSongExtremesResponse, val songsById:
  * @param backoff Shared retry backoff.
  * @param experimentalRanksSetting Settings → Experimental Ranks: Rank By is offered only when on, and
  *   turning it off returns the page to Total Score (experimental-ranks R1, R3).
+ * @param savedRankBy Persisted band-detail request.
+ * @param saveRankBy Persist a user pick.
+ * @param initialRankBy Seeded launch request.
+ * @param initialExperimentalRanks Seeded launch gating state.
  */
 class BandDetailViewModel(
     bandTypeWire: String?,
@@ -156,6 +162,10 @@ class BandDetailViewModel(
     loadCatalog: suspend () -> CatalogPayload,
     backoff: ServiceRetryBackoff,
     experimentalRanksSetting: Flow<Boolean>,
+    savedRankBy: Flow<BandRankingMetric> = flowOf(BandRankingMetric.DEFAULT),
+    private val saveRankBy: suspend (BandRankingMetric) -> Unit = {},
+    initialRankBy: BandRankingMetric = BandRankingMetric.DEFAULT,
+    initialExperimentalRanks: Boolean = false,
 ) : ViewModel() {
     /** Parsed band size, or null for an unresolvable route. */
     val bandType: BandType? = BandType.fromWireId(bandTypeWire).takeIf { BandText.isValidTeamKey(teamKey) }
@@ -164,8 +174,9 @@ class BandDetailViewModel(
     val isResolvable: Boolean = bandType != null
 
     private val key = teamKey.orEmpty()
-    private val metricFlow = MutableStateFlow(BandRankingMetric.DEFAULT)
-    private val experimentalFlow = MutableStateFlow(false)
+    private val chosenMetricFlow = MutableStateFlow<BandRankingMetric?>(null)
+    private val metricFlow = MutableStateFlow(BandRankingMetric.coerce(initialRankBy, initialExperimentalRanks))
+    private val experimentalFlow = MutableStateFlow(initialExperimentalRanks)
     private val detailLoader = RetryingLoader(viewModelScope, "band:$bandTypeWire:$key", backoff) { loadProfile(bandType!!, key) }
     private val historyLoader = RetryingLoader(viewModelScope, "band-history:$bandTypeWire:$key", backoff) {
         loadHistory(bandType!!, key, BandDetailProjection.HISTORY_DAYS)
@@ -199,9 +210,11 @@ class BandDetailViewModel(
 
     init {
         viewModelScope.launch {
-            experimentalRanksSetting.collect { enabled ->
+            combine(savedRankBy, chosenMetricFlow, experimentalRanksSetting) { saved, chosen, enabled ->
+                (chosen ?: saved) to enabled
+            }.collect { (requested, enabled) ->
                 experimentalFlow.value = enabled
-                metricFlow.value = BandRankingMetric.coerce(metricFlow.value, enabled)
+                metricFlow.value = BandRankingMetric.coerce(requested, enabled)
             }
         }
         if (isResolvable) {
@@ -221,7 +234,9 @@ class BandDetailViewModel(
      */
     fun selectMetric(metric: BandRankingMetric) {
         if (metric !in BandRankingMetric.enabled(experimentalFlow.value)) return
+        chosenMetricFlow.value = metric
         metricFlow.value = metric
+        viewModelScope.launch { saveRankBy(metric) }
     }
 
     /** Retry the band row. */

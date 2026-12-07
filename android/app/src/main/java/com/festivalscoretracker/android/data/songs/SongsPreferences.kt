@@ -3,6 +3,7 @@ package com.festivalscoretracker.android.data.songs
 import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.model.SelectedPlayer
 import com.festivalscoretracker.android.core.settings.MetadataField
+import com.festivalscoretracker.android.core.settings.PagePreferences
 import com.festivalscoretracker.android.core.settings.SettingsOrder
 import com.festivalscoretracker.android.core.settings.SettingsRegistry
 import com.festivalscoretracker.android.core.shop.ShopSortChoice
@@ -17,19 +18,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
+
+/** Backwards-compatible source name for the shared Shop view-mode model. */
+typealias ShopViewMode = com.festivalscoretracker.android.core.shop.ShopViewMode
 
 // region Model
-
-/** Item Shop layout preference (compact widths always use the list). */
-enum class ShopViewMode {
-    /** Artwork grid. */
-    Grid,
-
-    /** Compact list. */
-    List,
-}
 
 /**
  * Saved Songs filter state.
@@ -97,28 +92,44 @@ data class SongsPreferencesState(
  * @property settings Shared repository.
  */
 class SongsPreferences(private val settings: SettingsRepository) {
-    private val shopSort: Flow<ShopSortChoice> = combine(
-        settings.blob(SettingsRegistry.SHOP_SORT),
-        settings.blob(SettingsRegistry.SHOP_SORT_ASCENDING),
-        ShopSortChoice::decode,
-    )
+    private val pages = settings.pagePreferences
 
     /** Current saved state. */
-    val state: Flow<SongsPreferencesState> = combine(
-        settings.blob(SettingsRegistry.SONG_FILTERS),
-        settings.blob(SettingsRegistry.SONG_PLAYER_SCORE_FILTERS),
-        settings.blob(SettingsRegistry.SHOP_VIEW_MODE),
-        settings.blob(SettingsRegistry.SONG_METADATA_ORDER),
-        shopSort,
+    private val storedState: Flow<SongsPreferencesState> = combine(
+        pages.flow(PagePreferences.songsFilters),
+        pages.flow(PagePreferences.songsPlayerFilters),
+        pages.flow(PagePreferences.shopViewMode),
+        pages.flow(PagePreferences.songsMetadataOrder),
+        pages.flow(PagePreferences.shopSort),
     ) { filters, player, view, order, sort ->
-        val public = decodePublic(filters)
         SongsPreferencesState(
-            filter = public.first,
-            general = public.second,
-            playerFilter = SongPlayerScoreFilter.decodeSaved(player),
-            shopViewMode = if (view == ShopViewMode.List.name) ShopViewMode.List else ShopViewMode.Grid,
-            metadataOrder = SettingsOrder.decode(order, MetadataField.entries, MetadataField::fromToken),
+            filter = filters.filter,
+            general = filters.general,
+            playerFilter = player,
+            shopViewMode = view,
+            metadataOrder = order,
             shopSort = sort,
+        )
+    }
+
+    /** Current saved state; consumers scope hidden charts to the live Settings choice. */
+    val state: Flow<SongsPreferencesState> = storedState
+
+    /**
+     * Read the seeded launch value for a first-frame consumer.
+     *
+     * @param visibleInstruments Current Settings-visible charts.
+     * @return Launch/current Songs preference state.
+     */
+    fun current(visibleInstruments: Set<Instrument>): SongsPreferencesState {
+        val filters = pages.current(PagePreferences.songsFilters)
+        return SongsPreferencesState(
+            filter = filters.filter.scopedTo(visibleInstruments),
+            general = filters.general,
+            playerFilter = pages.current(PagePreferences.songsPlayerFilters),
+            shopViewMode = pages.current(PagePreferences.shopViewMode),
+            metadataOrder = pages.current(PagePreferences.songsMetadataOrder),
+            shopSort = pages.current(PagePreferences.shopSort),
         )
     }
 
@@ -130,14 +141,17 @@ class SongsPreferences(private val settings: SettingsRepository) {
      * @param playerFilter Player filter (already scoped to visible charts).
      */
     suspend fun setFilters(filter: SongFilter, general: SongGeneralFilter, playerFilter: SongPlayerScoreFilter) {
-        settings.writeBlob(SettingsRegistry.SONG_FILTERS, encodePublic(filter, general))
-        settings.writeBlob(SettingsRegistry.SONG_PLAYER_SCORE_FILTERS, playerFilter.encoded().ifEmpty { null })
+        pages.set(
+            PagePreferences.songsFilters,
+            com.festivalscoretracker.android.core.settings.SongsFilterPreference(filter, general),
+        )
+        pages.set(PagePreferences.songsPlayerFilters, playerFilter)
     }
 
     /** Clear every filter (the explicit Reset that also repairs a corrupt saved filter). */
     suspend fun clearFilters() {
-        settings.writeBlob(SettingsRegistry.SONG_FILTERS, null)
-        settings.writeBlob(SettingsRegistry.SONG_PLAYER_SCORE_FILTERS, null)
+        pages.reset(PagePreferences.songsFilters)
+        pages.reset(PagePreferences.songsPlayerFilters)
     }
 
     /**
@@ -148,9 +162,7 @@ class SongsPreferences(private val settings: SettingsRepository) {
      * Metadata order and Item Shop layout stay.
      */
     suspend fun resetForDeselect() {
-        clearFilters()
-        val sort = settings.settings.first().songSort
-        if (sort.needsScores || sort.needsChart) settings.setSongSort(SongSortMode.Title, true)
+        pages.resetForProfileChange()
     }
 
     /**
@@ -159,8 +171,7 @@ class SongsPreferences(private val settings: SettingsRepository) {
      * @param order Every field once.
      */
     suspend fun setMetadataOrder(order: List<MetadataField>) {
-        val complete = SettingsOrder.normalize(order, MetadataField.entries)
-        settings.writeBlob(SettingsRegistry.SONG_METADATA_ORDER, if (complete == MetadataField.entries) null else SettingsOrder.encode(complete) { it.token })
+        pages.set(PagePreferences.songsMetadataOrder, SettingsOrder.normalize(order, MetadataField.entries))
     }
 
     /**
@@ -169,7 +180,7 @@ class SongsPreferences(private val settings: SettingsRepository) {
      * @param mode Layout.
      */
     suspend fun setShopViewMode(mode: ShopViewMode) {
-        settings.writeBlob(SettingsRegistry.SHOP_VIEW_MODE, mode.name)
+        pages.set(PagePreferences.shopViewMode, mode)
     }
 
     /**
@@ -178,31 +189,10 @@ class SongsPreferences(private val settings: SettingsRepository) {
      * @param sort Sort choice.
      */
     suspend fun setShopSort(sort: ShopSortChoice) {
-        settings.writeBlob(SettingsRegistry.SHOP_SORT, sort.mode.name.takeIf { sort.mode != SongSortMode.Title })
-        settings.writeBlob(SettingsRegistry.SHOP_SORT_ASCENDING, "false".takeIf { !sort.ascending })
+        pages.set(PagePreferences.shopSort, sort)
     }
 
-    /**
-     * Public filter blob. [inShop]/[leavingTomorrow] are the retired Shop toggles, decoded
-     * only to migrate them to "Available in Item Shop" (web `migrateShopAvailability`).
-     */
-    @Serializable
-    private data class StoredPublic(
-        val instrument: String? = null,
-        val excludedIntensities: List<Int> = emptyList(),
-        val inShop: Boolean = false,
-        val leavingTomorrow: Boolean = false,
-        val excludedDecades: List<Int> = emptyList(),
-        val excludedDurations: List<Int> = emptyList(),
-        val shopAvailable: Boolean? = null,
-        val shopUnavailable: Boolean? = null,
-        val doubleBassSupported: Boolean = true,
-        val doubleBassUnsupported: Boolean = true,
-    )
-
     companion object {
-        private val JSON = Json { ignoreUnknownKeys = true }
-
         /**
          * Encode the public filters, or null for defaults.
          *
@@ -211,18 +201,12 @@ class SongsPreferences(private val settings: SettingsRepository) {
          * @return JSON or null.
          */
         internal fun encodePublic(filter: SongFilter, general: SongGeneralFilter): String? {
-            if (!filter.isActive && filter.excludedIntensities.isEmpty() && general == SongGeneralFilter()) return null
-            val stored = StoredPublic(
-                instrument = filter.instrument?.wireId,
-                excludedIntensities = filter.excludedIntensities.sorted(),
-                excludedDecades = general.excludedDecades.sorted(),
-                excludedDurations = general.excludedDurations.sorted(),
-                shopAvailable = general.shopAvailable,
-                shopUnavailable = general.shopUnavailable,
-                doubleBassSupported = general.doubleBassSupported,
-                doubleBassUnsupported = general.doubleBassUnsupported,
+            val preferences = mutablePreferencesOf()
+            PagePreferences.songsFilters.encode(
+                preferences,
+                com.festivalscoretracker.android.core.settings.SongsFilterPreference(filter, general),
             )
-            return JSON.encodeToString(StoredPublic.serializer(), stored)
+            return preferences[stringPreferencesKey(SettingsRegistry.SONG_FILTERS)]
         }
 
         /**
@@ -233,22 +217,9 @@ class SongsPreferences(private val settings: SettingsRepository) {
          * @return Filter and General filters.
          */
         internal fun decodePublic(raw: String?): Pair<SongFilter, SongGeneralFilter> {
-            val stored = raw?.let { runCatching { JSON.decodeFromString(StoredPublic.serializer(), it) }.getOrNull() }
-                ?: return SongFilter() to SongGeneralFilter()
-            val filter = SongFilter(stored.instrument?.let(Instrument::fromWireId), stored.excludedIntensities.toSet())
-            val valid = filter.isValid && filter.excludedIntensities.size == stored.excludedIntensities.size
-            fun keys(values: List<Int>, check: (Int) -> Boolean): Set<Int> =
-                values.toSet().takeIf { it.size == values.size && it.all(check) } ?: emptySet()
-            val legacyAvailable = stored.inShop || stored.leavingTomorrow
-            val general = SongGeneralFilter(
-                excludedDecades = keys(stored.excludedDecades, SongCatalogBuckets::isDecade),
-                excludedDurations = keys(stored.excludedDurations, SongCatalogBuckets::isDuration),
-                shopAvailable = stored.shopAvailable ?: true,
-                shopUnavailable = stored.shopUnavailable ?: !legacyAvailable,
-                doubleBassSupported = stored.doubleBassSupported,
-                doubleBassUnsupported = stored.doubleBassUnsupported,
-            )
-            return (if (valid) filter else SongFilter(filter.instrument)) to general
+            val preferences = mutablePreferencesOf()
+            if (raw != null) preferences[stringPreferencesKey(SettingsRegistry.SONG_FILTERS)] = raw
+            return PagePreferences.songsFilters.decode(preferences).let { it.filter to it.general }
         }
     }
 }

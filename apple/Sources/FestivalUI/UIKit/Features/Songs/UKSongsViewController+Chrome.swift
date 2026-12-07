@@ -245,13 +245,13 @@ extension UKSongsViewController {
     /// Resets only the corrupt saved filters.
     private func resetSavedFilters() {
         let pipeline = makePipeline()
-        let defaults = UserDefaults.standard
+        let preferences = PagePreferenceStore()
         if pipeline.generalFilterError != nil, let data = try? SongGeneralFilter().encoded() {
-            defaults.set(data, forKey: SongGeneralFilter.storageKey)
-            defaults.set(false, forKey: SongGeneralFilter.legacyInShopKey)
-            defaults.set(false, forKey: SongGeneralFilter.legacyLeavingTomorrowKey)
+            preferences.set(PagePreferences.songsGeneralFilter, data)
         }
-        if pipeline.playerScoreFilterError != nil { defaults.set(Data(), forKey: SongPlayerScoreFilter.storageKey) }
+        if pipeline.playerScoreFilterError != nil {
+            preferences.reset(PagePreferences.songsPlayerScoreFilter)
+        }
         settings = SongsSettings.load()
         recompute()
     }

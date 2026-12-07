@@ -175,8 +175,14 @@ public sealed partial class MainWindow
                 if (current != AppSection.Songs) Show(AppSection.Songs);
                 Navigate(new AppRoute.SongDetail(song.SongId, song.Instrument));
                 break;
-            case NotificationDestination.Rankings:
+            case NotificationDestination.Rankings rankings:
                 Show(AppSection.Leaderboards);
+                // The notification's metric applies to this visit only (page-preferences R4); reuse the section root
+                // rather than stacking a second Leaderboards page.
+                if (frames.TryGetValue(current, out var leaderboards) && leaderboards.Content is LeaderboardsPage root)
+                    _ = root.ViewModel.ActivateAsync(rankings.RankBy);
+                else
+                    Navigate(new AppRoute.Leaderboards(rankings.RankBy), onDemand: false);
                 break;
         }
     }

@@ -47,6 +47,8 @@ import kotlinx.coroutines.launch
  * @param initialCombo Routed combo ID (web `?combo=`, #602): a within-group combo shows that
  *   combo's board with no chart switcher, and its own row is re-read per metric (a combo row
  *   carries one rank). Anything else falls back to [initialInstrument]'s board.
+ * @param persistMetric Persist a user-picked Rank By to the shared Leaderboards preference.
+ * @param initialExperimentalRanks Launch gating state.
  */
 class FullRankingsViewModel(
     initialInstrument: Instrument,
@@ -56,12 +58,15 @@ class FullRankingsViewModel(
     backoff: ServiceRetryBackoff,
     initialPage: Int = 1,
     initialCombo: String? = null,
+    private val persistMetric: suspend (RankingMetric) -> Unit = {},
+    initialExperimentalRanks: Boolean = false,
 ) : ViewModel() {
     /** The combo board shown instead of one chart's, or null for an instrument board. */
     val combo: CompeteScope.Combo? = RivalCombo.rankingComboInstruments(initialCombo)?.let { CompeteScope.Combo(RivalCombo.comboId(it), it) }
 
     private val instrumentFlow = MutableStateFlow(combo?.instruments?.first() ?: initialInstrument)
-    private val metricFlow = MutableStateFlow(initialMetric)
+    private val metricFlow = MutableStateFlow(RankingMetric.coerce(initialMetric, initialExperimentalRanks))
+    private val requestedMetricFlow = MutableStateFlow(initialMetric)
     private val pageFlow = MutableStateFlow(initialPage.coerceAtLeast(1))
     private val selectedFlow = MutableStateFlow<String?>(null)
     private val visibleFlow = MutableStateFlow(Instrument.entries.toList())
@@ -95,6 +100,9 @@ class FullRankingsViewModel(
 
     /** Current metric. */
     val metric: StateFlow<RankingMetric> = metricFlow.asStateFlow()
+
+    /** Requested metric, retained when experimental ranks are temporarily disabled. */
+    val requestedMetric: StateFlow<RankingMetric> = requestedMetricFlow.asStateFlow()
 
     /** Current one-based page. */
     val page: StateFlow<Int> = pageFlow.asStateFlow()
@@ -145,7 +153,7 @@ class FullRankingsViewModel(
             settings.filterNotNull().collect { current ->
                 visibleFlow.value = Instrument.entries.filter { it in current.visibleInstruments }
                 experimentalFlow.value = current.experimentalRanks
-                val gated = RankingMetric.coerce(metricFlow.value, current.experimentalRanks)
+                val gated = RankingMetric.coerce(requestedMetricFlow.value, current.experimentalRanks)
                 if (!settingsRead) {
                     settingsRead = true
                     metricFlow.value = gated
@@ -185,7 +193,9 @@ class FullRankingsViewModel(
      */
     fun selectMetric(metric: RankingMetric) {
         if (metric == metricFlow.value || metric !in RankingMetric.enabled(experimentalFlow.value)) return
+        requestedMetricFlow.value = metric
         switchMetric(metric)
+        viewModelScope.launch { persistMetric(metric) }
     }
 
     private fun switchMetric(metric: RankingMetric) {
@@ -245,6 +255,9 @@ class FullRankingsViewModel(
  * @param reads Rankings reads.
  * @param backoff Shared retry backoff.
  * @param initialPage One-based starting page (restored from the route).
+ * @param initialRankBy Seeded shared Leaderboards request.
+ * @param initialExperimentalRanks Launch gating state.
+ * @param persistMetric Persist a user-picked metric to the shared preference.
  */
 class BandRankingsViewModel(
     initialBandType: BandType,
@@ -253,11 +266,19 @@ class BandRankingsViewModel(
     private val reads: RankingsReads,
     backoff: ServiceRetryBackoff,
     initialPage: Int = 1,
+    initialRankBy: RankingMetric = RankingMetric.DEFAULT,
+    initialExperimentalRanks: Boolean = false,
+    private val persistMetric: suspend (RankingMetric) -> Unit = {},
 ) : ViewModel() {
     private val bandTypeFlow = MutableStateFlow(initialBandType)
-    private val metricFlow = MutableStateFlow<BandRankingMetric?>(null)
+    private val metricFlow = MutableStateFlow<BandRankingMetric?>(
+        BandRankingMetric.coerce(initialRankBy.bandMetric, initialExperimentalRanks),
+    )
     private val pageFlow = MutableStateFlow(initialPage.coerceAtLeast(1))
-    private val experimentalFlow = MutableStateFlow(false)
+    private val experimentalFlow = MutableStateFlow(initialExperimentalRanks)
+    private var rankByRead = false
+    private var requestedMetric = initialRankBy.bandMetric
+    private var lastExperimentalRanks = initialExperimentalRanks
     private val boardLoader = RetryingLoader(viewModelScope, "band-rankings", backoff) {
         val bandType = bandTypeFlow.value
         val metric = metricFlow.value ?: BandRankingMetric.TotalScore
@@ -311,12 +332,16 @@ class BandRankingsViewModel(
                 .distinctUntilChanged()
                 .collect { (stored, experimental) ->
                     experimentalFlow.value = experimental
-                    val current = metricFlow.value
-                    if (current == null) {
-                        metricFlow.value = BandRankingMetric.coerce(stored, experimental)
+                    if (!rankByRead) {
+                        rankByRead = true
+                        requestedMetric = stored
+                        lastExperimentalRanks = experimental
+                        metricFlow.value = BandRankingMetric.coerce(requestedMetric, experimental)
                         boardLoader.retry()
-                    } else if (BandRankingMetric.coerce(current, experimental) != current) {
-                        switchMetric(BandRankingMetric.DEFAULT)
+                    } else if (experimental != lastExperimentalRanks) {
+                        lastExperimentalRanks = experimental
+                        val desired = BandRankingMetric.coerce(requestedMetric, experimental)
+                        if (desired != metricFlow.value) switchMetric(desired)
                     }
                 }
         }
@@ -342,7 +367,11 @@ class BandRankingsViewModel(
      */
     fun selectMetric(metric: BandRankingMetric) {
         if (metric == metricFlow.value || metric !in BandRankingMetric.enabled(experimentalFlow.value)) return
+        requestedMetric = metric
         switchMetric(metric)
+        RankingMetric.fromWireId(metric.wireId)?.let { requested ->
+            viewModelScope.launch { persistMetric(requested) }
+        }
     }
 
     private fun switchMetric(metric: BandRankingMetric) {

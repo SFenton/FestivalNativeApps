@@ -12,7 +12,7 @@ public enum SongScoreFilterKind: String, CaseIterable, Identifiable, Sendable {
 
 /// Selected-player song predicates persisted separately from public Shop filters.
 public struct SongPlayerScoreFilter: Codable, Equatable, Sendable {
-    public static let storageKey = "fst.songs.playerScoreFilters"
+    public static var storageKey: String { PagePreferences.songsPlayerScoreFilter.primaryKey }
 
     public private(set) var missingScores: Set<Instrument>
     public private(set) var hasScores: Set<Instrument>

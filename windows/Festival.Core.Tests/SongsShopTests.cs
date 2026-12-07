@@ -345,12 +345,12 @@ public class ShopViewModelTests
         // A fresh page (relaunch) starts with the saved sort; Reset applies Title ascending at once.
         var reopened = new ShopViewModel(session);
         await reopened.LoadAsync();
-        Assert.Equal(["s2", "s1", "x9"], reopened.Offers.Select(o => o.Offer.SongId));
+        Assert.Equal(["s2", "s1"], reopened.Offers.Select(o => o.Offer.SongId));
         reopened.SortDraft.Begin();
         Assert.Equal((3, 1), (reopened.SortDraft.ModeIndex, reopened.SortDraft.DirectionIndex));
         reopened.SortDraft.ResetCommand.Execute(null);
         Assert.Equal((SongSortMode.Title, true), (session.Settings.ShopSort, session.Settings.ShopSortAscending));
-        Assert.Equal(["x9", "s1", "s2"], reopened.Offers.Select(o => o.Offer.SongId));
+        Assert.Equal(["s1", "s2"], reopened.Offers.Select(o => o.Offer.SongId));
         Assert.False(reopened.IsSortChanged);
     }
 

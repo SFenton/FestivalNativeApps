@@ -25,11 +25,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 // region All rivals
@@ -167,6 +169,9 @@ data class RivalDetailContent(
  * @param repository Rivals reads.
  * @param loadCatalog Catalogue read for song lookups.
  * @param backoff Shared retry backoff.
+ * @param savedSort Persisted Rivalry ordering.
+ * @param saveSort Persist a user-picked ordering.
+ * @param initialSort Seeded launch ordering.
  */
 class RivalDetailViewModel(
     private val accountId: String,
@@ -179,6 +184,9 @@ class RivalDetailViewModel(
     private val repository: RivalsRepository,
     private val loadCatalog: suspend () -> CatalogPayload,
     backoff: ServiceRetryBackoff,
+    savedSort: Flow<RivalrySort> = flowOf(RivalrySort.Category),
+    private val saveSort: suspend (RivalrySort) -> Unit = {},
+    initialSort: RivalrySort = RivalrySort.Category,
 ) : ViewModel() {
     private val request = RivalScopes.resolveDetail(scope, visible)
     private val loader = RetryingLoader(viewModelScope, "rival:$accountId:$rivalId:$request", backoff) { refresh ->
@@ -191,7 +199,8 @@ class RivalDetailViewModel(
         )
     }
     private val catalogFlow = MutableStateFlow<Map<String, Song>>(emptyMap())
-    private val sortFlow = MutableStateFlow(RivalrySort.Category)
+    private val sortFlow = MutableStateFlow(initialSort)
+    private var sortPicked = false
 
     /** Comparison state. */
     val state: StateFlow<LoadState<RivalDetailContent>> = loader.state
@@ -209,6 +218,11 @@ class RivalDetailViewModel(
 
     init {
         loader.ensureStarted()
+        viewModelScope.launch {
+            savedSort.collect { saved ->
+                if (!sortPicked) sortFlow.value = saved
+            }
+        }
         viewModelScope.launch {
             try {
                 catalogFlow.value = loadCatalog().catalog.songs.associateBy { it.songId }
@@ -247,7 +261,10 @@ class RivalDetailViewModel(
      * @param sort New ordering.
      */
     fun setSort(sort: RivalrySort) {
+        if (sort == sortFlow.value) return
+        sortPicked = true
         sortFlow.value = sort
+        viewModelScope.launch { saveSort(sort) }
     }
 
     /** Retry after a failure. */

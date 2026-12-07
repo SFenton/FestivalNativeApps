@@ -32,7 +32,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private var totalRankedTeams: Int?
     private var historyState: RankLoadState<BandRankHistoryResponse> = .loading
     private var songsState: RankLoadState<BandSongExtremesResponse> = .loading
-    private var selectedRankBy: BandRankingMetric = .adjusted
+    private var selectedRankBy: BandRankingMetric
     private var songsById: [String: Song] = [:]
     private var detailTask: Task<Void, Never>?
     private var historyTask: Task<Void, Never>?
@@ -65,6 +65,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         self.name = name
         self.bandType = bandType.flatMap(BandType.init(rawValue:))
         self.teamKey = teamKey
+        selectedRankBy = PagePreferenceStore().value(PagePreferences.bandDetailRankBy)
         super.init(context: context)
     }
 
@@ -404,6 +405,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private func selectRankBy(_ metric: BandRankingMetric) {
         guard selectedRankBy != metric else { return }
         selectedRankBy = metric
+        PagePreferenceStore().set(PagePreferences.bandDetailRankBy, metric)
         rebuildRankByItem()
         pageToolsChanged()
         loadHistory()

@@ -14,6 +14,8 @@ namespace Festival.App.Pages;
 /// </summary>
 public sealed partial class BandsDetailPage : Page
 {
+    private bool syncingRankBy;
+
     /// <summary>Creates the page.</summary>
     public BandsDetailPage()
     {
@@ -35,8 +37,16 @@ public sealed partial class BandsDetailPage : Page
         base.OnNavigatedTo(e);
         ViewModel = new BandDetailViewModel(App.Session, (AppRoute.Band)e.Parameter);
         ScreenReader.Attach(this, [ViewModel], () => ViewModel.IsLoading, () => ViewModel.ShowContent ? "Band details loaded" : null, "Loading band");
-        Bindings.Update();
-        RankBy.SelectedIndex = ViewModel.MetricIndex;
+        syncingRankBy = true;
+        try
+        {
+            Bindings.Update();
+            RankBy.SelectedIndex = ViewModel.MetricIndex;
+        }
+        finally
+        {
+            syncingRankBy = false;
+        }
         await ViewModel.LoadAsync();
     }
 
@@ -53,7 +63,8 @@ public sealed partial class BandsDetailPage : Page
     /// <param name="e">Unused.</param>
     private void OnRankByChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ViewModel is not null && RankBy.SelectedIndex >= 0) ViewModel.MetricIndex = RankBy.SelectedIndex;
+        if (!syncingRankBy && ViewModel is not null && RankBy.SelectedIndex >= 0)
+            ViewModel.MetricIndex = RankBy.SelectedIndex;
     }
 
     /// <summary>Opens a member's player profile.</summary>

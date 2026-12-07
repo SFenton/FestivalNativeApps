@@ -154,7 +154,7 @@ final class UKRivalsViewController:
     private var key: UKRivalsHubLoadKey?
     private var loadingObservation: UKObservation?
     private var revealed = false
-    private var selectedRankBy: RivalRankMetric = .totalscore
+    private var selectedRankBy: RivalRankMetric
     private var preparing = false
     private var initialSections: [UKRivalsHubSection: [UIView]]?
     private var entrances: [(UIView, Int)] = []
@@ -170,6 +170,7 @@ final class UKRivalsViewController:
     }
 
     override init(context: UKContext) {
+        selectedRankBy = PagePreferenceStore().value(PagePreferences.rivalsRankBy)
         let collection = UICollectionView(
             frame: .zero, collectionViewLayout: Self.makeCollectionLayout()
         )
@@ -882,6 +883,7 @@ final class UKRivalsViewController:
             UIAction(title: metric.label, state: metric == rankBy ? .on : .off) { [weak self] _ in
                 guard let self else { return }
                 self.selectedRankBy = metric
+                PagePreferenceStore().set(PagePreferences.rivalsRankBy, metric)
                 self.reloadPage()
             }
         })
