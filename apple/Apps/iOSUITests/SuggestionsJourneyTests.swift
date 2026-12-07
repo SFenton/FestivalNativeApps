@@ -577,7 +577,10 @@ final class SuggestionsJourneyTests: XCTestCase {
     @MainActor
     func testLoadMoreFooterEndsWithStartNewMix() throws {
         continueAfterFailure = false
-        let app = try delayedLoadMoreApp(profile: "fixture-player-1:Fixture Player 1")
+        let app = try delayedLoadMoreApp(
+            profile: "fixture-player-1:Fixture Player 1",
+            delayMilliseconds: 30_000
+        )
         app.launch()
         defer { app.terminate() }
 
