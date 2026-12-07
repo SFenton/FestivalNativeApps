@@ -12,7 +12,7 @@ import UIKit
 /// `UKDesignGalleryJourneyTests` can check labels, traits, targets and text scaling; the
 /// SwiftUI app has no gallery, so the journey skips there.
 final class UKDesignGalleryViewController: UIViewController, UKModalScrollProviding {
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let stack = UIStackView()
     private var accordion: UKAccordionView<Bool>?
     private let only: Set<String>?
@@ -166,7 +166,7 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
     private func addGlyphs() {
         let icons = UIStackView(arrangedSubviews: Instrument.allCases.map { UKInstrumentIconView($0, size: 32) })
         icons.spacing = 8
-        let scrollIcons = UIScrollView()
+        let scrollIcons = UKScrollView()
         scrollIcons.addSubview(icons)
         icons.translatesAutoresizingMaskIntoConstraints = false
         scrollIcons.translatesAutoresizingMaskIntoConstraints = false
@@ -313,7 +313,7 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
             return card
         }
         add("Horizontal carousel", carousel, id: "carousel")
-        let list = UIScrollView()
+        let list = UKScrollView()
         list.translatesAutoresizingMaskIntoConstraints = false
         let rows = UIStackView(arrangedSubviews: (1...12).map { UKLabel("Faded row \($0)", style: .body) })
         rows.axis = .vertical
@@ -366,7 +366,7 @@ final class UKDesignGalleryViewController: UIViewController, UKModalScrollProvid
 
 /// Sheet content for the gallery: a list that scrolls under the transparent header.
 private final class UKGallerySheetContent: UIViewController, UKModalScrollProviding {
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     var ukModalScrollView: UIScrollView? { scroll }
 
     override func viewDidLoad() {

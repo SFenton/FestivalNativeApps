@@ -426,9 +426,8 @@ final class SongsChromeJourneyTests: XCTestCase {
 
     /// Issue #92, #632: Sort and Filter float above the tab bar, not in the navigation
     /// bar, and stay reachable while the Songs list scrolls; the pinned Filter Songs field
-    /// remains present for local filtering. Issue #300: the row shows the same items
-    /// while the tab bar minimizes (no fold mid-scroll), and Profile stays the navigation
-    /// bar's trailing button.
+    /// remains present for local filtering. Issue #300: the row and tab bar stay unchanged
+    /// while the page scrolls, and Profile stays the navigation bar's trailing button.
     ///
     /// Needs a catalogue that scrolls (`TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL`, as for
     /// ``testScrollingBackToTopNearTheTopStaysResponsive``); skips on the two-song fixture.
@@ -485,13 +484,15 @@ final class SongsChromeJourneyTests: XCTestCase {
             }
         }
         assertFloating(tools, "at the top")
+        let tabBarFrame = app.tabBars.firstMatch.frame
         app.swipeUp()
-        // Above the minimized tab bar the same items stay put (issues #300, #632).
+        // Above the full tab bar the same items stay put (issues #300, #632).
         for _ in 0..<100 {
             if tools.allSatisfy({ accessory.buttons[$0].isHittable }) { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         assertFloating(tools, "while scrolled")
+        XCTAssertEqual(app.tabBars.firstMatch.frame, tabBarFrame, "\(who): tab bar moved or minimized")
         XCTAssertTrue(field.exists, "\(who): Filter Songs hid while scrolled")
         SongsUITestSupport.record(app, name: "songs-tools-floating-\(who)")
     }

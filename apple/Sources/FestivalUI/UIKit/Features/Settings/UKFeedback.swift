@@ -56,7 +56,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let validation = UKLabel(style: .footnote)
     private let validationSection = UKGroupSectionView(surface: .form)
     private let strip = UIStackView()
-    private let stripScroll = UIScrollView()
+    private let stripScroll = UKScrollView()
     private let attachMenuButton = UIButton(type: .system)
     private let attachProgress = UKLoadingView(status: "Adding media…")
     private let attachMessage = UKLabel(style: .footnote, color: BrandUIColors.statusRed)
@@ -310,7 +310,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     }
 
     private func textBox(_ label: String, detail: String, identifier: String, keyPath: ReferenceWritableKeyPath<UKFeedbackFormViewController, String>) -> UIView {
-        let view = UITextView()
+        let view = UKTextView()
         view.backgroundColor = .clear
         view.font = UKFont.font(.body)
         view.adjustsFontForContentSizeCategory = true
@@ -339,7 +339,6 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         strip.axis = .horizontal
         strip.spacing = 12
         strip.isLayoutMarginsRelativeArrangement = true
-        stripScroll.showsHorizontalScrollIndicator = false
         stripScroll.contentInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
         stripScroll.translatesAutoresizingMaskIntoConstraints = false
         strip.translatesAutoresizingMaskIntoConstraints = false

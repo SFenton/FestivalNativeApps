@@ -53,7 +53,7 @@ class UKRivalsPageViewController:
     /// - Parameter context: The context it was created in.
     init(context: UKContext) {
         self.context = context
-        self.scrollView = UIScrollView()
+        self.scrollView = UKScrollView()
         super.init(nibName: nil, bundle: nil)
     }
 

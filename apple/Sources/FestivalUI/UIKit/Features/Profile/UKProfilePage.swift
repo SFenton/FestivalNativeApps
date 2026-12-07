@@ -29,7 +29,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     /// The screen's context.
     let context: UKContext
     /// The scrolling surface.
-    let scrollView = UIScrollView()
+    let scrollView = UKScrollView()
     /// The 20 pt-spaced column.
     let column = UKProfileColumnStack()
     /// The page's Quick Links binding, once installed.

@@ -51,11 +51,10 @@ final class UKHorizontalCarouselView: UIView, UICollectionViewDataSource, UIColl
         flow.scrollDirection = .horizontal
         flow.minimumLineSpacing = CarouselPaging.spacing
         flow.sectionInset = UIEdgeInsets(top: 0, left: CarouselPaging.margin, bottom: 0, right: CarouselPaging.margin)
-        collection = UICollectionView(frame: .zero, collectionViewLayout: flow)
+        collection = UKCollectionView(frame: .zero, collectionViewLayout: flow)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         collection.backgroundColor = .clear
-        collection.showsHorizontalScrollIndicator = false
         collection.decelerationRate = .fast
         collection.dataSource = self
         collection.delegate = self
@@ -210,12 +209,11 @@ final class UKCarouselIndicatorView: UIView {
 
 /// One carousel card: the card in its own vertical scroller that bounces only on overflow.
 final class UKCarouselCell: UICollectionViewCell {
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private var card: UIView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        scroll.showsVerticalScrollIndicator = false
         scroll.alwaysBounceVertical = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(scroll)

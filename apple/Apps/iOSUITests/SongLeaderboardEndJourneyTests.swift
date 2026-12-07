@@ -159,7 +159,7 @@ final class SongLeaderboardEndJourneyTests: XCTestCase {
             // shows it, after rank 25.
             scrollToEndOfPage(rows, above: pagerTop, in: app, window: window)
             XCTAssertTrue(footer.waitForExistence(timeout: FestivalApp.budget(10)), "No player footer after the rows")
-            // Scrolling down minimizes the tab bar, which lowers the pager.
+            // The expanded tab bar and pager retain their settled geometry while scrolling.
             let endPagerTop = assertPager(in: app, window: window)
             assertFooter(footer, above: endPagerTop, window: window)
             // As a List row the Open button spans its cell, row insets included; the gaps

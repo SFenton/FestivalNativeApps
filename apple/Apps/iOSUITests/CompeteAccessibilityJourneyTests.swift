@@ -845,7 +845,7 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
     }
 
     /// The scrolling page's visible region now: below the navigation bar, above the tab-bar
-    /// floating page tools and the tab bar (the tab bar minimizes as the page scrolls, issue #92).
+    /// floating page tools and the full-size tab bar (which never minimizes while scrolling).
     @MainActor
     private func contentRegion(_ app: XCUIApplication) -> CGRect {
         let window = app.windows.firstMatch.frame

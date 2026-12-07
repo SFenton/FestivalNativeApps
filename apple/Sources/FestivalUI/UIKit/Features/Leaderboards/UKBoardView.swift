@@ -318,7 +318,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         backgroundColor = .clear
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.showsVerticalScrollIndicator = true
         collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
@@ -642,9 +641,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             var inset = list.contentInset
             inset.bottom = height
             list.contentInset = inset
-            var indicator = list.verticalScrollIndicatorInsets
-            indicator.bottom = height
-            list.verticalScrollIndicatorInsets = indicator
             updateGateBottom()
             // A footer can grow on hinge reflow while the last row is already at rest.
             // Keep that row above the fade without moving a board scrolled elsewhere.

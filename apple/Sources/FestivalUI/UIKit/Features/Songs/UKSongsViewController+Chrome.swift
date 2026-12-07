@@ -166,7 +166,7 @@ extension UKSongsViewController {
                 content = empty
             } else {
                 stack.addArrangedSubview(empty)
-                let scroll = UIScrollView()
+                let scroll = UKScrollView()
                 stack.translatesAutoresizingMaskIntoConstraints = false
                 scroll.addSubview(stack)
                 NSLayoutConstraint.activate([
@@ -229,7 +229,7 @@ extension UKSongsViewController {
         stack.spacing = 16
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let scroll = UIScrollView()
+        let scroll = UKScrollView()
         scroll.accessibilityIdentifier = "fst.songs.filter-invalid"
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -433,11 +433,9 @@ extension UKSongsViewController {
             let inset = max(0, view.bounds.maxY - view.convert(field.bounds, from: field).minY - view.safeAreaInsets.bottom)
             if collectionView.contentInset.bottom != inset {
                 collectionView.contentInset.bottom = inset
-                collectionView.verticalScrollIndicatorInsets.bottom = inset
             }
         } else if collectionView.contentInset.bottom != 0 {
             collectionView.contentInset.bottom = 0
-            collectionView.verticalScrollIndicatorInsets.bottom = 0
         }
         layoutIndex()
     }

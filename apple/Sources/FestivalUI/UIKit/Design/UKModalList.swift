@@ -350,7 +350,6 @@ class UKModalListViewController:
             UKPinnedRowFade.update(in: collection)
         }
         collection.backgroundColor = .clear
-        collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = false
         collection.ukScrollsOnlyWhenOverflowing()
         collection.keyboardDismissMode = .onDrag

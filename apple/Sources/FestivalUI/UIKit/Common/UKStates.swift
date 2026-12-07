@@ -8,7 +8,7 @@ import UIKit
 /// A scroll view that centres its content in the larger side of an iPhone Duo hinge
 /// (``FestivalCentredFill`` and ``FoldAvoidingPlacement``): content is `padding` inset,
 /// at least as tall as the region, and bounces only when it overflows.
-final class UKCentredFillView: UIScrollView {
+final class UKCentredFillView: UKScrollView {
     /// The centred content.
     let contentContainer = UIView()
     /// The hinge in window coordinates, or nil while there is no fold
@@ -25,7 +25,6 @@ final class UKCentredFillView: UIScrollView {
         translatesAutoresizingMaskIntoConstraints = false
         alwaysBounceVertical = false
         keyboardDismissMode = .onDrag
-        showsVerticalScrollIndicator = true
         addSubview(contentContainer)
     }
 
@@ -466,7 +465,7 @@ final class UKServiceStatusView: UIView {
     private let fallbackTitle: String
     private let countdownLabel = UKLabel(style: .body, monospacedDigit: true, lines: 0, alignment: .center)
     private let retryButton = UIButton(type: .system)
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private var task: Task<Void, Never>?
     private var remaining: Int?
     /// Clock the countdown sleeps on (a test clock in tests).

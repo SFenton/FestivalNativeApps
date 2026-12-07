@@ -142,7 +142,6 @@ final class UKPlayerBandsViewController:
             : max(0, pagerHost.bounds.height - Self.rowGap - (rowAnchor?.offset ?? 0))
         if collection.contentInset.bottom != inset {
             collection.contentInset.bottom = inset
-            collection.verticalScrollIndicatorInsets.bottom = inset
         }
     }
 

@@ -314,7 +314,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func buildViews() {
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
-        collectionView.showsHorizontalScrollIndicator = false
         indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"

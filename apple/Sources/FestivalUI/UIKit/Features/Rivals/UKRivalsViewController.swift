@@ -250,7 +250,6 @@ final class UKRivalsViewController:
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.ukScrollsOnlyWhenOverflowing()
-        collectionView.showsVerticalScrollIndicator = true
         collectionView.setCollectionViewLayout(
             Self.makeCollectionLayout(
                 layoutProvider: { [weak self] in self?.ukLayout ?? .standardPhone },

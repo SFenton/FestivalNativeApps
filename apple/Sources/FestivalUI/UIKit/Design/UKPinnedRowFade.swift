@@ -149,7 +149,7 @@ enum UKPinnedRowFade {
 
 /// Reports each collection layout pass to the pinned-row fade owner.
 @MainActor
-final class UKPinnedFadeCollectionView: UICollectionView {
+final class UKPinnedFadeCollectionView: UKCollectionView {
     var didLayOutRows: (() -> Void)?
 
     override func layoutSubviews() {
@@ -160,7 +160,7 @@ final class UKPinnedFadeCollectionView: UICollectionView {
 
 /// Reports each stack scroll-view layout pass to the pinned-row fade owner.
 @MainActor
-final class UKPinnedFadeScrollView: UIScrollView {
+final class UKPinnedFadeScrollView: UKScrollView {
     var didLayOutRows: (() -> Void)?
 
     override func layoutSubviews() {
