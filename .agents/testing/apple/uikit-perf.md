@@ -103,6 +103,8 @@ The perf driver records a `PerfDriverReadinessSatisfied` marker only after a pre
 
 `tools/uikit-perf-surfaces.txt` (`Name|ENV=value …`): Songs (long list), Song Detail, Song Leaderboard, Leaderboards, Full Rankings, Player Profile, Statistics, Rivals, Suggestions, Settings, Shop, Global Search, Songs Filter, Songs Sort, Suggestions Filter and Songs Filter Year, plus `[nav]` scenarios (push Leaderboards, Shop, Full Rankings, Player Profile, a Settings topic). Sheet rows use `FST_DEBUG_SHEET=songs-filter|songs-sort|suggestions-filter|songs-filter-sub:<id>` after the host's first content and pair it with the exact `FST_PERF_SCROLL_ID`. Songs Filter sub-pages use the root row's suffix and the shared `fst.songs.filter.form` ID; lookup requires the pushed `UKModalSubpage` to be top-most. Data are the fixtures (`fixture-pulse`, `fixture-player-1`, a 108-song padded catalogue, 1,200-account rankings). `--live` uses the keyless public service for read-only GETs the allowlist permits ([service-safety](../../platforms/service-safety.md)); never anything it blocks. A page the UIKit port has not built yet is a placeholder: its row reads `no scroll view: …` (n = 0), which is a gap, not a pass.
 
+The physical-device Songs Filter toggle uses the pushed page key: `--page songs-filter-sub:shop --workload toggle-cycle --control fst.songs.filter.shop-available`. Root `songs-filter` is reserved for sheet presentation and root-sheet scroll attempts; a fitting root reports N/A.
+
 ## Commands
 
 ```bash

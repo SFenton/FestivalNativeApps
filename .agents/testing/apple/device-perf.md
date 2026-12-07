@@ -26,15 +26,28 @@ python3 tools/live_suggestions_capture.py rescore <capture-dir>
 
 Page keys are `songs`, `suggestions`, `leaderboards`, `rivals`, `compete`, `shop`, `settings`, `song-detail`, `player-profile`, `search`, `notifications`, `song-leaderboard`, `songs-filter`, `songs-sort`, `suggestions-filter` and `songs-filter-sub:<id>`; `global-search` is a Search alias. Sub-page IDs are the suffix after `fst.songs.filter.` (for example `year`, `double-bass`, `season` or `score.individual`). Numeric page code 29 (`songs-filter-sub`) resolves the top `UKModalSubpage`; root and pushed pages intentionally share `fst.songs.filter.form`, so ownership is proved from navigation depth and `topViewController`, not the identifier. Captures go below `${FST_PERF_OUTPUT_ROOT:-apple/build/perf/flick-ab}/<label>/`. Set `FST_PERF_KEEP_DERIVED_DATA=1` only while debugging a build.
 
-Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/unscored evidence. A CLI usage error can also use `2`; a started capture records its numeric result in `capture.exit`.
+Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/unscored evidence. A CLI usage error can also use `2`; a started capture records its numeric result in `capture.exit`. An explicit `not-applicable` result records exit `2`, but `ios_flick_ab.sh` treats it as a completed N/A arm rather than a failure.
 
 ## Workload
 
 `deep-flicks` generates 14 forward contacts and 4 reverse contacts, each covering 87% of the viewport with a 10 ms press and a 300 ms post-release gap. Finite ranges reset to the correct end and in-app plans are capped at 20 gestures.
 
-Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A sheet that cannot scroll at default size is measured at AX3 and gated on transitions at the default size. `sheet-cycle` presents, settles and dismisses the sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` accepts a bounded accessibility identifier for twelve actions.
+Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A sheet that is populated, laid out and stably has no vertical range at default size finishes as `not-applicable` / `sheet-fits-no-scroll-range`; measure it at AX3 and gate its transitions at the default size when that runner exists. This result does not create an AX3 runner. `sheet-cycle` presents, settles and dismisses a registered root sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` opens a root sheet or the named Songs Filter sub-page, waits for readiness and applies twelve actions to a bounded accessibility identifier.
 
-The driver waits after initial presentation and after every sheet re-presentation before it injects a gesture or starts a transition interval. Readiness requires the sheet navigation controller's completed `viewDidAppear` and a finished presentation transition, the page-owned target to be in the key window and topmost, laid-out finite geometry, the first visible content proof and, for scroll workloads, a real vertical range. The wait is bounded at 45 seconds. `PerfDriverReadinessSatisfied` records the wait and `scrollable=0|1`; transition-only pages may explicitly finish populated but non-scrollable. `PerfDriverReadinessTimeout` records a distinct `presentation`, `target`, `topmost`, `layout`, `content`, `range` or `stable` failure and ends the plan before any touch. A timeout remains an inconclusive `driver-readiness-timeout:<stage>` result, never an empty or zero-travel success.
+| Page | Scroll | `sheet-cycle` | `subpage-cycle` | `toggle-cycle` |
+|---|---|---|---|---|
+| `songs-filter`, `songs-sort`, `suggestions-filter` | yes; fitting sheet is N/A | yes | no | yes |
+| `songs-filter-sub:<id>` | yes; fitting sheet is N/A | no | yes | yes |
+
+The canonical Songs Filter toggle is:
+
+```bash
+tools/ios_flick_ab.sh HEAD r8-filter-toggle \
+  --page songs-filter-sub:shop --workload toggle-cycle \
+  --control fst.songs.filter.shop-available
+```
+
+The driver waits after initial presentation and after every sheet re-presentation before it injects a gesture or starts a transition interval. Readiness requires the sheet navigation controller's completed `viewDidAppear` and a finished presentation transition, the page-owned target to be in the key window and topmost, laid-out finite geometry, the first visible content proof and, for scroll workloads, a real vertical range. The wait is bounded at 45 seconds except for a stably fitting form sheet, which emits `PerfDriverNotApplicable` promptly. `PerfDriverReadinessSatisfied` records the wait and `scrollable=0|1`; transition-only pages may explicitly finish populated but non-scrollable. `PerfDriverReadinessTimeout` records a distinct `presentation`, `target`, `topmost`, `layout`, `content`, `range` or `stable` failure and ends the plan before any touch. A timeout remains an inconclusive `driver-readiness-timeout:<stage>` result, never an empty or zero-travel success. A driver error is reported as `driver-failed: <message>` before interval-pairing diagnostics, and every started `PerfTransition` is closed even when its action fails.
 
 | Page | Release velocity | Special geometry |
 |---|---:|---|
