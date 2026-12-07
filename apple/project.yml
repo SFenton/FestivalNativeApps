@@ -120,6 +120,7 @@ targets:
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
       - path: Tests/FestivalUITests/PerfProbeTests.swift
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
+      - path: Tests/FestivalUITests/UKLoadMoreFooterTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift

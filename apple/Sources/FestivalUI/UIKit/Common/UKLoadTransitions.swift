@@ -108,6 +108,27 @@ enum UKFadeIn {
         }
     }
 
+    /// Fades in content after a load-more footer finishes resizing its slot.
+    ///
+    /// - Parameters:
+    ///   - view: The newly installed rows.
+    ///   - delay: Footer resize time before the entrance starts.
+    /// - Returns: A waiting task the caller cancels when the view is reused.
+    static func handOffEntrance(_ view: UIView, after delay: TimeInterval) -> Task<Void, Never>? {
+        guard isEnabled, !UKAccessibility.reduceMotion else { return nil }
+        prepareEntrance(view, rises: true)
+        return Task { @MainActor [weak view] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let view, !Task.isCancelled else { return }
+            guard isEnabled, !UKAccessibility.reduceMotion else {
+                view.alpha = 1
+                view.transform = .identity
+                return
+            }
+            startEntrance(view, after: 0)
+        }
+    }
+
     private static func prepareEntrance(_ view: UIView, rises: Bool) {
         view.alpha = 0
         view.transform = rises ? CGAffineTransform(translationX: 0, y: FestivalFadeIn.riseDistance) : .identity
@@ -311,6 +332,417 @@ final class UKReloadGate: UIView {
             guard !Task.isCancelled, let self else { return }
             self.apply { $0.timerFired(wait) }
         }
+    }
+}
+
+// MARK: - Load-more footer
+
+/// A reusable, fold-safe pagination footer for any scroll view.
+///
+/// The footer lives in scroll-content coordinates and owns only `contentInset.bottom`.
+/// ``LoadMoreFooterTransition`` supplies the ordering; consumers apply pages through
+/// ``onHandOff`` after the slot has reserved or released its space.
+@MainActor
+final class UKLoadMoreFooter {
+    /// One 36 pt medium arc plus 24 pt of padding above and below.
+    static let slotHeight: CGFloat = 84
+
+    private let scrollView: UIScrollView
+    private let overlay: UIView?
+    private weak var overlayParent: UIView?
+    private var originalAccessibilityElements: [Any]?
+    private let slot = UIView()
+    private let spinner: UKLoadingView
+    private let accessibilityLabel: String
+    private let announcer: @MainActor @Sendable (String) -> Void
+    private var transition: LoadMoreFooterTransition
+    private var transitionTiming: LoadMoreFooterTransition.Timing
+    private var timer: Task<Void, Never>?
+    private var contentSizeObservation: NSKeyValueObservation?
+    private var spinnerAnimationVersion: UInt = 0
+    private var hasMore = true
+    private var enabled = true
+
+    /// The page-owned inset below the footer's slot.
+    var baseBottomInset: CGFloat {
+        didSet { applyBottomInset() }
+    }
+
+    /// The active fold in window coordinates.
+    var hingeProvider: (() -> CGRect?)?
+    /// Called once the reader reaches the end and the footer episode should request a page.
+    var onReachEnd: (() -> Void)?
+    /// Called when ready content may replace the footer.
+    var onHandOff: ((_ fades: Bool, _ announces: Bool) -> Void)?
+
+    /// The footer slot currently included in `contentInset.bottom`.
+    private(set) var appliedSlot: CGFloat = 0
+    /// Whether the page should hold a newly ready append.
+    var defersContent: Bool { transition.defersContent }
+    /// Whether a load-more episode is active.
+    var isActive: Bool { transition.isActive }
+    /// The current episode's slot resize duration.
+    var resizeSeconds: TimeInterval { seconds(transitionTiming.resize) }
+
+    /// Creates a footer that owns the bottom inset of `scrollView`.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The paginated scroll view.
+    ///   - accessibilityLabel: Spoken name for the busy indicator.
+    ///   - identifier: Stable accessibility identifier for the busy indicator.
+    ///   - announcer: Queued announcement implementation, injectable in tests.
+    init(
+        scrollView: UIScrollView,
+        accessibilityLabel: String,
+        identifier: String,
+        announcer: @escaping @MainActor @Sendable (String) -> Void = UKLoadMoreFooter.postAnnouncement
+    ) {
+        self.scrollView = scrollView
+        self.accessibilityLabel = accessibilityLabel
+        self.announcer = announcer
+        baseBottomInset = scrollView.contentInset.bottom
+        let timing = LoadMoreFooterTransition.Timing.standard(
+            reduceMotion: UKAccessibility.reduceMotion
+        )
+        transitionTiming = timing
+        transition = LoadMoreFooterTransition(timing: timing)
+        spinner = UKLoadingView(
+            accessibilityLabel: accessibilityLabel,
+            placement: .inline,
+            identifier: identifier,
+            size: .medium
+        )
+        slot.isHidden = true
+        slot.isUserInteractionEnabled = false
+        slot.accessibilityElementsHidden = true
+        slot.addSubview(spinner)
+        spinner.translatesAutoresizingMaskIntoConstraints = true
+        spinner.frame = CGRect(x: 0, y: 24, width: 36, height: 36)
+        spinner.alpha = 0
+        if let parent = scrollView.superview {
+            let overlay = UIView()
+            overlayParent = parent
+            originalAccessibilityElements = parent.accessibilityElements
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            overlay.isUserInteractionEnabled = false
+            overlay.clipsToBounds = true
+            parent.insertSubview(overlay, aboveSubview: scrollView)
+            NSLayoutConstraint.activate([
+                overlay.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: scrollView.topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
+            ])
+            overlay.addSubview(slot)
+            self.overlay = overlay
+            updateAccessibilityOrder(enabled: enabled)
+        } else {
+            overlay = nil
+            scrollView.addSubview(slot)
+        }
+        contentSizeObservation = scrollView.observe(\.contentSize, options: [.new]) {
+            [weak self] _, _ in
+            MainActor.assumeIsolated { self?.layoutSlot() }
+        }
+        layoutSlot()
+        applyBottomInset()
+    }
+
+    isolated deinit {
+        timer?.cancel()
+        overlayParent?.accessibilityElements = originalAccessibilityElements
+    }
+
+    /// Updates the source-of-truth feed state.
+    ///
+    /// - Parameters:
+    ///   - hasMore: Whether another page is available.
+    ///   - isLoading: Whether a continuation is in flight.
+    ///   - enabled: Whether the paginated list is the visible result.
+    func update(hasMore: Bool, isLoading: Bool, enabled: Bool) {
+        self.hasMore = hasMore
+        self.enabled = enabled
+        _ = isLoading
+        updateAccessibilityOrder(enabled: enabled)
+        if !enabled {
+            reset()
+        } else if isActive, !hasMore {
+            contentReady()
+        }
+    }
+
+    /// Checks the current offset without invalidating collection layout.
+    func noteScroll() {
+        layoutSlot()
+        let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height
+            - (scrollView.adjustedContentInset.bottom - appliedSlot)
+        let atEnd = scrollView.contentSize.height > 0
+            && visibleBottom >= scrollView.contentSize.height - 0.5
+        if enabled, hasMore, atEnd,
+           transition.phase == .collapsed || transition.phase == .shrinking {
+            if transition.phase == .collapsed {
+                transitionTiming = .standard(reduceMotion: UKAccessibility.reduceMotion)
+                transition = LoadMoreFooterTransition(timing: transitionTiming)
+            }
+            apply(transition.reachEnd())
+            onReachEnd?()
+        }
+        if transition.isActive {
+            apply(transition.setFooterVisible(visibleBottom > scrollView.contentSize.height - 0.5))
+        }
+    }
+
+    /// Settles a partly visible open slot beneath the reader's final scroll position.
+    func noteSettled() {
+        guard appliedSlot > 0, !scrollView.isTracking else { return }
+        let maximum = maximumOffset
+        let visibleBottom = scrollView.contentOffset.y + scrollView.bounds.height
+            - (scrollView.adjustedContentInset.bottom - appliedSlot)
+        guard visibleBottom > scrollView.contentSize.height - 0.5,
+              scrollView.contentOffset.y < maximum - 0.5 else { return }
+        animateOffset(to: maximum)
+    }
+
+    /// Marks the pending page or feed end ready for hand-off.
+    func contentReady() {
+        apply(transition.contentReady())
+    }
+
+    /// Cancels the footer and restores the page-owned inset.
+    func reset() {
+        timer?.cancel()
+        timer = nil
+        apply(transition.reset())
+    }
+
+    /// Repositions the prebuilt slot and arc without touching layout.
+    func layoutSlot() {
+        let width = scrollView.bounds.width
+        if overlay != nil {
+            slot.frame = CGRect(
+                x: 0,
+                y: scrollView.contentSize.height - scrollView.contentOffset.y,
+                width: width,
+                height: Self.slotHeight
+            )
+        } else {
+            slot.frame = CGRect(
+                x: 0,
+                y: scrollView.contentSize.height,
+                width: width,
+                height: Self.slotHeight
+            )
+        }
+        guard width > 0 else { return }
+        let safe = slot.bounds.inset(
+            by: UIEdgeInsets(
+                top: 0,
+                left: scrollView.safeAreaInsets.left,
+                bottom: 0,
+                right: scrollView.safeAreaInsets.right
+            )
+        )
+        let container = slot.convert(safe, to: nil)
+        let suppliedHinge = hingeProvider?()
+        let verticalHinge = suppliedHinge.flatMap {
+            $0.height > $0.width ? $0 : nil
+        }
+        let region = FoldAvoidingPlacement.region(container: container, fold: verticalHinge)
+        spinner.frame = CGRect(
+            x: safe.minX + region.midX - 18,
+            y: 24,
+            width: 36,
+            height: 36
+        )
+    }
+
+    /// Queues a loading or loaded announcement without moving focus.
+    ///
+    /// - Parameter text: Spoken announcement.
+    func announce(_ text: String) {
+        announcer(text)
+    }
+
+    /// Posts one queued VoiceOver announcement.
+    ///
+    /// - Parameter text: Spoken announcement.
+    static func postAnnouncement(_ text: String) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: NSAttributedString(
+                string: text,
+                attributes: [.accessibilitySpeechQueueAnnouncement: true]
+            )
+        )
+    }
+
+    private func apply(_ effects: [LoadMoreFooterTransition.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .growSlot:
+                growSlot()
+            case .shrinkSlot:
+                shrinkSlot()
+            case .collapseSlot:
+                collapseSlot()
+            case let .showSpinner(fade):
+                showSpinner(fade: seconds(fade))
+            case let .hideSpinner(fade):
+                hideSpinner(fade: seconds(fade))
+            case .announceLoading:
+                announce(accessibilityLabel)
+            case let .release(fades, announces):
+                onHandOff?(fades, announces)
+            case let .schedule(wait):
+                schedule(wait)
+            }
+        }
+    }
+
+    private func growSlot() {
+        let oldMaximum = maximumOffset
+        let pinned = scrollView.contentOffset.y >= oldMaximum - 1
+            && !scrollView.isTracking && !scrollView.isDecelerating
+        appliedSlot = Self.slotHeight
+        slot.isHidden = false
+        slot.accessibilityElementsHidden = true
+        applyBottomInset()
+        layoutSlot()
+        if pinned { animateOffset(to: scrollView.contentOffset.y + Self.slotHeight) }
+    }
+
+    private func shrinkSlot() {
+        appliedSlot = 0
+        slot.isHidden = true
+        slot.accessibilityElementsHidden = true
+        applyBottomInset()
+        layoutSlot()
+        let maximum = maximumOffset
+        if scrollView.contentOffset.y > maximum, !scrollView.isTracking {
+            animateOffset(to: maximum)
+        }
+    }
+
+    private func collapseSlot() {
+        timer?.cancel()
+        timer = nil
+        appliedSlot = 0
+        slot.isHidden = true
+        slot.accessibilityElementsHidden = true
+        spinner.alpha = 0
+        applyBottomInset()
+        let maximum = maximumOffset
+        if scrollView.contentOffset.y > maximum {
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: maximum),
+                animated: false
+            )
+        }
+        layoutSlot()
+    }
+
+    private func showSpinner(fade: TimeInterval) {
+        spinnerAnimationVersion &+= 1
+        slot.isHidden = false
+        slot.accessibilityElementsHidden = false
+        spinner.alpha = 0
+        #if FST_PERF_TOUCH_DRIVER
+        UKPerfTouchTrace.suggestionsLoadMoreFooter()
+        #endif
+        if fade > 0, UKFadeIn.isEnabled {
+            UIView.animate(
+                withDuration: fade, delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState]
+            ) {
+                self.spinner.alpha = 1
+            }
+        } else {
+            spinner.alpha = 1
+        }
+    }
+
+    private func hideSpinner(fade: TimeInterval) {
+        spinnerAnimationVersion &+= 1
+        let version = spinnerAnimationVersion
+        let completion = { [weak self] in
+            guard let self, spinnerAnimationVersion == version else { return }
+            spinner.alpha = 0
+            slot.accessibilityElementsHidden = true
+            if transition.phase == .collapsed { slot.isHidden = true }
+        }
+        if fade > 0, UKFadeIn.isEnabled {
+            UIView.animate(
+                withDuration: fade, delay: 0,
+                options: [.curveEaseIn, .beginFromCurrentState],
+                animations: { self.spinner.alpha = 0 },
+                completion: { _ in completion() }
+            )
+        } else {
+            completion()
+        }
+    }
+
+    private func schedule(_ wait: LoadMoreFooterTransition.Wait) {
+        timer?.cancel()
+        let duration = transitionTiming.duration(of: wait)
+        timer = Task { @MainActor [weak self] in
+            if duration > .zero { try? await Task.sleep(for: duration) }
+            guard let self, !Task.isCancelled else { return }
+            timer = nil
+            apply(transition.timerFired(wait))
+        }
+    }
+
+    private func applyBottomInset() {
+        var inset = scrollView.contentInset
+        inset.bottom = baseBottomInset + appliedSlot
+        scrollView.contentInset = inset
+    }
+
+    private func updateAccessibilityOrder(enabled: Bool) {
+        guard let overlay, let parent = overlayParent else { return }
+        guard enabled else {
+            parent.accessibilityElements = originalAccessibilityElements
+            return
+        }
+        var siblings = (originalAccessibilityElements
+            ?? parent.subviews.map { $0 as Any })
+            .filter { ($0 as AnyObject) !== scrollView && ($0 as AnyObject) !== overlay }
+        siblings.insert(scrollView, at: 0)
+        siblings.append(overlay)
+        parent.accessibilityElements = siblings
+    }
+
+    private var maximumOffset: CGFloat {
+        max(
+            -scrollView.adjustedContentInset.top,
+            scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+                - scrollView.bounds.height
+        )
+    }
+
+    private func animateOffset(to offset: CGFloat) {
+        if resizeSeconds > 0, UKFadeIn.isEnabled {
+            let animator = UKFadeIn.animator(duration: resizeSeconds)
+            animator.addAnimations {
+                self.scrollView.setContentOffset(
+                    CGPoint(x: self.scrollView.contentOffset.x, y: offset),
+                    animated: false
+                )
+            }
+            animator.startAnimation()
+        } else {
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: offset),
+                animated: false
+            )
+        }
+    }
+
+    private func seconds(_ duration: Duration) -> TimeInterval {
+        TimeInterval(duration.components.seconds)
+            + TimeInterval(duration.components.attoseconds) / 1e18
     }
 }
 
