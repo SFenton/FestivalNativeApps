@@ -68,7 +68,10 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        ukSetPageTitle(topic?.pageTitle ?? "Settings")
+        ukSetPageTitle(
+            topic?.pageTitle ?? "Settings",
+            role: topic == nil ? .root : .page
+        )
         scrollView.delegate = self
         pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         if isRootPage {

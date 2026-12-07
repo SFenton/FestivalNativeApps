@@ -353,9 +353,9 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     private func updateTitle() {
         if statistics, accountId == nil {
-            ukSetPageTitle("Statistics")
+            ukSetPageTitle("Statistics", role: .root)
         } else {
-            ukSetPageTitle(displayName, mode: .large, keepsNativeModeOnOpenDuo: true)
+            ukSetPageTitle(displayName, role: .root)
         }
     }
 

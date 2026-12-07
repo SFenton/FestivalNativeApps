@@ -185,7 +185,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.songs.page"
-        ukSetPageTitle("Songs")
+        ukSetPageTitle("Songs", role: .root)
         buildViews()
         configureDataSource()
         configureSearch()

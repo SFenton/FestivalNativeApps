@@ -175,7 +175,7 @@ final class UKRivalsViewController:
         )
         super.init(context: context, scrollView: collection)
         configureCollection()
-        ukSetPageTitle("Rivals")
+        ukSetPageTitle("Rivals", role: .root)
     }
 
     @available(*, unavailable)

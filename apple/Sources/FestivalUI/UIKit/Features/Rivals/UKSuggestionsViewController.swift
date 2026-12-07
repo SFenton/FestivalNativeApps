@@ -236,7 +236,7 @@ final class UKSuggestionsViewController:
     override init(context: UKContext) {
         viewModel = SuggestionsViewModel(filter: .defaults())
         super.init(context: context)
-        ukSetPageTitle("Suggestions")
+        ukSetPageTitle("Suggestions", role: .root)
     }
 
     #if DEBUG
@@ -250,7 +250,7 @@ final class UKSuggestionsViewController:
             filter: .defaults(), fixedDisplayCount: fixedDisplayCount
         )
         super.init(context: context)
-        ukSetPageTitle("Suggestions")
+        ukSetPageTitle("Suggestions", role: .root)
     }
     #endif
 

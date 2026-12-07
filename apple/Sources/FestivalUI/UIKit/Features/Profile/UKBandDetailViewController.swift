@@ -141,7 +141,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     }
 
     private func updateTitle() {
-        ukSetPageTitle(pageTitle, mode: .large)
+        ukSetPageTitle(pageTitle, mode: .large, role: .root)
     }
 
     private func settingsChanged() {

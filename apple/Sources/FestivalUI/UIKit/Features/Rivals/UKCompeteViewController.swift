@@ -35,7 +35,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     /// - Parameter context: The context it was created in.
     override init(context: UKContext) {
         super.init(context: context)
-        ukSetPageTitle("Compete")
+        ukSetPageTitle("Compete", role: .root)
     }
 
     @available(*, unavailable)

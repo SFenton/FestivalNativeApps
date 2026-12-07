@@ -7,6 +7,79 @@ import UIKit
 @MainActor
 @Suite("UIKit pane title geometry")
 struct UKPaneTitleTests {
+    @Test("Root roles force leading full-sized titles on every phone and Duo chrome")
+    func rootRolesOverridePaneAndNativeModes() {
+        let root = UKPageTitleMode(
+            mode: .large, role: .root,
+            keepsNativeModeOnOpenDuo: true, keepsNavigationBarVisible: false,
+            titleIcon: nil, titleIdentifier: nil
+        )
+        let phone = UKPageTitlePolicy.resolve(
+            root, floatsPageTools: true, layout: .standardPhone, splitPane: nil
+        )
+        #expect(phone.largeTitle == .never)
+        #expect(phone.style == .editor)
+        #expect(!phone.paneTitle)
+
+        let unfolded = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 951, height: 669),
+            widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 84),
+            verticalBarIsLeading: false, hinge: .fullyOpen,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+        ))
+        let panes: [SplitPaneRole?] = [nil, .leading, .trailing]
+        for pane in panes {
+            let resolved = UKPageTitlePolicy.resolve(
+                root, floatsPageTools: false, layout: unfolded, splitPane: pane
+            )
+            #expect(resolved.largeTitle == .never)
+            #expect(resolved.style == .editor)
+            #expect(!resolved.paneTitle)
+        }
+    }
+
+    @Test("Root roles use inline-large on regular iPad while page roles keep pane titles")
+    func rootsUseInlineLargeWithoutRegressingPages() {
+        let iPad = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 1180, height: 820),
+            widthClass: .regular, heightClass: .regular,
+            safeArea: .zero, verticalBarIsLeading: nil, hinge: nil,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: true
+        ))
+        let root = UKPageTitlePolicy.resolve(
+            UKPageTitleMode(
+                mode: .automatic, role: .root,
+                keepsNativeModeOnOpenDuo: false, keepsNavigationBarVisible: false,
+                titleIcon: nil, titleIdentifier: nil
+            ),
+            floatsPageTools: false, layout: iPad, splitPane: .leading
+        )
+        #expect(root == UKPageTitlePolicy.Resolved(
+            largeTitle: .inline, style: .navigator, paneTitle: false, keepsBarVisible: false
+        ))
+
+        let page = UKPageTitlePolicy.resolve(
+            UKPageTitleMode(
+                mode: .large, role: .page,
+                keepsNativeModeOnOpenDuo: true, keepsNavigationBarVisible: false,
+                titleIcon: nil, titleIdentifier: nil
+            ),
+            floatsPageTools: false,
+            layout: DeviceLayout.resolve(LayoutSignals(
+                uikitSize: CGSize(width: 951, height: 669),
+                widthClass: .regular, heightClass: .regular,
+                safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 84),
+                verticalBarIsLeading: false, hinge: .fullyOpen,
+                occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+            )),
+            splitPane: .trailing
+        )
+        #expect(page == UKPageTitlePolicy.Resolved(
+            largeTitle: .never, style: .navigator, paneTitle: true, keepsBarVisible: true
+        ))
+    }
+
     @Test("Pane title centers on the visible span with one accessible heading")
     func centersOnVisibleSpan() throws {
         let title = UKPaneTitleView(

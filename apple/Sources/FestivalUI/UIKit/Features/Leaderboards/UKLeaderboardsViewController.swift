@@ -132,7 +132,7 @@ final class UKLeaderboardsViewController:
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
-        ukSetPageTitle("Leaderboards")
+        ukSetPageTitle("Leaderboards", role: .root)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.delegate = self
         scroll.backgroundColor = .clear

@@ -369,7 +369,7 @@ final class UKShopViewController:
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.shop.page"
-        ukSetPageTitle("Item Shop")
+        ukSetPageTitle("Item Shop", role: .root)
         if pushed { ukInstallAccountItems() }
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
