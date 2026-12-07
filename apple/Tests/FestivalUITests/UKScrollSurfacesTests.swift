@@ -32,7 +32,7 @@ struct UKScrollSurfacesTests {
             UKScrollReflowCollectionView(
                 frame: .zero, collectionViewLayout: UICollectionViewFlowLayout()
             ),
-            UKModalCollectionView(
+            UKPinnedFadeCollectionView(
                 frame: .zero, collectionViewLayout: UICollectionViewFlowLayout()
             ),
         ]

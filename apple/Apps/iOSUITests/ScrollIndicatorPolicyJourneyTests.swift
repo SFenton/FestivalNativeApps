@@ -53,9 +53,8 @@ final class ScrollIndicatorPolicyJourneyTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let notifications = app.buttons["fst.shell.notifications"]
-        XCTAssertTrue(notifications.waitForExistence(timeout: 20))
-        notifications.tap()
+        // PLAN S2 routes Notifications through the selected avatar menu on slab phones.
+        ShellUITestSupport.openNotifications(in: app)
         let list = app.collectionViews["fst.notifications.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 15), "Notifications list did not load")
         list.swipeUp()
