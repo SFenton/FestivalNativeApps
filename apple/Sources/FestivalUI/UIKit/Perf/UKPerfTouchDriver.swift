@@ -714,8 +714,15 @@ private final class UKPerfTouchRun {
             guard let identifier = plan.control else {
                 throw UKPerfTouchError("toggle-cycle requires a control identifier")
             }
-            guard let control = Self.findControl(identifier, in: scroll.window),
-                  control.isEnabled else {
+            var control = Self.findControl(identifier, in: scroll.window)
+            if control == nil, identifier.hasSuffix("-available") {
+                let disclosureIdentifier = String(identifier.dropLast("-available".count))
+                Self.findControl(disclosureIdentifier, in: scroll.window)?
+                    .sendActions(for: .touchUpInside)
+                await UKPerfNextFrame.wait()
+                control = Self.findControl(identifier, in: scroll.window)
+            }
+            guard let control, control.isEnabled else {
                 throw UKPerfTouchError(
                     "toggle-cycle could not find control \(identifier)"
                 )
