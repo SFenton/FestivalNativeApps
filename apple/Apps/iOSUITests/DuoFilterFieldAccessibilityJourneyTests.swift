@@ -109,6 +109,8 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         ])
         app.launch()
         defer { app.terminate() }
+        let index = app.descendants(matching: .any)["fst.songs.section-index"]
+        XCTAssertTrue(index.waitForExistence(timeout: FestivalApp.budget(20)), "The A–Z index must be shown")
         let filter = app.buttons[Self.filterAction]
         XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(20)))
         let card = app.buttons.matching(

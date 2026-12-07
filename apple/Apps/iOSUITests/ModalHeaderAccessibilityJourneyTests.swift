@@ -106,18 +106,20 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
             XCTAssertTrue(heading.waitForExistence(timeout: FestivalApp.budget(10)))
             XCTAssertTrue(year.waitForExistence(timeout: FestivalApp.budget(10)))
 
+            // PLAN S5 compares the painted leading edges in one coordinate space.
+            let screenshot = app.screenshot()
+            let lines = RecognizedText.lines(in: screenshot, matching: ["Song Details", "Year"])
+            record(app, name: "songs-filter-heading-alignment-\(run.name)")
             let headingLine = try XCTUnwrap(
-                RecognizedText.lines(in: heading.screenshot(), matching: ["Song Details"])
-                    .first(where: { $0.text == "Song Details" }),
+                lines.first(where: { $0.text == "Song Details" }),
                 "The Song Details heading paints in \(run.name)"
             )
             let yearLine = try XCTUnwrap(
-                RecognizedText.lines(in: year.screenshot(), matching: ["Year"])
-                    .first(where: { $0.text == "Year" }),
+                lines.first(where: { $0.text == "Year" }),
                 "The Year row paints in \(run.name)"
             )
-            let headingX = heading.frame.minX + headingLine.frame.minX
-            let yearX = year.frame.minX + yearLine.frame.minX
+            let headingX = headingLine.frame.minX
+            let yearX = yearLine.frame.minX
             XCTAssertEqual(
                 headingX, yearX, accuracy: 2,
                 "Song Details aligns with row text at \(run.name): \(headingX) vs \(yearX)"
@@ -131,7 +133,6 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
                     || issue.element?.label == "Year"
                 return !ours
             }
-            record(app, name: "songs-filter-heading-alignment-\(run.name)")
         }
     }
 

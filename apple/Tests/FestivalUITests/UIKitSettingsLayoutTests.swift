@@ -1,8 +1,8 @@
 #if DEBUG && os(iOS)
 import FestivalCore
-import FestivalAppSupport
 import Testing
 import UIKit
+@testable import FestivalAppSupport
 @testable import FestivalUI
 
 @MainActor
@@ -75,8 +75,8 @@ struct UIKitSettingsLayoutTests {
             let labels = descendants(of: UILabel.self, in: row).filter { !$0.isHidden }
             #expect(labels.allSatisfy {
                 $0.bounds.height >= $0.intrinsicContentSize.height - 0.5
-            }, row.accessibilityIdentifier)
-            #expect(row.bounds.height >= 44, row.accessibilityIdentifier)
+            }, "\(row.accessibilityIdentifier ?? "unknown")")
+            #expect(row.bounds.height >= 44, "\(row.accessibilityIdentifier ?? "unknown")")
         }
     }
 

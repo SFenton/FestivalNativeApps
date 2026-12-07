@@ -7,6 +7,9 @@ import XCTest
 /// (`_band_ranking_entry`/`_band_detail`/`_player_band_entry`/
 /// `_song_band_leaderboard_entry` — see `.agents/testing/fixtures.md`).
 final class BandsJourneyTests: XCTestCase {
+    /// XCTest frames can round a half-pixel hinge boundary to the nearest pixel.
+    private static let foldFrameTolerance: CGFloat = 0.5
+
     @MainActor
     private func fixtureApp(
         route: String, contentSize: UIContentSizeCategory? = nil, experimentalRanks: Bool = false
@@ -454,8 +457,8 @@ final class BandsJourneyTests: XCTestCase {
                 let trailing = app.descendants(matching: .any)[ids[1]].frame
                 XCTAssertEqual(leading.minY, trailing.minY, accuracy: 2)
                 if angle < .pi {
-                    XCTAssertLessThan(leading.maxX, midpoint - 20)
-                    XCTAssertGreaterThan(trailing.minX, midpoint + 20)
+                    XCTAssertLessThanOrEqual(leading.maxX, midpoint - 20 + Self.foldFrameTolerance)
+                    XCTAssertGreaterThanOrEqual(trailing.minX, midpoint + 20 - Self.foldFrameTolerance)
                 } else {
                     XCTAssertEqual(leading.width, trailing.width, accuracy: 2)
                 }
@@ -593,9 +596,10 @@ final class BandsJourneyTests: XCTestCase {
         let trailing = app.buttons["fst.player-bands.row.fixture-pband-duo-2"]
         XCTAssertTrue(picker.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(leading.exists && trailing.exists)
-        XCTAssertLessThan(picker.frame.maxX, window.frame.midX - 20)
-        XCTAssertLessThan(leading.frame.maxX, window.frame.midX - 20)
-        XCTAssertGreaterThan(trailing.frame.minX, window.frame.midX + 20)
+        // PLAN S8 reserves the fold band; allow only frame pixel rounding at its edge.
+        XCTAssertLessThanOrEqual(picker.frame.maxX, window.frame.midX - 20 + Self.foldFrameTolerance)
+        XCTAssertLessThanOrEqual(leading.frame.maxX, window.frame.midX - 20 + Self.foldFrameTolerance)
+        XCTAssertGreaterThanOrEqual(trailing.frame.minX, window.frame.midX + 20 - Self.foldFrameTolerance)
         XCTAssertEqual(leading.frame.minY, trailing.frame.minY, accuracy: 2)
         try app.performAccessibilityAudit(
             for: XCUIAccessibilityAuditType.all.subtracting(.contrast)
