@@ -793,8 +793,13 @@ extension UKSongsViewController {
         let labels = canLabelFilterActions
         if lastPlacement == .bottom {
             if let bottomFilterActions, let bottomField {
+                let column = ukContentColumn
+                bottomField.contentColumn = column
                 bottomFilterActions.install(
-                    beside: bottomField, in: view, split: bottomField.bookActionWidth != nil
+                    beside: bottomField,
+                    in: view,
+                    split: bottomField.bookActionWidth != nil,
+                    column: column
                 )
                 updateFilterActions(
                     bottomFilterActions, preferLabels: labels,

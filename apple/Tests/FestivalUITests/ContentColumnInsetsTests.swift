@@ -35,6 +35,9 @@ struct ContentColumnInsetsTests {
 
         #expect(container.minX + padding.leading == column.leading)
         #expect(abs(frame.maxX - (container.maxX - padding.trailing) - column.trailing) < 0.001)
+        let safePadding = column.safeAreaPadding(from: padding)
+        #expect(frame.minX + safePadding.leading == column.leading)
+        #expect(abs(frame.maxX - safePadding.trailing - (frame.maxX - column.trailing)) < 0.001)
     }
 
     @Test func narrowerInsetsNeverExpandTheFrame() {

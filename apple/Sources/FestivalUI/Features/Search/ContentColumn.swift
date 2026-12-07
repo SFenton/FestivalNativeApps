@@ -30,4 +30,18 @@ struct ContentColumnInsets: Equatable, Sendable {
             height: safeFrame.height
         )
     }
+
+    /// Expands placement padding measured in the trimmed container back to safe-area
+    /// coordinates.
+    ///
+    /// - Parameter padding: Padding calculated from ``container(_:layoutDirection:)``.
+    /// - Returns: Leading and trailing insets measured from the page's safe area.
+    func safeAreaPadding(
+        from padding: (leading: CGFloat, trailing: CGFloat)
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        (
+            leading: padding.leading + max(0, leading - BottomSearchFieldPlacement.margin),
+            trailing: padding.trailing + max(0, trailing - BottomSearchFieldPlacement.margin)
+        )
+    }
 }

@@ -1,5 +1,6 @@
 #if os(iOS)
 import FestivalDesign
+import SwiftUI
 import UIKit
 
 // MARK: - Bottom search field
@@ -40,6 +41,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var trailingActionWidth: CGFloat = 0 {
         didSet {
             guard abs(oldValue - trailingActionWidth) > 0.5 else { return }
+            refreshPlacement()
+        }
+    }
+    /// The page card column the whole bottom row aligns to.
+    var contentColumn: ContentColumnInsets = .standard {
+        didSet {
+            guard contentColumn != oldValue else { return }
             refreshPlacement()
         }
     }
@@ -231,8 +239,14 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let view = controller.view!
         view.addSubview(self)
         let safeArea = view.safeAreaLayoutGuide
-        let leading = leadingAnchor.constraint(equalTo: safeArea.leadingAnchor, constant: BottomSearchFieldPlacement.margin)
-        let trailing = trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: -BottomSearchFieldPlacement.margin)
+        let leading = leadingAnchor.constraint(
+            equalTo: safeArea.leadingAnchor,
+            constant: contentColumn.leading
+        )
+        let trailing = trailingAnchor.constraint(
+            equalTo: safeArea.trailingAnchor,
+            constant: -contentColumn.trailing
+        )
         let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
         self.leading = leading
         self.trailing = trailing
@@ -252,13 +266,21 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     func editableWidth(reserving actions: CGFloat) -> CGFloat {
         guard let view = host?.viewIfLoaded, let window = view.window, let layout = layoutProvider?(),
               bounds.width > 0, field.bounds.width > 0 else { return 0 }
-        let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
-        let padding = BottomSearchFieldPlacement.actionPadding(
-            container: container, hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
-            actionWidth: actions, layoutDirection: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-                ? .rightToLeft : .leftToRight
+        let safeFrame = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
+        let direction: LayoutDirection = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? .rightToLeft : .leftToRight
+        let container = contentColumn.container(safeFrame, layoutDirection: direction)
+        let padding = contentColumn.safeAreaPadding(from: BottomSearchFieldPlacement.actionPadding(
+            container: container,
+            hinge: BottomSearchFieldPlacement.pageHinge(for: layout),
+            actionWidth: actions,
+            layoutDirection: direction
+        ))
+        return max(
+            0,
+            safeFrame.width - padding.leading - padding.trailing
+                - (bounds.width - field.bounds.width)
         )
-        return max(0, container.width - padding.leading - padding.trailing - (bounds.width - field.bounds.width))
     }
 
     /// The chrome the row sits against. A horizontal tab bar still on screen (the phone's
@@ -284,21 +306,24 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
         reportControlHeight(max(minimumHeight, bounds.height))
-        let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
+        let safeFrame = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
         let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let direction: LayoutDirection = rightToLeft ? .rightToLeft : .leftToRight
+        let container = contentColumn.container(safeFrame, layoutDirection: direction)
         let split = bookActionMinimumWidth.flatMap {
             BottomSearchFieldPlacement.bookActionSplit(
                 container: container, hinge: hinge, minimumActionWidth: $0,
-                layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+                layoutDirection: direction
             )
         }
-        let padding = split.map {
+        let relativePadding = split.map {
             (leading: BottomSearchFieldPlacement.margin, trailing: $0.fieldTrailing)
         } ?? BottomSearchFieldPlacement.actionPadding(
             container: container, hinge: hinge, actionWidth: trailingActionWidth,
-            layoutDirection: rightToLeft ? .rightToLeft : .leftToRight
+            layoutDirection: direction
         )
+        let padding = contentColumn.safeAreaPadding(from: relativePadding)
         let before: PaintedSpans?
         if bookActionMinimumWidth != nil, let previous = lastLayout, previous.size == layout.size,
            previous.splitHinge != layout.splitHinge, DuoScrollReflowPolicy.tracks(from: previous, to: layout),
@@ -311,7 +336,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
         let keyboardTop = BottomSearchFieldPlacement.activeKeyboardTop(
-            keyboard.minY < container.maxY - 1 ? keyboard.minY : nil,
+            keyboard.minY < safeFrame.maxY - 1 ? keyboard.minY : nil,
             keyboardActive: keyboardActive
         )
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(

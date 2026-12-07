@@ -69,6 +69,8 @@ final class UKRootViewController: UIViewController {
     let scrollReflow = UKScrollReflowCoordinator()
     var floatingConstraints: [NSLayoutConstraint] = []
     var floatingBottom: NSLayoutConstraint?
+    var floatingLeading: NSLayoutConstraint?
+    var floatingTrailing: NSLayoutConstraint?
     var expandedBarInset: CGFloat = 0
     var tabsSearchAsTab = false
     #if DEBUG
