@@ -156,14 +156,14 @@ Every owner bullet maps to exactly one item ID.
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| S1 Scroll/tab-bar policy | done ([S1](research/S1.md)) | running | pending | |
-| S2 Account chrome/badge | done ([S2](research/S2.md)) | running | pending | |
-| S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | running | pending | |
-| S4 Settings layout | done ([S4](research/S4.md)) | running | pending | |
-| S5 Headings/fades | done ([S5](research/S5.md)) | running | pending | |
-| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | running | pending | |
-| S7 Suggestions loading | done ([S7](research/S7.md)) | running | pending | |
-| S8 Band pages | done ([S8](research/S8.md)) | running | pending | |
+| S1 Scroll/tab-bar policy | done ([S1](research/S1.md)) | merged | running (T1, T2) | `UKScrollSurfaces` bases + guard; tab-bar rule renumbered R40 |
+| S2 Account chrome/badge | done ([S2](research/S2.md)) | merged | running (T1, T2) | account-menu rule renumbered R41 |
+| S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | merged | running (T1, T2) | R37/R38 |
+| S4 Settings layout | done ([S4](research/S4.md)) | merged | running (T1, T2) | |
+| S5 Headings/fades | done ([S5](research/S5.md)) | merged | running (T1, T2) | |
+| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | merged | running (T1, T2) | content-column rule renumbered R39 |
+| S7 Suggestions loading | done ([S7](research/S7.md)) | merged | running (T1, T2) | step-0 physical baseline and device p99 gate need a physical device |
+| S8 Band pages | done ([S8](research/S8.md)) | merged | running (T1, T2) | |
 
 ## 4. Answers and decisions
 
@@ -189,3 +189,6 @@ Every owner bullet maps to exactly one item ID.
 - 2026-12-07 — S5, S6, S7, S8, S4 research landed; S5/S7 implementation started, then S4/S6/S8.
 - 2026-12-07 — S3 research landed; S3 implementation started.
 - 2026-12-07 — S1/S2 research imported; S1/S2 implementation started. All eight tracks are implementing.
+- 2026-12-07 — All eight implementations landed and were merged in order S5 → S7 → S4 → S3 → S6 → S8 → S1 → S2 (S2 finished after S1). Rule-number collisions in `page-tools-and-nav-chrome` resolved: R37/R38 S3, R39 S6 (content column), R40 S1 (tab bar never minimizes), R41 S2 (account menu); references and guard messages updated. S5's `UKPinnedFade*` surfaces now subclass S1's `UKScrollView`/`UKCollectionView`.
+- 2026-12-07 — Integrated gates on `cfe4e2d90`: `pattern_guard` 0 errors (1 known-debt warning), `check_docs` 0 errors, `swift build --build-tests` and `ios_sim.py build` pass. `swift test`: 13 hosted failures; 10 fail identically on master `4779e7781`, the other 3 pass in isolation (load flakes). Terra test lanes T1 (slab iPhone + iPad) and T2 (Duo) launched.
+- 2026-12-07 — Known evidence gaps: Duo unfolded/book pose switching needs a macOS Accessibility permission this host lacks (agents used debug-simulated unfolded windows); the `apple-hig` skill is not installed here (public HIG pages cited).
