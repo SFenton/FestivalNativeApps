@@ -28,6 +28,8 @@ struct UKPageTool {
     let floatingGlyph: UIView?
     /// Opt-in placement beside an iPhone Duo vertical bar.
     var verticalBarPlacement: UKPageToolRailPlacement
+    /// Whether the Duo bottom row may draw the tool's title beside its glyph.
+    var showsTitleInBottomRow: Bool
 
     /// Creates a tool.
     ///
@@ -37,16 +39,19 @@ struct UKPageTool {
     ///   - sheet: The floating tool's choice sheet, if it has one.
     ///   - floatingGlyph: A sized, decorative view for the floating button.
     ///   - verticalBarPlacement: Where the tool goes beside a Duo vertical bar.
+    ///   - showsTitleInBottomRow: Whether the title may accompany the glyph in the Duo row.
     init(
         order: Int, item: UIBarButtonItem, sheet: UKPageToolSheet? = nil,
         floatingGlyph: UIView? = nil,
-        verticalBarPlacement: UKPageToolRailPlacement = .systemRail
+        verticalBarPlacement: UKPageToolRailPlacement = .systemRail,
+        showsTitleInBottomRow: Bool = false
     ) {
         self.order = order
         self.item = item
         self.sheet = sheet
         self.floatingGlyph = floatingGlyph
         self.verticalBarPlacement = verticalBarPlacement
+        self.showsTitleInBottomRow = showsTitleInBottomRow
     }
 }
 

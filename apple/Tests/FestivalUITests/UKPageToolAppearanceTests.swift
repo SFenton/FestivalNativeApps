@@ -125,6 +125,89 @@ struct UKPageToolAppearanceTests {
         #expect(!updated.accessibilityTraits.contains(.selected))
     }
 
+    @Test("A Duo bottom-row tool draws a label only when it fits")
+    func titledBottomTool() throws {
+        let item = UIBarButtonItem(
+            title: "Filter",
+            image: UIImage(systemName: PageToolSymbols.filter)
+        )
+        item.accessibilityIdentifier = "fst.test.filter"
+        item.accessibilityLabel = "Filter"
+        let tool = UKPageTool(
+            order: PageToolOrder.primary,
+            item: item,
+            showsTitleInBottomRow: true
+        )
+        let row = UKFloatingPageToolsView()
+        row.frame = CGRect(x: 0, y: 0, width: 240, height: 64)
+        row.configure(
+            controlHeight: 48,
+            surface: .bottomRow,
+            spacing: 8,
+            allowsTitles: true
+        )
+        row.update(tools: [tool], scope: nil, covered: false)
+        row.layoutIfNeeded()
+
+        let titled = try #require(button(identifier: item.accessibilityIdentifier, in: row))
+        #expect(titled.configuration?.title == "Filter")
+        #expect(titled.bounds.width > titled.bounds.height)
+        #expect(titled.bounds.height >= PageToolMetrics.minimumTarget)
+        #expect(titled.accessibilityLabel == "Filter")
+        #expect(
+            titled.configuration?.image?.pngData()
+                == UIImage(systemName: PageToolSymbols.filter)?.pngData()
+        )
+    }
+
+    @Test("Bottom-row labels fall back for narrow rows and accessibility text")
+    func titledBottomToolFallbacks() throws {
+        let item = UIBarButtonItem(
+            title: "Filter",
+            image: UIImage(systemName: PageToolSymbols.filter)
+        )
+        item.accessibilityIdentifier = "fst.test.filter"
+        item.accessibilityLabel = "Filter"
+        let tool = UKPageTool(
+            order: PageToolOrder.primary,
+            item: item,
+            showsTitleInBottomRow: true
+        )
+
+        let narrow = UKFloatingPageToolsView()
+        narrow.frame = CGRect(x: 0, y: 0, width: 70, height: 64)
+        narrow.configure(
+            controlHeight: 48,
+            surface: .bottomRow,
+            spacing: 8,
+            allowsTitles: true
+        )
+        narrow.update(tools: [tool], scope: nil, covered: false)
+        narrow.layoutIfNeeded()
+        let compact = try #require(button(identifier: item.accessibilityIdentifier, in: narrow))
+        #expect(compact.configuration?.title == nil)
+        #expect(abs(compact.bounds.width - compact.bounds.height) <= 0.5)
+
+        let accessible = UKFloatingPageToolsView()
+        accessible.frame = CGRect(x: 0, y: 0, width: 240, height: 64)
+        accessible.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        accessible.updateTraitsIfNeeded()
+        accessible.configure(
+            controlHeight: 48,
+            surface: .bottomRow,
+            spacing: 8,
+            allowsTitles: true
+        )
+        accessible.update(tools: [tool], scope: nil, covered: false)
+        accessible.layoutIfNeeded()
+        let iconOnly = try #require(button(
+            identifier: item.accessibilityIdentifier,
+            in: accessible
+        ))
+        #expect(iconOnly.configuration?.title == nil)
+        #expect(abs(iconOnly.bounds.width - iconOnly.bounds.height) <= 0.5)
+    }
+
     private func button(identifier: String?, in root: UIView) -> UIButton? {
         if let button = root as? UIButton, button.accessibilityIdentifier == identifier {
             return button

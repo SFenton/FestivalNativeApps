@@ -189,7 +189,9 @@ extension UKRootViewController {
         floatingTools.configure(
             controlHeight: controlHeight,
             surface: style.surface,
-            spacing: style.metrics.spacing
+            spacing: style.metrics.spacing,
+            allowsTitles: style.metrics.sharesSearchRow
+                && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         )
         placeFloatingToolsInSelectedStack()
         let covered = searchActive || presentedViewController != nil || drawer != nil
