@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalCore
 import FestivalDesign
 import Testing
 import UIKit
@@ -48,6 +49,24 @@ struct UKBottomSearchFieldAccessibilityTests {
                 compatibleWith: field.traitCollection
             ).pointSize
         )
+    }
+
+    @Test("Songs' native search field uses the same primary placeholder and remains accessible")
+    func songsNativePrimaryForeground() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        songs.loadViewIfNeeded()
+        let field = songs.searchController.searchBar.searchTextField
+        let placeholder = try #require(field.attributedPlaceholder)
+        #expect(placeholder.string == "Filter Songs")
+        #expect(placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor == BrandUIColors.textPrimary)
+        let textColor = try #require(field.textColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
+        var white: CGFloat = 0
+        var alpha: CGFloat = 0
+        #expect(textColor.getWhite(&white, alpha: &alpha))
+        #expect(white == 1 && alpha == 1)
+        #expect(field.leftView?.tintColor == BrandUIColors.textPrimary)
+        #expect(field.accessibilityLabel == "Filter Songs")
     }
 
     private func descendants(of root: UIView) -> [UIView] {

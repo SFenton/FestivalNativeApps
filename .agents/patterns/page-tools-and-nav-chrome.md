@@ -93,6 +93,9 @@ uses the same capped body symbol as the fixed page tools. The Duo field's
 decorative magnifier and its separate 44 pt Clear button use that capped symbol
 size too. These widths leave room for the native Dynamic Type placeholder and
 typed text without shrinking the editable font.
+Songs' native search field and Duo bottom field use primary text for the
+placeholder and magnifier (owner, S6.4); the native field keeps its system
+editing and accessibility behavior.
 For Duo's custom field, `UKBottomSearchField` reports a new nonzero native
 `UITextField` width only after that field has laid out; Songs re-runs R31's fit
 decision from that live width. A parent controller's `viewDidLayoutSubviews` may

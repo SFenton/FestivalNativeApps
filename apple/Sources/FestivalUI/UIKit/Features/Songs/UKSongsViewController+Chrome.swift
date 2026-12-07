@@ -13,8 +13,12 @@ extension UKSongsViewController: UISearchResultsUpdating {
         searchController.searchBar.placeholder = "Filter Songs"
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.overrideUserInterfaceStyle = .dark
-        searchController.searchBar.searchTextField.accessibilityIdentifier = "fst.songs.filter-field"
-        searchController.searchBar.searchTextField.accessibilityLabel = "Filter Songs"
+        let field = searchController.searchBar.searchTextField
+        UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
+        field.textColor = BrandUIColors.textPrimary
+        field.leftView?.tintColor = BrandUIColors.textPrimary
+        field.accessibilityIdentifier = "fst.songs.filter-field"
+        field.accessibilityLabel = "Filter Songs"
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true

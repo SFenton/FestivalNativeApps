@@ -3,6 +3,24 @@ import FestivalDesign
 import SwiftUI
 import UIKit
 
+// MARK: - Search field appearance
+
+/// The shared primary-colour placeholder for native and bottom search fields.
+@MainActor
+enum UKSearchFieldAppearance {
+    /// Applies a primary-colour placeholder without changing the editable field's role.
+    ///
+    /// - Parameters:
+    ///   - prompt: Placeholder text.
+    ///   - field: The native editable field.
+    static func setPrompt(_ prompt: String, on field: UITextField) {
+        field.attributedPlaceholder = NSAttributedString(
+            string: prompt,
+            attributes: [.foregroundColor: BrandUIColors.textPrimary]
+        )
+    }
+}
+
 // MARK: - Bottom search field
 
 /// The iPhone Duo bottom search field: a hinge-aware Liquid Glass capsule
@@ -221,10 +239,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     private func applyPrompt(_ prompt: String) {
-        field.attributedPlaceholder = NSAttributedString(
-            string: prompt,
-            attributes: [.foregroundColor: BrandUIColors.textPrimary]
-        )
+        UKSearchFieldAppearance.setPrompt(prompt, on: field)
     }
 
     /// Adds the field to a controller's view, pinned above the bottom safe area and the
