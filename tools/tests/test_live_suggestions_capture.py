@@ -37,6 +37,23 @@ class ReportTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "authorized physical"):
             capture.require_usb_pro("00000000-0000000000000000")
 
+    def test_duo_accepts_generic_marketing_name_only_for_its_udid(self):
+        duo, pro = "00008160-000E30D934C00036", "00008160-00022D8230914036"
+        for udid, expected in ((duo, "iPhone Duo"), (pro, None)):
+            with self.subTest(udid=udid), patch.object(
+                capture,
+                "device_info",
+                return_value={
+                    "hardwareProperties": {"marketingName": "iPhone", "udid": udid},
+                    "connectionProperties": {"transportType": "wired"},
+                },
+            ):
+                if expected:
+                    self.assertEqual(capture.require_usb_pro(udid), expected)
+                else:
+                    with self.assertRaisesRegex(capture.CaptureError, "identity"):
+                        capture.require_usb_pro(udid)
+
     def test_transition_plan_uses_actions_instead_of_scroll_gestures(self):
         sheet = capture.validated_gesture_plan(
             None, workload="sheet-cycle", page="songs-filter"

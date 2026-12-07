@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - Use the authorized physical iPhone 18 Pro for cadence. The authorized iPhone Duo is accepted for Suggestions loading; its cadence gate applies only when the receipt reports `maximumFramesPerSecond >= 120`. Override the target with `FST_PERF_DEVICE_UDID`.
-- Keep the device unlocked, trusted, on Developer Mode and a wired connection. Require nominal thermals and Low Power Mode off.
+- Keep the device unlocked, trusted, on Developer Mode and a wired connection. Perf-driver builds disable the idle timer while their plan runs, since synthetic touches don't reset Auto-Lock. The device must still be unlocked when a capture starts, and the iPhone Duo's devicectl marketing name reads "iPhone", so its UDID is what pins it. Require nominal thermals and Low Power Mode off.
 - The script pins `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`; signing uses the repository's Apple Development team. Override it with `FST_PERF_DEVELOPMENT_TEAM`.
 - Device runs use the keyless public service. Do not send an API key or selected-profile headers, and do not add blocked reads; follow [service safety](../../platforms/service-safety.md). Search's perf seed is song-only and does not query players or bands.
 - An existing selected profile is required for Suggestions, Rivals, Compete, Player Profile and Notifications. Notifications also needs a populated feed.

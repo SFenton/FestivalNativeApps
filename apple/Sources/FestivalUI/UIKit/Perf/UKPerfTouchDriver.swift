@@ -34,6 +34,8 @@ enum UKPerfTouchDriver {
             let plan = try UKPerfTouchPlan.decode(Self.planData(planValue))
             let run = try UKPerfTouchRun(root: root, page: page, plan: plan)
             active = run
+            // Synthetic touches don't reset Auto-Lock; a locked device ends the capture.
+            UIApplication.shared.isIdleTimerDisabled = true
             run.start()
         } catch {
             UKPerfTouchTrace.fail("activation \(error)")

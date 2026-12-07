@@ -25,6 +25,8 @@ AUTHORIZED_PERF_DEVICES = {
     "00008160-00022d8230914036": MODEL,
     "00008160-000e30d934c00036": "iPhone Duo",
 }
+# The Duo's devicectl marketing name reads plain "iPhone" on current iOS; its UDID still pins it.
+PERF_DEVICE_MARKETING_ALIASES = {"iPhone Duo": {"iPhone Duo", "iPhone"}}
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
@@ -1425,7 +1427,8 @@ def require_usb_pro(udid):
     require(expected_model is not None, "The perf run requires an authorized physical Apple device.")
     info = device_info(udid, "details")
     hw = info.get("hardwareProperties", {})
-    require(hw.get("marketingName") == expected_model and hw.get("udid", "").lower() == udid.lower(),
+    accepted = PERF_DEVICE_MARKETING_ALIASES.get(expected_model, {expected_model})
+    require(hw.get("marketingName") in accepted and hw.get("udid", "").lower() == udid.lower(),
             "Device identity does not match the authorized perf target.")
     require(info.get("connectionProperties", {}).get("transportType", "").lower() in {"wired", "usb"},
             "The live run requires the requested USB connection.")
