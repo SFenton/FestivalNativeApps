@@ -435,7 +435,7 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
         {"songId":"fixture-\(i)","title":"Fixture \(i)","artist":"Artist \(i % 4)","year":2001,"difficulty":{"guitar":3,"bass":2}}
         """.utf8))
     }
-    let source = SuggestionPageSource(season: 9, generation: 1)
+    let source = SuggestionPageSource(season: 9, generation: 1, lookahead: 0)
     await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
     let reference = SuggestionGenerator(options: .init(currentSeason: 9))
     reference.setSource(songs: songs, scoresIndex: [:])
@@ -446,6 +446,62 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
     #expect(await source.next(2, generation: 1) == nil)
     let following = try #require(await source.next(2, generation: 2))
     #expect(!following.isEmpty && following == reference.getNext(2))
+}
+
+@Test func lookaheadPreservesSeededOrderWithinAMix() async throws {
+    let songs = try (1...40).map { index in try sampleSong(id: "lookahead-\(index)", title: "Lookahead \(index)") }
+    let source = SuggestionPageSource(season: 9, generation: 1, lookahead: 2)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+
+    let first = try #require(await source.next(2, generation: 1))
+    await source.settleLookahead()
+    let actual = [first]
+        + [(try #require(await source.next(2, generation: 1))),
+           (try #require(await source.next(2, generation: 1))),
+           (try #require(await source.next(2, generation: 1)))]
+    let expected = (0..<4).map { _ in reference.getNext(2) }
+    #expect(actual == expected)
+}
+
+@Test func lookaheadIsDiscardedOnRemix() async throws {
+    let songs = try (1...40).map { index in try sampleSong(id: "remix-\(index)", title: "Remix \(index)") }
+    let source = SuggestionPageSource(season: 9, generation: 1, lookahead: 2)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    _ = await source.next(2, generation: 1)
+    await source.settleLookahead()
+
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+    _ = reference.getNext(2)
+    _ = reference.getNext(2)
+    _ = reference.getNext(2)
+    reference.resetForEndless()
+    #expect(await source.next(2, generation: 2) == reference.getNext(2))
+    #expect(await source.next(2, generation: 1) == nil)
+}
+
+@Test func lookaheadDrainsThenReportsExhaustion() async throws {
+    let songs = try (1...40).map { index in try sampleSong(id: "exhaust-\(index)", title: "Exhaust \(index)") }
+    let source = SuggestionPageSource(season: 9, generation: 1, lookahead: 2)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    var pages = 0
+    while pages < 500, let page = await source.next(1, generation: 1), !page.isEmpty {
+        pages += 1
+        await source.settleLookahead()
+    }
+    #expect(pages > 2)
+    #expect(await source.next(1, generation: 1)?.isEmpty == true)
+}
+
+@Test func lookaheadDoesNotDelayTheFirstPage() async throws {
+    let songs = try (1...20).map { index in try sampleSong(id: "first-\(index)", title: "First \(index)") }
+    let source = SuggestionPageSource(season: 9, generation: 1, lookahead: 2)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+    #expect(await source.next(2, generation: 1) == reference.getNext(2))
 }
 
 @MainActor
@@ -464,31 +520,32 @@ struct SuggestionsPaginationPolicyTests {
         #expect(SuggestionsPaginationPolicy.projectedCoast(
             velocityPerMillisecond: -4, decelerationRate: 0.998
         ) == 0)
-        #expect(SuggestionsPaginationPolicy.runway(viewportHeight: 600, projectedCoast: 0) == 1_500)
+        #expect(SuggestionsPaginationPolicy.runway(viewportHeight: 600, projectedCoast: 0) == 3_600)
         #expect(abs(SuggestionsPaginationPolicy.runway(
-            viewportHeight: 600, projectedCoast: coast
-        ) - 2_845.5) <= 1)
+            viewportHeight: 600, projectedCoast: 4_491
+        ) - 5_091) <= 1)
         #expect(SuggestionsPaginationPolicy.shouldContinue(
-            remainingHeight: 2_800, viewportHeight: 600, projectedCoast: coast
+            remainingHeight: 4_000, viewportHeight: 600, projectedCoast: 4_491
         ))
         #expect(!SuggestionsPaginationPolicy.shouldContinue(
-            remainingHeight: 2_800, viewportHeight: 600, projectedCoast: 0
+            remainingHeight: 4_000, viewportHeight: 600, projectedCoast: 0
         ))
         #expect(SuggestionsPaginationPolicy.runway(
             viewportHeight: 750, projectedCoast: 10_000
-        ) == 4_500)
+        ) == 7_500)
         #expect(SuggestionsPaginationPolicy.runway(
             viewportHeight: 1_024, projectedCoast: 0
-        ) == 2_560)
+        ) == 6_144)
     }
 
     /// A continuation episode is bounded, including repeated sparse filtered appends.
     @Test func continuationChainBudgetIsBoundedAndResettable() {
         var budget = SuggestionsPaginationPolicy.ChainBudget()
         #expect(budget.allowsChain)
-        budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
-        budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
-        #expect(budget.allowsChain)
+        for _ in 0..<5 {
+            budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
+            #expect(budget.allowsChain)
+        }
         budget.noteAppend(addedVisibleHeight: 400, viewportHeight: 600)
         #expect(!budget.allowsChain)
         budget.noteTouchDown()
@@ -499,7 +556,7 @@ struct SuggestionsPaginationPolicyTests {
         budget.noteAppend(addedVisibleHeight: 100, viewportHeight: 600)
         #expect(!budget.allowsChain)
         budget.noteAppend(addedVisibleHeight: 200, viewportHeight: 600)
-        #expect(!budget.allowsChain)
+        #expect(budget.allowsChain, "a non-sparse append clears the sparse stop")
         budget.noteTouchDown()
         budget.noteAppend(addedVisibleHeight: 149, viewportHeight: 600)
         budget.noteAppend(addedVisibleHeight: 150, viewportHeight: 600)

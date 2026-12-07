@@ -20,10 +20,12 @@ enum SuggestionsLoadState: Equatable {
 /// the claim ledger prevents scroll/prefetch callbacks from requesting the same boundary
 /// more than once.
 enum SuggestionsPaginationPolicy {
-    static let idleRunwayFactor: CGFloat = 2.5
+    static let idleRunwayFactor: CGFloat = 6
     static let minimumRunway: CGFloat = 1_200
-    static let maximumRunwayFactor: CGFloat = 6
+    static let maximumRunwayFactor: CGFloat = 10
     static let trailingCardCount = 3
+    static let lookaheadBatches = 2
+    static let zeroYieldLimit = 10
 
     /// Projects the native deceleration tail from UIKit's points-per-millisecond velocity.
     ///
@@ -116,7 +118,7 @@ enum SuggestionsPaginationPolicy {
 
     /// Bounds rendered continuation episodes so sparse filters cannot spin generation.
     struct ChainBudget {
-        static let maximumChains = 3
+        static let maximumChains = 6
         static let sparseAppendLimit = 2
         static let sparseFraction: CGFloat = 0.25
 
@@ -152,15 +154,28 @@ enum SuggestionsPaginationPolicy {
 
 /// Serializes a source's mutable RNG and pipeline queue away from the UI actor.
 actor SuggestionPageSource {
+    static let defaultLookahead = SuggestionsPaginationPolicy.lookaheadBatches
+
     private let generator: SuggestionGenerator
+    private let lookahead: Int
     private var generation: Int
+    private var buffer: [[SuggestionCategory]] = []
+    private var bufferedCount = 0
+    private var exhausted = false
+    private var refillTask: Task<Void, Never>?
 
     /// Starts at the mix generation belonging to this player and catalogue.
-    init(season: Int, generation: Int, fixedDisplayCount: Int? = nil) {
+    init(
+        season: Int,
+        generation: Int,
+        fixedDisplayCount: Int? = nil,
+        lookahead: Int = defaultLookahead
+    ) {
         var options = SuggestionGenerator.Options(currentSeason: season)
         options.fixedDisplayCount = fixedDisplayCount
         generator = SuggestionGenerator(options: options)
         self.generation = generation
+        self.lookahead = max(0, lookahead)
     }
 
     /// Builds catalogue and rival indexes from the same immutable source snapshot.
@@ -176,11 +191,60 @@ actor SuggestionPageSource {
     /// Advances the seeded mix; a delayed request from a superseded mix consumes nothing.
     func next(_ count: Int, generation requested: Int) -> [SuggestionCategory]? {
         guard requested >= generation else { return nil }
+        if requested > generation {
+            buffer.removeAll()
+            exhausted = false
+            refillTask?.cancel()
+            refillTask = nil
+        }
         while generation < requested {
             generator.resetForEndless()
             generation += 1
         }
-        return generator.getNext(count)
+        if count != bufferedCount {
+            buffer.removeAll()
+            exhausted = false
+            bufferedCount = count
+        }
+        let page: [SuggestionCategory]
+        if !buffer.isEmpty {
+            page = buffer.removeFirst()
+        } else if exhausted {
+            page = []
+        } else {
+            page = generator.getNext(count)
+            if page.isEmpty { exhausted = true }
+        }
+        scheduleRefill()
+        return page
+    }
+
+    private func scheduleRefill() {
+        guard lookahead > 0, refillTask == nil, !exhausted, buffer.count < lookahead else { return }
+        let expectedGeneration = generation
+        refillTask = Task(priority: .utility) { [weak self] in
+            await self?.refill(generation: expectedGeneration)
+        }
+    }
+
+    private func refill(generation expectedGeneration: Int) {
+        guard expectedGeneration == generation, !exhausted, buffer.count < lookahead,
+              !Task.isCancelled else { return }
+        refillTask = nil
+        let page = generator.getNext(bufferedCount)
+        if page.isEmpty {
+            exhausted = true
+        } else {
+            buffer.append(page)
+        }
+        scheduleRefill()
+    }
+
+    /// Waits until the generated look-ahead is full or the source is exhausted.
+    func settleLookahead() async {
+        while let task = refillTask {
+            await task.value
+        }
     }
 }
 
@@ -213,6 +277,13 @@ final class SuggestionsViewModel {
 
     /// One page of newly generated categories per `loadMore()` call.
     static let pageSize = 10
+    #if DEBUG
+    static var debugBatchDelay: Duration? {
+        ProcessInfo.processInfo.environment["FST_DEBUG_SUGGESTIONS_BATCH_DELAY_MS"]
+            .flatMap(Int.init)
+            .flatMap { $0 > 0 ? .milliseconds($0) : nil }
+    }
+    #endif
 
     /// When set, the generator considers only these catalogue songs (the Item Shop
     /// suggestions region on iPhone Duo, `SuggestionsDualSource.swift`); nil = every song.
@@ -327,10 +398,18 @@ final class SuggestionsViewModel {
                     currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
                 )
                 currentSeason = season
+                #if DEBUG
+                let lookahead = Self.debugBatchDelay == nil
+                    ? SuggestionsPaginationPolicy.lookaheadBatches
+                    : 0
+                #else
+                let lookahead = SuggestionsPaginationPolicy.lookaheadBatches
+                #endif
                 let engine = SuggestionPageSource(
                     season: season,
                     generation: requestedMixGeneration,
-                    fixedDisplayCount: fixedDisplayCount
+                    fixedDisplayCount: fixedDisplayCount,
+                    lookahead: lookahead
                 )
                 let scores = session.selectedPlayerScores, candidates = candidateSongIds
                 let rivals = await rivalsAll(session: session, accountId: player.accountId)
@@ -366,6 +445,12 @@ final class SuggestionsViewModel {
         guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
         defer { if expectedMixGeneration == mixGeneration { isLoadingMore = false } }
+        #if DEBUG
+        if !categories.isEmpty, let delay = Self.debugBatchDelay {
+            try? await Task.sleep(for: delay)
+            guard expectedMixGeneration == mixGeneration, self.generator === generator else { return }
+        }
+        #endif
         #if DEBUG && os(iOS)
         let measurement = UIKitLayoutCostProbe.begin(.suggestionGeneration)
         defer { UIKitLayoutCostProbe.end(measurement) }
