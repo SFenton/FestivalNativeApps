@@ -526,7 +526,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     /// The narrowest usable card width for a section-wide row plan, including book pose.
     var narrowestRowWidth: CGFloat {
         let frame = rowContentFrame(width: safeAreaLayoutGuide.layoutFrame.width)
-        if let band = rowBand(in: frame) { return min(band.leadingWidth, band.trailingWidth) }
+        if columns == 2, let band = UKHinge.band(
+            in: self, layout: windowLayout, gutter: WideColumns.spacing, contentFrame: frame
+        ) {
+            return min(band.leadingWidth, band.trailingWidth)
+        }
         return max(0, frame.width - WideColumns.spacing * CGFloat(columns - 1)) / CGFloat(columns)
     }
 
@@ -561,24 +565,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     ///   - columns: The number of columns selected by ``WideColumns``.
     ///   - width: The collection's effective width before the row margins.
     private func makeRowGroup(columns: Int, width: CGFloat) -> NSCollectionLayoutGroup {
-        let height = NSCollectionLayoutDimension.estimated(UKLeaderboardMetrics.minHeight)
-        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: height)
-        let group: NSCollectionLayoutGroup
-        if let band = rowBand(in: rowContentFrame(width: width)) {
-            let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-            let widths = rtl ? [band.trailingWidth, band.leadingWidth] : [band.leadingWidth, band.trailingWidth]
-            group = .horizontal(layoutSize: size, subitems: widths.map {
-                NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute($0), heightDimension: height))
-            })
-            group.interItemSpacing = .fixed(band.gap)
-        } else {
-            let item = NSCollectionLayoutItem(
-                layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: height)
-            )
-            group = .horizontal(layoutSize: size, repeatingSubitem: item, count: columns)
-            group.interItemSpacing = .fixed(WideColumns.spacing)
-        }
-        return group
+        UKHinge.rowGroup(
+            in: self, layout: windowLayout, columns: columns,
+            contentFrame: rowContentFrame(width: width),
+            estimatedHeight: UKLeaderboardMetrics.minHeight
+        )
     }
 
     private func rowContentFrame(width: CGFloat) -> CGRect {
@@ -588,11 +579,6 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             x: safe.minX + (rtl ? rowsInsets.trailing : rowsInsets.leading), y: safe.minY,
             width: max(0, width - rowsInsets.leading - rowsInsets.trailing), height: safe.height
         )
-    }
-
-    private func rowBand(in frame: CGRect) -> HingeBand? {
-        guard columns == 2 else { return nil }
-        return UKHinge.band(in: self, layout: windowLayout, gutter: WideColumns.spacing, contentFrame: frame)
     }
 
     override func layoutSubviews() {
