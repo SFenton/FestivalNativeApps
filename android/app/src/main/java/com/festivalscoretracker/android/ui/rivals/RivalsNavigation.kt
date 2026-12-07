@@ -16,6 +16,7 @@ import com.festivalscoretracker.android.core.rivals.RivalCategorization
 import com.festivalscoretracker.android.core.rivals.RivalScopes
 import com.festivalscoretracker.android.core.rivals.RivalText
 import com.festivalscoretracker.android.core.settings.AppSettings
+import com.festivalscoretracker.android.core.settings.PagePreferences
 import com.festivalscoretracker.android.presentation.ProfileSearchViewModel
 import com.festivalscoretracker.android.presentation.rivals.AllRivalsViewModel
 import com.festivalscoretracker.android.presentation.rivals.RivalDetailViewModel
@@ -75,7 +76,16 @@ private fun RivalsHub(container: AppContainer, settings: AppSettings, isRoot: Bo
     val player = settings.selectedPlayer
     val hub = player?.let {
         viewModel(key = "rivals-hub:${it.accountId}:${settings.visibleInstruments}:${settings.experimentalRanks}") {
-            RivalsHubViewModel(it.accountId, settings.visibleInstruments, container.rivals, container.backoff, settings.experimentalRanks)
+            RivalsHubViewModel(
+                it.accountId,
+                settings.visibleInstruments,
+                container.rivals,
+                container.backoff,
+                settings.experimentalRanks,
+                savedRankBy = container.pagePreferences.flow(PagePreferences.rivalsRankBy),
+                saveRankBy = { metric -> container.pagePreferences.set(PagePreferences.rivalsRankBy, metric) },
+                initialRankBy = container.pagePreferences.current(PagePreferences.rivalsRankBy),
+            )
         }
     }
     val search = viewModel<ProfileSearchViewModel>(key = "find-rival") { ProfileSearchViewModel { query -> container.api.searchPlayers(query) } }
@@ -104,6 +114,9 @@ private fun detailViewModel(
             repository = container.rivals,
             loadCatalog = { container.api.catalog() },
             backoff = container.backoff,
+            savedSort = container.pagePreferences.flow(PagePreferences.rivalrySort),
+            saveSort = { sort -> container.pagePreferences.set(PagePreferences.rivalrySort, sort) },
+            initialSort = container.pagePreferences.current(PagePreferences.rivalrySort),
         )
     }
 }

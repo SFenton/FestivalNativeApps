@@ -19,6 +19,7 @@ import com.festivalscoretracker.android.data.ForcedFreezeTransport
 import com.festivalscoretracker.android.data.HttpTransport
 import com.festivalscoretracker.android.data.OkHttpTransport
 import com.festivalscoretracker.android.data.OkHttpPublicationLiveSocket
+import com.festivalscoretracker.android.data.PagePreferencesLaunchSnapshot
 import com.festivalscoretracker.android.data.PublicationLiveConnection
 import com.festivalscoretracker.android.data.RetiredSettingsMigration
 import com.festivalscoretracker.android.data.SettingsRepository
@@ -37,6 +38,8 @@ import com.festivalscoretracker.android.core.whatsnew.WhatsNewMode
 import com.festivalscoretracker.android.presentation.whatsnew.WhatsNewController
 import com.festivalscoretracker.android.presentation.whatsnew.installerPackage
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 // region Container
 
@@ -58,10 +61,14 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 class AppContainer(
     context: Context,
     httpClient: OkHttpClient,
-    launch: DebugLaunch,
+    private val launch: DebugLaunch,
     transport: HttpTransport? = null,
     settingsStore: DataStore<Preferences>? = null,
 ) {
+    private val preferencesStore = settingsStore ?: context.applicationContext.settingsDataStore
+    private val launchMutex = Mutex()
+    private var launchSnapshot: PagePreferencesLaunchSnapshot? = null
+
     /** Keyless public API client. */
     val api: FestivalApi = run {
         val base = transport ?: OkHttpTransport(httpClient)
@@ -70,13 +77,16 @@ class AppContainer(
     }
 
     /** Persisted settings. */
-    val settings = SettingsRepository(settingsStore ?: context.applicationContext.settingsDataStore)
+    val settings = SettingsRepository(preferencesStore)
+
+    /** Typed page preferences on the same store as Settings. */
+    val pagePreferences = settings.pagePreferences
 
     /** Persisted Leaderboards Rank By (same store, its own key). */
-    val leaderboardPreferences = LeaderboardPreferences(settingsStore ?: context.applicationContext.settingsDataStore)
+    val leaderboardPreferences = LeaderboardPreferences(pagePreferences)
 
     /** Persisted Suggestions filter (its own key in the shared settings store). */
-    val suggestionFilters = SuggestionFilterStore(settingsStore ?: context.applicationContext.settingsDataStore)
+    val suggestionFilters = SuggestionFilterStore(pagePreferences)
 
     /** Debug-pinned Suggestions seed, or null for a random mix. */
     val suggestionsSeed: Long? = launch.suggestionsSeed
@@ -125,6 +135,20 @@ class AppContainer(
     val songsPreferences = SongsPreferences(settings)
 
     /**
+     * Prime Settings and the page-preference registry from one DataStore read.
+     *
+     * @param timeoutMillis Maximum read time before default values are used.
+     * @return Shared launch snapshot.
+     */
+    suspend fun loadLaunchSnapshot(timeoutMillis: Long = LAUNCH_SETTINGS_TIMEOUT_MS): PagePreferencesLaunchSnapshot =
+        launchMutex.withLock {
+            launchSnapshot ?: run {
+                if (launch.resetPagePreferences) pagePreferences.resetAll()
+                pagePreferences.loadLaunchSnapshot(timeoutMillis).also { launchSnapshot = it }
+            }
+        }
+
+    /**
      * Anonymous receive-only `/api/ws` connection (web `useAppWebSocket`, Apple #304; issue
      * #616), run while the app is in the foreground. Null for fixture transports and loopback
      * origins: tests and the mock service have no live socket and drive publication changes
@@ -132,6 +156,11 @@ class AppContainer(
      */
     val liveUpdates: PublicationLiveConnection? =
         if (transport == null && !api.usesLoopbackOrigin) PublicationLiveConnection(api, OkHttpPublicationLiveSocket(httpClient)) else null
+
+    private companion object {
+        /** Long enough for local DataStore I/O, short enough to preserve splash responsiveness. */
+        const val LAUNCH_SETTINGS_TIMEOUT_MS = 750L
+    }
 }
 
 // endregion

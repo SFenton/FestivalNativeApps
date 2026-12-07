@@ -27,7 +27,8 @@ import com.festivalscoretracker.android.presentation.bands.SongBandLeaderboardVi
 import com.festivalscoretracker.android.ui.common.LocalShellActions
 import com.festivalscoretracker.android.core.bands.BandPaging
 import com.festivalscoretracker.android.core.settings.AppSettings
-import kotlinx.coroutines.flow.Flow
+import com.festivalscoretracker.android.core.settings.PagePreferences
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 
@@ -40,7 +41,7 @@ import kotlinx.coroutines.flow.map
  * @param container Process dependencies.
  * @param settings App settings (Experimental Ranks gates Band Detail's Rank By).
  */
-fun NavGraphBuilder.bandsDestinations(container: AppContainer, settings: Flow<AppSettings?>) {
+fun NavGraphBuilder.bandsDestinations(container: AppContainer, settings: StateFlow<AppSettings?>) {
     val api = container.api
     composable<BandsRoute> { BandNotFoundScreen() }
     composable<PlayerBandsRoute> { entry ->
@@ -67,6 +68,10 @@ fun NavGraphBuilder.bandsDestinations(container: AppContainer, settings: Flow<Ap
                 { api.catalog() },
                 container.backoff,
                 settings.filterNotNull().map { it.experimentalRanks },
+                savedRankBy = container.pagePreferences.flow(PagePreferences.bandDetailRankBy),
+                saveRankBy = { metric -> container.pagePreferences.set(PagePreferences.bandDetailRankBy, metric) },
+                initialRankBy = container.pagePreferences.current(PagePreferences.bandDetailRankBy),
+                initialExperimentalRanks = settings.value?.experimentalRanks == true,
             )
         }
         BandDetailScreen(detail, route.name, api::artworkUrl, shell.navigate)

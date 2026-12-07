@@ -33,6 +33,7 @@ import com.festivalscoretracker.android.presentation.leaderboards.LeaderboardsVi
 import com.festivalscoretracker.android.presentation.leaderboards.RankingsReads
 import com.festivalscoretracker.android.ui.common.OnDemandSplit
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 // region Graph
@@ -74,30 +75,36 @@ fun NavGraphBuilder.leaderboardsGraph(container: AppContainer, shellViewModel: S
         val viewModel: FullRankingsViewModel = viewModel {
             FullRankingsViewModel(
                 initialInstrument = Instrument.fromWireId(route.instrument) ?: Instrument.Lead,
-                initialMetric = RankingMetric.fromWireId(route.rankBy) ?: RankingMetric.DEFAULT,
+                initialMetric = RankingMetric.fromWireId(route.rankBy) ?: preferences.currentRankBy,
                 reads = rankingsReads(container),
                 settings = shellViewModel.settings,
                 backoff = container.backoff,
                 initialPage = route.page,
                 initialCombo = route.combo,
+                persistMetric = preferences::setRankBy,
+                initialExperimentalRanks = shellViewModel.settings.value?.experimentalRanks == true,
             )
         }
         val instrument by viewModel.instrument.collectAsStateWithLifecycle()
-        val metric by viewModel.metric.collectAsStateWithLifecycle()
+        val requestedMetric by viewModel.requestedMetric.collectAsStateWithLifecycle()
         val page by viewModel.page.collectAsStateWithLifecycle()
-        SyncRouteArguments(entry.savedStateHandle, "instrument" to instrument.wireId, "rankBy" to metric.wireId, "page" to page)
+        SyncRouteArguments(entry.savedStateHandle, "instrument" to instrument.wireId, "rankBy" to requestedMetric.wireId, "page" to page)
         FullRankingsScreen(viewModel)
     }
     composable<BandRankingsRoute> { entry ->
         val route = entry.savedStateHandle.toRoute<BandRankingsRoute>()
+        val routedMetric = RankingMetric.fromWireId(route.rankBy)
         val viewModel: BandRankingsViewModel = viewModel {
             BandRankingsViewModel(
                 BandType.fromWireId(route.bandType) ?: BandType.Duets,
-                preferences.rankBy,
+                routedMetric?.let { flowOf(it) } ?: preferences.rankBy,
                 shellViewModel.settings.filterNotNull().map { it.experimentalRanks },
                 rankingsReads(container),
                 container.backoff,
                 route.page,
+                initialRankBy = routedMetric ?: preferences.currentRankBy,
+                initialExperimentalRanks = shellViewModel.settings.value?.experimentalRanks == true,
+                persistMetric = preferences::setRankBy,
             )
         }
         val bandType by viewModel.bandType.collectAsStateWithLifecycle()
@@ -123,7 +130,16 @@ fun SyncRouteArguments(handle: SavedStateHandle, vararg values: Pair<String, Any
 @Composable
 private fun Overview(container: AppContainer, shellViewModel: ShellViewModel, preferences: LeaderboardPreferences, isRoot: Boolean) {
     val viewModel: LeaderboardsViewModel = viewModel {
-        LeaderboardsViewModel(rankingsReads(container), shellViewModel.settings, preferences.rankBy, preferences::setRankBy, container.backoff, container.api.publicationChanges)
+        LeaderboardsViewModel(
+            rankingsReads(container),
+            shellViewModel.settings,
+            preferences.rankBy,
+            preferences::setRankBy,
+            container.backoff,
+            container.api.publicationChanges,
+            initialRankBy = preferences.currentRankBy,
+            initialExperimentalRanks = shellViewModel.settings.value?.experimentalRanks == true,
+        )
     }
     LeaderboardsScreen(viewModel, isRoot)
 }

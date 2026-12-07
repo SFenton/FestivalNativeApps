@@ -16,6 +16,7 @@ import com.festivalscoretracker.android.core.profile.ScoreHistoryEntry
 import com.festivalscoretracker.android.core.service.ServiceIssue
 import com.festivalscoretracker.android.core.service.ServiceRetryBackoff
 import com.festivalscoretracker.android.core.settings.AppSettings
+import com.festivalscoretracker.android.core.settings.PlayerHistorySortPreference
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -24,10 +25,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 // region UI state
@@ -147,6 +150,9 @@ data class PlayerHistoryUiState(
  * @param backoff Shared scrape-freeze backoff.
  * @param zone Display time zone.
  * @param locale Display locale.
+ * @param savedSort Persisted Score History sort.
+ * @param saveSort Persist a user-applied sort.
+ * @param initialSort Seeded launch sort.
  */
 class PlayerHistoryViewModel(
     val songId: String,
@@ -158,8 +164,14 @@ class PlayerHistoryViewModel(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val locale: Locale = Locale.getDefault(),
     private val currentSeason: suspend () -> Int? = { null },
+    savedSort: Flow<PlayerHistorySortPreference> = flowOf(PlayerHistorySortPreference()),
+    private val saveSort: suspend (PlayerHistorySortPreference) -> Unit = {},
+    initialSort: PlayerHistorySortPreference = PlayerHistorySortPreference(),
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(PlayerHistoryUiState())
+    private val mutableState = MutableStateFlow(
+        PlayerHistoryUiState(sortMode = initialSort.mode, ascending = initialSort.ascending),
+    )
+    private var sortPicked = false
     private var entries: List<ScoreHistoryEntry> = emptyList()
     private var job: Job? = null
     private var account: String? = null
@@ -169,6 +181,13 @@ class PlayerHistoryViewModel(
     val state: StateFlow<PlayerHistoryUiState> = mutableState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            savedSort.collect { saved ->
+                if (!sortPicked) {
+                    mutableState.value = resorted(mutableState.value.copy(sortMode = saved.mode, ascending = saved.ascending))
+                }
+            }
+        }
         viewModelScope.launch {
             settings.map { it?.let { s -> s.selectedPlayer?.accountId ?: "" } }.distinctUntilChanged().collect { selected ->
                 if (selected == null) return@collect
@@ -207,7 +226,9 @@ class PlayerHistoryViewModel(
      * @param mode Key.
      */
     fun sortBy(mode: PlayerScoreSortMode) {
+        sortPicked = true
         mutableState.value = resorted(mutableState.value.copy(sortMode = mode))
+        persistSort()
     }
 
     /**
@@ -216,12 +237,16 @@ class PlayerHistoryViewModel(
      * @param ascending Direction.
      */
     fun setAscending(ascending: Boolean) {
+        sortPicked = true
         mutableState.value = resorted(mutableState.value.copy(ascending = ascending))
+        persistSort()
     }
 
     /** Restore Score, descending. */
     fun resetSort() {
+        sortPicked = true
         mutableState.value = resorted(mutableState.value.copy(sortMode = PlayerScoreSortMode.Score, ascending = false))
+        persistSort()
     }
 
     private fun load() {
@@ -277,6 +302,13 @@ class PlayerHistoryViewModel(
                 ScoreHistoryRow(entry, i == best, entry.displayDate?.let(dateFormat::format) ?: entry.dateKey)
             },
         )
+    }
+
+    private fun persistSort() {
+        val state = mutableState.value
+        viewModelScope.launch {
+            saveSort(PlayerHistorySortPreference(state.sortMode, state.ascending))
+        }
     }
 }
 

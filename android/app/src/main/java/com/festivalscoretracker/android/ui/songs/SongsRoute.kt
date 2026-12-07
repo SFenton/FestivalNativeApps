@@ -46,6 +46,8 @@ fun SongsRoute(
             profile = container.selectedProfile.state,
             publication = api.publicationChanges,
             backoff = container.backoff,
+            initialSettings = settings,
+            initialPreferences = container.songsPreferences.current(settings.visibleInstruments),
         )
     }
     LaunchedEffect(settings.hideShop) { if (!settings.hideShop) container.shop.ensureStarted() }

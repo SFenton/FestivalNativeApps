@@ -25,9 +25,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 // region Hub state
 
@@ -88,6 +90,9 @@ data class RivalsHubContent(
  * @param backoff Shared retry backoff.
  * @param experimentalRanks Settings → Experimental Ranks: offers the Leaderboard Rivals Rank By
  *   (web `RivalsPage`); while off the tab ranks by Total Score only (experimental-ranks R1).
+ * @param savedRankBy Persisted request (shown request is gated without rewriting it).
+ * @param saveRankBy Persist a user pick.
+ * @param initialRankBy Seeded launch request.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RivalsHubViewModel(
@@ -96,6 +101,9 @@ class RivalsHubViewModel(
     private val repository: RivalsRepository,
     private val backoff: ServiceRetryBackoff,
     experimentalRanks: Boolean = false,
+    savedRankBy: Flow<RivalRankMetric> = flowOf(RivalRankMetric.TotalScore),
+    private val saveRankBy: suspend (RivalRankMetric) -> Unit = {},
+    initialRankBy: RivalRankMetric = RivalRankMetric.TotalScore,
 ) : ViewModel() {
     private val charts = Instrument.entries.filter { it in visible }
     private val comboToken = RivalCombo.deriveToken(charts)
@@ -107,13 +115,14 @@ class RivalsHubViewModel(
     private val comboLoader = comboToken?.let { token ->
         RetryingLoader(viewModelScope, "rivals:$accountId:$token", backoff) { refresh -> repository.list(accountId, token, refresh) }
     }
-    private val metricFlow = MutableStateFlow(RivalRankMetric.TotalScore)
+    private val metricFlow = MutableStateFlow(initialRankBy.gated(experimentalRanks))
+    private var rankPicked = false
     private val leaderboardLoaderSets = mutableMapOf<RivalRankMetric, Map<Instrument, RetryingLoader<LeaderboardRivalsListResponse>>>()
 
     /** Selected tab. */
     val tab: StateFlow<RivalsHubTab> = tabFlow.asStateFlow()
 
-    /** Leaderboard Rivals Rank By (web `?rankBy=`, not persisted). */
+    /** Leaderboard Rivals Rank By (persisted request, gated only for display/read). */
     val rankBy: StateFlow<RivalRankMetric> = metricFlow.asStateFlow()
 
     /** Rank By choices: every metric with Experimental Ranks on, else Total Score only. */
@@ -134,6 +143,11 @@ class RivalsHubViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, buildLeaderboardContent(RivalRankMetric.TotalScore, charts.map { LoadState.Loading }))
 
     init {
+        viewModelScope.launch {
+            savedRankBy.collect { saved ->
+                if (!rankPicked) metricFlow.value = saved.gated(experimentalRanks)
+            }
+        }
         songLoaders.values.forEach { it.ensureStarted() }
         comboLoader?.ensureStarted()
     }
@@ -156,8 +170,10 @@ class RivalsHubViewModel(
      */
     fun selectRankBy(metric: RivalRankMetric) {
         if (metric !in rankByOptions || metric == metricFlow.value) return
+        rankPicked = true
         metricFlow.value = metric
         if (tabFlow.value == RivalsHubTab.Leaderboard) leaderboardLoaders(metric).values.forEach { it.ensureStarted() }
+        viewModelScope.launch { saveRankBy(metric) }
     }
 
     /** Retry every failed read on the current tab. */
