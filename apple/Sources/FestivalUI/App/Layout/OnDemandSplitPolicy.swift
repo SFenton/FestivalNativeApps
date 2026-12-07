@@ -177,12 +177,7 @@ enum OnDemandSplitPolicy {
             guard let selection else { return .none }
             if OnDemandSplitPolicy.isFullPage(selection) { return .overList }
             if renderer == .uikit, detail.dropFirst().contains(.statistics) {
-                switch selection {
-                case .fullRankings, .fullComboRankings, .songLeaderboard:
-                    return .overSplit
-                default:
-                    break
-                }
+                return .overSplit
             }
             return detail.contains(where: OnDemandSplitPolicy.isFullPage) ? .overSplit : .none
         }

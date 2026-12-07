@@ -217,16 +217,23 @@ extension UKRootViewController: UKNavigating {
     func openDrawer() { openDrawer(animated: true) }
 
     func presentProfile() {
-        let stack = stacks[selected]
         let sheet = UKProfileSelection.make(session: session, layout: { [weak self] in self?.layout ?? .standardPhone }) {
-            [weak stack] route in
-            guard let stack else { return }
-            stack.setPath(stack.path + [route], animated: false)
+            [weak self] route in self?.openRoute(route, animated: false)
         }
         presentSheet(sheet, detents: nil)
     }
 
-    func selectDetail(_ route: AppRoute) { stacks[selected]?.select(route) }
+    func selectDetail(_ route: AppRoute) {
+        if FestivalTabPolicy.ownership(
+            for: route,
+            visible: sections,
+            selectedAccountId: session.selectedPlayer?.accountId
+        ) != nil {
+            openRoute(route)
+        } else {
+            stacks[selected]?.select(route)
+        }
+    }
 
     @discardableResult func closeDetail() -> Bool { stacks[selected]?.closeDetail() ?? false }
 
@@ -241,14 +248,16 @@ extension UKRootViewController: UKNavigating {
     func presentNotifications(revealsRouteWithDismissal: Bool) {
         let presenter = presentedViewController ?? self
         guard !(presenter is UIAlertController) else { return }
-        let stack = stacks[selected]
-        let page = UKShellSheets.notifications(session) { [weak stack] route, sheet in
-            guard let stack, let presenter = sheet.presentingViewController, !sheet.isBeingDismissed else { return }
+        let page = UKShellSheets.notifications(session) { [weak self] route, sheet in
+            guard let self, let presenter = sheet.presentingViewController,
+                  !sheet.isBeingDismissed else { return }
             if revealsRouteWithDismissal {
-                stack.setPath(stack.path + [route], animated: false)
+                self.openRoute(route, animated: false)
                 presenter.dismiss(animated: true)
             } else {
-                presenter.dismiss(animated: true) { [weak stack] in stack?.push(route) }
+                presenter.dismiss(animated: true) { [weak self] in
+                    self?.openRoute(route)
+                }
             }
         }
         // Fit the compact list before the system starts animating the sheet. UIKit still
@@ -290,24 +299,38 @@ extension UKRootViewController: UKNavigating {
     /// Songs and Leaderboards/Rivals under Compete. Re-activating a destination replaces
     /// the existing host trail, so Back reaches its host root; other tabs keep their paths.
     ///
-    /// - Parameter route: The route to show.
-    func openRoute(_ route: AppRoute) {
+    /// - Parameters:
+    ///   - route: The route to show.
+    ///   - animated: Whether an ownership reset animates.
+    func openRoute(_ route: AppRoute, animated: Bool = true) {
         if searchActive {
             searchActive = false
             syncTabSelection()
         }
-        guard let host = FestivalTabPolicy.hostSection(for: route, visible: sections) else {
-            stacks[selected]?.push(route)
+        guard let owner = FestivalTabPolicy.ownership(
+            for: route,
+            visible: sections,
+            selectedAccountId: session.selectedPlayer?.accountId
+        ) else {
+            if animated {
+                stacks[selected]?.push(route)
+            } else if let stack = stacks[selected] {
+                stack.setPath(stack.path + [route], animated: false)
+            }
             return
         }
-        let hidden = route == .shop
+        let hidden = owner.route == .shop
             && UKSettings.bool("fst.settings.hideShop", default: false)
         var selection: UKSectionSelection?
-        if selected != host {
-            selection = selectSection(host)
+        guard let stack = stackFor(owner.host) else { return }
+        if !owner.resetsHostTrail, selected == owner.host {
+            if stack.topRoute != owner.route { stack.push(owner.route) }
+        } else if !owner.resetsHostTrail, stack.topRoute == owner.route {
+            selection = selectSection(owner.host)
+        } else {
+            if selected != owner.host { selection = selectSection(owner.host) }
+            stack.setPath(hidden ? [] : [owner.route], animated: animated)
         }
-        guard let stack = stackFor(host) else { return }
-        stack.setPath(hidden ? [] : [route], animated: true)
         if hidden, let page = stack.root as? UKSongsViewController {
             page.showNavigationNotice(ShopScreen.hiddenNavigationNotice)
         }
@@ -336,7 +359,9 @@ extension UKRootViewController: UKSectionStackHost {
         if isRoot, controller.ukRoute == nil {
             installRootChrome(on: controller)
         }
-        if stack.section == selected { updateEdgeSwipe() }
+        if stack.section == selected {
+            updateEdgeSwipe()
+        }
     }
 
     func stackDidChangePath(_ stack: UKSectionStack) {

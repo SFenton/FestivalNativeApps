@@ -266,7 +266,7 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(cover(.rivals, [rival("r")]) == OnDemandSplitPolicy.Cover.none)
 }
 
-/// The selected account's footer covers any UIKit solo-account board split, not other Statistics routes.
+/// The selected account's profile covers every UIKit split that pushed it into detail.
 @Test func selectedBoardFooterCoversTheUIKitSplit() throws {
     let board = try AppRoute.songLeaderboard(song("s"), .lead, 1)
     let detail = try AppRoute.songDetail(song("s"))
@@ -280,8 +280,13 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
         #expect(OnDemandSplitPolicy.cut(section: section, path: path, renderer: .uikit)?.cover == .overSplit)
     }
     #expect(OnDemandSplitPolicy.cut(
+        section: .songs, path: [
+            try .songDetail(song("s")), try .playerHistory(song("s"), .lead), .statistics,
+        ], renderer: .uikit
+    )?.cover == .overSplit)
+    #expect(OnDemandSplitPolicy.cut(
         section: .rivals, path: [rival("r"), .statistics], renderer: .uikit
-    )?.cover == OnDemandSplitPolicy.Cover.none)
+    )?.cover == .overSplit)
     #expect(OnDemandSplitPolicy.cut(
         section: .leaderboards, path: [rankings, .statistics], renderer: .desktop
     )?.cover == OnDemandSplitPolicy.Cover.none)
