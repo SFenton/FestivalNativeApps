@@ -577,7 +577,7 @@ class UKModalListViewController:
                     options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {
                     reveal()
-                    collection.layoutIfNeeded()
+                    self.collection.layoutIfNeeded()
                 }
             } else {
                 reveal()
@@ -598,7 +598,7 @@ class UKModalListViewController:
                     options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState]
                 ) {
                     apply()
-                    collection.layoutIfNeeded()
+                    self.collection.layoutIfNeeded()
                 }
             } else {
                 apply()
