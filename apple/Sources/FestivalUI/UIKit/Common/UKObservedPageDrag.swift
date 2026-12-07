@@ -221,7 +221,7 @@ final class UKObservedPageDrag {
         }
         os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
                     "route=%{public}d completed=%{public}d travel=%{public}d",
-                   page.rawValue, valid, Int32(delta.rounded()))
+                    page.rawValue, valid, Int32(delta.rounded()))
     }
 
     /// Self-sizing can refine an offscreen bottom by a few points. Neither measured offset may have been clamped.

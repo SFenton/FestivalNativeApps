@@ -323,3 +323,17 @@ Short answers; the research docs have the evidence (file:line).
   - **Product fix:** notification chips are now kept inside their measured row. Fitting uses the larger of the cell and content safe-area insets, each chip flow sets an explicit height and has required vertical compression resistance, and the overflow probe counts only fitted frames.
   - **Corrected tests:** six stale expectations (chip refit on width change, fast-scroll probe, split rail Back, folded Full Rankings reshape timing, and two Suggestions geometries that now use a DEBUG-only fixed-count fixture).
   - **Results:** `UIKitLayoutReuseTests`, `UKCardViewTests` and `ModalListShellTests` on iPhone: 105 passed. The chip screenshot shows them inside the rows.
+
+- **F6 integrated (18 commits through `29c0bd1cc`).** This is the fair A/B against a transplanted-harness baseline (`5a5325722` with identical perf tools, `39af1923d`).
+  - **No regression from the bug pass.**
+    - Songs Filter and Sort sheet-cycle p99: 41.67 ms on both arms (one Sort baseline run was bimodal at 29.17 ms and repeated at 41.67).
+    - Suggestions Filter sheet: 25.00 ms on both arms.
+    - Every remaining miss falls inside a system sheet transition. Presentation and dismissal are now separate report-only windows, so idle settle no longer counts.
+  - **Toggle plans:** each plan now runs 64 real alternating actions (n 1,377–1,702).
+  - **UISwitch frame rate:** system `UISwitch` animations run at 16.67 ms on both arms with no late app frames. This is the system control's 60 Hz rate, not an app regression.
+  - **K29 Individual Charts:**
+    - deep-flicks is N/A for the 543 pt range.
+    - A range-sized contact plan gave 20/20 valid ±453 pt drags.
+    - Compositional collection pans can end without `willEndDragging`. The pan `.ended` fallback now completes the witness, and travel is recorded even when the drag is invalid.
+    - Zero-travel gestures report `gesture-produced-no-drag:<index>`.
+  - **Device gate:** p99 ≤ 8.38 ms is unmet only inside system transitions and system controls, the same on the baseline. This is a platform limit, documented in `.agents/testing/apple/device-perf.md`. Duo device perf is deferred (device unavailable).
