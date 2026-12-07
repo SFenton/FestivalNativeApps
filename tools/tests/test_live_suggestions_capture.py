@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 from tools import live_suggestions_capture as capture
-from tools.live_flick_score import PAGES
+from tools.live_flick_score import PAGES, driver_terminal_score
 from tools.tests.test_live_flick_score import write_capture
 
 
@@ -72,8 +72,18 @@ class ReportTests(unittest.TestCase):
             capture.validated_gesture_plan(
                 None, workload="subpage-cycle", page="songs-filter"
             )
+        subpage_toggle = capture.validated_gesture_plan(
+            None,
+            workload="toggle-cycle",
+            page="songs-filter-sub:shop",
+            control="fst.songs.filter.shop-available",
+        )
+        self.assertEqual(subpage_toggle["workload"], "toggle-cycle")
+        self.assertEqual(
+            subpage_toggle["control"], "fst.songs.filter.shop-available"
+        )
         with self.assertRaisesRegex(
-            capture.CaptureError, "require subpage-cycle"
+            capture.CaptureError, "subpage-cycle or toggle-cycle"
         ):
             capture.validated_gesture_plan(
                 None,
@@ -410,6 +420,9 @@ class ReportTests(unittest.TestCase):
                     capture, "named_perf_readiness_events", return_value=[]
                 ),
                 patch.object(
+                    capture, "named_perf_terminal_events", return_value=[]
+                ),
+                patch.object(
                     capture,
                     "named_page_intervals",
                     return_value={"coasts": []},
@@ -614,6 +627,19 @@ class ReportTests(unittest.TestCase):
         ).stdout
         self.assertIn("page=songs-filter-sub:score.individual", subpage_cycle)
         self.assertIn("workload=subpage-cycle", subpage_cycle)
+        subpage_toggle = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:shop",
+                "--workload", "toggle-cycle",
+                "--control", "fst.songs.filter.shop-available",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:shop", subpage_toggle)
+        self.assertIn("workload=toggle-cycle", subpage_toggle)
+        self.assertIn(
+            "control=fst.songs.filter.shop-available", subpage_toggle
+        )
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]
@@ -642,6 +668,7 @@ class ReportTests(unittest.TestCase):
             bin_dir.mkdir()
             stub = bin_dir / "stub"
             stub.write_text(f"""#!{sys.executable}
+import json
 import os
 from pathlib import Path
 import sys
@@ -658,9 +685,13 @@ if name == "python3":
         sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "build" else 0)
     if not Path(os.environ["FST_FLICK_APP"]).is_dir():
         sys.exit(20)
-    for artifact in ("report.json", "report.md", "os-signpost.xml", "page-markers.json",
+    for artifact in ("report.md", "os-signpost.xml", "page-markers.json",
                      "frames.trace", "screenshot-before.png"):
         (run / artifact).write_text("0")
+    report_status = os.environ.get("FST_TEST_REPORT_STATUS")
+    (run / "report.json").write_text(
+        json.dumps({{"cadence": {{"status": report_status or "pass"}}}})
+    )
     (run / "capture.exit").write_text(
         os.environ.get("FST_TEST_CAPTURE_STATUS", "0")
     )
@@ -684,6 +715,7 @@ elif name == "xcrun":
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
                     env.pop("FST_TEST_CAPTURE_STATUS", None)
+                    env.pop("FST_TEST_REPORT_STATUS", None)
                     if keep:
                         env["FST_PERF_KEEP_DERIVED_DATA"] = "1"
                     if failure:
@@ -701,6 +733,24 @@ elif name == "xcrun":
                         for artifact in ("identity.json", "report.json", "report.md", "os-signpost.xml",
                                          "page-markers.json", "frames.trace", "screenshot-before.png"):
                             self.assertTrue((run / artifact).exists(), artifact)
+
+            na_label = "capture-status-not-applicable"
+            na_run = output / na_label
+            na_env = os.environ.copy()
+            na_env.update(
+                PATH=f"{bin_dir}{os.pathsep}{env['PATH']}",
+                FST_TEST_RUN=str(na_run),
+                FST_TEST_CAPTURE_STATUS="2",
+                FST_TEST_REPORT_STATUS="not-applicable",
+            )
+            na_env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
+            na_env.pop("FST_TEST_FAIL", None)
+            result = subprocess.run(
+                ["bash", str(harness), str(root), na_label],
+                cwd=root, env=na_env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("result=not-applicable", result.stdout)
             for capture_status, expected in (("1", 1), ("2", 2), ("invalid", 2)):
                 with self.subTest(capture_status=capture_status):
                     label = f"capture-status-{capture_status}"
@@ -713,6 +763,7 @@ elif name == "xcrun":
                     )
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
+                    env.pop("FST_TEST_REPORT_STATUS", None)
                     result = subprocess.run(
                         ["bash", str(harness), str(root), label],
                         cwd=root, env=env, text=True, capture_output=True,
@@ -828,6 +879,56 @@ class MarkerTests(unittest.TestCase):
             "stage": "content",
             "waited_ms": 45_000,
         }])
+
+    def test_driver_failure_wins_over_unpaired_transition_interval(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(
+                ET.SubElement(node.find("schema"), "col"), "mnemonic"
+            ).text = col
+        rows = (
+            (
+                "10", "Begin", "PerfTransition", "1",
+                "kind=2 index=1 thermal=0 low_power=0 maximum_fps=120 pose=0",
+            ),
+            (
+                "20", "Event", "PerfFailed", "",
+                "message=toggle-cycle could not find control "
+                "fst.songs.filter.shop-available",
+            ),
+        )
+        for stamp, event_type, name, identifier, message in rows:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process>
+                <event-type>{event_type}</event-type><string>{name}</string>
+                <string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{identifier}</string>
+                <string>{message}</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        raw = ET.tostring(root)
+
+        outcomes = capture.named_perf_terminal_events(raw, 12, image)
+        report = driver_terminal_score("songs-filter-sub:shop", outcomes[0])
+        with self.assertRaisesRegex(
+            capture.CaptureError, "Missing in-app transition interval end"
+        ):
+            capture.named_perf_transitions(
+                raw, 12, image, expected_count=12
+            )
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["driver_failure"], "failed")
+        self.assertEqual(report["issues"], [
+            "driver-failed: toggle-cycle could not find control "
+            "fst.songs.filter.shop-available",
+        ])
 
     def page_export(
         self,

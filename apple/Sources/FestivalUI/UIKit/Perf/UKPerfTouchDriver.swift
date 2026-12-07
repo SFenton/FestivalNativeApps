@@ -101,6 +101,14 @@ struct UKPerfTouchPage {
         }
     }
 
+    /// Whether a gesture plan may finish as not applicable when this sheet fits.
+    var reportsDefaultSizeSheetFit: Bool {
+        if case .sheet = destination {
+            return true
+        }
+        return false
+    }
+
     init(
         name: String,
         observedPage: UKObservedScrollPage,
@@ -568,6 +576,12 @@ private final class UKPerfTouchRun {
             guard let self else { return }
             do {
                 try await execute()
+            } catch let outcome as UKPerfTouchNotApplicable {
+                UKPerfTouchTrace.notApplicable(
+                    page: outcome.page,
+                    reason: outcome.reason
+                )
+                await holdForInstrumentsCapture()
             } catch {
                 UKPerfTouchTrace.fail("\(error)")
                 await holdForInstrumentsCapture()
@@ -588,8 +602,10 @@ private final class UKPerfTouchRun {
         } else if plan.workload == .subpageCycle {
             throw UKPerfTouchError("subpage-cycle requires a songs-filter-sub:<id> page")
         } else if case .sheet(.songsFilterSubpage) = page.destination,
-                  plan.workload.isTransition {
-            throw UKPerfTouchError("a Songs Filter sub-page supports only subpage-cycle")
+                  plan.workload == .sheetCycle {
+            throw UKPerfTouchError(
+                "a Songs Filter sub-page supports subpage-cycle or toggle-cycle, not sheet-cycle"
+            )
         }
         if plan.workload.isTransition {
             UKPerfTouchTrace.event(
@@ -682,9 +698,20 @@ private final class UKPerfTouchRun {
         } else if case let .sheet(sheet) = page.destination {
             try await page.prepare(sheet, on: root)
         }
+        var toggleControl: UIControl?
         if plan.workload == .toggleCycle {
             try await page.open(on: root)
-            _ = try await readyScroll()
+            let scroll = try await readyScroll()
+            guard let identifier = plan.control else {
+                throw UKPerfTouchError("toggle-cycle requires a control identifier")
+            }
+            guard let control = Self.findControl(identifier, in: scroll.window),
+                  control.isEnabled else {
+                throw UKPerfTouchError(
+                    "toggle-cycle could not find control \(identifier)"
+                )
+            }
+            toggleControl = control
         }
         var conditions: [UKPerfTouchCondition] = []
         for index in 1...plan.actionCount {
@@ -693,41 +720,50 @@ private final class UKPerfTouchRun {
                 kind: plan.workload.rawValue, index: index, condition: condition
             )
             conditions.append(condition)
-            switch plan.workload {
-            case .sheetCycle:
-                try await page.open(on: root)
-                let scroll = try await readyScroll()
-                try await settleTransition(of: scroll, on: root)
-                try await dismissPresentation(on: root)
-            case .subpageCycle:
-                guard case let .sheet(.songsFilterSubpage(identifier)) = page.destination
-                else {
-                    preconditionFailure("subpage-cycle requires a named Songs Filter sub-page")
+            do {
+                switch plan.workload {
+                case .sheetCycle:
+                    try await page.open(on: root)
+                    let scroll = try await readyScroll()
+                    try await settleTransition(of: scroll, on: root)
+                    try await dismissPresentation(on: root)
+                case .subpageCycle:
+                    guard case let .sheet(.songsFilterSubpage(identifier)) = page.destination
+                    else {
+                        preconditionFailure(
+                            "subpage-cycle requires a named Songs Filter sub-page"
+                        )
+                    }
+                    try page.pushSongsFilterSubpage(identifier, on: root)
+                    let scroll = try await readyScroll()
+                    try await settleSubpageTransition(of: scroll)
+                    try await popSubpage(on: root)
+                case .toggleCycle:
+                    guard let toggleControl else {
+                        preconditionFailure("toggle-cycle did not resolve its control")
+                    }
+                    if let toggle = toggleControl as? UISwitch {
+                        toggle.setOn(!toggle.isOn, animated: true)
+                        toggle.sendActions(for: .valueChanged)
+                    } else {
+                        toggleControl.sendActions(for: .primaryActionTriggered)
+                    }
+                case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
+                    preconditionFailure("transition branch received a gesture workload")
                 }
-                try page.pushSongsFilterSubpage(identifier, on: root)
-                let scroll = try await readyScroll()
-                try await settleSubpageTransition(of: scroll)
-                try await popSubpage(on: root)
-            case .toggleCycle:
-                let scroll = try await readyScroll()
-                guard let identifier = plan.control,
-                      let control = Self.findControl(identifier, in: scroll.window) else {
-                    throw UKPerfTouchError("toggle-cycle could not find control \(plan.control ?? "")")
+                if plan.workload != .subpageCycle {
+                    try await Task.sleep(for: .seconds(plan.settleDuration))
                 }
-                if let toggle = control as? UISwitch {
-                    toggle.setOn(!toggle.isOn, animated: true)
-                    toggle.sendActions(for: .valueChanged)
-                } else {
-                    control.sendActions(for: .primaryActionTriggered)
-                }
-            case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
-                preconditionFailure("transition branch received a gesture workload")
+                await UKPerfNextFrame.wait()
+                UKPerfTouchTrace.transitionEnded(
+                    kind: plan.workload.rawValue, index: index
+                )
+            } catch {
+                UKPerfTouchTrace.transitionEnded(
+                    kind: plan.workload.rawValue, index: index
+                )
+                throw error
             }
-            if plan.workload != .subpageCycle {
-                try await Task.sleep(for: .seconds(plan.settleDuration))
-            }
-            await UKPerfNextFrame.wait()
-            UKPerfTouchTrace.transitionEnded(kind: plan.workload.rawValue, index: index)
         }
         if plan.workload == .toggleCycle || plan.workload == .subpageCycle {
             root.presentedViewController?.dismiss(animated: true)
@@ -1052,10 +1088,21 @@ private final class UKPerfTouchRun {
     }
 
     private func readyScroll() async throws -> UIScrollView {
-        try await page.readyScroll(
-            on: try rootValue(),
-            allowsNonScrollable: plan.workload.isTransition
+        let reportsDefaultSizeFit = (
+            page.reportsDefaultSizeSheetFit && !plan.workload.isTransition
         )
+        let scroll = try await page.readyScroll(
+            on: try rootValue(),
+            allowsNonScrollable: plan.workload.isTransition || reportsDefaultSizeFit
+        )
+        let range = scrollOffsetRange(scroll)
+        if reportsDefaultSizeFit, range.maximum <= range.minimum + 1 {
+            throw UKPerfTouchNotApplicable(
+                page: page.observedPage.rawValue,
+                reason: .sheetFitsNoScrollRange
+            )
+        }
+        return scroll
     }
 
     private func rootValue() throws -> UKRootViewController {
@@ -1811,6 +1858,23 @@ enum UKPerfTouchTrace {
     }
 
     @MainActor
+    fileprivate static func notApplicable(
+        page: Int32,
+        reason: UKPerfTouchNotApplicable.Reason
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfDriverNotApplicable",
+            "page=%{public}d reason=%{public}d guidance=%{public}d",
+            page, reason.rawValue, Int32(1)
+        )
+        write(
+            "FST_PERF_DRIVER_NOT_APPLICABLE page=\(page) "
+                + "reason=\(reason.name) "
+                + "guidance=measure-at-ax3-and-gate-transitions-at-default-size"
+        )
+    }
+
+    @MainActor
     static func driverResetWaitTimedOut(index: Int, waitedMilliseconds: Int) {
         let waited = Int32(clamping: waitedMilliseconds)
         os_signpost(
@@ -1901,8 +1965,16 @@ enum UKPerfTouchTrace {
 
     @MainActor
     fileprivate static func fail(_ message: String) {
-        os_signpost(.event, log: log, name: "PerfFailed")
-        write("FST_PERF_DRIVER_ERROR \(message.replacingOccurrences(of: "\n", with: " "))")
+        let normalized = String(
+            message.replacingOccurrences(of: "\n", with: " ").prefix(512)
+        )
+        normalized.withCString { pointer in
+            os_signpost(
+                .event, log: log, name: "PerfFailed",
+                "message=%{public}s", pointer
+            )
+        }
+        write("FST_PERF_DRIVER_ERROR \(normalized)")
     }
 
     @MainActor
@@ -1944,5 +2016,20 @@ private final class UKPerfNextFrame: NSObject {
 private struct UKPerfTouchError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
+}
+
+private struct UKPerfTouchNotApplicable: Error {
+    enum Reason: Int32 {
+        case sheetFitsNoScrollRange = 1
+
+        var name: String {
+            switch self {
+            case .sheetFitsNoScrollRange: "sheet-fits-no-scroll-range"
+            }
+        }
+    }
+
+    let page: Int32
+    let reason: Reason
 }
 #endif

@@ -43,6 +43,10 @@ PERF_READINESS_MARKERS = {
     "PerfDriverReadinessSatisfied": "readiness-satisfied",
     "PerfDriverReadinessTimeout": "readiness-timeout",
 }
+PERF_TERMINAL_MARKERS = {
+    "PerfFailed": "driver-failed",
+    "PerfDriverNotApplicable": "not-applicable",
+}
 PERF_READINESS_STAGES = {
     1: "presentation",
     2: "target",
@@ -379,6 +383,46 @@ def named_perf_readiness_events(raw, pid, expected_image):
         not timeouts or timeouts[-1] is values[-1],
         "In-app perf readiness continued after timeout.",
     )
+    return values
+
+
+def named_perf_terminal_events(raw, pid, expected_image):
+    """Parse terminal driver failures and explicit not-applicable outcomes."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_TERMINAL_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event",
+                "Invalid in-app perf terminal marker.")
+        require(image == expected_image.upper(),
+                "In-app perf terminal marker image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        kind = PERF_TERMINAL_MARKERS[fields["name"].text]
+        if kind == "driver-failed":
+            match = re.fullmatch(r"message=(.*)", message)
+            require(not message or match, "Invalid in-app perf failure marker.")
+            detail = match[1].strip() if match else ""
+            require(len(detail) <= 512 and "\n" not in detail,
+                    "Invalid in-app perf failure message.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                **({"message": detail} if detail else {}),
+            })
+            continue
+        match = re.fullmatch(
+            r"page=(\d+) reason=([1]) guidance=([1])", message
+        )
+        require(match, "Invalid in-app perf not-applicable marker.")
+        values.append({
+            "time_ns": stamp,
+            "kind": kind,
+            "page": int(match[1]),
+            "reason": "sheet-fits-no-scroll-range",
+            "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+        })
+    values.sort(key=lambda value: value["time_ns"])
+    require(len(values) <= 1, "In-app perf driver emitted more than one terminal outcome.")
     return values
 
 
@@ -1028,8 +1072,9 @@ def validated_gesture_plan(
         )
     elif workload in TRANSITION_WORKLOADS:
         require(
-            canonical_page(page) != "songs-filter-sub",
-            "Songs Filter sub-pages require subpage-cycle.",
+            canonical_page(page) != "songs-filter-sub"
+            or workload == "toggle-cycle",
+            "Songs Filter sub-pages require subpage-cycle or toggle-cycle.",
         )
     if dwell_ms is not None:
         require(
@@ -1406,12 +1451,23 @@ def inapp_record(
     image_uuids = set()
     events = named_events(raw, pid, image_uuids)
     readiness = named_perf_readiness_events(raw, pid, expected_marker_uuid)
+    terminal = named_perf_terminal_events(raw, pid, expected_marker_uuid)
+    readiness.extend(terminal)
+    readiness.sort(key=lambda value: value["time_ns"])
+    failure = next(
+        (value for value in readiness if value["kind"] == "driver-failed"),
+        None,
+    )
+    not_applicable = next(
+        (value for value in readiness if value["kind"] == "not-applicable"),
+        None,
+    )
     timeout = next(
         (value for value in readiness
          if value["kind"] == "readiness-timeout"),
         None,
     )
-    if timeout is not None:
+    if failure is not None or not_applicable is not None or timeout is not None:
         perf_markers = []
         page_markers = {
             "version": 5,
@@ -1468,7 +1524,7 @@ def inapp_record(
             "page-markers.json",
             "perf-markers.json",
             "perf-readiness.json",
-        ) + (() if timeout else (
+        ) + (() if terminal or timeout else (
             "gestures.json",
             "perf-conditions.json",
         )):
@@ -1482,7 +1538,13 @@ def inapp_record(
     require((after["url"], after["version"], after["bundleVersion"])
             == (app["url"], app["version"], app["bundleVersion"]),
             "FST installation changed during the in-app capture.")
-    if timeout is not None:
+    if failure is not None:
+        from live_flick_score import driver_terminal_score
+        scored = driver_terminal_score(page, failure)
+    elif not_applicable is not None:
+        from live_flick_score import driver_terminal_score
+        scored = driver_terminal_score(page, not_applicable)
+    elif timeout is not None:
         from live_flick_score import readiness_timeout_score
         scored = readiness_timeout_score(page, timeout)
     else:
@@ -1601,6 +1663,9 @@ def save_flick_markdown(path, report, *, replace=False):
         "- Driver failure: "
         f"`{cadence.get('driver_failure', 'none')}` "
         f"{cadence.get('readiness', {})}",
+        f"- Driver detail: `{cadence.get('driver_error', 'none')}`",
+        f"- Issues: `{', '.join(cadence.get('issues', [])) or 'none'}`",
+        f"- Guidance: `{cadence.get('guidance', 'none')}`",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
@@ -1915,7 +1980,9 @@ def rescore_capture(directory):
             isinstance(readiness, list)
             and any(
                 isinstance(value, dict)
-                and value.get("kind") == "readiness-timeout"
+                and value.get("kind") in {
+                    "driver-failed", "not-applicable", "readiness-timeout",
+                }
                 for value in readiness
             )
         )
@@ -1999,7 +2066,13 @@ def main(argv=None):
             save_flick_markdown(markdown_path, report, replace=args.in_place)
             status = report["cadence"]["status"]
             print(f"Rescored capture: {status}. Aggregate report: {report_path}")
-            return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
+            return {
+                "pass": 0,
+                "miss": 1,
+                "descriptive": 2,
+                "inconclusive": 2,
+                "not-applicable": 2,
+            }[status]
 
         require(not args.output.exists() and args.output.parent.is_dir(),
                 "Output must be a new file.")
@@ -2042,7 +2115,13 @@ def main(argv=None):
                 raise
         status = report["cadence"]["status"]
         print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
-        return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
+        return {
+            "pass": 0,
+            "miss": 1,
+            "descriptive": 2,
+            "inconclusive": 2,
+            "not-applicable": 2,
+        }[status]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)
         return 2

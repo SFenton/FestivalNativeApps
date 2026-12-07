@@ -1952,6 +1952,30 @@ def _score(directory: Path) -> dict:
         readiness = _read_json(directory, "perf-readiness.json")
         if not isinstance(readiness, list):
             raise EvidenceError("invalid-perf-readiness")
+        failure = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "driver-failed"
+            ),
+            None,
+        )
+        if failure is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return driver_terminal_score(page, failure)
+        not_applicable = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "not-applicable"
+            ),
+            None,
+        )
+        if not_applicable is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return driver_terminal_score(page, not_applicable)
         timeout = next(
             (
                 value for value in readiness
@@ -2685,16 +2709,88 @@ def _score(directory: Path) -> dict:
     return result
 
 
-def readiness_timeout_score(page: str | None, failure: dict) -> dict:
-    """Return a named inconclusive result for a bounded driver-readiness failure."""
+def _native_report_page(page: str | None) -> str:
+    """Resolve a capture page key to the shared scorer route name."""
     native_page = (
         page.partition(":")[0] if isinstance(page, str) else ""
     )
     if native_page == "search":
         native_page = "global-search"
+    if native_page not in PAGES:
+        raise EvidenceError("invalid-terminal-page")
+    return native_page
+
+
+def driver_terminal_score(page: str | None, outcome: dict) -> dict:
+    """Return an explicit driver-failure or not-applicable score."""
+    native_page = _native_report_page(page)
+    if not isinstance(outcome, dict):
+        raise EvidenceError("invalid-driver-terminal")
+    kind = outcome.get("kind")
+    if kind == "driver-failed":
+        message = outcome.get("message")
+        if message is not None and (
+            not isinstance(message, str)
+            or len(message) > 512
+            or "\n" in message
+        ):
+            raise EvidenceError("invalid-driver-failure")
+        issue = "driver-failed" + (f": {message}" if message else "")
+        return {
+            "status": "inconclusive",
+            "page": native_page,
+            "page_code": PAGES.index(native_page) + 1,
+            "gesture_count": 0,
+            "driver_failure": "failed",
+            **({"driver_error": message} if message else {}),
+            "gestures": [],
+            "pooled": {},
+            "issues": [issue],
+            "slow_interval_evidence": {
+                "display_swap": "not-applicable",
+                "commit_signposts": "not-applicable",
+                "move_start": "not-applicable",
+            },
+            "assumptions": [
+                "the in-app driver failed before a complete measurement plan",
+                "a driver failure takes precedence over an unmatched transition interval",
+            ],
+        }
     if (
-        native_page not in PAGES
-        or not isinstance(failure, dict)
+        kind != "not-applicable"
+        or outcome.get("reason") != "sheet-fits-no-scroll-range"
+        or outcome.get("guidance")
+        != "measure-at-ax3-and-gate-transitions-at-default-size"
+        or not _integer(outcome.get("page"))
+        or outcome["page"] != PAGES.index(native_page) + 1
+    ):
+        raise EvidenceError("invalid-driver-not-applicable")
+    return {
+        "status": "not-applicable",
+        "page": native_page,
+        "page_code": PAGES.index(native_page) + 1,
+        "gesture_count": 0,
+        "gestures": [],
+        "pooled": {},
+        "issues": ["sheet-fits-no-scroll-range"],
+        "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "not-applicable",
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "the populated topmost sheet remained laid out with no vertical range",
+            "this result does not invent an AX3 capture path or alter cadence gates",
+        ],
+    }
+
+
+def readiness_timeout_score(page: str | None, failure: dict) -> dict:
+    """Return a named inconclusive result for a bounded driver-readiness failure."""
+    native_page = _native_report_page(page)
+    if (
+        not isinstance(failure, dict)
         or failure.get("kind") != "readiness-timeout"
         or failure.get("stage") not in {
             "presentation", "target", "topmost", "layout",
@@ -2888,7 +2984,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     report = score(args.directory)
     print(json.dumps(report, indent=2, sort_keys=True))
-    return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[report["status"]]
+    return {
+        "pass": 0,
+        "miss": 1,
+        "descriptive": 2,
+        "inconclusive": 2,
+        "not-applicable": 2,
+    }[report["status"]]
 
 
 if __name__ == "__main__":

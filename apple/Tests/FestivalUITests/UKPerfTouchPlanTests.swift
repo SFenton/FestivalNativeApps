@@ -101,6 +101,8 @@ struct UKPerfTouchPlanTests {
         #expect(registry["songs-filter"]?.observedPage == .songsFilter)
         #expect(registry["songs-sort"]?.observedPage == .songsSort)
         #expect(registry["suggestions-filter"]?.observedPage == .suggestionsFilter)
+        #expect(registry["songs"]?.reportsDefaultSizeSheetFit == false)
+        #expect(registry["songs-filter"]?.reportsDefaultSizeSheetFit == true)
         #expect(registry["songs-filter"]?.scrollIdentifier == "fst.songs.filter.form")
         #expect(registry["songs-sort"]?.scrollIdentifier == "fst.songs.sort.form")
         #expect(registry["suggestions-filter"]?.scrollIdentifier == "fst.suggestions.filter.form")
@@ -109,6 +111,7 @@ struct UKPerfTouchPlanTests {
         #expect(year.name == "songs-filter-sub:year")
         #expect(year.observedPage == .songsFilterSub)
         #expect(year.scrollIdentifier == "fst.songs.filter.form")
+        #expect(year.reportsDefaultSizeSheetFit)
         if case let .sheet(.songsFilterSubpage(identifier)) = year.destination {
             #expect(identifier == "year")
         } else {
@@ -381,6 +384,24 @@ struct UKPerfTouchPlanTests {
         )
         #expect(policy.observe(loaded) == .waiting(.stable))
         #expect(policy.observe(loaded) == .ready(scrollable: true))
+
+        var fittingNonSheet = UKPerfTouchReadinessPolicy(
+            allowsNonScrollable: false
+        )
+        let populatedWithoutRange = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: false
+        )
+        #expect(
+            fittingNonSheet.observe(populatedWithoutRange) == .waiting(.range)
+        )
+        #expect(
+            fittingNonSheet.observe(populatedWithoutRange) == .waiting(.range)
+        )
     }
 
     @Test func transitionReadinessDocumentsANonScrollablePopulatedOutcome() {
@@ -394,7 +415,9 @@ struct UKPerfTouchPlanTests {
             scrollable: false
         )
 
-        #expect(policy.observe(state) == .waiting(.stable))
+        for _ in 1..<UKPerfTouchReadinessPolicy.requiredNonScrollableStablePasses {
+            #expect(policy.observe(state) == .waiting(.stable))
+        }
         #expect(policy.observe(state) == .ready(scrollable: false))
     }
 

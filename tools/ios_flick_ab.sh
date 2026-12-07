@@ -145,6 +145,12 @@ if [[ "$WORKLOAD" == "sheet-cycle" || "$WORKLOAD" == "subpage-cycle" \
   else
     case "$PAGE" in
       songs-filter|songs-sort|suggestions-filter) ;;
+      songs-filter-sub:*)
+        if [[ "$WORKLOAD" != "toggle-cycle" ]]; then
+          echo "Songs Filter sub-pages accept subpage-cycle or toggle-cycle." >&2
+          exit 2
+        fi
+        ;;
       *)
         echo "Transition workloads require a registered sheet page key." >&2
         exit 2
@@ -459,6 +465,21 @@ capture_status="$(cat "$CAPTURE_STATUS" 2>/dev/null || true)"
 echo "  capture_status=$capture_status"
 if [[ ! "$capture_status" =~ ^[0-9]+$ ]]; then
   exit 2
+fi
+capture_result="$(
+  python3 - "$REPORT" <<'PY' 2>/dev/null || true
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        print(json.load(stream).get("cadence", {}).get("status", ""))
+except (OSError, ValueError, TypeError):
+    pass
+PY
+)"
+if [[ "$capture_result" == "not-applicable" ]]; then
+  echo "  result=not-applicable (sheet fits with no default-size scroll range)"
+  exit 0
 fi
 if (( capture_status != 0 )); then
   exit "$capture_status"

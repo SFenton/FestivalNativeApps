@@ -315,6 +315,7 @@ struct UKPerfTouchScrollSettlePolicy {
 struct UKPerfTouchReadinessPolicy {
     static let timeout: TimeInterval = 45
     static let requiredStablePasses = 2
+    static let requiredNonScrollableStablePasses = 6
 
     enum Stage: Int, Sendable {
         case presentation = 1
@@ -386,7 +387,10 @@ struct UKPerfTouchReadinessPolicy {
             return .waiting(blockingStage)
         }
         stablePasses += 1
-        guard stablePasses >= Self.requiredStablePasses else {
+        let requiredPasses = state.scrollable
+            ? Self.requiredStablePasses
+            : Self.requiredNonScrollableStablePasses
+        guard stablePasses >= requiredPasses else {
             return .waiting(.stable)
         }
         return .ready(scrollable: state.scrollable)

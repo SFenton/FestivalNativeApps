@@ -2236,6 +2236,42 @@ class LiveFlickScoreTests(unittest.TestCase):
             "driver-readiness-timeout:content",
         ])
 
+    def test_driver_sheet_fit_is_not_applicable_and_does_not_grade(self):
+        self.directory.joinpath("capture-metadata.json").write_text(json.dumps({
+            "surface": "songs-filter",
+        }))
+        self.directory.joinpath("perf-readiness.json").write_text(json.dumps([{
+            "time_ns": 1_500_000_000,
+            "kind": "readiness-satisfied",
+            "page": 26,
+            "waited_ms": 300,
+            "scrollable": False,
+        }, {
+            "time_ns": 1_501_000_000,
+            "kind": "not-applicable",
+            "page": 26,
+            "reason": "sheet-fits-no-scroll-range",
+            "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+        }]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "not-applicable")
+        self.assertEqual(report["page"], "songs-filter")
+        self.assertEqual(report["issues"], ["sheet-fits-no-scroll-range"])
+        self.assertEqual(
+            report["guidance"],
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+        )
+        self.assertEqual(report["pooled"], {})
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn("sheet-fits-no-scroll-range", markdown.read_text())
+        self.assertIn(
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+            markdown.read_text(),
+        )
+
     def test_driver_range_prime_is_report_only_and_rendered_per_plan(self):
         write_capture(self.directory, range_prime=True)
 
