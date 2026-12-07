@@ -109,7 +109,8 @@ final class UKLeaderboardsViewController:
 
     private var experimental: Bool { UKSettings.bool(ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue) }
     private var rankBy: RankingMetric {
-        RankingMetric.coerced(UserDefaults.standard.string(forKey: "fst.leaderboards.rankBy") ?? RankingMetric.totalscore.rawValue, experimentalRanks: experimental)
+        PagePreferenceStore().value(PagePreferences.leaderboardsRankBy)
+            .coerced(experimentalRanks: experimental)
     }
     private var visibleInstruments: [Instrument] {
         let shown = UKSettings.visibleInstruments()
@@ -252,7 +253,7 @@ final class UKLeaderboardsViewController:
     }
 
     private static func selectRankBy(_ metric: RankingMetric) {
-        UserDefaults.standard.set(metric.rawValue, forKey: "fst.leaderboards.rankBy")
+        PagePreferenceStore().set(PagePreferences.leaderboardsRankBy, metric)
     }
 
     var ukPageTools: [UKPageTool] {

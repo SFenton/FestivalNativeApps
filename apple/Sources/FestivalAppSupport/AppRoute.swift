@@ -58,7 +58,8 @@ package enum AppRoute: Hashable {
     case fullComboRankings(combo: RankingCombo, rankBy: String, page: Int = 1, focusSelected: Bool = false)
     /// `/leaderboards/bands/:bandType?rankBy=&page=` (1-based page). Band Detail's rank
     /// tiles open the board at their metric and the band's page (web `Routes.bandRankings`).
-    case bandRankings(bandType: String, rankBy: String = "totalscore", page: Int = 1)
+    /// A nil `rankBy` opens at the saved Leaderboards Rank By (page-preferences R7).
+    case bandRankings(bandType: String, rankBy: String? = nil, page: Int = 1)
     /// `/rivals`
     case rivals
     /// `/rivals/all?category=&mode=&rankBy=`. `scope` carries the same

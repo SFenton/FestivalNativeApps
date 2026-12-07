@@ -12,8 +12,8 @@ import UIKit
 final class UKPlayerHistoryViewController: UKSongBoardViewController {
     private let instrument: Instrument
     private var state: PlayerHistoryScreen.LoadState = .loading
-    private var sortMode = PlayerScoreHistorySort.defaultMode
-    private var sortAscending = PlayerScoreHistorySort.defaultAscending
+    private var sortMode: PlayerScoreSortMode
+    private var sortAscending: Bool
     private var loadTask: Task<Void, Never>?
     private var lastKey: String?
     private let observations = UKObservationBag()
@@ -26,6 +26,9 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     ///   - instrument: Chart whose history to show.
     init(context: UKContext, song: Song, instrument: Instrument) {
         self.instrument = instrument
+        let sort = PagePreferenceStore().value(PagePreferences.scoreHistorySort)
+        sortMode = sort.mode
+        sortAscending = sort.ascending
         super.init(
             context: context, song: song, idPrefix: "fst.history", spinnerLabel: "Loading Score History",
             spinnerIdentifier: "fst.history.gate", initiallyLoading: false
@@ -99,6 +102,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
             guard let self else { return }
             sortMode = mode
             sortAscending = ascending
+            PagePreferenceStore().set(
+                PagePreferences.scoreHistorySort,
+                PlayerHistorySortPreference(mode: mode, ascending: ascending)
+            )
             ukPageToolsDidChange()
             render()
             boardView.scrollToTop(animated: !UKAccessibility.reduceMotion)

@@ -43,12 +43,13 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     /// - Parameters:
     ///   - context: The screen's context.
     ///   - bandType: Band size key (`Band_Duets`, `Band_Trios`, `Band_Quad`).
-    ///   - rankBy: Initial metric's raw value; unknown values fall back to Total Score.
+    ///   - rankBy: The route's metric raw value for this visit (not saved); nil reads the shared
+    ///     saved Leaderboards Rank By, and unknown values fall back to Total Score.
     ///   - page: Initial 1-based page.
-    init(context: UKContext, bandType: String, rankBy: String, page: Int) {
+    init(context: UKContext, bandType: String, rankBy: String?, page: Int) {
         self.context = context
         self.bandType = BandType(rawValue: bandType) ?? .duets
-        selectedRankBy = BandRankingMetric(rawValue: rankBy) ?? .totalscore
+        selectedRankBy = BandRankingMetric.initial(route: rankBy)
         self.page = max(1, page)
         boardView = UKBoardView(
             gateKey: RequestKey(bandType: BandType(rawValue: bandType) ?? .duets, rankBy: .totalscore, page: 1), isLoading: true,
@@ -197,6 +198,9 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private func select(rankBy metric: BandRankingMetric) {
         guard metric != selectedRankBy else { return }
         selectedRankBy = metric
+        PagePreferenceStore().set(
+            PagePreferences.leaderboardsRankBy, metric.asRankingMetric
+        )
         rankByChanged()
     }
 

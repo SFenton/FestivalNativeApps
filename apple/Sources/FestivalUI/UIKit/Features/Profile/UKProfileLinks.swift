@@ -45,7 +45,10 @@ enum UKProfileLinks {
             showSongsHandler(preset, context)
             return
         }
-        let saved = SongsPresetStore.apply(preset, visibleInstruments: UKSettings.visibleInstruments(), instrument: nil)
+        let saved = SongsPresetStore.apply(
+            preset, visibleInstruments: UKSettings.visibleInstruments(),
+            instrument: PagePreferenceStore().value(PagePreferences.songsInstrument)
+        )
         var info: [AnyHashable: Any] = [:]
         if let instrument = saved.instrument { info["instrument"] = instrument.rawValue }
         NotificationCenter.default.post(name: songsPresetApplied, object: nil, userInfo: info)

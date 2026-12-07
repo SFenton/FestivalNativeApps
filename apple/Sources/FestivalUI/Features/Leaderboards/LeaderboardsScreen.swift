@@ -22,7 +22,8 @@ struct LeaderboardsScreen: View {
     @AppStorage("fst.settings.showKaraoke") private var showKaraoke = true
     @AppStorage("fst.settings.showProCymbals") private var showProCymbals = true
     @AppStorage("fst.settings.showProDrums") private var showProDrums = true
-    @AppStorage("fst.leaderboards.rankBy") private var rankByRaw = RankingMetric.totalscore.rawValue
+    @AppStorage(PagePreferences.leaderboardsRankByKey)
+    private var rankByRaw = RankingMetric.totalscore.rawValue
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var instrumentStates: [Instrument: RankLoadState<RankingsPayload>] = [:]
     @State private var bandStates: [BandType: RankLoadState<BandRankingsPayload>] = [:]

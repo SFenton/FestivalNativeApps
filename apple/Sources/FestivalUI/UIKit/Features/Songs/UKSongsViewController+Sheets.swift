@@ -13,9 +13,10 @@ extension UKSongsViewController {
             shopAvailable: pipeline.shopOffersForCurrentSongs != nil,
             playerModes: pipeline.instrumentSortModesOffered, modes: pipeline.catalogueSortModesOffered
         ) { mode, ascending in
-            let defaults = UserDefaults.standard
-            defaults.set(mode.rawValue, forKey: "fst.songs.sortMode")
-            defaults.set(ascending, forKey: "fst.songs.sortAscending")
+            PagePreferenceStore().set(
+                PagePreferences.songsSort,
+                SongsSortPreference(mode: mode, ascending: ascending)
+            )
         }
         ukPresentSongsSheet(sheet, title: "Sort Songs", closeIdentifier: "fst.songs.sort.done", size: .compact)
     }
@@ -36,11 +37,9 @@ extension UKSongsViewController {
         let sheet = UKSongsFilterSheetController(inputs) { [weak self] general, player, instrument in
             let playerData = try player.encoded()
             let generalData = try general.encoded()
-            let defaults = UserDefaults.standard
-            defaults.set(generalData, forKey: SongGeneralFilter.storageKey)
-            defaults.set(false, forKey: SongGeneralFilter.legacyInShopKey)
-            defaults.set(false, forKey: SongGeneralFilter.legacyLeavingTomorrowKey)
-            defaults.set(playerData, forKey: SongPlayerScoreFilter.storageKey)
+            let preferences = PagePreferenceStore()
+            preferences.set(PagePreferences.songsGeneralFilter, generalData)
+            preferences.set(PagePreferences.songsPlayerScoreFilter, playerData)
             self?.instrument = instrument
             self?.settings = SongsSettings.load()
             self?.normalizePlayerSort()
@@ -52,9 +51,7 @@ extension UKSongsViewController {
     /// Player sorts need one instrument: without one the web resets to Title A–Z.
     func normalizePlayerSort() {
         guard instrument == nil, settings.sortMode.needsChart else { return }
-        let defaults = UserDefaults.standard
-        defaults.set(SongSortMode.title.rawValue, forKey: "fst.songs.sortMode")
-        defaults.set(true, forKey: "fst.songs.sortAscending")
+        PagePreferenceStore().reset(PagePreferences.songsSort)
         settings = SongsSettings.load()
     }
 }

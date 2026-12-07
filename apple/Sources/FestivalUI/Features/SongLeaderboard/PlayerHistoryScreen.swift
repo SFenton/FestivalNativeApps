@@ -27,8 +27,8 @@ struct PlayerHistoryScreen: View {
 
     @State private var state: LoadState = .loading
     @State private var lastRequest: RequestKey?
-    @State private var sortMode = PlayerScoreHistorySort.defaultMode
-    @State private var sortAscending = PlayerScoreHistorySort.defaultAscending
+    @State private var sortMode: PlayerScoreSortMode
+    @State private var sortAscending: Bool
     @State private var sortPresented = false
     /// First staggered reveal finished; recycled rows then appear instantly.
     @State private var staggerSettled = false
@@ -71,6 +71,9 @@ struct PlayerHistoryScreen: View {
         self.session = session
         self.song = song
         self.instrument = instrument
+        let sort = PagePreferenceStore().value(PagePreferences.scoreHistorySort)
+        _sortMode = State(initialValue: sort.mode)
+        _sortAscending = State(initialValue: sort.ascending)
     }
 
     private var requestKey: RequestKey? {
@@ -329,6 +332,10 @@ struct PlayerHistoryScreen: View {
         PlayerHistorySortSheet(mode: sortMode, ascending: sortAscending) { mode, ascending in
             sortMode = mode
             sortAscending = ascending
+            PagePreferenceStore().set(
+                PagePreferences.scoreHistorySort,
+                PlayerHistorySortPreference(mode: mode, ascending: ascending)
+            )
         }
     }
 
