@@ -1231,6 +1231,11 @@ def validated_gesture_plan(
                     "press_duration": 0.01 if deep else 0.05,
                     "hold_duration": 0,
                     **({"gap_after": 0.3 if workload == "deep-flicks" else 0.1} if deep else {}),
+                    **(
+                        {"horizontal_fraction": 0.05}
+                        if canonical_page(page) in SHEET_PAGE_NAMES
+                        else {}
+                    ),
                 }
                 for direction in directions
             ],
@@ -1297,7 +1302,7 @@ def validated_gesture_plan(
         "direction", "start_y", "end_y", "velocity",
         "press_duration", "hold_duration",
     )
-    optional = {"gap_after", "duration", "velocity_profile"}
+    optional = {"gap_after", "horizontal_fraction", "duration", "velocity_profile"}
     clean = []
     for gesture in gestures:
         require(isinstance(gesture, dict) and set(required) <= set(gesture) <= set(required) | optional,
@@ -1307,7 +1312,7 @@ def validated_gesture_plan(
         numeric = {
             key: gesture[key]
             for key in ("start_y", "end_y", "velocity", "press_duration", "hold_duration",
-                        "gap_after", "duration")
+                        "gap_after", "horizontal_fraction", "duration")
             if key in gesture
         }
         require(all(isinstance(item, (int, float)) and not isinstance(item, bool)
@@ -1321,6 +1326,7 @@ def validated_gesture_plan(
             and 0 <= gesture["press_duration"] <= 1
             and 0 <= gesture["hold_duration"] <= 0.25
             and 0 <= gesture.get("gap_after", 0) <= 0.75
+            and 0.05 <= gesture.get("horizontal_fraction", 0.72) <= 0.95
             and 0.1 <= gesture.get("duration", 1) <= 10
             and gesture.get("velocity_profile", "constant")
             in {"constant", "accelerating-release"},

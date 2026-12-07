@@ -142,6 +142,19 @@ class ReportTests(unittest.TestCase):
             for gesture in plan["gestures"]
         ))
 
+    def test_sheet_gestures_start_in_the_scroll_gutter_not_control_content(self):
+        for page in ("songs-sort", "songs-filter-sub:score.individual"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="flicks", page=page
+                )
+                self.assertTrue(
+                    all(
+                        gesture["horizontal_fraction"] == 0.05
+                        for gesture in plan["gestures"]
+                    )
+                )
+
     def test_notifications_deep_flicks_keep_contact_sample_margin(self):
         plan = capture.validated_gesture_plan(
             None, workload="deep-flicks", page="notifications"
