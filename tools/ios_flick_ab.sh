@@ -478,7 +478,19 @@ except (OSError, ValueError, TypeError):
 PY
 )"
 if [[ "$capture_result" == "not-applicable" ]]; then
-  echo "  result=not-applicable (sheet fits with no default-size scroll range)"
+  capture_na_reason="$(
+    python3 - "$REPORT" <<'PY' 2>/dev/null || true
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        issues = json.load(stream).get("cadence", {}).get("issues", [])
+        print(issues[0] if issues else "measurement-not-applicable")
+except (OSError, ValueError, TypeError, IndexError):
+    print("measurement-not-applicable")
+PY
+)"
+  echo "  result=not-applicable ($capture_na_reason)"
   exit 0
 fi
 if (( capture_status != 0 )); then

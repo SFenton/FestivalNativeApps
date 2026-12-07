@@ -32,7 +32,9 @@ Exit codes are `0` for a pass, `1` for a measured miss and `2` for inconclusive/
 
 `deep-flicks` generates 14 forward contacts and 4 reverse contacts, each covering 87% of the viewport with a 10 ms press and a 300 ms post-release gap. Finite ranges reset to the correct end and in-app plans are capped at 20 gestures.
 
-Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A sheet that is populated, laid out and stably has no vertical range at default size finishes as `not-applicable` / `sheet-fits-no-scroll-range`; measure it at AX3 and gate its transitions at the default size when that runner exists. This result does not create an AX3 runner. `sheet-cycle` presents, settles and dismisses a registered root sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` opens a root sheet or the named Songs Filter sub-page, waits for readiness and applies twelve actions to a bounded accessibility identifier.
+Sheet scroll keys open the host page and present today's controller programmatically. They are finite: 2,000 pt/s, stroke `0.80 → 0.25`, alternating `forward,reverse` for ten pairs. The `songs-filter-sub:<id>` key also activates the named navigation row before grading the pushed page. A populated sheet with no stable vertical range at default size finishes as `not-applicable` / `sheet-fits-no-scroll-range`; measure it at AX3 and gate its transitions at the default size when that runner exists. A deep plan whose finite range cannot contain contact plus modeled coast finishes as `not-applicable` / `deep-flicks-range-insufficient`; do not inject a clamped gesture. These results recommend AX3/transition work or a sized scroll plan and do not create an AX3 runner.
+
+`sheet-cycle` presents, settles and dismisses a registered root sheet ten times; `subpage-cycle` pushes, settles and pops the named Songs Filter sub-page ten times; `toggle-cycle` opens a root sheet or the named Songs Filter sub-page, waits for readiness and applies 64 actions to a bounded accessibility identifier. Paired segmented controls alternate the selected and unselected accessibility targets; repeated taps on the requested descending target alone are not valid cycles. `UISwitch` uses its native animated `setOn`.
 
 | Page | Scroll | `sheet-cycle` | `subpage-cycle` | `toggle-cycle` |
 |---|---|---|---|---|
@@ -60,7 +62,9 @@ Choose finite-page endpoints and velocity so contact plus 200 pt of modeled fast
 
 ## Transitions
 
-`sheet-cycle`, `subpage-cycle` and `toggle-cycle` grade nearest-rank p99 of target-scoped frame-lifetime intervals inside `PerfTransition` signpost windows, from action through completion plus one frame, with an 8.3833 ms limit and `n ≥ 300` over all cycles. Action-to-first-frame latency and longest interval are report-only. `detent-cycle` is reserved and not yet accepted as a measurement surface.
+`sheet-cycle` and `subpage-cycle` emit one `PerfTransition` window for each actual visual phase (present/dismiss or push/pop); inter-phase settle time is outside every graded window. `toggle-cycle` uses the bounded post-action animation/settle window plus one frame. All workloads grade nearest-rank p99 of target-scoped frame-lifetime intervals with an 8.3833 ms limit and `n ≥ 300` over all actions. Action-to-first/last-frame edge latency is report-only. `detent-cycle` is reserved and not yet accepted as a measurement surface.
+
+If a matched baseline and candidate both show 16.67 ms intervals for an animated `UISwitch`, with no `app-late` frames, classify that as the system-control 60 Hz rate and retain it as report-only evidence rather than an app regression. Do not broaden exclusions or alter the gated sample; report the baseline/candidate equality separately. A trace gesture with no `NativePageDrag` emits `gesture-produced-no-drag:<index>`; resets and contacts are paired by gesture time, never by compacted list index.
 
 ## Loading
 
@@ -97,7 +101,7 @@ Finger-down-only grading is incomplete: it misses the accepted fast-coast regres
 | Recycled identity | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`; [list-cell reuse](../../patterns/list-cell-reuse.md) | Use bounded identity pools only for small finite heterogeneous lists; large lists stay structural plus binding keys |
 | Perf-only touch stream | `UKPerfTouchDriver`, `UKPerfTouchPlan`, `UKPerfTouchPageDefaults`; compiled only with `FST_PERF_TOUCH_DRIVER` | Add a page registration, visible proof, readiness state, finite-range policy and velocity |
 | Perf launch/search/content hooks | `UKApp.startIfRequested`, `GlobalSearchModel.ukPerfPopulateSongSearch`, `UKGlobalSearchViewController.ukPerfPopulateSongResults`, `UKPerfTouchContentExtending` in Suggestions | Keep the hooks behind `FST_PERF_TOUCH_DRIVER` and service-safe |
-| Capture/scoring | `tools/ios_flick_ab.sh`, `tools/live_suggestions_capture.py`, `tools/live_flick_score.py`, `tools/apple_perf.py` | Keep capture metadata self-contained so offline `rescore` remains valid |
+| Capture/scoring | `tools/ios_flick_ab.sh`, `tools/live_suggestions_capture.py`, `tools/live_flick_score.py`, `tools/apple_perf.py` | Keep capture metadata self-contained so offline `rescore` remains valid; readiness remains a JSON list |
 | Focused tests | `UKNativeDragRateFastCoastTests`, `UIKitNativeScrollEdgeTests`, `UKObservedPageDragTests`, `UKPerfTouchPlanTests`, `UIKitLayoutReuseTests`, `test_live_flick_score.py`, `test_live_suggestions_capture.py`, `test_apple_perf.py` | Add pure policy cases with each new gate or ownership rule |
 
 ## Accepted and rejected candidates
