@@ -292,20 +292,18 @@ final class UKRivalsJourneyTests: XCTestCase {
             add(landing)
             XCTAssertTrue(heading.isHittable, "Quick Links must reveal Instrument Rivals at \(size)")
             let initial = heading.frame
-            let rows = app.buttons.matching(
-                NSPredicate(format: "identifier BEGINSWITH 'fst.rivals.row.'")
-            ).allElementsBoundByIndex
-            let row = try XCTUnwrap(rows.first { $0.isHittable }, "No visible rival row at \(size)")
-            let rowY = row.frame.minY
-            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
-            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            let card = app.descendants(matching: .any)["fst.rivals.song-card.Solo_Guitar"]
+            XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(10)))
+            let cardY = card.frame.minY
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.65))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55))
             start.press(forDuration: 0.1, thenDragTo: end)
             SongsUITestSupport.waitUntilFrameSettles(heading)
             let capture = XCTAttachment(screenshot: app.screenshot())
             capture.name = "rivals-instrument-pinned-\(size)"
             capture.lifetime = .keepAlways
             add(capture)
-            XCTAssertLessThan(row.frame.minY, rowY - 5, "The cards did not scroll at \(size)")
+            XCTAssertLessThan(card.frame.minY, cardY - 5, "The cards did not scroll at \(size)")
             XCTAssertEqual(heading.frame.minY, initial.minY, accuracy: 1, "Heading did not pin at \(size)")
             XCTAssertEqual(heading.label, "Instrument Rivals")
             XCTAssertEqual(
@@ -530,8 +528,13 @@ final class UKRivalsJourneyTests: XCTestCase {
         filter.tap()
         let toggle = app.switches["fst.suggestions.filter.instrument.Solo_Guitar"]
         XCTAssertTrue(toggle.waitForExistence(timeout: FestivalApp.budget(15)), "instrument toggles are switches")
-        XCTAssertTrue(app.buttons["fst.suggestions.filter.reset"].exists)
         XCTAssertTrue(app.navigationBars.buttons["fst.suggestions.filter.done"].exists, "Close is a bar button")
+        let form = app.collectionViews["fst.suggestions.filter.form"]
+        let reset = app.buttons["fst.suggestions.filter.reset"]
+        XCTAssertTrue(form.exists)
+        for _ in 0..<8 where !reset.isHittable { form.swipeUp() }
+        XCTAssertTrue(reset.isHittable, "Reset remains reachable below the filter sections")
+        XCTAssertEqual(reset.label, "Reset Suggestion Filters")
     }
 
     // MARK: - Dynamic Type
