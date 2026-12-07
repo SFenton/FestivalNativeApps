@@ -226,10 +226,10 @@ extension UKRootViewController {
         NSLayoutConstraint.activate(floatingConstraints)
     }
 
-    /// Keeps the row above the tab bar, which is measured expanded so the buttons stay put
-    /// while scrolling minimizes the bar. A vertical system bar (the folded Duo's rail, kept
-    /// while a Debug Duo window simulates an unfolded pose) is beside the row, not under it,
-    /// so only a bar wider than tall counts (#710).
+    /// Keeps the row above the expanded tab-bar measurement. The bar never minimizes, and
+    /// retaining that measurement also guards transient tab-switch animations. A vertical
+    /// system bar (the folded Duo's rail, kept while a Debug Duo window simulates an unfolded
+    /// pose) is beside the row, not under it, so only a bar wider than tall counts (#710).
     func positionFloatingTools() {
         guard let host = floatingTools.superview else { return }
         if layout.sectionChrome.isVerticalBar {

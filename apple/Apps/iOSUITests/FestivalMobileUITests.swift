@@ -1254,8 +1254,7 @@ final class FestivalMobileUITests: XCTestCase {
         )
     }
 
-    /// Select native sidebar buttons on iPad, system tab buttons on iPhone, expanding a
-    /// tab bar that scrolling collapsed (`SongsUITestSupport.rootControl`).
+    /// Select native sidebar buttons on iPad or system tab buttons on iPhone.
     ///
     /// - Parameters:
     ///   - name: Root section's visible label.

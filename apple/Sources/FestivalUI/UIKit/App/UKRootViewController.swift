@@ -117,7 +117,8 @@ final class UKRootViewController: UIViewController {
         background.install(in: view) // Background lane: the one shared backdrop, beneath the tabs.
         tabs.didMove(toParent: self)
         installFocusTrace()
-        if #available(iOS 26.0, *) { tabs.tabBarMinimizeBehavior = .onScrollDown }
+        // The tab bar never minimizes on scroll (page-tools-and-nav-chrome R37).
+        if #available(iOS 26.0, *) { tabs.tabBarMinimizeBehavior = .never }
         floatingTools.translatesAutoresizingMaskIntoConstraints = false
         placeFloatingToolsInSelectedStack()
         installEdgeSwipe()

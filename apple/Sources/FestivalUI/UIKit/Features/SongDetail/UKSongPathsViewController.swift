@@ -81,7 +81,7 @@ private final class UKPathPane: UIView {
 
 /// The zoomable path image: fills the viewport at 100% and scrolls both ways when zoomed
 /// wider. Pinch changes the zoom, 1x to 3x.
-private final class UKPathImageScrollView: UIScrollView {
+private final class UKPathImageScrollView: UKScrollView {
     let imageView = UIImageView()
     private let image: CGImage
     var zoom: CGFloat = 1 { didSet { if zoom != oldValue { setNeedsLayout() } } }
@@ -98,8 +98,6 @@ private final class UKPathImageScrollView: UIScrollView {
         imageView.accessibilityIdentifier = "fst.paths.image"
         imageView.isUserInteractionEnabled = true
         addSubview(imageView)
-        showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = false
         ukScrollsOnlyWhenOverflowing()
         accessibilityIdentifier = "fst.paths.image-viewport"
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))

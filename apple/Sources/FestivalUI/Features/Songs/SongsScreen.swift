@@ -264,10 +264,9 @@ struct SongsScreen: View, Equatable {
     /// Whether two Songs pages show the same thing, so a parent that re-creates the page
     /// without changing it skips its body (mounted with `.equatable()`).
     ///
-    /// The iOS 26 tab bar minimizes as the list scrolls down and expands as it returns
-    /// to the top, and each change re-runs the section's navigation stack, which builds
-    /// a new `SongsScreen`. Its `openShop` closure made every copy compare unequal, so
-    /// each pass re-ran the whole filter/sort pipeline and List on the main thread in the
+    /// A shell transition can change the container height and re-run the section's
+    /// navigation stack, which builds a new `SongsScreen`. Its `openShop` closure made
+    /// every copy compare unequal, so each pass re-ran the filter/sort pipeline and List in the
     /// middle of the gesture, and the large title and first rows jumped (issue #325).
     /// `openShop` compares always-equal, like `SplitOpenReporter`: the parent re-creates
     /// it every pass and it only writes parent-owned navigation state. The bindings and

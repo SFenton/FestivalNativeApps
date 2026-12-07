@@ -70,7 +70,7 @@ enum UKPrivacyPolicyContent {
 
 /// Selectable policy prose with native inline links; the policy page owns scrolling.
 @MainActor
-private final class UKPolicyTextView: UITextView {
+private final class UKPolicyTextView: UKTextView {
     private let policyText: AttributedString
 
     /// Creates a read-only, wrapping paragraph from the policy's styled text.
@@ -131,7 +131,7 @@ private final class UKPolicyTextView: UITextView {
 final class UKPrivacyPolicyViewController:
     UIViewController, UKModalScrollProviding, UKScrollReflowSource {
     private let containment = FentonContentContainmentView()
-    private let scrollView = UIScrollView()
+    private let scrollView = UKScrollView()
     private let policy: PrivacyPolicy
     private lazy var content = UKPrivacyPolicyContent.make(policy: policy, includeSections: false)
     private var nextSection = 0
@@ -357,7 +357,7 @@ final class UKLicensesViewController: UKSettingsScrollPage {
 @MainActor
 final class UKLicenseDetailViewController: UIViewController, UKModalScrollProviding {
     private let entry: SoftwareLicense
-    private let text = UITextView()
+    private let text = UKTextView()
     var ukModalScrollView: UIScrollView? { text }
 
     /// Creates the page.

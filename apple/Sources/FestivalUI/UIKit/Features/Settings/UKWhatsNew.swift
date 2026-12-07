@@ -13,7 +13,7 @@ import UIKit
 final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     private let version: String
     private let onDismiss: () -> Void
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let column = UIStackView()
     private let pending = UKLoadingView(
         accessibilityLabel: "Getting notes for this install", identifier: "fst.whats-new.pending", size: .large

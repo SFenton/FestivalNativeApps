@@ -122,6 +122,7 @@ targets:
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
+      - path: Tests/FestivalUITests/UKScrollSurfacesTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKBoardMaterialTests.swift
       - path: Tests/FestivalUITests/UKPaneTitleTests.swift
@@ -170,6 +171,7 @@ targets:
       - path: Apps/iOSUITests/FeedbackUITestSupport.swift
       # Shared pinned-heading row-mask and Notifications accessibility journeys.
       - path: Apps/iOSUITests/SongsChromeJourneyTests.swift
+      - path: Apps/iOSUITests/ScrollIndicatorPolicyJourneyTests.swift
       - path: Apps/iOSUITests/ScrollEdgeFadeAccessibilityJourneyTests.swift
       - path: Apps/iOSUITests/NotificationsAccessibilityJourneyTests.swift
       # Issue #565: a filed report closes its form, then the sent alert shows.

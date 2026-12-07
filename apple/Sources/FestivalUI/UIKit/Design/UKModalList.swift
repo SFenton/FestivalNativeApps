@@ -88,7 +88,7 @@ enum UKModalPinnedRows {
 }
 
 /// Reports each collection layout pass for the pinned-row engine and scroll reflow.
-final class UKModalCollectionView: UICollectionView {
+final class UKModalCollectionView: UKCollectionView {
     var didLayOutRows: (() -> Void)?
 
     override func layoutSubviews() {
@@ -396,7 +396,6 @@ class UKModalListViewController:
             UKModalPinnedRows.update(in: collection)
         }
         collection.backgroundColor = .clear
-        collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = false
         collection.ukScrollsOnlyWhenOverflowing()
         collection.keyboardDismissMode = .onDrag

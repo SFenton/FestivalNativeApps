@@ -284,16 +284,22 @@
     },
     {
       "id": "scroll-indicators",
-      "title": "Scroll indicators: system bars on every page",
+      "title": "Scroll indicators: none on iOS, system bars on macOS",
       "status": "current",
       "doc": ".agents/patterns/scroll-indicators.md",
-      "summary": "Every page and sheet keeps the platform's own scroll indicators (Apple SwiftUI .automatic: shown while scrolling, macOS follows System Settings' Show scroll bars); no in-app scroll-bar setting (HIG Settings: don't duplicate global scrolling options; #356 agent decision); only paged carousels, the feedback attachment strip and the Paths chart hide theirs, with .hidden so macOS 'Always' still wins. UIKit vertical scrolling is overflow-only through UKScrollOverflow; forced bounce is reserved for installed refresh controls and owned pull gestures, including pull-to-dismiss.",
+      "summary": "iOS/iPadOS/Duo show no scroll indicator on any app-owned UIKit scroll surface: every UIScrollView/UICollectionView/UITextView is constructed as, or subclasses, UKScrollView/UKCollectionView/UKTextView, whose init applies UKScrollIndicators (owner 2026-12-07); scrollability is shown by scroll-edge fades (R4). macOS keeps the system's Show scroll bars preference with .hidden only on carousels, the attachment strip and the Paths chart; no in-app scroll-bar setting. UIKit vertical scrolling is overflow-only through UKScrollOverflow.",
       "keywords": [
         "scroll bar",
         "scrollbar",
         "scroll indicator",
         "scrollIndicators",
         "showsIndicators",
+        "showsVerticalScrollIndicator",
+        "showsHorizontalScrollIndicator",
+        "UKScrollView",
+        "UKCollectionView",
+        "UKTextView",
+        "hide scroll bar",
         "always show scroll bars",
         "indicator",
         "bounce",
@@ -308,6 +314,10 @@
       ],
       "canonical": {
         "apple": [
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift",
+            "symbol": "UKScrollView"
+          },
           {
             "path": "apple/Sources/FestivalUI/Common/HorizontalCarousel.swift",
             "symbol": "HorizontalCarousel"
@@ -333,7 +343,27 @@
             "apple/Sources/FestivalUI/Features/SongDetail/SongPathsSheet.swift"
           ],
           "debt": [],
-          "message": "Pages keep the system scroll indicators; only paged carousels, the attachment strip and the Paths chart hide theirs (scroll-indicators R1, R3)."
+          "message": "macOS keeps the system scroll indicators; only paged carousels, the attachment strip and the Paths chart hide theirs (scroll-indicators R3)."
+        },
+        {
+          "id": "apple-uikit-indicator-write",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\bshows(Vertical|Horizontal)ScrollIndicator\\s*=(?!=)|ScrollIndicatorInsets\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift"
+          ],
+          "debt": [],
+          "message": "iOS scroll surfaces never show indicators; construct UKScrollView/UKCollectionView/UKTextView instead of writing indicator flags or insets (scroll-indicators R1)."
+        },
+        {
+          "id": "apple-uikit-raw-scroll-surface",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\b(UIScrollView|UICollectionView|UITableView|UITextView)(\\.init)?\\s*\\(|\\bclass\\s+\\w+\\s*:\\s*(UIScrollView|UICollectionView|UITableView|UITextView)\\b|\\b(UICollectionViewController|UITableViewController)\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Common/UKScrollSurfaces.swift"
+          ],
+          "debt": [],
+          "message": "Construct or subclass UKScrollView, UKCollectionView or UKTextView so the iOS no-indicator policy applies (scroll-indicators R1)."
         },
         {
           "id": "apple-forced-bounce",
@@ -1008,7 +1038,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35), while Leaderboards and Rivals opened on phones are hosted under Compete (R36). The Apple tab bar explicitly never minimizes on scroll (R37). Existing platform placement, accessibility, title, spoken-state and scroll rules remain shared through their canonical implementations. UKPaneTitleView is the one icon-aware title centred on the pane's visible span (R6).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1040,7 +1070,8 @@
         "verticalBarPlacement",
         "hostSection",
         "page tool metric",
-        "neutral active state"
+        "neutral active state",
+        "tab bar minimize"
       ],
       "web": [
         {
@@ -1363,6 +1394,14 @@
           "regex": "tabViewBottomAccessory",
           "allow": [],
           "message": "Page tools float as individual glass buttons drawn by FloatingPageToolsBar wherever there is a horizontal tab bar, never a tab-bar accessory (owner-approved, page-tools-and-nav-chrome R28, #632, #633)."
+        },
+        {
+          "id": "apple-tab-bar-never-minimizes",
+          "glob": "apple/Sources/**/*.swift",
+          "regex": "tabBarMinimizeBehavior\\s*=\\s*\\.(onScrollDown|onScrollUp|automatic)|\\.tabBarMinimizeBehavior\\(\\s*\\.(onScrollDown|onScrollUp|automatic)",
+          "allow": [],
+          "debt": [],
+          "message": "The tab bar never minimizes on scroll; use .never (page-tools-and-nav-chrome R37)."
         },
         {
           "id": "apple-menu-bar-page-tools",

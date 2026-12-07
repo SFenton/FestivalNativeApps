@@ -92,7 +92,7 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     /// A collection view with no items, so the scrolling form is addressable as the list the
     /// SwiftUI `Form` is (XCUITest finds `Form` content in a table or collection view).
     let scroll: UIScrollView = {
-        let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
+        let collection = UKCollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
         collection.backgroundColor = .clear
         return collection
     }()

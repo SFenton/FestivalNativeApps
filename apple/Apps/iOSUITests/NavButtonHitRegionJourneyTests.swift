@@ -185,10 +185,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         }
     }
 
-    /// Issue #632: scrolling minimizes the tab bar, but the floating tools stay put (no
-    /// inline morph): the same items (Sort, Filter, Quick Links), each a 44 pt circle in
-    /// the same place without overlap, still accept near-miss taps; Quick Links opens its
-    /// choices as a sheet.
+    /// Issue #632: scrolling keeps the floating tools and tab bar in place (no inline
+    /// morph): the same items (Sort, Filter, Quick Links), each a 44 pt circle without
+    /// overlap, still accept near-miss taps; Quick Links opens its choices as a sheet.
     @MainActor
     func testSongsFloatingToolsStayPutWhileScrolled() throws {
         continueAfterFailure = false
@@ -217,7 +216,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) \(frame)")
             XCTAssertGreaterThan(frame.minY, app.navigationBars.firstMatch.frame.maxY, "\(id) in the header")
             XCTAssertEqual(frame.minX, start.minX, accuracy: 0.5, "\(id) moved sideways while scrolled")
-            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "\(id) moved while the tab bar minimized")
+            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "\(id) moved while the list scrolled")
         }
         for index in frames.indices.dropLast() {
             XCTAssertLessThanOrEqual(frames[index].maxX, frames[index + 1].minX, "\(ids[index]) overlaps its neighbour")
@@ -233,7 +232,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
     /// Issues #300, #632: at an accessibility text size Sort and Filter stay two fixed
     /// 44 pt floating circles (they no longer fold: the circles do not grow with text,
     /// and long-press shows the Large Content Viewer), the item set never changes while
-    /// the tab bar minimizes, and each still accepts near-miss taps.
+    /// the list scrolls, and each still accepts near-miss taps.
     @MainActor
     func testAccessibilityTextKeepsTheFloatingToolsWhileScrolled() throws {
         continueAfterFailure = false
@@ -257,7 +256,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         for (frame, start) in zip([sort.frame, filter.frame], before) {
             XCTAssertEqual(frame.width, 44, accuracy: 1, "\(frame)")
             XCTAssertEqual(frame.height, 44, accuracy: 1, "\(frame)")
-            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "a tool moved while the tab bar minimized")
+            XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "a tool moved while the list scrolled")
         }
         assertNearMissesOpen(app, "fst.songs.filter", opens: app.buttons["fst.songs.filter.done"]) {
             app.buttons["fst.songs.filter.done"].tap()

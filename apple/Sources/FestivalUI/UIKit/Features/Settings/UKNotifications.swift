@@ -98,7 +98,6 @@ final class UKNotificationsViewController:
         }
         if #available(iOS 26.0, *) { collection.topEdgeEffect.isHidden = true }
         collection.backgroundColor = .clear
-        collection.showsHorizontalScrollIndicator = false
         collection.alwaysBounceHorizontal = false
         collection.delegate = self
         collection.translatesAutoresizingMaskIntoConstraints = false

@@ -59,7 +59,7 @@ final class UKLeaderboardsViewController:
     UIViewController, UKPageToolsProviding, UKPageMenuProviding, UKScrollReflowSource {
     private let context: UKContext
     private var session: FestivalSession { context.session }
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let content = UIStackView()
     private lazy var gate = UKReloadGate(
         key: "", isLoading: true, spinnerLabel: "Loading Leaderboards", spinnerIdentifier: "fst.leaderboards.loading"

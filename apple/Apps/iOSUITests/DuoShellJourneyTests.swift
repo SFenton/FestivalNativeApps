@@ -429,9 +429,6 @@ final class DuoShellJourneyTests: XCTestCase {
         selected: String, in app: XCUIApplication, pose: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        // A minimized horizontal bar shows only the selected tab; expand it first.
-        let collapsed = app.tabBars.buttons.matching(NSPredicate(format: "value == %@", "Collapsed")).firstMatch
-        if collapsed.exists { collapsed.tap() }
         let deadline = Date().addingTimeInterval(10)
         while playerTabs.contains(where: { ShellUITestSupport.tabButtons($0, in: app).isEmpty }), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))

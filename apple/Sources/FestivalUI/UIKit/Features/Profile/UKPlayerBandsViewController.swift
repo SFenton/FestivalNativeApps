@@ -116,7 +116,6 @@ final class UKPlayerBandsViewController:
         let inset = pagerHost.isHidden ? 0 : pagerHost.bounds.height - Self.rowGap
         if collection.contentInset.bottom != inset {
             collection.contentInset.bottom = inset
-            collection.verticalScrollIndicatorInsets.bottom = inset
         }
     }
 

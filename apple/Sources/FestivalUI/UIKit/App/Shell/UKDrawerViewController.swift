@@ -98,7 +98,7 @@ final class UKDrawerViewController: UIViewController {
     ) { [weak self] in
         self?.onClose()
     }
-    private let scroll = UIScrollView()
+    private let scroll = UKScrollView()
     private let rows = UIStackView()
     private let footer = UIStackView()
     private let focusAnchor = AccessibilityFocusAnchor.AnchorView()
@@ -352,7 +352,6 @@ final class UKDrawerViewController: UIViewController {
         footer.spacing = 2
 
         scroll.alwaysBounceVertical = false
-        scroll.showsVerticalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
 
         let column = UIStackView(arrangedSubviews: [header, scroll, footer])
