@@ -156,8 +156,8 @@ Every owner bullet maps to exactly one item ID.
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| S1 Scroll/tab-bar policy | running | pending | pending | |
-| S2 Account chrome/badge | running | pending | pending | |
+| S1 Scroll/tab-bar policy | done ([S1](research/S1.md)) | running | pending | |
+| S2 Account chrome/badge | done ([S2](research/S2.md)) | running | pending | |
 | S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | running | pending | |
 | S4 Settings layout | done ([S4](research/S4.md)) | running | pending | |
 | S5 Headings/fades | done ([S5](research/S5.md)) | running | pending | |
@@ -178,6 +178,9 @@ Every owner bullet maps to exactly one item ID.
 - **S8:** accepted as written. Band Detail adopts the Profile `.readablePair` grid through a shared `UKProfilePageBody`; supersedes the #555 decision; band pages stay in their owning tab (not re-homed to Songs).
 - **Waves (revised):** S4, S6 and S8 implement in parallel with S5/S7. Merge order S5 → S7 → S4 → S6 → S8; later merges rebase on earlier ones. S6 leaves `UKSuggestionsViewController` continuation/footer code to S7 and chrome placement files to S2/S3 except where its spec names them.
 - **S3:** accepted as written, including Q1–Q6 defaults (only the selected player's own profile moves to Songs; reset Songs to `Songs › Profile` when opened from another tab; inline-large leading root titles on iPad; window-owned background mode via `UKBackgroundProviding`). S3 also applies `role: .root` to Band Detail's title (one line) so S8 doesn't have to; S8 adds no background registration. S2's avatar menu must open Profile/Notifications through `openRoute`.
+- **S1:** accepted as written (no indicators on any app-owned UIKit scroll surface through `Common/UKScrollSurfaces.swift` UK base classes and two guards; macOS keeps system scroll bars; `tabBarMinimizeBehavior = .never` at the root; top nav-bar minimization unchanged, Q4). Because S2–S8 were already implementing, S1 merges **last** and its guard sweeps any raw scroll surface they added.
+- **S2:** accepted as written (avatar menu only on standard horizontal tab bars; system `UIBarButtonItem.badge`; Profile item goes through `chromePressProfile()`, which S3 routes; observed = ≥ 90% visible, flushed at scroll idle; flyout Close plain via `UKSystemClose.Surface`). Merges after S5 and S3.
+- **Research agents S1/S2** crashed (provider exit 1) after writing their docs; the docs were complete and were imported from their worktrees.
 
 ## 5. Log
 
@@ -185,3 +188,4 @@ Every owner bullet maps to exactly one item ID.
 - 2026-12-07 — Baseline gates on `9e6e14170`: `pattern_guard` 0 errors, `check_docs` 0 errors. The web source was missing on this host; shallow-cloned `SFenton/FortniteFestivalLeaderboardScraper` master (read-only) at the documented path `~/repos/FortniteFestivalLeaderboardScraper`.
 - 2026-12-07 — S5, S6, S7, S8, S4 research landed; S5/S7 implementation started, then S4/S6/S8.
 - 2026-12-07 — S3 research landed; S3 implementation started.
+- 2026-12-07 — S1/S2 research imported; S1/S2 implementation started. All eight tracks are implementing.
