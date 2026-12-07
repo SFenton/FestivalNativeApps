@@ -68,6 +68,18 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
             environment: ["FST_UI_TEST_CLEAR_PROFILE": "1", "FST_DEBUG_ROUTE": "bandRankings:Band_Duets"]
         )
 
+        /// Full Rankings' Lead board on the compact fixture.
+        static let fullRankings = Board(
+            prefix: "fst.full-rankings.",
+            rowPrefix: "fst.rankings.row.",
+            footer: nil,
+            totalPages: 1,
+            environment: [
+                "FST_UI_TEST_CLEAR_PROFILE": "1",
+                "FST_DEBUG_ROUTE": "fullRankings:Solo_Guitar",
+            ]
+        )
+
         /// `fixture-pulse` Lead's song board (26 entries, two pages), `fixture-player-2`
         /// (ranked 2nd) selected: an Open row.
         static let song = Board(
@@ -100,6 +112,12 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
     @MainActor
     func testBandRankingsPagerIsAccessibleOnTheDuoFoldedBoardAtAX5() throws {
         try assertPagerOnBoard(.bandRankings, duoWindow: "folded")
+    }
+
+    /// Full Rankings shares the Duo Search button's vertical centre and control height.
+    @MainActor
+    func testFullRankingsPagerCentresOnRailSearch() throws {
+        try assertPagerOnBoard(.fullRankings, duoWindow: "folded")
     }
 
     /// Band Rankings on the unfolded inner display in landscape.
@@ -355,6 +373,27 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(frame.minX, previous.maxX - 0.5, "\(id) drawn before its neighbour (\(context))")
             }
             frames.append(frame)
+        }
+        let search = app.buttons.matching(
+            NSPredicate(format: "label == %@", "Search")
+        ).firstMatch
+        XCTAssertTrue(
+            search.waitForExistence(timeout: FestivalApp.budget(10)),
+            "The Duo Search button is missing (\(context))"
+        )
+        for frame in frames {
+            XCTAssertEqual(
+                frame.midY,
+                search.frame.midY,
+                accuracy: 1,
+                "Pager control is not centred on Search (\(context)): \(frame) vs \(search.frame)"
+            )
+            XCTAssertEqual(
+                frame.height,
+                search.frame.height,
+                accuracy: 1,
+                "Pager control does not match Search's height (\(context)): \(frame) vs \(search.frame)"
+            )
         }
         for arrow in Self.arrows(total: board.totalPages) {
             let button = app.buttons[board.id(arrow.suffix)]

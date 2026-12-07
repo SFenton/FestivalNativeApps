@@ -37,7 +37,7 @@ final class UKPagerArrowButton: UIButton {
     private let symbol: String
     private let framed: Bool
     private lazy var width = widthAnchor.constraint(equalToConstant: 44)
-    private lazy var minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+    private lazy var minimumHeight = heightAnchor.constraint(equalToConstant: 44)
     private var appearanceObserver: UKAccessibilityObserver?
 
     /// The control's current shared row metrics and surface.
@@ -119,7 +119,7 @@ final class UKPagerArrowButton: UIButton {
 final class UKPagerBadge: UIView {
     private let label = UKLabel(nil, style: .body, weight: .semibold, monospacedDigit: true, lines: 1, alignment: .center)
     private let plate: UKPageToolPlate?
-    private lazy var minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+    private lazy var minimumHeight = heightAnchor.constraint(equalToConstant: 44)
     private lazy var minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
     private var state = RankingsPagerState(page: 1, totalPages: 1)
     /// The control's current shared row metrics and surface.
