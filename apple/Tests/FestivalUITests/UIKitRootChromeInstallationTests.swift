@@ -255,13 +255,20 @@ struct UIKitRootChromeInstallationTests {
 @MainActor
 @Suite("UIKit drawer gesture policy")
 struct UIKitDrawerMotionPolicyTests {
-    @Test("Drawer Close keeps the shared system style, label and 44 pt target")
-    func drawerCloseUsesSharedSystemButton() throws {
-        let item = UKSystemClose.barButton(identifier: "fst.test.sheet.close") {}
+    @Test("Sheet and flyout Close use one factory with per-surface styles")
+    func closeUsesSharedFactoryWithSurfaceStyle() throws {
+        let sheet = UKSystemClose.barButton(identifier: "fst.test.sheet.close") {}
+        let flyout = UKSystemClose.barButton(
+            identifier: "fst.test.flyout.close", surface: .navigationFlyout
+        ) {}
         if #available(iOS 26.0, *) {
-            #expect(item.style == (UKSystemClose.usesProminentStyle ? .prominent : .plain))
+            #expect(sheet.style == .prominent)
+            #expect(flyout.style == .plain)
+            #expect(flyout.tintColor == BrandUIColors.textPrimary)
         } else {
-            #expect(item.style == .done)
+            #expect(sheet.style == .done)
+            #expect(flyout.style == .plain)
+            #expect(flyout.tintColor == BrandUIColors.textPrimary)
         }
         let actions = TestUKChromeActions(layout: .standardPhone)
         let drawer = UKDrawerViewController(
@@ -285,6 +292,7 @@ struct UIKitDrawerMotionPolicyTests {
         #expect(button.bounds.height >= 44)
         if #available(iOS 26.0, *) {
             #expect(button.configuration?.cornerStyle == .capsule)
+            #expect(button.configuration?.baseForegroundColor == BrandUIColors.textPrimary)
         }
     }
 

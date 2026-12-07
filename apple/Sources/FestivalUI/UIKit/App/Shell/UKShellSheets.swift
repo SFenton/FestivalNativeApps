@@ -50,14 +50,11 @@ enum UKShellSheets {
     ///   - controller: The sheet's page; the button dismisses it.
     /// - Returns: The bar item.
     static func closeItem(identifier: String, _ controller: UIViewController) -> UIBarButtonItem {
-        let item = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak controller] _ in
+        UKSystemClose.barButton(identifier: identifier) { [weak controller] in
             // From the presenter, so an active search controller does not swallow the close.
             let sheet = controller?.navigationController ?? controller
             sheet?.presentingViewController?.dismiss(animated: true)
-        })
-        item.accessibilityIdentifier = identifier
-        item.accessibilityLabel = "Close"
-        return item
+        }
     }
 }
 
