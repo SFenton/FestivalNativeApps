@@ -65,6 +65,9 @@ final class UKPlayerBandsViewController:
     private var dataSource: UICollectionViewDiffableDataSource<Section, [String]>?
     private var positions: [String: Int] = [:]
     private var appliedBatchSize = 1
+    private var columns = 1
+    private var appliedSplitHinge: CGRect?
+    private var pickerTrailingConstraint: NSLayoutConstraint?
     private var bottomEdge: UKScrollEdge?
     private var pagerBottom: NSLayoutConstraint?
     private lazy var rowAnchor: UKBottomRowAnchor? = pagerBottom.map {
@@ -118,6 +121,7 @@ final class UKPlayerBandsViewController:
         buildPicker()
         buildContent()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitHorizontalSizeClass.self]) { (self: UKPlayerBandsViewController, _) in
+            self.updateColumns()
             guard self.batchSize != self.appliedBatchSize, case let .loaded(payload) = self.state else { return }
             self.apply(payload.list.entries, resettingOffset: false)
         }
@@ -131,6 +135,8 @@ final class UKPlayerBandsViewController:
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePagerAnchor()
+        updateColumns()
+        updatePickerReserve()
         let inset = pagerHost.isHidden
             ? 0
             : max(0, pagerHost.bounds.height - Self.rowGap - (rowAnchor?.offset ?? 0))
@@ -164,10 +170,12 @@ final class UKPlayerBandsViewController:
             self.load()
         }, for: .valueChanged)
         view.addSubview(picker)
+        let trailing = picker.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12)
+        pickerTrailingConstraint = trailing
         NSLayoutConstraint.activate([
             picker.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             picker.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            picker.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            trailing,
         ])
     }
 
@@ -231,7 +239,12 @@ final class UKPlayerBandsViewController:
                   let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
                   frame.maxY > top, frame.minY < bottom else { return nil }
             return ("band:\(first)", frame)
-        }.sorted { $0.1.minY < $1.1.minY }
+        }.sorted {
+            if abs($0.1.minY - $1.1.minY) < 0.5 {
+                return $0.1.minX < $1.1.minX
+            }
+            return $0.1.minY < $1.1.minY
+        }
         guard let leading = visible.first else { return nil }
         return UKScrollReflowPosition(
             anchor: UKScrollReflowAnchor(identifier: leading.0),
@@ -251,17 +264,58 @@ final class UKPlayerBandsViewController:
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {
-        UICollectionViewCompositionalLayout { _, _ in
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1), heightDimension: .estimated(80)
-            ))
-            let group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
+        UICollectionViewCompositionalLayout { [weak self] _, environment in
+            let columns = self?.columns ?? 1
+            let group: NSCollectionLayoutGroup
+            if columns == 2, self?.appliedBatchSize == 1, let self {
+                let width = environment.container.effectiveContentSize.width
+                let frame = CGRect(
+                    x: UKProfileMetrics.pagePadding, y: 0,
+                    width: max(0, width - 2 * UKProfileMetrics.pagePadding),
+                    height: environment.container.effectiveContentSize.height
+                )
+                group = UKHinge.rowGroup(
+                    in: self.collection, layout: self.ukLayout, columns: columns,
+                    contentFrame: frame, estimatedHeight: 80
+                )
+            } else {
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(80)
+                ))
+                group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
+            }
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = UKPlayerBandsViewController.rowGap
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: 4, leading: UKProfileMetrics.pagePadding, bottom: UKPlayerBandsViewController.rowGap, trailing: UKProfileMetrics.pagePadding
             )
             return section
+        }
+    }
+
+    private func updateColumns() {
+        let next = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            ? 1
+            : WideColumns.count(layout: ukLayout, size: collection.bounds.size, subPage: ukIsSplitSubPage)
+        if next != columns {
+            columns = next
+            collection.collectionViewLayout.invalidateLayout()
+        }
+        let hinge = ukLayout.splitHinge
+        if hinge != appliedSplitHinge {
+            appliedSplitHinge = hinge
+            if columns > 1 { collection.refitHorizontalColumns(animated: true) }
+        }
+    }
+
+    private func updatePickerReserve() {
+        let reserve = UKHinge.trailingReserve(
+            in: view, layout: ukLayout,
+            contentFrame: view.safeAreaLayoutGuide.layoutFrame
+        )
+        let constant = -12 - reserve
+        if abs((pickerTrailingConstraint?.constant ?? constant) - constant) > 0.5 {
+            pickerTrailingConstraint?.constant = constant
         }
     }
 

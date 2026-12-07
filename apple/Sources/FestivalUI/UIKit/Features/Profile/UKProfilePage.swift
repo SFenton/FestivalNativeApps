@@ -3,6 +3,18 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+/// A profile-family page body with full-width header and footer rows around paired cards.
+struct UKProfilePageBody {
+    /// Full-width rows above the cards.
+    var header: [UIView]
+    /// Card groups in reading order.
+    var cards: [UIView]
+    /// Whether a card fits a proposed column width at the current text size.
+    var cardFits: (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
+    /// Full-width rows after the cards.
+    var footer: [UIView] = []
+}
+
 // MARK: - Scrolling page
 
 /// The shared body of the lane's scrolling pages (Player profile, Statistics, Band Detail,
@@ -31,6 +43,8 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     private var centreOffset: NSLayoutConstraint?
     private var widthConstraint: NSLayoutConstraint?
     private var cappedConstraint: NSLayoutConstraint?
+    /// The retained card grid owned by the profile-family body.
+    private(set) weak var profileCardGrid: UKProfileColumnGrid?
     /// Caps the column at this width, centred (``ReadableWidthContainer``), while the window is regular width.
     var readableWidth: CGFloat?
     private var preparedWidth: CGFloat = -1
@@ -133,11 +147,25 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     private func updateMargins() {
         let insets = view.safeAreaInsets
         let pad = UKProfileMetrics.pagePadding
-        centreOffset?.constant = (insets.left - insets.right) / 2
+        let centredOffset = (insets.left - insets.right) / 2
+        centreOffset?.constant = centredOffset
         widthConstraint?.constant = -(2 * pad + insets.left + insets.right)
         let available = view.bounds.width - (2 * pad + insets.left + insets.right)
-        if let cap = layout.widthClass == .regular ? readableWidth : nil, cap < available {
-            cappedConstraint?.constant = cap
+        let contentFrame = CGRect(
+            x: pad + insets.left, y: view.bounds.minY,
+            width: max(0, available), height: view.bounds.height
+        )
+        let reserve = UKHinge.trailingReserve(in: view, layout: layout, contentFrame: contentFrame)
+        if let cap = layout.widthClass == .regular ? readableWidth : nil,
+           cap < available || reserve > 0 {
+            let clearance = reserve > 0 ? HingeColumns.titleClearance : 0
+            let cappedWidth = min(cap, max(0, available - reserve - clearance))
+            let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let centre = reserve > 0
+                ? (rtl ? contentFrame.maxX - cappedWidth / 2 : contentFrame.minX + cappedWidth / 2)
+                : contentFrame.midX
+            cappedConstraint?.constant = cappedWidth
+            centreOffset?.constant = centre - view.bounds.midX
             widthConstraint?.isActive = false
             cappedConstraint?.isActive = true
         } else {
@@ -171,6 +199,24 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         if fadeIn {
             for (index, section) in (staggeredSections ?? sections).enumerated() { UKFadeIn.fadeIn(section, staggerIndex: index) }
         }
+    }
+
+    /// Lays out a profile-family page and returns its paired card grid.
+    ///
+    /// - Parameters:
+    ///   - body: Header, paired cards and footer in reading order.
+    ///   - fadeIn: Whether new content staggers in.
+    /// - Returns: The card grid; invalidate it when a fitted card's content changes.
+    @discardableResult
+    func setProfileBody(_ body: UKProfilePageBody, fadeIn: Bool) -> UKProfileColumnGrid {
+        let grid = UKProfileColumnGrid(columns: .readablePair, spacing: UKProfileMetrics.sectionSpacing)
+        grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
+        grid.cellFits = body.cardFits
+        grid.setCells(body.cards)
+        profileCardGrid = grid
+        let staggered = (layout.widthClass == .regular ? body.header + [grid] : body.header + body.cards) + body.footer
+        setSections(body.header + [grid] + body.footer, fadeIn: fadeIn, staggeredSections: staggered)
+        return grid
     }
 
     /// Replaces the scrolling column with a full-page state (loading, empty, error).
@@ -238,11 +284,17 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     // MARK: Scroll reflow
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
-        UKScrollReflowStack.position(
-            in: scrollView,
-            sections: column.arrangedSubviews.enumerated().map {
-                ($0.element.accessibilityIdentifier ?? "profile-section:\($0.offset)", $0.element)
+        let sections = column.arrangedSubviews.enumerated().flatMap { offset, view -> [(String, UIView)] in
+            if view === profileCardGrid, let grid = profileCardGrid {
+                return grid.cellViews.enumerated().map {
+                    ($0.element.accessibilityIdentifier ?? "profile-card:\($0.offset)", $0.element)
+                }
             }
+            return [(view.accessibilityIdentifier ?? "profile-section:\(offset)", view)]
+        }
+        return UKScrollReflowStack.position(
+            in: scrollView,
+            sections: sections
         )
     }
 
