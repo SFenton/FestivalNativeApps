@@ -113,6 +113,10 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         } else if self == .bandDetail {
             guard scroll.superview === controller.viewIfLoaded else { return false }
         } else if !(scroll is UICollectionView) { return false }
+        if self == .songsFilter || self == .songsSort
+            || self == .suggestionsFilter || self == .songsFilterSub {
+            return true
+        }
         if let overview = controller as? UKLeaderboardsViewController { return overview.ukHasRankedOverviewContent }
         if let rankings = controller as? UKFullRankingsViewController { return rankings.ukDisplaysRankedRows(in: scroll) }
         if let board = controller as? UKSongBoardViewController { return board.ukDisplaysBoardRows(in: scroll) }

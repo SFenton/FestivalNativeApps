@@ -190,6 +190,11 @@ struct UKObservedPageDragTests {
             row.accessibilityIdentifier = proof
             #expect(page.hasProof(scroll, in: controller))
         }
+        row.removeFromSuperview()
+        scroll.accessibilityIdentifier = "fst.songs.filter.form"
+        #expect(UKObservedScrollPage.songsFilter.hasProof(
+            scroll, in: controller, requireScrollable: true
+        ))
         scroll.contentSize = CGSize(width: 320, height: 500)
         scroll.accessibilityIdentifier = "fst.songs.sort.form"
         row.accessibilityIdentifier = "fst.songs.sort.mode"
