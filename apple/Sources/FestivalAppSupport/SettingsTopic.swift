@@ -65,8 +65,8 @@ package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendab
         }
     }
 
-    /// The chevron row's description. The open page shows its section's own description
-    /// above the card.
+    /// The chevron row's description and accessibility hint. The open page shows only
+    /// its pane title and any page-specific note.
     package var subtitle: String {
         switch self {
         case .appSettings: "General Festival Score Tracker app settings."

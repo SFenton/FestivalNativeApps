@@ -112,7 +112,7 @@ final class UKSettingsServiceInfoSection: UIView {
         self.session = session
         self.titled = titled
         model = SettingsServiceInfoModel()
-        card = UKSettingsSection(ServiceInfoText.title, subtitle: ServiceInfoText.hint, titled: titled)
+        card = UKSettingsSection(ServiceInfoText.title, titled: titled)
         let value = UIStackView(arrangedSubviews: [stateLabel, spinner])
         value.axis = .horizontal
         value.spacing = 8

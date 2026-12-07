@@ -28,8 +28,10 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = UKLabel(title, style: .headline).asHeader()
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.accessibilityIdentifier = identifier
         let subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
+        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         subtitleLabel.isHidden = subtitle == nil
         let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         stack.axis = .vertical

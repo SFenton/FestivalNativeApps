@@ -44,6 +44,7 @@ import UIKit
 ///   frame) to an absolute host path (`none` when clean). For bisecting an audit
 ///   finding without the full audit journey; it never fails the drive.
 /// - `rotate:<portrait|portraitUpsideDown|landscapeLeft|landscapeRight|faceUp|faceDown>`.
+/// - `hinge:<radians>` — set the iOS 27.3 Duo hinge angle and wait for the pose to settle.
 /// - `home[:<icon label>]` — press Home; with a label, page the Home Screen until an
 ///   icon with that label is on screen (Home Screen captures of the just-installed app).
 /// - `resize:<fraction>` — iPad windowed multitasking: drag the app window's resize
@@ -120,6 +121,7 @@ enum DriverStep {
     case key(String, XCUIElement.KeyModifierFlags)
     case host(String)
     case duoWindow(String)
+    case hinge(Double)
 
     /// A cardinal swipe direction.
     enum Direction: String {
@@ -279,6 +281,9 @@ enum DriverStep {
                 throw ParseError.malformed(raw)
             }
             return .duoWindow(arg)
+        case "hinge":
+            guard let radians = Double(arg) else { throw ParseError.malformed(raw) }
+            return .hinge(radians)
         default:
             throw ParseError.unknownVerb(verb)
         }
@@ -622,6 +627,14 @@ final class DriverTests: XCTestCase {
             try HostBridge.run(command)
         case let .duoWindow(window):
             DuoWindowSwitch.post(window)
+        case let .hinge(radians):
+            if #available(iOS 27.3, *) {
+                guard let hinge = XCUIDevice.shared.hinge else {
+                    throw DriverError.elementNotFound("XCUIHinge")
+                }
+                hinge.angle = radians
+                Thread.sleep(forTimeInterval: 1)
+            }
         case .closeWindow:
             guard WindowResize.closeFrontWindow(app) else { throw DriverError.elementNotFound("Close-button") }
         case let .appLaunch(bundle):

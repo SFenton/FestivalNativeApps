@@ -268,7 +268,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     private func appSettings() -> UIView {
         let topic = SettingsTopic.appSettings
-        let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+        let section = UKSettingsSection(topic.rowTitle, titled: false)
         var rows: [UIView] = []
         rows.append(toggle(
             "Show Instrument Icons",
@@ -295,7 +295,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     private func leaderboardSettings() -> UIView {
         let topic = SettingsTopic.leaderboard
-        let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+        let section = UKSettingsSection(topic.rowTitle, titled: false)
         section.setRows([toggle(
             "Enable Experimental Leaderboard Ranks",
             detail: "Enable this to see more ranking mechanisms in the Leaderboards page.",
@@ -480,7 +480,8 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     private func accessibilityCard(titled: Bool) -> UIView {
         let section = UKSettingsSection(
-            "Accessibility", subtitle: SettingsCopy.accessibilitySubtitle(systemSettingsName: SettingsCopy.deviceSettingsName),
+            "Accessibility",
+            note: SettingsCopy.accessibilitySubtitle(systemSettingsName: SettingsCopy.deviceSettingsName),
             titled: titled
         )
         section.setRows([
@@ -496,9 +497,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     }
 
     private func itemShopCard(titled: Bool) -> UIView {
-        let section = UKSettingsSection(
-            "Item Shop", subtitle: "Control how Item Shop availability is displayed.", titled: titled
-        )
+        let section = UKSettingsSection("Item Shop", titled: titled)
         let highlights = toggle(
             "Highlight Shop Items", key: "fst.settings.disableShopHighlighting", default: false, inverted: true,
             identifier: "fst.settings.shop-highlights"
@@ -521,9 +520,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     ]
 
     private func instrumentsCard(titled: Bool) -> UIView {
-        let section = UKSettingsSection(
-            "Show Instruments", subtitle: "Choose which instruments to display throughout the app.", titled: titled
-        )
+        let section = UKSettingsSection("Show Instruments", titled: titled)
         var rows: [UKSettingsToggleRow] = []
         for instrument in Instrument.allCases {
             let key = Self.instrumentKeys[instrument] ?? "fst.settings.show\(instrument.rawValue)"
@@ -553,7 +550,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         let player = hasPlayer
         let section = UKSettingsSection(
             "Show Instrument Metadata",
-            subtitle: SettingsCopy.metadataSubtitle(
+            note: SettingsCopy.metadataSubtitle(
                 hasPlayer: player, showInstrumentIcons: UKSettings.bool("fst.settings.showInstrumentIcons", default: true)
             ),
             titled: titled
@@ -575,10 +572,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
     // MARK: Version
 
     private func versionCard(titled: Bool) -> UIView {
-        let section = UKSettingsSection(
-            "Festival Score Tracker Version",
-            subtitle: "Festival Score Tracker information to help with debugging.", titled: titled
-        )
+        let section = UKSettingsSection("Festival Score Tracker Version", titled: titled)
         let info = Bundle.main.infoDictionary
         let app = UKSettingsValueRow(
             "App Version", value: AppBuildInfo.versionText(info), spokenValue: AppBuildInfo.spokenVersionText(info),
@@ -668,13 +662,13 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         case .appSettings:
             return appSettings()
         case .scoreAndPath:
-            let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+            let section = UKSettingsSection(topic.rowTitle, titled: false)
             section.setRows(pathRows() + invalidScoreRows())
             return section
         case .leaderboard:
             return leaderboardSettings()
         case .songRowOrder:
-            let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+            let section = UKSettingsSection(topic.rowTitle, titled: false)
             let host = UIView()
             host.translatesAutoresizingMaskIntoConstraints = false
             var built: Bool?
@@ -699,7 +693,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             section.setRows([host])
             return section
         case .paths:
-            let section = UKSettingsSection(topic.rowTitle, subtitle: topic.subtitle, titled: false)
+            let section = UKSettingsSection(topic.rowTitle, titled: false)
             section.setRows(pathRows())
             return section
         case .accessibility: return accessibilityCard(titled: false)

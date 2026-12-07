@@ -604,6 +604,42 @@ struct UIKitLayoutReuseTests {
         #expect(harness.detailControllerWasReleased)
     }
 
+    @Test("Folding an unfolded detail clears the stale inset on the revealed root")
+    func foldAfterUnfoldedDetailClearsStaleInsetOnRevealedRoot() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.openRootDetail()
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == -71)
+
+        harness.foldUnfolded()
+        harness.pop()
+        try await Task.sleep(for: .milliseconds(450))
+
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == 0)
+        #expect(abs(harness.pageSafeAreaInsets(at: 0, pane: .leading).right - 84) < 0.5)
+    }
+
+    @Test("Every page in a split pane shares its divider correction")
+    func everyPageInPaneGetsCorrection() async throws {
+        let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
+        let window = harness.mount(size: CGSize(width: 951, height: 669))
+        defer { harness.unmount(window) }
+        harness.pushList()
+        harness.openListDetail()
+        try await Task.sleep(for: .milliseconds(450))
+
+        let correction = harness.pageAdditionalInsets(at: 1, pane: .leading).right
+        var stale = harness.pageAdditionalInsets(at: 0, pane: .leading)
+        stale.right = -71
+        harness.setPageAdditionalInsets(stale, at: 0, pane: .leading)
+        harness.refreshPageSafeAreas()
+
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == correction)
+        #expect(harness.pageAdditionalInsets(at: 1, pane: .leading).right == correction)
+    }
+
     @Test("A vertical-bar split keeps one rail Back and restores native Back on close")
     func pushedListSplitRestoresNativeBackAndReleasesDetail() async throws {
         let harness = UKSectionStackLifecycleHarness(.unfoldedPushedList)
