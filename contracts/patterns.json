@@ -123,8 +123,20 @@
             "symbol": "UKPinnedHeaderEdgeFade"
           },
           {
-            "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
-            "symbol": "UKModalPinnedRows"
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeCollectionView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeScrollView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedFadeStack"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
@@ -212,6 +224,36 @@
             "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift"
           ],
           "message": "Configure system scroll-edge effects only in the canonical page or modal helper (scroll-edge R1, R6)."
+        },
+        {
+          "id": "apple-uikit-layer-mask",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\.layer\\.mask\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift"
+          ],
+          "debt": [],
+          "message": "Draw UIKit fades through UKEdgeFadeMask/UKPinnedHeaderEdgeFade (UKPinnedRowFade for pinned edges); no ad-hoc layer masks."
+        },
+        {
+          "id": "apple-uikit-sheet-row-fade",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "var ukModalScrollView\\s*:",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKWhatsNew.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFeedback.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsPages.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsSupport.swift",
+            "apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKPageToolMenu.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKDesignGalleryViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongPathsViewController.swift"
+          ],
+          "debt": [],
+          "message": "New sheet scroll: fade rows with UKPinnedRowFade/UKPinnedFadeStack (scroll-edge S5.3) or add a documented exemption."
         },
         {
           "id": "apple-board-chrome",
@@ -591,6 +633,10 @@
             "symbol": "UKModalSectionHeader"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
             "symbol": "UKPinnedSectionHeaderView"
           },
@@ -667,6 +713,20 @@
           ],
           "debt": [],
           "message": "Rivals sticky headings use the shared UKPinnedSectionHeaderView; UKRivalsSectionLayoutTests owns its accessible-heading guard (section-headers R7, R6.5)."
+        },
+        {
+          "id": "apple-uikit-pinned-fade-engine",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "pinToVisibleBounds\\s*=\\s*true|UKSongsSectionBar\\.pin\\(|UKModalSectionHeader\\.pin\\b",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift"
+          ],
+          "debt": [],
+          "message": "A list that pins section headings must fade rows with UKPinnedRowFade (or Songs' approved edge) and be listed here."
         },
         {
           "id": "android-sticky-header",
@@ -1653,8 +1713,12 @@
             "symbol": "UKModalSectionHeader"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
-            "symbol": "UKModalPinnedRows"
+            "symbol": "rowContentInset"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKModalList.swift",
@@ -5751,7 +5815,7 @@
       "title": "Rival rows",
       "status": "current",
       "doc": ".agents/patterns/rival-rows.md",
-      "summary": "Rows inside Rivals cards: the hub's rival rows and the song comparison rows on Rival Detail, Rivalry and the Duo category cards. One row component per kind on every surface, one shared red/green status capsule with text (readable red text), album art leading every song row through the shared ArtworkTile (art vertically centred alone, above the instrument icon when both, owner #558), one spoken element per row that names who leads, and pills that stack and wrap at accessibility sizes. Apple, Android and Windows song rows show '#rank Name' pills for both sides, the leader green and the trailer red, with a rank-delta badge and no scores (agent decisions #558, #603, owner may override). Each rival list is one card of rows with hairlines, never a card per row (R6, owner #603): the hub and Compete rivals cards with View All inside, each Rival Detail category, and All Rivals and Rivalry (Android lazy card segments, Windows grouped ListView slices).",
+      "summary": "Rows inside Rivals cards: the hub's rival rows and the song comparison rows on Rival Detail, Rivalry and the Duo category cards. One row component per kind on every surface, one shared red/green status capsule with text (readable red text), album art leading every song row through the shared ArtworkTile (art vertically centred alone, above the instrument icon when both, owner #558), one spoken element per row that names who leads, and pills that stack and wrap at accessibility sizes. Apple, Android and Windows song rows show '#rank Name' pills for both sides, the leader green and the trailer red, with a rank-delta badge and no scores (agent decisions #558, #603, owner may override). Each rival list is one card of rows with hairlines, never a card per row (R6, owner #603): the hub and Compete rivals cards with View All inside, each Rival Detail category, and All Rivals and Rivalry (Android lazy card segments, Windows grouped ListView slices). UIKit hub cards fade under their pinned Song/Instrument/Leaderboard headings through UKPinnedRowFade with section-relative landing depth and the shared covered-card accessibility policy.",
       "keywords": [
         "rival",
         "rivals",
@@ -5798,6 +5862,14 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
             "symbol": "RivalStatusText"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift",
+            "symbol": "UKPinnedRowFade"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "symbol": "UKRivalsSectionCell"
           }
         ],
         "android": [
