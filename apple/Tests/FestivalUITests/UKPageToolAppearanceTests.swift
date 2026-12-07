@@ -7,6 +7,21 @@ import UIKit
 @MainActor
 @Suite("UIKit page-tool appearance", .serialized)
 struct UKPageToolAppearanceTests {
+    @Test("Row metrics share Search only on a vertical bar")
+    func rowStyle() {
+        let vertical = UKPageToolAppearance.rowStyle(for: .verticalBar(.trailing))
+        #expect(vertical.metrics.controlHeight == 48)
+        #expect(vertical.metrics.spacing == 8)
+        #expect(vertical.metrics.sharesSearchRow)
+        #expect(vertical.surface == .bottomRow)
+
+        let horizontal = UKPageToolAppearance.rowStyle(for: .tabBar)
+        #expect(horizontal.metrics.controlHeight == 44)
+        #expect(horizontal.metrics.spacing == 10)
+        #expect(!horizontal.metrics.sharesSearchRow)
+        #expect(horizontal.surface == .floating)
+    }
+
     @Test("Default bar tools are neutral and non-default tools are prominent")
     func barState() {
         let item = UIBarButtonItem()
@@ -55,6 +70,38 @@ struct UKPageToolAppearanceTests {
         #expect(configuration.baseBackgroundColor == UKAccentText.prominentFill)
         #expect(configuration.background.strokeWidth == 1)
         #expect(configuration.background.strokeColor == BrandUIColors.borderSubtle)
+    }
+
+    @Test("Disabled tools use the shared disabled foreground")
+    func disabledConfiguration() {
+        let configuration = UKPageToolAppearance.configuration(
+            active: false, surface: .floating, title: nil,
+            image: UIImage(systemName: PageToolSymbols.filter),
+            symbolConfiguration: nil, traits: UITraitCollection(), enabled: false
+        )
+        #expect(configuration.baseForegroundColor == BrandUIColors.textDisabled)
+    }
+
+    @Test("The non-interactive plate follows opaque accessibility settings")
+    func plateAccessibilityFallback() {
+        let key = "fst.accessibility.lessTransparency"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        UserDefaults.standard.set(true, forKey: key)
+        let plate = UKPageToolPlate(surface: .floating)
+        #expect(!plate.isUserInteractionEnabled)
+        #expect(!plate.isAccessibilityElement)
+        #expect(plate.accessibilityElementsHidden)
+        #expect(plate.configuration?.baseBackgroundColor == BrandUIColors.cardBackground)
+        #expect(plate.configuration?.background.strokeColor == BrandUIColors.borderSubtle)
+        #expect(plate.configuration?.background.strokeWidth == 1)
     }
 
     @Test("A floating tool updates active state without replacing its button")
