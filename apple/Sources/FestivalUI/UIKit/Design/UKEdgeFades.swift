@@ -156,6 +156,8 @@ final class UKEdgeFadeMask {
 /// Rows scrolling under a pinned section title or large-title bar fade in below its
 /// bottom edge (``PinnedHeaderFadeMask``): clear above `edge`, a linear ramp as deep as
 /// the scroll offset (up to ``PinnedHeaderEdgeFade/height``) below it, opaque after.
+/// Per-row consumers are driven by ``UKPinnedRowFade``; never drive a container mask from
+/// scroll offset (scroll-edge, 2026-11-25).
 @MainActor
 final class UKPinnedHeaderEdgeFade {
     private let mask: UKEdgeFadeMask

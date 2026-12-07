@@ -19,7 +19,7 @@ final class UKNotificationsViewController:
     private let session: FestivalSession
     private let openRoute: (AppRoute, UIViewController) -> Void
     private var center: NotificationsCenter { session.notificationsCenter }
-    private var collection: UKModalCollectionView!
+    private var collection: UKPinnedFadeCollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, String>!
     private var stateView: UIView?
     private let observations = UKObservationBag()
@@ -91,7 +91,7 @@ final class UKNotificationsViewController:
                 .forEach(UKModalSectionHeader.pin)
             return layoutSection
         }
-        collection = UKModalCollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = UKPinnedFadeCollectionView(frame: .zero, collectionViewLayout: layout)
         collection.didLayOutRows = { [weak self] in
             self?.collection.ukScrollReflowLayoutDidFinish()
             self?.updatePinnedRows()
@@ -308,7 +308,7 @@ final class UKNotificationsViewController:
 
     private func updatePinnedRows() {
         guard !collection.isHidden else { return }
-        UKModalPinnedRows.update(in: collection)
+        UKPinnedRowFade.update(in: collection)
     }
 
     private func show(_ state: UIView) {
@@ -365,7 +365,7 @@ final class UKNotificationsViewController:
 /// with bold runs, flag chips, and the trailing unread dot / chevron column. The row reads as
 /// one element, "title. message", followed by the flag labels.
 @MainActor
-final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedRow {
+final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFadeRow {
     private enum Layout {
         static let horizontalInset: CGFloat = 16
         static let verticalInset: CGFloat = 21 // SwiftUI row padding (6) plus the plain List's inset (15).

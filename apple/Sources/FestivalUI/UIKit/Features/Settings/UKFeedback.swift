@@ -26,9 +26,11 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let session: FestivalSession
     private let onSent: (FeedbackSentNotice) -> Void
     private let model: FeedbackFormModel
-    private let scroll = UIScrollView()
+    private let scroll = UKPinnedFadeScrollView()
     private let column = UIStackView()
     private var contentLayout: UKFormContentLayout?
+    private var rowFade: UKPinnedFadeStack?
+    private var fadeObserver: UKAccessibilityObserver?
     private let formHolder = UIView()
     private let formPanes = UKHingeColumnsView()
     private var library: UKFeedbackPhotoLibrary?
@@ -167,6 +169,9 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         column.axis = .vertical
         column.spacing = 28
         contentLayout = UKFormContentLayout(column, in: scroll, bottom: 40, maximumWidth: UKSettingsScrollPage.columnWidth)
+        rowFade = UKPinnedFadeStack(container: column, in: scroll)
+        scroll.didLayOutRows = { [weak self] in self?.rowFade?.update() }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         buildForm()
         buildStatus()
         installMediaDrop()
@@ -184,6 +189,7 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         if formPanes.showsTrailingContent, photoLibraryPlacement == .presented { showLibrary(false) }
         formPanes.setNeedsLayout()
         if mediaHint.text != mediaDetail { mediaHint.text = mediaDetail }
+        rowFade?.update()
         if UKSettingsScrollPage.remeasureLabels(in: scroll) { scroll.setNeedsLayout() }
     }
 

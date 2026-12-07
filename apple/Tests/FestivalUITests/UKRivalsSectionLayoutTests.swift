@@ -77,6 +77,63 @@ struct UKRivalsSectionLayoutTests {
         }
     }
 
+    @Test("Cards fade under their pinned heading without masking a fresh landing")
+    func cardsFadeUnderPinnedHeading() {
+        let harness = UKRivalsCollectionHarness()
+        let section = UKRivalsHubSection.instrument
+        let path = IndexPath(item: 0, section: section.rawValue)
+        let maximum = Int((
+            harness.collection.contentSize.height
+                - harness.collection.bounds.height
+        ).rounded())
+        var sawPinnedHeading = false
+        var sawGradient = false
+        for value in stride(from: 0, through: maximum, by: 10) {
+            harness.collection.setContentOffset(
+                CGPoint(x: 0, y: value), animated: false
+            )
+            harness.collection.layoutIfNeeded()
+            let pinLine = harness.collection.bounds.minY
+                + harness.collection.adjustedContentInset.top
+            if let heading = harness.collection.supplementaryView(
+                forElementKind: UKPinnedSectionHeaderView.kind, at: path
+            ) {
+                let frame = heading.convert(heading.bounds, to: harness.collection)
+                sawPinnedHeading = sawPinnedHeading
+                    || abs(frame.minY - pinLine) <= 1
+            }
+            sawGradient = sawGradient || harness.collection.visibleCells.contains {
+                $0.contentView.layer.mask is CAGradientLayer
+            }
+            if sawPinnedHeading && sawGradient { break }
+        }
+        #expect(sawPinnedHeading)
+        #expect(sawGradient)
+    }
+
+    @Test("A covered Rivals card leaves the accessibility tree and resets on reuse")
+    func coveredCardIsHiddenFromAccessibilityAndReuseClearsIt() {
+        let cell = UKRivalsSectionCell(
+            frame: CGRect(x: 0, y: 0, width: 360, height: 180)
+        )
+        let hosted = UIView(frame: cell.contentView.bounds)
+        cell.host(hosted)
+        cell.layoutIfNeeded()
+        cell.updateFade(
+            frame: CGRect(x: 0, y: -140, width: 360, height: 180),
+            edge: 50, visibleTop: -100, fadeDepth: 40
+        )
+        #expect(cell.hiddenInCut)
+        #expect(cell.accessibilityElementsHidden)
+        #expect(!cell.isUserInteractionEnabled)
+
+        cell.prepareForReuse()
+        #expect(!cell.hiddenInCut)
+        #expect(!cell.accessibilityElementsHidden)
+        #expect(cell.isUserInteractionEnabled)
+        #expect(cell.contentView.layer.mask == nil)
+    }
+
     @Test("Quick Links reaches an offscreen collection section")
     func quickLinksReachesOffscreenSection() async throws {
         let harness = UKRivalsCollectionHarness()
@@ -130,17 +187,26 @@ struct UKRivalsSectionLayoutTests {
 private final class UKRivalsCollectionHarness {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 420))
     let controller = UIViewController()
-    let collection: UICollectionView
+    let collection: UKPinnedFadeCollectionView
     let dataSource: UICollectionViewDiffableDataSource<
         UKRivalsHubSection, UKRivalsHubItem
     >
     let sections: [UKRivalsHubSection: [UIView]]
 
     init() {
-        collection = UICollectionView(
+        let collection = UKPinnedFadeCollectionView(
             frame: window.bounds,
             collectionViewLayout: UKRivalsViewController.makeCollectionLayout()
         )
+        collection.didLayOutRows = { [weak collection] in
+            guard let collection else { return }
+            UKPinnedRowFade.update(
+                in: collection,
+                headingKind: UKPinnedSectionHeaderView.kind,
+                depthAnchor: .pinnedSection(contentGap: 12)
+            )
+        }
+        self.collection = collection
         let retainedSections = Dictionary(
             uniqueKeysWithValues: UKRivalsHubSection.allCases.map { section in
                 let counts = [4, 8, 6]

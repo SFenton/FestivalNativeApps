@@ -64,9 +64,10 @@ struct UKRivalsHubItem: Hashable {
 }
 
 /// One self-sizing collection item that retains a hub section's card.
-final class UKRivalsSectionCell: UKSelfSizingCell {
+final class UKRivalsSectionCell: UKSelfSizingCell, UKPinnedFadeRow {
     private var hosted: UIView?
-    private var clippedTop: CGFloat = 0
+    private lazy var edgeFade = UKPinnedHeaderEdgeFade(maskedView: contentView)
+    private(set) var hiddenInCut = false
 
     /// Hosts the section's retained card container.
     func host(_ view: UIView) {
@@ -97,45 +98,35 @@ final class UKRivalsSectionCell: UKSelfSizingCell {
         return attributes
     }
 
-    /// Clips content before the live pinned heading's bottom edge.
-    func clipContentAbove(_ y: CGFloat) {
-        let next = min(bounds.height, max(0, y))
-        guard abs(next - clippedTop) > 0.5
-            || (next > 0) != (contentView.layer.mask != nil) else { return }
-        clippedTop = next
-        guard next > 0 else {
-            contentView.layer.mask = nil
-            return
-        }
-        let mask = CAShapeLayer()
-        mask.frame = contentView.bounds
-        mask.fillColor = UIColor.white.cgColor
-        mask.path = CGPath(
-            rect: CGRect(
-                x: 0, y: next,
-                width: contentView.bounds.width,
-                height: max(0, contentView.bounds.height - next)
-            ),
-            transform: nil
-        )
-        contentView.layer.mask = mask
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        let clipped = clippedTop
-        clippedTop = -1
-        contentView.layer.mask = nil
-        clipContentAbove(clipped)
+        edgeFade.layout()
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         if hosted?.superview === contentView { hosted?.removeFromSuperview() }
         hosted = nil
-        clippedTop = 0
-        contentView.layer.mask = nil
+        edgeFade.updateRow(top: 0, edge: nil, depth: 0)
+        hiddenInCut = false
+        accessibilityElementsHidden = false
+        isUserInteractionEnabled = true
     }
+
+    /// Fades the complete card and hides it from VoiceOver only while wholly covered.
+    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat) {
+        edgeFade.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
+        hiddenInCut = PinnedHeaderEdgeFade.hiddenInCut(
+            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        )
+        accessibilityElementsHidden = hiddenInCut
+        isUserInteractionEnabled = !hiddenInCut
+    }
+
+    #if DEBUG
+    /// Core Animation writes issued by this card's pinned-heading fade.
+    var debugSectionFadeLayerWriteCount: Int { edgeFade.debugLayerWriteCount }
+    #endif
 }
 
 // MARK: - Rivals hub
@@ -162,6 +153,7 @@ final class UKRivalsViewController:
     private var dataSource: UICollectionViewDiffableDataSource<
         UKRivalsHubSection, UKRivalsHubItem
     >?
+    private var fadeObserver: UKAccessibilityObserver?
     private var collectionView: UICollectionView { scrollView as! UICollectionView }
 
     private struct SettingsSnapshot: Hashable {
@@ -170,7 +162,7 @@ final class UKRivalsViewController:
     }
 
     override init(context: UKContext) {
-        let collection = UICollectionView(
+        let collection = UKPinnedFadeCollectionView(
             frame: .zero, collectionViewLayout: Self.makeCollectionLayout()
         )
         super.init(context: context, scrollView: collection)
@@ -251,6 +243,10 @@ final class UKRivalsViewController:
     private static let sectionTopInset: CGFloat = 12
 
     private func configureCollection() {
+        (collectionView as? UKPinnedFadeCollectionView)?.didLayOutRows = { [weak self] in
+            self?.updateRowFade()
+        }
+        fadeObserver = UKAccessibilityObserver { [weak self] in self?.updateRowFade() }
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.ukScrollsOnlyWhenOverflowing()
@@ -404,11 +400,6 @@ final class UKRivalsViewController:
         )
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        updatePinnedSectionClips()
-    }
-
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         guard revealed, let key else { return }
@@ -483,7 +474,7 @@ final class UKRivalsViewController:
         dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
             guard let self else { return }
             self.collectionView.layoutIfNeeded()
-            self.updatePinnedSectionClips()
+            self.updateRowFade()
             self.preparing = false
             gate.update(key: key, isLoading: false)
         }
@@ -669,29 +660,17 @@ final class UKRivalsViewController:
         }
         dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
             self?.collectionView.layoutIfNeeded()
-            self?.updatePinnedSectionClips()
+            self?.updateRowFade()
         }
     }
 
-    private func updatePinnedSectionClips() {
+    private func updateRowFade() {
         guard !collectionView.bounds.isEmpty else { return }
-        for indexPath in collectionView.indexPathsForVisibleItems {
-            guard let cell = collectionView.cellForItem(at: indexPath) as? UKRivalsSectionCell
-            else { continue }
-            let header = collectionView.supplementaryView(
-                forElementKind: UKPinnedSectionHeaderView.kind,
-                at: IndexPath(item: 0, section: indexPath.section)
-            )
-            let cutoff = header.map {
-                $0.convert($0.bounds, to: cell.contentView).maxY
-            } ?? 0
-            cell.clipContentAbove(cutoff)
-        }
-    }
-
-    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        super.scrollViewDidScroll(scrollView)
-        if scrollView === collectionView { updatePinnedSectionClips() }
+        UKPinnedRowFade.update(
+            in: collectionView,
+            headingKind: UKPinnedSectionHeaderView.kind,
+            depthAnchor: .pinnedSection(contentGap: Self.sectionTopInset)
+        )
     }
 
     // MARK: Cards

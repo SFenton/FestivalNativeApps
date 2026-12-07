@@ -197,6 +197,8 @@ final class UKFindRivalViewController: UKFormViewController, UITextFieldDelegate
         resultsGroup.setRows(results.map(resultRow))
         stateHost.isHidden = true
         resultsGroup.isHidden = false
+        scroll.layoutIfNeeded()
+        updateRowFade()
     }
 
     private func resultRow(_ player: PlayerSearchResult) -> UIView {
@@ -246,6 +248,8 @@ final class UKFindRivalViewController: UKFormViewController, UITextFieldDelegate
         ])
         stateHost.isHidden = false
         resultsGroup.isHidden = true
+        scroll.layoutIfNeeded()
+        updateRowFade()
     }
 
     private static func centred(_ view: UIView, vertical: CGFloat) -> UIView {
