@@ -4715,6 +4715,10 @@
             "symbol": "UKHinge"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "rowGroup"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKScrollReflowCoordinator.swift",
             "symbol": "UKScrollReflowCoordinator"
           },
@@ -4741,6 +4745,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
             "symbol": "UKProfileColumnGrid"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "symbol": "setProfileBody"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Profile/PlayerStatGrid.swift",
@@ -4802,7 +4810,10 @@
           "suggestions",
           "songs",
           "song-detail",
-          "compete"
+          "compete",
+          "band-detail",
+          "player-bands",
+          "bands"
         ]
       },
       "guards": [
@@ -4893,6 +4904,14 @@
             "symbol": "UKProfileColumnGrid"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "symbol": "setProfileBody"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "rowGroup"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Mac/MacRootView.swift",
             "symbol": "searchSheetSize"
           },
@@ -4979,7 +4998,9 @@
           "song-leaderboard",
           "band-rankings",
           "song-band-leaderboard",
-          "shop"
+          "shop",
+          "band-detail",
+          "player-bands"
         ]
       },
       "guards": [
@@ -4992,6 +5013,17 @@
           ],
           "debt": [],
           "message": "Wide UIKit boards use UKBoardView.rowsAreCards; UKBoardMaterialTests and WideBoardColumnsJourneyTests keep each row-major pair as individual cards."
+        },
+        {
+          "id": "apple-profile-pair-scaffold",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKProfileColumnGrid\\(\\s*columns:\\s*\\.readablePair",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfilePage.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift"
+          ],
+          "debt": [],
+          "message": "Profile-family pages pair cards only through UKProfileScrollViewController.setProfileBody so Profile, Statistics and Band Detail share one layout owner (wide-columns R10, S8); the Bands preview nests its own pair inside the footer."
         }
       ],
       "supersedes": [],
