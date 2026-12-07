@@ -2979,6 +2979,10 @@
             "symbol": "UKSectionStack"
           },
           {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKPageSafeAreaPolicy.swift",
+            "symbol": "UKPageSafeAreaPolicy"
+          },
+          {
             "path": "apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift",
             "symbol": "DualSourceLayout"
           },
@@ -5168,6 +5172,16 @@
           ],
           "debt": [],
           "message": "UIKit split chrome and panes go through the one UKSectionStack/FentonCoverSplitViewController host; never add a parallel split container (split-panes R4, R8)."
+        },
+        {
+          "id": "apple-page-safe-area-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "additionalSafeAreaInsets(\\.(left|right))?\\s*=",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift"
+          ],
+          "debt": [],
+          "message": "Horizontal page safe areas (Duo rail, divider) are owned by UKSectionStack; read safeAreaLayoutGuide instead."
         },
         {
           "id": "android-vertical-divider",
