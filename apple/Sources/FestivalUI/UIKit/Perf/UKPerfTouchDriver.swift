@@ -1837,6 +1837,11 @@ enum UKPerfTouchTrace {
     }
 
     @MainActor
+    static func suggestionsLoadMoreFooter() {
+        os_signpost(.event, log: log, name: "PerfSuggestionsLoadMoreFooter")
+    }
+
+    @MainActor
     static func rangeWaitSatisfied(
         index: Int,
         waitedMilliseconds: Int,

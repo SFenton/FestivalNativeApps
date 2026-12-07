@@ -74,6 +74,77 @@ final class SuggestionsAccessibilityJourneyTests: XCTestCase {
         )
     }
 
+    /// The delayed load-more footer is one named busy indicator, follows the final row,
+    /// stays centred at AX5 and keeps its minimum hold under Reduce Motion.
+    @MainActor
+    func testLoadMoreFooterIsAccessibleAtDefaultSizeAndAX5() throws {
+        try requireFixture()
+        for (category, name) in [(Self.standard, "default"),
+                                (Self.largest, "ax5-reduce-motion")] {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": Self.origin,
+                "FST_DEBUG_PROFILE": "fixture-suggestions-dense:Dense Suggestions",
+                "FST_DEBUG_TAB": "suggestions",
+                "FST_DEBUG_SUGGESTIONS_BATCH_DELAY_MS": "30000",
+                "FST_DEBUG_SUGGESTIONS_FORCE_BOUNDARY": "1",
+            ])
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
+            if category == Self.largest {
+                app.launchArguments += ["-fst.accessibility.reduceMotion", "YES"]
+            }
+            app.launch()
+            defer { app.terminate() }
+
+            let list = app.descendants(matching: .any)
+                .matching(identifier: "fst.suggestions.list").firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(20)))
+            let indicator = app.activityIndicators["fst.suggestions.loading-more"]
+            XCTAssertTrue(indicator.waitForExistence(timeout: FestivalApp.budget(20)))
+            XCTAssertEqual(indicator.label, "Loading more suggestions")
+            XCTAssertGreaterThanOrEqual(indicator.frame.width, 35.5)
+            XCTAssertGreaterThanOrEqual(indicator.frame.height, 35.5)
+            XCTAssertEqual(indicator.frame.width, indicator.frame.height, accuracy: 0.5)
+            XCTAssertEqual(
+                indicator.frame.midX,
+                list.frame.intersection(app.windows.firstMatch.frame).midX,
+                accuracy: 1
+            )
+
+            let ordered = try FestivalApp.snapshotNodes(in: app) {
+                $0.identifier == "fst.suggestions.loading-more"
+                    || $0.identifier.hasPrefix(Self.rowPrefix)
+            }
+            let indicatorIndex = try XCTUnwrap(
+                ordered.firstIndex { $0.identifier == "fst.suggestions.loading-more" }
+            )
+            let rows = ordered[..<indicatorIndex].filter {
+                $0.identifier.hasPrefix(Self.rowPrefix)
+            }
+            XCTAssertFalse(rows.isEmpty, "\(name): no row reads before the footer indicator")
+            XCTAssertTrue(rows.allSatisfy {
+                $0.frame.maxY <= indicator.frame.minY + 1
+            }, "\(name): the busy indicator is not after the visible rows")
+
+            if category == Self.largest {
+                Thread.sleep(forTimeInterval: 0.25)
+                XCTAssertTrue(indicator.exists, "\(name): Reduce Motion shortened the 400 ms hold")
+            }
+
+            var failures: [String] = []
+            try app.performAccessibilityAudit(
+                for: [.dynamicType, .contrast, .hitRegion, .elementDetection]
+            ) { issue in
+                if issue.element?.identifier == "fst.suggestions.loading-more"
+                    || issue.element?.frame.intersects(indicator.frame) == true {
+                    failures.append(issue.compactDescription)
+                }
+                return true
+            }
+            XCTAssertEqual(failures, [], "\(name): footer accessibility audit")
+            SongsUITestSupport.record(app, name: "suggestions-load-more-accessibility-\(name)")
+        }
+    }
+
     // MARK: - One size
 
     /// Launch at a text size, put the first row on its cached-cover path and check it.

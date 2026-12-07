@@ -2441,7 +2441,10 @@
         "expand",
         "collapse",
         "expander",
-        "disclosure"
+        "disclosure",
+        "load more",
+        "infinite scroll",
+        "pagination footer"
       ],
       "web": [
         {
@@ -2562,6 +2565,14 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
             "symbol": "UKArcView"
+          },
+          {
+            "path": "apple/Sources/FestivalCore/LoadMoreFooterTransition.swift",
+            "symbol": "LoadMoreFooterTransition"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift",
+            "symbol": "UKLoadMoreFooter"
           }
         ],
         "android": [
@@ -2725,6 +2736,14 @@
           "allow": [],
           "debt": [],
           "message": "Artwork tiles use one prebuilt UKArcView and toggle visibility; do not create a system activity indicator per load (load-transition R16)."
+        },
+        {
+          "id": "apple-load-more-footer",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKLoadingView\\([^)]*\"Loading more",
+          "allow": [],
+          "debt": [],
+          "message": "Paginated UIKit lists show loading-more through UKLoadMoreFooter (load-transition R17); do not build a per-list loading footer."
         },
         {
           "id": "apple-reload-gate",
