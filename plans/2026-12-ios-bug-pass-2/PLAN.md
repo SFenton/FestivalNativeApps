@@ -156,14 +156,14 @@ Every owner bullet maps to exactly one item ID.
 
 | Track | Research | Implementation | Testing | Notes |
 |---|---|---|---|---|
-| S1 Scroll/tab-bar policy | done ([S1](research/S1.md)) | merged | T1 done; Duo T4 running | `UKScrollSurfaces` bases + guard; tab-bar rule renumbered R40 |
-| S2 Account chrome/badge | done ([S2](research/S2.md)) | merged | T1 done; Duo T4 running | account-menu rule renumbered R41 |
-| S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | merged | T1 done; Duo T4 running | R37/R38 |
-| S4 Settings layout | done ([S4](research/S4.md)) | merged | T1 done; Duo T4 running | |
-| S5 Headings/fades | done ([S5](research/S5.md)) | merged | T1 done; Duo T4 running | |
-| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | merged | T1 done; Duo T4 running | content-column rule renumbered R39 |
-| S7 Suggestions loading | done ([S7](research/S7.md)) | merged | T1 done; Duo T4 running | step-0 physical baseline and device p99 gate need a physical device |
-| S8 Band pages | done ([S8](research/S8.md)) | merged | T1 done; Duo T4 running | |
+| S1 Scroll/tab-bar policy | done ([S1](research/S1.md)) | merged | done (T1–T4) | `UKScrollSurfaces` bases + guard; tab-bar rule renumbered R40 |
+| S2 Account chrome/badge | done ([S2](research/S2.md)) | merged | done (T1–T4) | account-menu rule renumbered R41 |
+| S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | merged | done (T1–T4) | R37/R38 |
+| S4 Settings layout | done ([S4](research/S4.md)) | merged | done (T1–T4) | |
+| S5 Headings/fades | done ([S5](research/S5.md)) | merged | done (T1–T4) | |
+| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | merged | done (T1–T4) | content-column rule renumbered R39 |
+| S7 Suggestions loading | done ([S7](research/S7.md)) | merged | done (T1–T4) | step-0 physical baseline and device p99 gate need a physical device |
+| S8 Band pages | done ([S8](research/S8.md)) | merged | done (T1–T4) | |
 
 ## 4. Answers and decisions
 
@@ -194,3 +194,5 @@ Every owner bullet maps to exactly one item ID.
 - 2026-12-07 — Known evidence gaps: Duo unfolded/book pose switching needs a macOS Accessibility permission this host lacks (agents used debug-simulated unfolded windows); the `apple-hig` skill is not installed here (public HIG pages cited).
 - 2026-12-07 — T1 (slab iPhone + iPad) finished: S2, S5, S7, S8 pass; fixes cherry-picked for the S1 test integration, white Songs search foreground (S6), retained-chrome/continuation journeys (S2/S7) and the iPad-rotation Settings journey (S4). One open item: Band Detail's accessibility audit reports an unattributed zero-frame "Potentially inaccessible text"; lane T3 compares it with master and fixes it if it's a regression. T2 (Duo) was blocked by shared simulator capacity after partial passes (folded titles, fold-back rail clearance, Rivals fades, folded pager/filter/card alignment). Its Duo journey repair was cherry-picked, and lane T4 reruns the remaining Duo journeys. All lane commits were rewritten to the no-reply email; head `37920fbe1`.
 - 2026-12-07 — T3: the Band Detail audit's unattributed "Potentially inaccessible text" also fails on master `4779e7781`. Master reaches the audit only after an older title assertion is bypassed. So it is pre-existing, not an S3/S8 regression. iPad Band Detail also reports pre-existing unattributed text clipping. No waiver was added; this pass leaves it open as known debt, a follow-up candidate.
+- 2026-12-07 — T4 (Duo) passed S1–S3 and S7, including nine unfolded root titles and footer centring in book pose. It repaired test assertions for S4–S6 and S8 (frame rounding, fixture coverage, registering the hosted Settings layout test). Final head gates: `pattern_guard` 0 errors, `check_docs` 0 errors, `swift build --build-tests` passes; the source tree is identical to the one T4 verified with `ios_sim.py build`, unit tests and UI journeys.
+- Open after this pass: the pre-existing Band Detail audit debt (T3); S7's physical-device p99 gate; real Device Hub pose switching for Duo, which needs a macOS Accessibility permission on this host. Agents used the `hinge:` driver and simulated unfolded windows instead.
