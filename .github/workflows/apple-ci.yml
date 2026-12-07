@@ -171,6 +171,7 @@ jobs:
             DrawerAccessibilityJourneyTests/testClosingDrawerHandsThePageBackAtOnce
             DrawerAccessibilityJourneyTests/testClosingDrawerHandsThePageBackAtOnceDuoFolded
             SuggestionsAccessibilityJourneyTests/testCachedArtRowIsAccessibleAtDefaultSizeAndAX5
+            SuggestionsAccessibilityJourneyTests/testLoadMoreFooterIsAccessibleAtDefaultSizeAndAX5
             RivalsJourneyTests/testRivalDetailSongCardsAreAccessibleAtAX5
             FeedbackSentJourneyTests/testFiledReportClosesFormThenShowsSentAlert
             FeedbackSentJourneyTests/testFiledRequestClosesFormThenShowsSentAlert
