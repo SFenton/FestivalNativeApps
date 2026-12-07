@@ -472,6 +472,7 @@ class ReportTests(unittest.TestCase):
                 "gesture_pattern": "forward,forward",
                 "marker_image_uuids": ["AABBCCDD"],
             }))
+            (directory / "perf-readiness.json").write_text("[]")
             compressed_source = directory / "coreanimation-lifetime-interval.xml"
             exports = directory / "exports"
             exports.mkdir()

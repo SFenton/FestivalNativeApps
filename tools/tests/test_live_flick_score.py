@@ -821,8 +821,8 @@ class LiveFlickScoreTests(unittest.TestCase):
             "gestures": [],
         }))
         transitions = [
-            {"index": 1, "start_ns": 1_000_000_000, "end_ns": 2_400_000_000},
-            {"index": 2, "start_ns": 2_500_000_000, "end_ns": 3_900_000_000},
+            {"index": 1, "start_ns": 1_000_000_000, "end_ns": 2_800_000_000},
+            {"index": 2, "start_ns": 2_900_000_000, "end_ns": 4_700_000_000},
         ]
         rows = []
         swap_id = 1
@@ -830,13 +830,13 @@ class LiveFlickScoreTests(unittest.TestCase):
             (transitions[0]["start_ns"], transitions[0]["end_ns"]),
             (transitions[1]["start_ns"], transitions[1]["end_ns"]),
         ):
-            presented = start + 1_000_000
+            presented = start + 150_000_000
             for _ in range(176):
                 rows.append((presented - 1, 1, swap_id, 1, 0, None))
                 swap_id += 1
                 presented += 8_000_000
-        rows.append((2_450_000_000 - 1, 1, swap_id, 1, 0, None))
-        rows.append((2_491_666_666 - 1, 1, swap_id + 1, 1, 0, None))
+        rows.append((2_850_000_000 - 1, 1, swap_id, 1, 0, None))
+        rows.append((2_891_666_666 - 1, 1, swap_id + 1, 1, 0, None))
         self.directory.joinpath("page-markers.json").write_text(json.dumps({
             "version": 5,
             "contacts": [],
@@ -861,8 +861,9 @@ class LiveFlickScoreTests(unittest.TestCase):
         report = score(self.directory)
 
         self.assertEqual(report["status"], "pass")
-        self.assertEqual(report["transition"]["interval_count"], 348)
+        self.assertEqual(report["transition"]["interval_count"], 350)
         self.assertEqual(report["transition"]["max_ns"], 8_000_000)
+        self.assertNotIn("window-edge-frame-gap", report["issues"])
 
     def test_missing_gesture_contact_has_an_explicit_inconclusive_reason(self):
         self.directory.joinpath("gestures.json").write_text(json.dumps({

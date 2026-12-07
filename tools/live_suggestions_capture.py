@@ -2032,15 +2032,18 @@ def save_flick_markdown(path, report, *, replace=False):
             stream.write(data)
 
 
-def _read_capture_json(path):
-    """Read one capture JSON object with a sanitized error."""
+def _read_capture_json(path, expected_type=dict):
+    """Read one capture JSON value with a sanitized error."""
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise CaptureError(f"Missing capture metadata: {path.name}.") from error
     except json.JSONDecodeError as error:
         raise CaptureError(f"Invalid capture metadata: {path.name}.") from error
-    require(isinstance(value, dict), f"Invalid capture metadata: {path.name}.")
+    require(
+        isinstance(value, expected_type),
+        f"Invalid capture metadata: {path.name}.",
+    )
     return value
 
 
@@ -2074,7 +2077,7 @@ def rescore_capture(directory):
     readiness_path = directory / "perf-readiness.json"
     readiness_timeout = False
     if readiness_path.is_file():
-        readiness = _read_capture_json(readiness_path)
+        readiness = _read_capture_json(readiness_path, list)
         readiness_timeout = (
             isinstance(readiness, list)
             and any(

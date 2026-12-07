@@ -1688,7 +1688,7 @@ def _window(
     issues = []
     if not selected and not allow_empty:
         issues.append("no-presented-target-frames")
-    else:
+    elif gate_role != "transition":
         leading = selected[0]["presented_ns"] - start_ns
         trailing = end_ns - selected[-1]["presented_ns"]
         if max(leading, trailing) > MAX_FRAME_FREE_NS:
