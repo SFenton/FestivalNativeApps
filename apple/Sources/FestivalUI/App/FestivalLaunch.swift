@@ -119,7 +119,18 @@ struct FestivalLaunch {
         }
         var paths: [FestivalSection: [AppRoute]] = [:]
         if let initialRoute { paths = [resolved: [initialRoute]] }
-        if let route = windowRoute?.immediateRoute { paths = [resolved: [route]] }
+        if let route = windowRoute?.immediateRoute {
+            if let owner = FestivalTabPolicy.ownership(
+                for: route,
+                visible: visible,
+                selectedAccountId: session.selectedPlayer?.accountId
+            ) {
+                resolved = owner.host
+                paths = [resolved: [owner.route]]
+            } else {
+                paths = [resolved: [route]]
+            }
+        }
         return FestivalLaunch(
             session: session, selected: resolved, paths: paths, opensSearch: opensSearch,
             opensDrawer: opensDrawer, sheet: sheet, opensProfileSheet: opensProfileSheet
