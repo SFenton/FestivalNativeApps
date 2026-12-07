@@ -194,16 +194,17 @@ final class UKObservedPageDrag {
     }
 
     /// A matching release must retain the viewport, readable content and scrollable range and actually move it.
-    func finish(scrollView: UIScrollView, completed: Bool) {
+    func finish(scrollView: UIScrollView?, completed: Bool) {
         guard !finished else { return }
         finished = true
-        let delta = scrollView.contentOffset.y - initialOffset
         var valid: Int32 = 0
-        if completed, scrollView === originalView, scrollView.window === originalWindow,
+        var delta: CGFloat = 0
+        if completed, let scrollView, scrollView === originalView, scrollView.window === originalWindow,
            let (controller, endPage, endRange) = Self.eligibility(scrollView), controller === originalController,
            endPage == page, scrollView.bounds.size == viewport,
            Self.provesTravel(from: initialOffset, to: scrollView.contentOffset.y, was: range, now: endRange) {
             valid = 1
+            delta = scrollView.contentOffset.y - initialOffset
         }
         os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
                     "route=%{public}d completed=%{public}d travel=%{public}d",

@@ -166,8 +166,18 @@ private final class UKPassiveNativeDragRatePreference {
                         #endif
                         self.awaitingNativeCoast = false
                         self.releaseEvidence = nil
+                        // A release UIKit never reported must not leave an open interval in the trace.
+                        self.observedDrag?.finish(scrollView: list, completed: false)
                         self.observedDrag = UKObservedPageDrag.begin(scrollView: list)
                     case .ended:
+                        // UIKit reports willEndDragging after this state change; close a release it never reports.
+                        if let drag = self.observedDrag {
+                            DispatchQueue.main.async { [weak self, weak list] in
+                                guard let self, self.observedDrag === drag else { return }
+                                drag.finish(scrollView: list, completed: false)
+                                self.observedDrag = nil
+                            }
+                        }
                         self.awaitingNativeCoast = true
                         self.beginObservedCoastIfEligible(on: list)
                         self.awaitingReleaseDecision = true
@@ -244,6 +254,7 @@ private final class UKPassiveNativeDragRatePreference {
     isolated deinit {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         endFastCoast(reason: .visibilityOrLifecycle)
+        observedDrag?.finish(scrollView: nil, completed: false)
         observedCoast?.finish(scrollView: nil, completed: false)
         delegateObservation?.invalidate()
         if scrollView?.delegate === delegateProxy {
