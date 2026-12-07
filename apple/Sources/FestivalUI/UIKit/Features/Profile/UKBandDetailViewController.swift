@@ -43,7 +43,10 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private var rankByItem: UIBarButtonItem?
     private var statisticsGrid: UKStatGridView?
     private let historyHost = UKProfileHost()
-    private let songsHost = UKProfileHost()
+    private let bestSongsHost = UKProfileHost()
+    private let worstSongsHost = UKProfileHost()
+    private weak var cardGrid: UKProfileColumnGrid?
+    private weak var historyChart: UKRankHistoryChartView?
     private let refresh = UIRefreshControl()
 
     private var experimentalRanks: Bool {
@@ -141,7 +144,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     }
 
     private func updateTitle() {
-        ukSetPageTitle(pageTitle, mode: .large)
+        ukSetPageTitle(pageTitle, mode: .large, keepsNativeModeOnOpenDuo: true)
     }
 
     private func settingsChanged() {
@@ -173,7 +176,9 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             loading.hingeProvider = hingeProvider
             showState(loading)
         case let .failed(issue):
-            showState(UKServiceStatusView(issue, title: "Band unavailable") { [weak self] in self?.loadDetail() })
+            let status = UKServiceStatusView(issue, title: "Band unavailable") { [weak self] in self?.loadDetail() }
+            status.ukContain(identifier: "fst.band.error")
+            showState(status)
         case let .loaded(detail):
             renderLoaded(detail)
         }
@@ -181,30 +186,37 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     }
 
     private func renderLoaded(_ detail: BandDetail) {
-        var sections: [UIView] = []
-        var anchors: [(QuickLinkSection, UIView)] = []
+        var header: [UIView] = []
         if let bandType {
             let label = UKLabel(
                 BandPageFormatting.subtitle(bandType: bandType, appearances: detail.songsPlayed), style: .subheadline, weight: .semibold
             )
             label.accessibilityIdentifier = "fst.band.subtitle"
-            sections.append(UKProfileInset(label, horizontal: UKProfileMetrics.headerInset, bottom: -8))
+            header.append(UKProfileInset(label, horizontal: UKProfileMetrics.headerInset, bottom: -8))
         }
         let members = membersSection(detail)
         let summary = summarySection(detail)
         let statistics = statisticsSection(detail)
         let history = historySection(detail)
-        let songs = songsSection(detail)
-        sections += [members, summary, statistics, history, songs]
-        anchors = [
+        let (bestSongs, worstSongs) = songsCells()
+        let cards = [members, summary, statistics, history, bestSongs, worstSongs]
+        let historyIndex = cards.firstIndex { $0 === history }
+        cardGrid = setProfileBody(UKProfilePageBody(
+            header: header,
+            cards: cards,
+            cardFits: { [weak self] index, width, traits in
+                guard !traits.preferredContentSizeCategory.isAccessibilityCategory else { return false }
+                guard index == historyIndex else { return true }
+                return self?.historyChart?.fitsColumn(cardWidth: width, traits: traits) ?? true
+            }
+        ), fadeIn: true)
+        setQuickLinks([
             (QuickLinkSection(id: "members", title: "Members", icon: .system("person.3.fill")), members),
             (QuickLinkSection(id: "summary", title: "Summary", icon: .system("list.bullet")), summary),
             (QuickLinkSection(id: "statistics", title: "Statistics", icon: .system("chart.bar.fill")), statistics),
             (QuickLinkSection(id: "rank-history", title: "Rank History", icon: .system("chart.line.uptrend.xyaxis")), history),
-            (QuickLinkSection(id: "songs", title: "Songs", icon: .system("music.note")), songs),
-        ]
-        setSections(sections, fadeIn: true)
-        setQuickLinks(anchors)
+            (QuickLinkSection(id: "songs", title: "Songs", icon: .system("music.note")), bestSongs),
+        ])
         renderHistory()
         renderSongs()
     }
@@ -289,6 +301,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func renderHistory() {
         guard case .loaded = detailState else { return }
+        historyChart = nil
         historyHost.subviews.forEach { $0.removeFromSuperview() }
         let history: BandRankHistoryResponse?
         if case let .loaded(response) = historyState { history = response } else { history = nil }
@@ -314,36 +327,36 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                     valueKind: .band(rankBy), title: "Band rank history", identifierPrefix: "fst.band.rank-history",
                     initialCardWidth: historyWidth
                 )
+                historyChart = chart
                 section.setRows([chart])
             }
         }
         historyHost.ukPin(section)
+        cardGrid?.invalidateContentFit()
     }
 
     // MARK: Songs
 
     /// Web `BandSongsSection`: Five Best Songs then Five Worst Songs, each under its heading
     /// and description, one card per song opening Song Detail.
-    private func songsSection(_ detail: BandDetail) -> UIView {
-        songsHost.translatesAutoresizingMaskIntoConstraints = false
-        songsHost.ukContain(identifier: "fst.band.songs-section")
-        return songsHost
+    private func songsCells() -> (UIView, UIView) {
+        bestSongsHost.translatesAutoresizingMaskIntoConstraints = false
+        worstSongsHost.translatesAutoresizingMaskIntoConstraints = false
+        return (bestSongsHost, worstSongsHost)
     }
 
     private func renderSongs() {
         guard case .loaded = detailState else { return }
-        songsHost.subviews.forEach { $0.removeFromSuperview() }
-        let stack = UKProfileSection([
-            songList(
-                "Five Best Songs", description: BandPageFormatting.bestSongsDescription(pageTitle),
-                empty: "No ranked band songs yet.", id: "best", entries: \.best
-            ),
-            songList(
-                "Five Worst Songs", description: BandPageFormatting.worstSongsDescription(pageTitle),
-                empty: "No additional ranked band songs yet.", id: "worst", entries: \.worst
-            ),
-        ], spacing: 20)
-        songsHost.ukPin(stack)
+        bestSongsHost.subviews.forEach { $0.removeFromSuperview() }
+        worstSongsHost.subviews.forEach { $0.removeFromSuperview() }
+        bestSongsHost.ukPin(songList(
+            "Five Best Songs", description: BandPageFormatting.bestSongsDescription(pageTitle),
+            empty: "No ranked band songs yet.", id: "best", entries: \.best
+        ))
+        worstSongsHost.ukPin(songList(
+            "Five Worst Songs", description: BandPageFormatting.worstSongsDescription(pageTitle),
+            empty: "No additional ranked band songs yet.", id: "worst", entries: \.worst
+        ))
     }
 
     private func songList(

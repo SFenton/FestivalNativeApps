@@ -405,16 +405,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         sections.append(UKProfileInset(header, horizontal: UKProfileMetrics.headerInset))
         let instruments = visibleInstruments
         let tiles = instruments.map { instrumentSection(payload, instrument: $0, accountId: accountId) }
-        let sectionSpacing = UKProfileMetrics.sectionSpacing
-        let grid = UKProfileColumnGrid(columns: .readablePair, spacing: sectionSpacing)
-        grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
         let histories = instruments.map { instrumentViews[$0]?.history }
-        grid.cellFits = { index, width, traits in
-            histories[index]?.fitsColumn(width: width, traits: traits) ?? true
-        }
-        grid.setCells(tiles)
-        let staggered = layout.widthClass == .regular ? sections + [grid] : sections + tiles
-        sections.append(grid)
         for instrument in instruments {
             guard let views = instrumentViews[instrument] else { continue }
             anchors.append((
@@ -445,9 +436,15 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
             navigate: { [weak self] route in self?.context.navigator?.push(route) }
         )
         bandsSection = bands
-        sections.append(bands)
         anchors.append((QuickLinkSection(id: "bands", title: "Bands", icon: .system("person.3.fill")), bands))
-        setSections(sections, fadeIn: fadeIn, staggeredSections: staggered + [bands])
+        let grid = setProfileBody(UKProfilePageBody(
+            header: sections,
+            cards: tiles,
+            cardFits: { index, width, traits in
+                histories[index]?.fitsColumn(width: width, traits: traits) ?? true
+            },
+            footer: [bands]
+        ), fadeIn: fadeIn)
         scrollView.accessibilityIdentifier = "fst.player.available"
         setQuickLinks(anchors)
         for views in instrumentViews.values {

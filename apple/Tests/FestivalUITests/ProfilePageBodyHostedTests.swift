@@ -1,0 +1,232 @@
+#if DEBUG && os(iOS)
+import CoreGraphics
+@testable import FestivalCore
+import SwiftUI
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+@Suite("Profile page body", .serialized)
+struct ProfilePageBodyHostedTests {
+    private final class Page: UKProfileScrollViewController {
+        var currentLayout: DeviceLayout
+
+        init(layout: DeviceLayout) {
+            currentLayout = layout
+            let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+            super.init(context: UKContext(session: session))
+        }
+
+        override var layout: DeviceLayout { currentLayout }
+    }
+
+    private struct Host {
+        let page: Page
+        let window: UIWindow
+
+        func close() { window.isHidden = true }
+    }
+
+    private func flat(size: CGSize = CGSize(width: 951, height: 669)) -> DeviceLayout {
+        DeviceLayout.resolve(LayoutSignals(
+            size: size, widthClass: .regular, heightClass: .regular,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+    }
+
+    private var book: DeviceLayout {
+        DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            heightClass: .regular, verticalBarEdge: .trailing, hinge: .partiallyOpen,
+            divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+    }
+
+    private func folded() -> DeviceLayout {
+        DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            heightClass: .regular, safeAreaInsets: EdgeInsets(
+                top: 0, leading: 0, bottom: 0, trailing: 71
+            ), verticalBarEdge: .trailing
+        ))
+    }
+
+    private func portrait() -> DeviceLayout {
+        flat(size: CGSize(width: 669, height: 951))
+    }
+
+    private func host(layout: DeviceLayout) -> Host {
+        let page = Page(layout: layout)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: layout.size))
+        let safe = layout.safeAreaInsets
+        page.additionalSafeAreaInsets = UIEdgeInsets(
+            top: safe.top, left: safe.leading, bottom: safe.bottom, right: safe.trailing
+        )
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        page.view.frame = window.bounds
+        page.view.layoutIfNeeded()
+        return Host(page: page, window: window)
+    }
+
+    private func cards(height: CGFloat = 120) -> [UIControl] {
+        (0..<6).map { index in
+            let card = UIControl()
+            card.isAccessibilityElement = true
+            card.accessibilityIdentifier = "fst.profile-body.card.\(index)"
+            card.accessibilityLabel = "Card \(index)"
+            card.accessibilityTraits = .button
+            card.heightAnchor.constraint(equalToConstant: height).isActive = true
+            return card
+        }
+    }
+
+    private func install(
+        _ cards: [UIView], in page: Page, fits: @escaping (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
+    ) -> UKProfileColumnGrid {
+        let grid = page.setProfileBody(UKProfilePageBody(
+            header: [],
+            cards: cards,
+            cardFits: fits
+        ), fadeIn: false)
+        page.view.setNeedsLayout()
+        page.view.layoutIfNeeded()
+        grid.setNeedsLayout()
+        grid.layoutIfNeeded()
+        return grid
+    }
+
+    private func frame(_ view: UIView, in window: UIWindow) -> CGRect {
+        view.convert(view.bounds, to: window)
+    }
+
+    @Test("A six-card body pairs only on a wide landscape page")
+    func bodyPairsCardsAtWideLandscapeOnly() {
+        let flatHost = host(layout: flat())
+        defer { flatHost.close() }
+        let flatCards = cards()
+        let flatGrid = install(flatCards, in: flatHost.page)
+        let flatFrames = flatCards.map { frame($0, in: flatHost.window) }
+        #expect(flatGrid.cellViews.count == 6)
+        #expect(abs(flatFrames[0].minY - flatFrames[1].minY) <= 0.5)
+        #expect(flatFrames[1].minX > flatFrames[0].maxX)
+        #expect(abs(flatFrames[0].width - flatFrames[1].width) <= 1)
+
+        for layout in [portrait(), folded()] {
+            let narrowHost = host(layout: layout)
+            defer { narrowHost.close() }
+            let narrowCards = cards()
+            let grid = install(narrowCards, in: narrowHost.page)
+            let frames = narrowCards.map { frame($0, in: narrowHost.window) }
+            #expect(frames.allSatisfy { abs($0.minX - frames[0].minX) <= 0.5 })
+            #expect(frames.allSatisfy { abs($0.width - grid.bounds.width) <= 0.5 })
+        }
+    }
+
+    @Test("Book-pose columns end and begin outside the reserved fold")
+    func bookPoseColumnsMeetTheFold() throws {
+        let host = host(layout: book)
+        defer { host.close() }
+        let cards = cards()
+        let fold = try #require(book.splitHinge)
+        _ = install(cards, in: host.page)
+        let frames = cards.map { frame($0, in: host.window) }
+        #expect(frames[0].maxX <= fold.minX + 0.5)
+        #expect(frames[1].minX >= fold.maxX - 0.5)
+        #expect(frames.allSatisfy { !$0.intersects(fold) })
+    }
+
+    @Test("One unfit chart stacks every card and pairs again without replacing them")
+    func failedFitStacksEveryCard() {
+        let host = host(layout: book)
+        defer { host.close() }
+        let cards = cards()
+        var historyFits = false
+        let grid = install(cards, in: host.page) { index, _, _ in
+            index == 3 ? historyFits : true
+        }
+        let original = cards.map(ObjectIdentifier.init)
+        let stacked = cards.map { frame($0, in: host.window) }
+        #expect(stacked.allSatisfy { abs($0.minX - stacked[0].minX) <= 0.5 })
+
+        historyFits = true
+        grid.invalidateContentFit()
+        host.page.view.layoutIfNeeded()
+        grid.layoutIfNeeded()
+        let paired = cards.map { frame($0, in: host.window) }
+        #expect(paired[1].minX > paired[0].maxX)
+        #expect(zip(original, grid.cellViews.map(ObjectIdentifier.init)).allSatisfy { $0 == $1 })
+    }
+
+    @Test("Cards read and draw in row-major input order in flat and book poses")
+    func readingOrderIsRowMajor() {
+        for layout in [flat(), book] {
+            let host = host(layout: layout)
+            defer { host.close() }
+            let cards = cards()
+            _ = install(cards, in: host.page)
+            let ordered = cards
+                .filter(\.isAccessibilityElement)
+                .sorted {
+                    let first = frame($0, in: host.window)
+                    let second = frame($1, in: host.window)
+                    return abs(first.minY - second.minY) < 0.5
+                        ? first.minX < second.minX
+                        : first.minY < second.minY
+                }
+                .compactMap(\.accessibilityIdentifier)
+            #expect(ordered == cards.compactMap(\.accessibilityIdentifier))
+        }
+    }
+
+    @Test("Fold reflow keeps the first visible card as the stack anchor")
+    func reflowAnchorIsTheVisibleCard() throws {
+        let host = host(layout: flat())
+        defer { host.close() }
+        host.page.scrollView.contentInsetAdjustmentBehavior = .never
+        let cards = cards(height: 180)
+        let grid = install(cards, in: host.page)
+        let third = try #require(cards[safe: 2])
+        let target = third.convert(third.bounds, to: host.page.scrollView)
+        host.page.scrollView.setContentOffset(CGPoint(x: 0, y: max(0, target.minY - 12)), animated: false)
+        let before = try #require(host.page.ukScrollReflowPosition(in: host.page.scrollView))
+        #expect(before.anchor.identifier == third.accessibilityIdentifier)
+
+        host.page.currentLayout = book
+        grid.prepare(width: grid.bounds.width)
+        host.page.view.setNeedsLayout()
+        host.page.view.layoutIfNeeded()
+        grid.layoutIfNeeded()
+        let after = try #require(host.page.ukScrollReflowPosition(in: host.page.scrollView))
+        #expect(after.anchor.identifier == before.anchor.identifier)
+        #expect(abs(after.viewportY - before.viewportY) <= 1)
+    }
+
+    @Test("A capped profile-family column stays clear of a book fold")
+    func cappedColumnKeepsToLeadingPaneInBook() throws {
+        let flatHost = host(layout: flat())
+        defer { flatHost.close() }
+        flatHost.page.readableWidth = ReadableWidthContainer.columnWidth
+        _ = install([cards()[0]], in: flatHost.page)
+        let flatColumn = flatHost.page.column.convert(flatHost.page.column.bounds, to: flatHost.window)
+        #expect(abs(flatColumn.width - ReadableWidthContainer.columnWidth) <= 0.5)
+        #expect(abs(flatColumn.midX - 440) <= 1)
+
+        let bookHost = host(layout: book)
+        defer { bookHost.close() }
+        bookHost.page.readableWidth = ReadableWidthContainer.columnWidth
+        _ = install([cards()[0]], in: bookHost.page)
+        let fold = try #require(book.splitHinge)
+        let column = bookHost.page.column.convert(bookHost.page.column.bounds, to: bookHost.window)
+        #expect(column.maxX <= fold.minX - HingeColumns.titleClearance + 0.5)
+    }
+}
+
+private extension Array {
+    subscript(safe index: Index) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+#endif

@@ -115,6 +115,7 @@ targets:
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UIKitLayoutReuseTests.swift
+      - path: Tests/FestivalUITests/ProfilePageBodyHostedTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
@@ -187,6 +188,8 @@ targets:
       - path: Apps/iOSUITests/SplitBandUITestSupport.swift
       # D16/D17: reflow and accessibility beside the Rankings split.
       - path: Apps/iOSUITests/LeaderboardsJourneyTests.swift
+      # S8 Band Detail pairs and Player Bands read in row-major order on iPad.
+      - path: Apps/iOSUITests/BandsJourneyTests.swift
       # Issue #649: the Paths audit checks the Karaoke notice follows the loaded chart.
       - path: Apps/iOSUITests/PathsUITestSupport.swift
     dependencies:
