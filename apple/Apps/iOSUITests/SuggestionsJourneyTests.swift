@@ -382,8 +382,11 @@ final class SuggestionsJourneyTests: XCTestCase {
         try XCTSkipUnless(tabBar.exists && tabBar.frame.width > tabBar.frame.height * 2, "Needs a horizontal tab bar")
         let bar = app.navigationBars.firstMatch
         let filter = app.buttons["fst.suggestions.filter-button"]
+        let accountIDs = bar.buttons["fst.shell.notifications"].exists
+            ? ["fst.shell.notifications", "fst.shell.profile"]
+            : ["fst.shell.profile"]
         func assertPlacement(_ state: String) {
-            for id in ["fst.shell.notifications", "fst.shell.profile"] {
+            for id in accountIDs {
                 let control = bar.buttons[id]
                 XCTAssertTrue(control.waitForExistence(timeout: 10), "\(id) missing \(state)")
                 XCTAssertTrue(control.isHittable, "\(id) not hittable \(state)")

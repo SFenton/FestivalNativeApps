@@ -1123,7 +1123,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants. The Apple tab bar explicitly never minimizes on scroll (R40).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants. The Apple tab bar explicitly never minimizes on scroll (R40). On standard horizontal tab bars one avatar carries the unread badge and opens a Profile/Notifications menu through RootAccountChrome (R41).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1132,6 +1132,7 @@
         "floating toolbar",
         "floating buttons",
         "account pill",
+        "account menu",
         "leading title",
         "global search",
         "quick links",
@@ -1483,6 +1484,15 @@
       },
       "guards": [
         {
+          "id": "apple-uikit-account-chrome",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "hidesSharedBackground\\s*=|\"fst\\.shell\\.(notifications|profile)\"",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"
+          ],
+          "message": "Account items and their glass are built only by UKRootChrome from RootAccountChrome (R41, R8)."
+        },
+        {
           "id": "apple-uikit-pane-title",
           "glob": "apple/**/*.swift",
           "regex": "UKPaneTitleView",
@@ -1712,7 +1722,7 @@
       "title": "Modal shell",
       "status": "current",
       "doc": ".agents/patterns/modal-shell.md",
-      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565). Apple UIKit's UKSystemClose factory shares the prominent/plain system appearance between UKSheet bar items and the leading non-modal navigation flyout's custom header (owner request, 2026-12-06); the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it. Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
+      "summary": "All sheets, dialogs and alerts use the shared native shell for title, standard dismissal, Close behavior and presentation serialization; only the feedback form retains Cancel/Submit, and a filed form closes by itself before its single-Done result alert opens over Settings (#565). Apple UIKit's UKSystemClose owns per-surface appearance: prominent UKSheet bars and plain Liquid Glass on the leading non-modal navigation flyout's custom header (owner, 2026-12); the feedback form takes dropped media and, on wide iPad/Duo, picks photos in a pane beside it. Paths on the unfolded or book-folded iPhone Duo, iPad and Mac opens over the whole window (full-screen cover; window-sized Mac sheet) through festivalModalPresentation, latched while open, with pull-down dismissal on iOS (owner-approved, #368); where the Apple Paths selector row is narrow (sheet window <= 768 pt, folded Duo) the Instrument and View menus show only their icon and Difficulty fills the row, like the web mobile PathsModal (owner-approved, #612); on Windows a body that can outgrow the window owns its ScrollViewer under a fixed title and command row, because ContentDialog's template scroller never scrolls vertically (agent decision, #420); on Android every sheet opens fully expanded with no half-height stop (agent decision, #586), and no sheet or dialog draws a line under the shared header (owner, #607); the Windows Paths compact selectors likewise show only the instrument and Image/Text icons when icon + name do not fit on one line (ComboBoxFaceTemplateSelector; owner-approved, #612), and its Difficulty and Display pickers are frosted selector boxes at every width, ComboBoxes with FSTSelectorComboBoxStyle in place of the wide plain RadioButtons (agent decision, #650); Apple search sheets keep one navigation title and native UISearchTextField, focus the field immediately, render selectable rows in the shared grouped form, and keep all outcome states cardless with keyboard clearance (D11); while the feedback form sends and files, its fields fade out to a centred white spinner with a title and subtitle (Uploading Media over a determinate bar, then Filing Issue/Request), the spinner staying across the cross-fade (owner-approved, #634; Apple, Android, Windows; without media it reads as filing from Submit); on Windows the Notifications bell opens the shared dialog docked to the window edge: a full-height trailing panel below the title bar like the web desktop drawer, or a full-width bottom sheet once navigation collapses to the hamburger menu (DialogChrome.WindowEdge, ModalEdgeLayout; owner-approved, #638, Windows Notifications only).",
       "keywords": [
         "modal",
         "sheet",
@@ -1919,6 +1929,16 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-system-close",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "systemItem:\\s*\\.close|barButtonSystemItem:\\s*\\.close|Configuration\\.prominentGlass\\(\\)|\\.prominentGlass\\(\\)",
+          "allow": [
+            "apple/Sources/FestivalUI/UIKit/Design/UKCloseButton.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift"
+          ],
+          "message": "UIKit Close comes from UKSystemClose with its Surface (modal-shell R4)."
+        },
         {
           "id": "uikit-reset-destructive",
           "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",

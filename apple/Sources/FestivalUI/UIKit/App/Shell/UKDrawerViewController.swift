@@ -94,7 +94,8 @@ final class UKDrawerViewController: UIViewController {
     private let header = UIStackView()
     private let titleLabel = UILabel()
     private lazy var closeButton = UKSystemClose.button(
-        label: "Close Navigation", identifier: "fst.shell.drawer.close"
+        label: "Close Navigation", identifier: "fst.shell.drawer.close",
+        surface: .navigationFlyout
     ) { [weak self] in
         self?.onClose()
     }

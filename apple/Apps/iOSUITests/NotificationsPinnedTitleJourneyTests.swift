@@ -243,16 +243,21 @@ final class NotificationsPinnedTitleJourneyTests: XCTestCase {
         }
         app.launch()
         if let duoWindow { waitForDuoWindow(duoWindow, in: app) }
-        let bell = app.buttons["fst.shell.notifications"]
-        guard bell.waitForExistence(timeout: FestivalApp.budget(20)) else {
-            throw XCTSkip("The bell never showed; run tools/mock_service.py on \(Self.origin).")
+        let standaloneBell = app.buttons["fst.shell.notifications"]
+        let profile = app.buttons["fst.shell.profile"]
+        let account = standaloneBell.waitForExistence(timeout: 2)
+            ? standaloneBell
+            : profile
+        guard account.waitForExistence(timeout: FestivalApp.budget(20)) else {
+            throw XCTSkip("The account badge never showed; run tools/mock_service.py on \(Self.origin).")
         }
         let unread = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "\(Self.rowCount) unread"), object: bell
+            predicate: NSPredicate(format: "label CONTAINS %@", "\(Self.rowCount) unread"),
+            object: account
         )
         XCTAssertEqual(XCTWaiter().wait(for: [unread], timeout: FestivalApp.budget(20)), .completed,
-                       "the bell counts the long feed: '\(bell.label)'")
-        bell.tap()
+                       "the account badge counts the long feed: '\(account.label)'")
+        ShellUITestSupport.openNotifications(in: app)
         let first = app.buttons["\(Self.rowPrefix)0"]
         XCTAssertTrue(first.waitForExistence(timeout: FestivalApp.budget(20)), "the sheet lists the feed")
         // Let the rows' staggered fade-in finish.

@@ -245,7 +245,7 @@ extension UKRootViewController: UKNavigating {
     /// Opens the shell's Notifications modal.
     ///
     /// - Parameter revealsRouteWithDismissal: True for the standalone bell, which reveals the destination
-    ///   as it closes. The horizontal account pill and menu commands push after dismissal.
+    ///   as it closes. The horizontal account menu or pill, and menu commands, push after dismissal.
     func presentNotifications(revealsRouteWithDismissal: Bool) {
         let presenter = presentedViewController ?? self
         guard !(presenter is UIAlertController) else { return }

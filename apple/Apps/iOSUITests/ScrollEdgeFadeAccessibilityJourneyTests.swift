@@ -480,8 +480,10 @@ final class ScrollEdgeFadeAccessibilityJourneyTests: XCTestCase {
         app.launchArguments += presentation.arguments
         app.launchArguments += ["-fst.notifications.seen", "{ \"fixture-player-1\" = ( \"fixture-notif-2\" ); }"]
         app.launch()
-        XCTAssertTrue(app.buttons["fst.shell.notifications"].waitForExistence(timeout: FestivalApp.budget(30)), "bell shown")
-        ShellUITestSupport.tapToolbarItem("fst.shell.notifications", overflowLabels: ["Notifications"], in: app)
+        XCTAssertTrue(app.buttons["fst.shell.profile"].waitForExistence(
+            timeout: FestivalApp.budget(30)
+        ), "account avatar shown")
+        ShellUITestSupport.openNotifications(in: app)
         XCTAssertTrue(app.buttons["fst.notifications.row.fixture-notif-1"].waitForExistence(timeout: FestivalApp.budget(20)),
                       "sheet rows loaded")
         settle(1)

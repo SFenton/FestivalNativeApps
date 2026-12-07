@@ -151,11 +151,13 @@ final class NotificationsCenter {
     /// - Parameter ids: Notification GUIDs the sheet reported as visible/read.
     func markSeen(_ ids: some Sequence<String>) {
         guard let accountId else { return }
+        let fresh = unreadIds.intersection(Set(ids))
+        guard !fresh.isEmpty else { return }
         NotificationSeenStore.markSeen(
-            ids, current: loadedItems.map(\.notificationGuid),
+            fresh, current: loadedItems.map(\.notificationGuid),
             accountId: accountId, defaults: seenDefaults
         )
-        unreadIds.subtract(ids)
+        unreadIds.subtract(fresh)
     }
 }
 

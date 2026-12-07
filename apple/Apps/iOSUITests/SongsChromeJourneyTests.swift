@@ -16,9 +16,9 @@ final class SongsChromeJourneyTests: XCTestCase {
         return FestivalApp.makeApp(env)
     }
 
-    /// The bell shows only with a selected profile; the Search tab and avatar always show.
+    /// The avatar remains alone; selecting a profile adds the unread count to it.
     @MainActor
-    func testBellNeedsSelectedProfile() throws {
+    func testAvatarCarriesCountOnlyAfterProfileSelection() throws {
         continueAfterFailure = false
         let anonymous = fixtureApp(profile: false)
         anonymous.launch()
@@ -29,7 +29,10 @@ final class SongsChromeJourneyTests: XCTestCase {
 
         let selected = fixtureApp(profile: true)
         selected.launch()
-        XCTAssertTrue(selected.buttons["fst.shell.notifications"].waitForExistence(timeout: 15))
+        let profile = selected.buttons["fst.shell.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        XCTAssertFalse(selected.buttons["fst.shell.notifications"].exists)
+        XCTAssertTrue(profile.label.contains("2 unread notifications"))
     }
 
     /// Scrolled to the end, the last song row ends above the tab bar.

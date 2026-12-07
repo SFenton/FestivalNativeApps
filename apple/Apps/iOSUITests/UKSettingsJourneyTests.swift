@@ -2033,9 +2033,8 @@ final class UKSettingsJourneyTests: XCTestCase {
     @MainActor
     func testNotificationsSheetOpensAndCloses() throws {
         let app = launch(["FST_DEBUG_PROFILE": "fixture-player-1:FixturePlayer", "FST_UI_TEST_CLEAR_PROFILE": "0"])
-        let bell = app.buttons["fst.shell.notifications"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 25))
-        bell.tap()
+        XCTAssertTrue(app.buttons["fst.shell.profile"].waitForExistence(timeout: 25))
+        ShellUITestSupport.openNotifications(in: app)
         let close = app.buttons["fst.notifications.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         XCTAssertTrue(app.navigationBars["Notifications"].exists || app.staticTexts["Notifications"].exists)
