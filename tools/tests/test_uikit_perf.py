@@ -59,8 +59,31 @@ class SurfaceFileTests(unittest.TestCase):
         surfaces = uikit_perf.parse_surfaces(uikit_perf.DEFAULT_SURFACES.read_text())
         names = {s.name for s in surfaces if s.section == "surfaces"}
         for wanted in ("Songs (long list)", "Song Detail", "Leaderboards", "Full Rankings", "Song Leaderboard",
-                       "Player Profile", "Statistics", "Rivals", "Suggestions", "Settings", "Shop", "Global Search"):
+                       "Player Profile", "Statistics", "Rivals", "Suggestions", "Settings", "Shop", "Global Search",
+                       "Songs Filter", "Songs Sort", "Suggestions Filter", "Songs Filter Year"):
             self.assertIn(wanted, names)
+        sheets = {
+            surface.name: surface.env
+            for surface in surfaces
+            if surface.name in {
+                "Songs Filter", "Songs Sort", "Suggestions Filter",
+                "Songs Filter Year",
+            }
+        }
+        self.assertEqual(sheets["Songs Filter"]["FST_DEBUG_SHEET"], "songs-filter")
+        self.assertEqual(sheets["Songs Sort"]["FST_PERF_SCROLL_ID"], "fst.songs.sort.form")
+        self.assertEqual(
+            sheets["Suggestions Filter"]["FST_PERF_SCROLL_ID"],
+            "fst.suggestions.filter.form",
+        )
+        self.assertEqual(
+            sheets["Songs Filter Year"]["FST_DEBUG_SHEET"],
+            "songs-filter-sub:year",
+        )
+        self.assertEqual(
+            sheets["Songs Filter Year"]["FST_PERF_SCROLL_ID"],
+            "fst.songs.filter.form",
+        )
         self.assertTrue(all("FST_PERF_NAV" in s.env for s in surfaces if s.section == "nav"))
 
 

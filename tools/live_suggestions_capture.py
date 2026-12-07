@@ -21,6 +21,12 @@ import xml.etree.ElementTree as ET
 
 RETAIL = "com.sfenton.festivalscoretracker.native"
 MODEL = "iPhone 18 Pro"
+AUTHORIZED_PERF_DEVICES = {
+    "00008160-00022d8230914036": MODEL,
+    "00008160-000e30d934c00036": "iPhone Duo",
+}
+# The Duo's devicectl marketing name reads plain "iPhone" on current iOS; its UDID still pins it.
+PERF_DEVICE_MARKETING_ALIASES = {"iPhone Duo": {"iPhone Duo", "iPhone"}}
 DEVELOPER = "/Applications/Xcode.app/Contents/Developer"
 SUBSYSTEM = "com.sfenton.fst.live-scroll"
 MARKERS = {"ArtworkReceived": "artwork", "PublicationReceived": "publication",
@@ -34,6 +40,31 @@ PAGE_HOLD_MARKERS = {"NativeDragRateHold": "hold"}
 PERF_RESET_MARKERS = {"PerfDriverReset": "reset"}
 PERF_RESET_TIMEOUT_MARKERS = {"PerfDriverResetWaitTimeout": "reset-wait-timeout"}
 PERF_RANGE_PRIME_MARKERS = {"PerfRangePrimed": "range-primed"}
+PERF_TRANSITION_MARKERS = {"PerfTransition": "transition"}
+PERF_READINESS_MARKERS = {
+    "PerfDriverReadinessSatisfied": "readiness-satisfied",
+    "PerfDriverReadinessTimeout": "readiness-timeout",
+}
+PERF_TERMINAL_MARKERS = {
+    "PerfFailed": "driver-failed",
+    "PerfDriverNotApplicable": "not-applicable",
+}
+PERF_READINESS_STAGES = {
+    1: "presentation",
+    2: "target",
+    3: "topmost",
+    4: "layout",
+    5: "content",
+    6: "range",
+    7: "stable",
+}
+PERF_SUGGESTIONS_LOADING_MARKERS = {
+    "PerfDeepForwardRangeWaitSatisfied": "range-wait-satisfied",
+    "PerfDeepForwardRangeWaitTimeout": "range-wait-timeout",
+    "PerfSuggestionsClaim": "claim",
+    "PerfSuggestionsBatchAppend": "batch-append",
+    "PerfSuggestionsBoundaryWithMore": "boundary-with-more",
+}
 PAGE_MARKER_FORMAT_VERSION = 4
 MAX_HOLD_RELEASE_MATCH_NS = 100_000_000
 PERF_MARKERS = {"PerfReady": "ready", "PerfPlanComplete": "complete"}
@@ -50,9 +81,18 @@ PAGE_CODES = {
     "shop": 16, "player-bands": 17, "band-detail": 18, "player-history": 19,
     "settings": 20, "global-search": 21, "privacy-policy": 22,
     "notifications": 23, "song-paths": 24, "leaderboards": 25,
+    "songs-filter": 26, "songs-sort": 27, "suggestions-filter": 28,
+    "songs-filter-sub": 29,
 }
 PAGE_ALIASES = {"search": "global-search"}
-PAGE_NAMES = tuple(PAGE_CODES) + tuple(PAGE_ALIASES)
+PAGE_NAMES = tuple(
+    name for name in PAGE_CODES if name != "songs-filter-sub"
+) + tuple(PAGE_ALIASES)
+SONGS_FILTER_SUBPAGE_IDS = frozenset((
+    "year", "duration", "shop", "double-bass",
+    "score.global", "score.individual",
+    "season", "percentile", "stars", "intensity",
+))
 DEFAULT_DEEP_FLICK_PAGE_PROFILE = {
     "velocity": 4_500.0,
     "start_y": 0.94,
@@ -72,12 +112,60 @@ DEEP_FLICK_PAGE_PROFILES = {
         "start_y": 0.74,
         "end_y": 0.10,
     },
+    **{
+        page: {
+            **DEFAULT_DEEP_FLICK_PAGE_PROFILE,
+            "velocity": 2_000.0,
+            "start_y": 0.80,
+            "end_y": 0.25,
+        }
+        for page in (
+            "songs-filter", "songs-sort", "suggestions-filter",
+            "songs-filter-sub",
+        )
+    },
+}
+SHEET_PAGE_NAMES = frozenset((
+    "songs-filter", "songs-sort", "suggestions-filter", "songs-filter-sub",
+))
+TRANSITION_WORKLOADS = frozenset((
+    "sheet-cycle", "subpage-cycle", "toggle-cycle",
+))
+# Must match `UKPerfTouchTrace.transitionKindCode` in the in-app driver.
+TRANSITION_KIND_CODES = {"sheet-cycle": 1, "toggle-cycle": 2, "subpage-cycle": 3}
+TRANSITION_WINDOWS_PER_ACTION = {
+    "sheet-cycle": 2,
+    "subpage-cycle": 2,
+    "toggle-cycle": 1,
 }
 
 
 def canonical_page(page):
     """Resolve a public CLI alias to the shared numeric marker route."""
+    if isinstance(page, str) and page.startswith("songs-filter-sub:"):
+        identifier = page.partition(":")[2]
+        require(identifier in SONGS_FILTER_SUBPAGE_IDS, "Unknown Songs Filter sub-page.")
+        return "songs-filter-sub"
     return PAGE_ALIASES.get(page, page)
+
+
+def transition_marker_count(workload, action_count):
+    """Return the visual transition windows emitted for one action plan."""
+    require(
+        workload in TRANSITION_WINDOWS_PER_ACTION,
+        "Unknown transition workload.",
+    )
+    return action_count * TRANSITION_WINDOWS_PER_ACTION[workload]
+
+
+def is_registered_page(page):
+    """Return whether a public page name is accepted by the in-app driver."""
+    if not isinstance(page, str) or page == "songs-filter-sub":
+        return False
+    try:
+        return canonical_page(page) in PAGE_CODES
+    except CaptureError:
+        return False
 
 
 def page_code(page):
@@ -264,6 +352,109 @@ def named_perf_events(raw, pid, expected_image):
     return values
 
 
+def named_perf_readiness_events(raw, pid, expected_image):
+    """Parse bounded readiness progress and timeout evidence from the target."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_READINESS_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event",
+                "Invalid in-app perf readiness marker.")
+        require(image == expected_image.upper(),
+                "In-app perf readiness marker image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        kind = PERF_READINESS_MARKERS[fields["name"].text]
+        if kind == "readiness-satisfied":
+            match = re.fullmatch(
+                r"page=(\d+) waited_ms=(\d+(?:,\d{3})*) scrollable=([01])",
+                message,
+            )
+            require(match, "Invalid in-app perf readiness-satisfied marker.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                "page": int(match[1]),
+                "waited_ms": int(match[2].replace(",", "")),
+                "scrollable": match[3] == "1",
+            })
+        else:
+            match = re.fullmatch(
+                r"page=(\d+) stage=([1-7]) waited_ms=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid in-app perf readiness-timeout marker.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                "page": int(match[1]),
+                "stage": PERF_READINESS_STAGES[int(match[2])],
+                "waited_ms": int(match[3].replace(",", "")),
+            })
+    values.sort(key=lambda value: value["time_ns"])
+    timeouts = [
+        value for value in values if value["kind"] == "readiness-timeout"
+    ]
+    require(len(timeouts) <= 1, "In-app perf readiness timed out more than once.")
+    require(
+        not timeouts or timeouts[-1] is values[-1],
+        "In-app perf readiness continued after timeout.",
+    )
+    return values
+
+
+def named_perf_terminal_events(raw, pid, expected_image):
+    """Parse terminal driver failures and explicit not-applicable outcomes."""
+    values = []
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_TERMINAL_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(fields["event-type"].text == "Event",
+                "Invalid in-app perf terminal marker.")
+        require(image == expected_image.upper(),
+                "In-app perf terminal marker image mismatch.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        kind = PERF_TERMINAL_MARKERS[fields["name"].text]
+        if kind == "driver-failed":
+            match = re.fullmatch(r"message=(.*)", message)
+            require(not message or match, "Invalid in-app perf failure marker.")
+            detail = match[1].strip() if match else ""
+            require(len(detail) <= 512 and "\n" not in detail,
+                    "Invalid in-app perf failure message.")
+            values.append({
+                "time_ns": stamp,
+                "kind": kind,
+                **({"message": detail} if detail else {}),
+            })
+            continue
+        match = re.fullmatch(
+            r"page=(\d+) reason=([12]) guidance=([12])", message
+        )
+        require(match, "Invalid in-app perf not-applicable marker.")
+        reason = int(match[2])
+        guidance = int(match[3])
+        require(reason == guidance, "In-app perf not-applicable guidance mismatch.")
+        outcome = {
+            1: (
+                "sheet-fits-no-scroll-range",
+                "measure-at-ax3-and-gate-transitions-at-default-size",
+            ),
+            2: (
+                "deep-flicks-range-insufficient",
+                "use-sized-scroll-plan-or-transition-workload",
+            ),
+        }[reason]
+        values.append({
+            "time_ns": stamp,
+            "kind": kind,
+            "page": int(match[1]),
+            "reason": outcome[0],
+            "guidance": outcome[1],
+        })
+    values.sort(key=lambda value: value["time_ns"])
+    require(len(values) <= 1, "In-app perf driver emitted more than one terminal outcome.")
+    return values
+
+
 def _signed_signpost_integer(text):
     """Return a signpost `%d` value, undoing xctrace's unsigned 64-bit rendering of negatives."""
     value = int(text.replace(",", ""))
@@ -359,8 +550,26 @@ def named_perf_range_primes(raw, pid, expected_image):
     return values
 
 
-def named_perf_receipt(raw, pid, expected_image, page, plan=None):
+def named_perf_receipt(
+    raw, pid, expected_image, page, plan=None, gesture_windows=None
+):
     """Reconstruct a perf receipt, preferring exact motion start or a bounded plan fallback."""
+    if plan is not None and plan.get("workload") in TRANSITION_WORKLOADS:
+        expected_count = transition_marker_count(
+            plan["workload"], plan["action_count"]
+        )
+        transitions, conditions = named_perf_transitions(
+            raw, pid, expected_image, expected_count=expected_count,
+            workload=plan["workload"],
+        )
+        require(len(transitions) == expected_count,
+                "In-app transition receipt count mismatch.")
+        return {
+            "version": 2,
+            "page": page,
+            "gestures": [],
+            "conditions": conditions,
+        }
     beginnings = {}
     endings = {}
     move_starts = {}
@@ -374,7 +583,8 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
         if name == "PerfTouchGestureBegan":
             match = re.fullmatch(
                 r"index=(\d+) direction=(-?(?:\d{1,3}(?:,\d{3})+|\d+)) "
-                r"start_mach=(\d{1,3}(?:,\d{3})+|\d+) thermal=(\d) low_power=([01])",
+                r"start_mach=(\d{1,3}(?:,\d{3})+|\d+) thermal=(\d) low_power=([01])"
+                r"(?: maximum_fps=(\d+) pose=([0-3]))?",
                 message,
             )
             require(match, "Invalid in-app gesture begin marker.")
@@ -387,7 +597,23 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
                 "direction": "forward" if direction_value == 1 else "reverse",
                 "start_mach": int(match[3].replace(",", "")),
                 "moved": True,
-                "condition": {"thermal": int(match[4]), "low_power": match[5] == "1"},
+                "condition": {
+                    "thermal": int(match[4]),
+                    "low_power": match[5] == "1",
+                    **(
+                        {
+                            "maximum_frames_per_second": int(match[6]),
+                            "duo_pose": {
+                                "0": "standard",
+                                "1": "folded",
+                                "2": "unfolded",
+                                "3": "partiallyFolded",
+                            }[match[7]],
+                        }
+                        if match[6] is not None
+                        else {}
+                    ),
+                },
                 "began_ns": stamp,
             }
         elif name == "PerfTouchMoveStarted":
@@ -405,6 +631,12 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
             index = int(match[1])
             require(index > 0 and index not in endings, "Duplicate in-app gesture end marker.")
             endings[index] = int(match[2].replace(",", ""))
+            if gesture_windows is not None:
+                require(index in beginnings, "In-app gesture end precedes its begin.")
+                gesture_windows[index] = {
+                    "start_ns": beginnings[index]["began_ns"],
+                    "end_ns": stamp,
+                }
     require(beginnings and set(beginnings) == set(endings), "Unpaired in-app gesture markers.")
     require(
         not move_starts or set(move_starts) == set(beginnings),
@@ -468,6 +700,151 @@ def named_perf_receipt(raw, pid, expected_image, page, plan=None):
     }
 
 
+def named_perf_transitions(raw, pid, expected_image, *, expected_count, workload=None):
+    """Pair action windows and expose the display-condition receipt for each action."""
+    expected_kind = TRANSITION_KIND_CODES.get(workload)
+    require(workload is None or expected_kind is not None, "Unknown transition workload.")
+    active = {}
+    finished = []
+    conditions = {}
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_TRANSITION_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(image == expected_image.upper(), "In-app transition marker image mismatch.")
+        event_type = fields["event-type"].text
+        require(event_type in {"Begin", "End"}, "Invalid in-app transition interval.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        if event_type == "Begin":
+            match = re.fullmatch(
+                r"kind=([123]) index=(\d+) thermal=(\d) low_power=([01]) "
+                r"maximum_fps=(\d+) pose=([0-3])",
+                message,
+            )
+            require(match, "Invalid in-app transition begin marker.")
+            require(expected_kind is None or int(match[1]) == expected_kind,
+                    "In-app transition kind does not match the plan workload.")
+            index = int(match[2])
+            require(index > 0 and index not in active, "Duplicate transition begin marker.")
+            active[index] = (stamp, int(match[1]))
+            conditions[index] = {
+                "thermal": int(match[3]),
+                "low_power": match[4] == "1",
+                "maximum_frames_per_second": int(match[5]),
+                "duo_pose": {
+                    "0": "standard",
+                    "1": "folded",
+                    "2": "unfolded",
+                    "3": "partiallyFolded",
+                }[match[6]],
+            }
+            continue
+        match = re.fullmatch(r"kind=([123]) index=(\d+)", message)
+        require(match, "Invalid in-app transition end marker.")
+        index = int(match[2])
+        started = active.pop(index, None)
+        require(
+            started is not None
+            and started[0] < stamp
+            and started[1] == int(match[1]),
+            "Unpaired in-app transition end marker.",
+        )
+        finished.append({"index": index, "start_ns": started[0], "end_ns": stamp})
+    require(not active, "Missing in-app transition interval end.")
+    finished.sort(key=lambda value: value["start_ns"])
+    require([item["index"] for item in finished] == list(range(1, expected_count + 1)),
+            "In-app transition indices are incomplete.")
+    return finished, [conditions[index] for index in range(1, expected_count + 1)]
+
+
+def named_suggestions_loading_metrics(raw, pid, expected_image):
+    """Reduce Suggestions continuation diagnostics to bounded anonymous loading evidence."""
+    range_waits = []
+    range_wait_timeouts = []
+    claims = {}
+    appends = []
+    boundary_hits = 0
+    reasons = {
+        1: "scroll",
+        2: "prefetch",
+        3: "settle",
+        4: "fling",
+        5: "chain",
+        6: "fill",
+    }
+    for stamp, fields, image in scoped_signposts(
+        raw, pid, PERF_SUGGESTIONS_LOADING_MARKERS, subsystem=PAGE_SUBSYSTEM
+    ):
+        require(image == expected_image.upper(), "Suggestions loading marker image mismatch.")
+        require(fields["event-type"].text == "Event", "Invalid Suggestions loading marker.")
+        message = (fields["message"].text or fields["message"].get("fmt", "")).strip()
+        kind = PERF_SUGGESTIONS_LOADING_MARKERS[fields["name"].text]
+        if kind == "range-wait-satisfied":
+            match = re.fullmatch(
+                r"index=(\d+) waited_ms=(\d+(?:,\d{3})*) required=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid Suggestions range-wait marker.")
+            range_waits.append(int(match[2].replace(",", "")))
+        elif kind == "range-wait-timeout":
+            match = re.fullmatch(
+                r"index=(\d+) required=(\d+(?:,\d{3})*) available=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid Suggestions range-timeout marker.")
+            range_wait_timeouts.append({
+                "index": int(match[1]),
+                "required": int(match[2].replace(",", "")),
+                "available": int(match[3].replace(",", "")),
+            })
+        elif kind == "claim":
+            match = re.fullmatch(
+                r"reason=([1-6]) remaining=(-?\d+(?:,\d{3})*) "
+                r"runway=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid Suggestions claim marker.")
+            reason = reasons[int(match[1])]
+            claims[reason] = claims.get(reason, 0) + 1
+        elif kind == "batch-append":
+            if not message:
+                continue
+            match = re.fullmatch(
+                r"added_height=(\d+(?:,\d{3})*) remaining=(\d+(?:,\d{3})*) "
+                r"velocity=(\d+(?:,\d{3})*)",
+                message,
+            )
+            require(match, "Invalid Suggestions batch append marker.")
+            remaining = int(match[2].replace(",", ""))
+            velocity = int(match[3].replace(",", ""))
+            if velocity > 0:
+                appends.append(remaining * 1_000 / velocity)
+        elif kind == "boundary-with-more":
+            match = re.fullmatch(r"index=(\d+)", message)
+            require(match, "Invalid Suggestions boundary marker.")
+            boundary_hits += 1
+    return {
+        "range_waits": {
+            "count": len(range_waits),
+            "p50_ms": (
+                sorted(range_waits)[(len(range_waits) - 1) // 2]
+                if range_waits else None
+            ),
+            "max_ms": max(range_waits, default=None),
+        },
+        "range_wait_timeouts": len(range_wait_timeouts),
+        "coast_boundary_hits_with_more": boundary_hits,
+        "claims_by_reason": claims,
+        "append_to_boundary_ms": {
+            "count": len(appends),
+            "p50": (
+                round(sorted(appends)[(len(appends) - 1) // 2], 3)
+                if appends else None
+            ),
+            "max": round(max(appends), 3) if appends else None,
+        },
+    }
+
+
 def named_drag_rate_holds(raw, pid, expected_image):
     """Parse report-only fast-coast hold intervals and numeric end metadata."""
     active = {}
@@ -503,11 +880,13 @@ def named_drag_rate_holds(raw, pid, expected_image):
     return sorted(holds, key=lambda value: value["start_ns"])
 
 
-def named_page_intervals(raw, pid, expected_image, page):
+def named_page_intervals(
+    raw, pid, expected_image, page, gesture_windows=None
+):
     """Pair UUID-attributed drag/coast signposts and first-crossing events without persisting IDs."""
     require(re.fullmatch(r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_image),
             "Expected marker Mach-O UUID is invalid.")
-    require(page in PAGE_NAMES, "Unknown native page.")
+    require(is_registered_page(page), "Unknown native page.")
     expected_image = expected_image.upper()
     active = {}
     finished = {"contact": [], "coast": []}
@@ -589,12 +968,39 @@ def named_page_intervals(raw, pid, expected_image, page):
         values.sort(key=lambda item: item["start_ns"])
         for index, value in enumerate(values, 1):
             value["index"] = index
-    require(finished["contact"], "Missing shared page contact intervals.")
-    from live_flick_score import paired_page_intervals
-    try:
-        paired_page_intervals(finished["contact"], finished["coast"])
-    except ValueError as error:
-        raise CaptureError(str(error)) from error
+    require(
+        finished["contact"] or gesture_windows,
+        "Missing shared page contact intervals.",
+    )
+    missing_contact_gestures = []
+    if gesture_windows is not None:
+        require(
+            gesture_windows
+            and sorted(gesture_windows) == list(range(1, len(gesture_windows) + 1)),
+            "In-app gesture windows are incomplete.",
+        )
+        matched_contacts = set()
+        for contact in finished["contact"]:
+            candidates = [
+                index
+                for index, window in gesture_windows.items()
+                if window["start_ns"] <= contact["start_ns"] <= window["end_ns"]
+            ]
+            require(len(candidates) == 1, "Shared page contact has no gesture.")
+            gesture_index = candidates[0]
+            require(
+                gesture_index not in matched_contacts,
+                "Gesture produced more than one shared page contact.",
+            )
+            matched_contacts.add(gesture_index)
+            contact["index"] = gesture_index
+        missing_contact_gestures = sorted(set(gesture_windows) - matched_contacts)
+    if not missing_contact_gestures:
+        from live_flick_score import paired_page_intervals
+        try:
+            paired_page_intervals(finished["contact"], finished["coast"])
+        except ValueError as error:
+            raise CaptureError(str(error)) from error
     coasts_by_identifier = {
         value["_identifier"]: value for value in finished["coast"]
     }
@@ -645,22 +1051,42 @@ def named_page_intervals(raw, pid, expected_image, page):
     reset_wait_timeouts = named_perf_reset_wait_timeouts(raw, pid, expected_image)
     range_primes = named_perf_range_primes(raw, pid, expected_image)
     if range_primes:
+        first_start_ns = (
+            finished["contact"][0]["start_ns"]
+            if finished["contact"]
+            else gesture_windows[1]["start_ns"]
+        )
         require(
-            range_primes[0]["time_ns"] <= finished["contact"][0]["start_ns"],
+            range_primes[0]["time_ns"] <= first_start_ns,
             "Perf range-prime marker follows the first gesture.",
         )
     for marker in [*resets, *reset_wait_timeouts]:
         index = marker["gesture_index"]
-        require(index <= len(finished["contact"]), "Perf driver marker has no matching gesture.")
-        require(
-            marker["time_ns"] <= finished["contact"][index - 1]["start_ns"],
-            "Perf driver marker follows its gesture contact.",
-        )
-        if index > 1:
+        if gesture_windows is not None:
+            require(index in gesture_windows, "Perf driver marker has no matching gesture.")
             require(
-                marker["time_ns"] >= finished["contact"][index - 2]["end_ns"],
-                "Perf driver marker overlaps an earlier gesture contact.",
+                marker["time_ns"] <= gesture_windows[index]["start_ns"],
+                "Perf driver marker follows its gesture contact.",
             )
+            if index > 1:
+                require(
+                    marker["time_ns"] >= gesture_windows[index - 1]["end_ns"],
+                    "Perf driver marker overlaps an earlier gesture contact.",
+                )
+        else:
+            require(
+                index <= len(finished["contact"]),
+                "Perf driver marker has no matching gesture.",
+            )
+            require(
+                marker["time_ns"] <= finished["contact"][index - 1]["start_ns"],
+                "Perf driver marker follows its gesture contact.",
+            )
+            if index > 1:
+                require(
+                    marker["time_ns"] >= finished["contact"][index - 2]["end_ns"],
+                    "Perf driver marker overlaps an earlier gesture contact.",
+                )
     for reset in resets:
         if reset["timed_out"]:
             require(
@@ -682,6 +1108,8 @@ def named_page_intervals(raw, pid, expected_image, page):
         result["range_primes"] = range_primes
     if matched_holds:
         result["holds"] = matched_holds
+    if missing_contact_gestures:
+        result["missing_contact_gestures"] = missing_contact_gestures
     return result
 
 
@@ -715,9 +1143,30 @@ def validate_flick_pattern(value):
 
 
 def validated_gesture_plan(
-    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None, page=None
+    value, *, pattern=None, velocity=None, workload="flicks", dwell_ms=None, page=None,
+    control=None,
 ):
     """Load a strict JSON/XCTest scroll plan or build the legacy direction/velocity plan."""
+    require(
+        workload in {
+            "flicks", "sustained-drags", "deep-flicks", "deep-drags",
+            *TRANSITION_WORKLOADS,
+        },
+        "Unknown perf workload.",
+    )
+    if page is not None:
+        require(is_registered_page(page), "Unknown native page.")
+    if workload == "subpage-cycle":
+        require(
+            isinstance(page, str) and page.startswith("songs-filter-sub:"),
+            "subpage-cycle requires songs-filter-sub:<id>.",
+        )
+    elif workload in TRANSITION_WORKLOADS:
+        require(
+            canonical_page(page) != "songs-filter-sub"
+            or workload == "toggle-cycle",
+            "Songs Filter sub-pages require subpage-cycle or toggle-cycle.",
+        )
     if dwell_ms is not None:
         require(
             isinstance(dwell_ms, (int, float))
@@ -726,16 +1175,26 @@ def validated_gesture_plan(
             and 0 <= dwell_ms <= 300,
             "Dwell must be 0-300 milliseconds.",
         )
+    if value is None and workload in TRANSITION_WORKLOADS:
+        value = {
+            "workload": workload,
+            "action_count": 64 if workload == "toggle-cycle" else 10,
+            "settle_duration": 0.35,
+            **({"control": control} if control else {}),
+        }
     if value is None:
         deep = workload in {"deep-flicks", "deep-drags"}
         deep_flick_profile = DEEP_FLICK_PAGE_PROFILES.get(
             canonical_page(page), DEFAULT_DEEP_FLICK_PAGE_PROFILE
         )
-        directions = (
-            ["forward"] * (14 if workload == "deep-flicks" else 12) + ["reverse"] * 4
-            if deep and pattern is None
-            else validate_flick_pattern(pattern).split(",")
-        )
+        if deep and pattern is None and canonical_page(page) in SHEET_PAGE_NAMES:
+            directions = ["forward", "reverse"] * 10
+        else:
+            directions = (
+                ["forward"] * (14 if workload == "deep-flicks" else 12) + ["reverse"] * 4
+                if deep and pattern is None
+                else validate_flick_pattern(pattern).split(",")
+            )
         if velocity is None:
             speed = {
                 "flicks": 700.0,
@@ -747,7 +1206,7 @@ def validated_gesture_plan(
             speed = velocity
         require(math.isfinite(speed) and 250 <= speed <= 10_000,
                 "Native gesture velocity must be 250-10000 points/second.")
-        if workload == "deep-flicks":
+        if workload == "deep-flicks" or canonical_page(page) in SHEET_PAGE_NAMES:
             forward_start_y = deep_flick_profile["start_y"]
             forward_end_y = deep_flick_profile["end_y"]
         elif deep:
@@ -774,6 +1233,11 @@ def validated_gesture_plan(
                     "press_duration": 0.01 if deep else 0.05,
                     "hold_duration": 0,
                     **({"gap_after": 0.3 if workload == "deep-flicks" else 0.1} if deep else {}),
+                    **(
+                        {"horizontal_fraction": 0.02}
+                        if canonical_page(page) in SHEET_PAGE_NAMES
+                        else {}
+                    ),
                 }
                 for direction in directions
             ],
@@ -784,9 +1248,40 @@ def validated_gesture_plan(
             value = json.loads(path.read_text(encoding="utf-8"))
         else:
             value = json.loads(value)
+    require(isinstance(value, dict) and "workload" in value,
+            "Plan must contain a workload.")
+    if value["workload"] in TRANSITION_WORKLOADS:
+        allowed = {"workload", "action_count", "settle_duration", "control"}
+        require(
+            set(value) <= allowed and set(value) >= {"workload", "action_count"},
+            "Transition plan must contain an action count and optional settle/control values.",
+        )
+        count = value["action_count"]
+        settle = value.get("settle_duration", 0.35)
+        selected_control = value.get("control")
+        require(type(count) is int and 1 <= count <= 100,
+                "Transition action count must be 1-100.")
+        require(
+            isinstance(settle, (int, float))
+            and not isinstance(settle, bool)
+            and math.isfinite(settle)
+            and 0 <= settle <= 1.5,
+            "Transition settle duration must be 0-1.5 seconds.",
+        )
+        require(
+            value["workload"] != "toggle-cycle"
+            or (isinstance(selected_control, str) and selected_control.strip()),
+            "toggle-cycle needs a control identifier.",
+        )
+        return {
+            "workload": value["workload"],
+            "action_count": count,
+            "settle_duration": settle,
+            **({"control": selected_control} if selected_control is not None else {}),
+            "gestures": [],
+        }
     require(
-        isinstance(value, dict)
-        and set(value) >= {"workload", "gestures"}
+        set(value) >= {"workload", "gestures"}
         and set(value) <= {"workload", "dwell_duration", "gestures"},
         "Gesture plan must contain workload and gestures, with optional dwell_duration.",
     )
@@ -809,7 +1304,7 @@ def validated_gesture_plan(
         "direction", "start_y", "end_y", "velocity",
         "press_duration", "hold_duration",
     )
-    optional = {"gap_after", "duration", "velocity_profile"}
+    optional = {"gap_after", "horizontal_fraction", "duration", "velocity_profile"}
     clean = []
     for gesture in gestures:
         require(isinstance(gesture, dict) and set(required) <= set(gesture) <= set(required) | optional,
@@ -819,7 +1314,7 @@ def validated_gesture_plan(
         numeric = {
             key: gesture[key]
             for key in ("start_y", "end_y", "velocity", "press_duration", "hold_duration",
-                        "gap_after", "duration")
+                        "gap_after", "horizontal_fraction", "duration")
             if key in gesture
         }
         require(all(isinstance(item, (int, float)) and not isinstance(item, bool)
@@ -833,6 +1328,7 @@ def validated_gesture_plan(
             and 0 <= gesture["press_duration"] <= 1
             and 0 <= gesture["hold_duration"] <= 0.25
             and 0 <= gesture.get("gap_after", 0) <= 0.75
+            and 0.01 <= gesture.get("horizontal_fraction", 0.72) <= 0.99
             and 0.1 <= gesture.get("duration", 1) <= 10
             and gesture.get("velocity_profile", "constant")
             in {"constant", "accelerating-release"},
@@ -883,12 +1379,30 @@ def write_inapp_receipt(data, directory, *, page, plan):
         clean.append({key: gesture[key] for key in expected_keys})
         require(not clean[:-1] or clean[-2]["end_mach"] < clean[-1]["start_mach"],
                 "In-app perf gestures are not ordered.")
+    expected_condition_count = (
+        transition_marker_count(plan["workload"], plan["action_count"])
+        if plan["workload"] in TRANSITION_WORKLOADS
+        else len(clean)
+    )
     require(
         isinstance(conditions, list)
-        and len(conditions) == len(clean)
+        and len(conditions) == expected_condition_count
         and all(
             isinstance(value, dict)
-            and set(value) == {"thermal", "low_power"}
+            and (
+                set(value) == {"thermal", "low_power"}
+                or (
+                    set(value) == {
+                        "thermal", "low_power",
+                        "maximum_frames_per_second", "duo_pose",
+                    }
+                    and type(value["maximum_frames_per_second"]) is int
+                    and value["maximum_frames_per_second"] >= 0
+                    and value["duo_pose"] in {
+                        "standard", "folded", "unfolded", "partiallyFolded"
+                    }
+                )
+            )
             and type(value["thermal"]) is int
             and value["thermal"] in range(4)
             and type(value["low_power"]) is bool
@@ -901,17 +1415,24 @@ def write_inapp_receipt(data, directory, *, page, plan):
         "page": canonical_page(page),
         "gestures": clean,
     }), encoding="utf-8")
+    (directory / "perf-conditions.json").write_text(
+        json.dumps(conditions), encoding="utf-8"
+    )
     return conditions
 
 
 def require_usb_pro(udid):
-    """Reject simulator, wireless or wrong-device targets before launch or input."""
+    """Reject unauthorized, simulator or wireless targets before launch or input."""
+    expected_model = AUTHORIZED_PERF_DEVICES.get(udid.lower())
+    require(expected_model is not None, "The perf run requires an authorized physical Apple device.")
     info = device_info(udid, "details")
     hw = info.get("hardwareProperties", {})
-    require(hw.get("marketingName") == MODEL and hw.get("udid", "").lower() == udid.lower(),
-            "Expected the explicitly named physical iPhone 18 Pro, not a simulator or another phone.")
+    accepted = PERF_DEVICE_MARKETING_ALIASES.get(expected_model, {expected_model})
+    require(hw.get("marketingName") in accepted and hw.get("udid", "").lower() == udid.lower(),
+            "Device identity does not match the authorized perf target.")
     require(info.get("connectionProperties", {}).get("transportType", "").lower() in {"wired", "usb"},
             "The live run requires the requested USB connection.")
+    return expected_model
 
 
 def inapp_record(
@@ -926,8 +1447,8 @@ def inapp_record(
     artifact_directory=None,
 ):
     """Launch and grade one xctrace-owned app using the perf-only in-process touch stream."""
-    require_usb_pro(udid)
-    require(page in PAGE_NAMES, "Unknown in-app native page.")
+    device_model = require_usb_pro(udid)
+    require(is_registered_page(page), "Unknown in-app native page.")
     require(re.fullmatch(
         r"[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}", expected_marker_uuid
     ), "Expected marker Mach-O UUID is invalid.")
@@ -998,6 +1519,8 @@ def inapp_record(
         require(recorder.returncode == 0, "In-app Instruments launch did not finalize.")
     if screenshot_before is not None:
         require(screenshot_before.is_file(), "Missing before screenshot.")
+    if screenshot_after is not None:
+        require(screenshot_after.is_file(), "Missing after screenshot.")
     export = ["xcrun", "xctrace", "export", "--input", trace]
     toc = ET.fromstring(checked(export + ["--toc"], "Target attribution", 90))
     process = toc.find("./run/info/target/process")
@@ -1030,16 +1553,89 @@ def inapp_record(
         _write_new_bytes(artifact_directory / "os-signpost.xml", raw)
     image_uuids = set()
     events = named_events(raw, pid, image_uuids)
-    page_markers = named_page_intervals(raw, pid, expected_marker_uuid, page)
-    perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
-    receipt = named_perf_receipt(raw, pid, expected_marker_uuid, page, plan)
-    conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
+    readiness = named_perf_readiness_events(raw, pid, expected_marker_uuid)
+    terminal = named_perf_terminal_events(raw, pid, expected_marker_uuid)
+    readiness.extend(terminal)
+    readiness.sort(key=lambda value: value["time_ns"])
+    failure = next(
+        (value for value in readiness if value["kind"] == "driver-failed"),
+        None,
+    )
+    not_applicable = next(
+        (value for value in readiness if value["kind"] == "not-applicable"),
+        None,
+    )
+    timeout = next(
+        (value for value in readiness
+         if value["kind"] == "readiness-timeout"),
+        None,
+    )
+    if failure is not None or not_applicable is not None or timeout is not None:
+        perf_markers = []
+        page_markers = {
+            "version": 5,
+            "contacts": [],
+            "coasts": [],
+            "transitions": [],
+        } if plan["workload"] in TRANSITION_WORKLOADS else {
+            "version": 4,
+            "contacts": [],
+            "coasts": [],
+            "boundaries": [],
+            "resets": [],
+            "reset_wait_timeouts": [],
+            "range_primes": [],
+        }
+        conditions = []
+        loading = None
+    else:
+        gesture_windows = {}
+        receipt = named_perf_receipt(
+            raw, pid, expected_marker_uuid, page, plan,
+            gesture_windows=gesture_windows,
+        )
+        if plan["workload"] in TRANSITION_WORKLOADS:
+            transitions, _ = named_perf_transitions(
+                raw, pid, expected_marker_uuid,
+                expected_count=transition_marker_count(
+                    plan["workload"], plan["action_count"]
+                ),
+                workload=plan["workload"],
+            )
+            page_markers = {
+                "version": 5,
+                "contacts": [],
+                "coasts": [],
+                "transitions": transitions,
+            }
+        else:
+            page_markers = named_page_intervals(
+                raw, pid, expected_marker_uuid, page,
+                gesture_windows=gesture_windows,
+            )
+        perf_markers = named_perf_events(raw, pid, expected_marker_uuid)
+        conditions = write_inapp_receipt(receipt, tmp, page=page, plan=plan)
+        loading = (
+            named_suggestions_loading_metrics(
+                raw, pid, expected_marker_uuid
+            )
+            if page == "suggestions"
+            else None
+        )
     (tmp / "live-markers.json").write_text(json.dumps(events))
     (tmp / "page-markers.json").write_text(json.dumps(page_markers))
     (tmp / "perf-markers.json").write_text(json.dumps(perf_markers))
+    (tmp / "perf-readiness.json").write_text(json.dumps(readiness))
     if artifact_directory is not None:
-        for name in ("gestures.json", "live-markers.json",
-                     "page-markers.json", "perf-markers.json"):
+        for name in (
+            "live-markers.json",
+            "page-markers.json",
+            "perf-markers.json",
+            "perf-readiness.json",
+        ) + (() if terminal or timeout else (
+            "gestures.json",
+            "perf-conditions.json",
+        )):
             contents = (tmp / name).read_bytes()
             _write_new_bytes(artifact_directory / name, contents)
     image_uuids.add(expected_marker_uuid.upper())
@@ -1050,14 +1646,25 @@ def inapp_record(
     require((after["url"], after["version"], after["bundleVersion"])
             == (app["url"], app["version"], app["bundleVersion"]),
             "FST installation changed during the in-app capture.")
-    from live_flick_score import score
-    scored = score(tmp)
-    require(
-        scored["slow_interval_evidence"]["commit_signposts"] == "available",
-        "In-app commit signposts were not available to the scorer.",
-    )
+    if failure is not None:
+        from live_flick_score import driver_terminal_score
+        scored = driver_terminal_score(page, failure)
+    elif not_applicable is not None:
+        from live_flick_score import driver_terminal_score
+        scored = driver_terminal_score(page, not_applicable)
+    elif timeout is not None:
+        from live_flick_score import readiness_timeout_score
+        scored = readiness_timeout_score(page, timeout)
+    else:
+        from live_flick_score import score
+        scored = score(tmp)
+        require(
+            scored["slow_interval_evidence"]["commit_signposts"] == "available",
+            "In-app commit signposts were not available to the scorer.",
+        )
     report = {
-        "device": MODEL,
+        "device": device_model,
+        "device_udid": udid,
         "os": run.find("info/target/device").get("os-version"),
         "bundle": RETAIL,
         "version": app["version"],
@@ -1067,7 +1674,8 @@ def inapp_record(
         "gesture_pattern": ",".join(step["direction"] for step in plan["gestures"]),
         "gesture_plan": plan,
         "release_velocities_pt_s": [
-            coast["release_velocity_pt_s"] for coast in page_markers["coasts"]
+            coast["release_velocity_pt_s"]
+            for coast in page_markers.get("coasts", [])
         ],
         "passive_page_evidence": None,
         "surface": page,
@@ -1079,6 +1687,19 @@ def inapp_record(
             "compare only with in-app-driver captures, not XCTest numbers."
         ),
         "conditions_at_drag_start": conditions,
+        "driver_readiness": readiness,
+        **(
+            {
+                "cadence_target_hz": min(
+                    value["maximum_frames_per_second"] for value in conditions
+                )
+            }
+            if conditions and all(
+                "maximum_frames_per_second" in value for value in conditions
+            )
+            else {}
+        ),
+        **({"loading": loading} if loading is not None else {}),
         "utc": datetime.now(timezone.utc).isoformat(),
         "cadence": scored,
     }
@@ -1118,6 +1739,7 @@ def save_flick_markdown(path, report, *, replace=False):
         f"# Native scroll report: {report.get('surface', 'unknown')}",
         "",
         f"- Status: `{cadence.get('status', 'inconclusive')}`",
+        f"- Device: `{report.get('device', 'unknown')}` / `{report.get('device_udid', 'unknown')}`",
         f"- Driver: `{report.get('driver', 'xctest')}`",
         f"- Pattern: `{report.get('gesture_pattern', '')}`",
         f"- Marker image UUID: `{','.join(report.get('marker_image_uuids', []))}`",
@@ -1143,6 +1765,15 @@ def save_flick_markdown(path, report, *, replace=False):
         f"{cadence.get('pooled', {}).get('stationary_hold', {}).get('slow', 0)} slow)",
         "- Masked late app frames: "
         f"`{cadence.get('pooled', {}).get('masked_late_app_frames', {}).get('count', 0)}`",
+        "- Excluded pre-readiness warm-up: "
+        f"`{cadence.get('excluded_warmup_count', 0)}` "
+        f"(gestures={cadence.get('excluded_warmup_gestures', [])})",
+        "- Driver failure: "
+        f"`{cadence.get('driver_failure', 'none')}` "
+        f"{cadence.get('readiness', {})}",
+        f"- Driver detail: `{cadence.get('driver_error', 'none')}`",
+        f"- Issues: `{', '.join(cadence.get('issues', [])) or 'none'}`",
+        f"- Guidance: `{cadence.get('guidance', 'none')}`",
         "- Coast-boundary evidence: "
         f"`{'signposts' if cadence.get('boundary_evidence', {}).get('signposts_supported') else 'legacy proxy/missing'}`",
         "",
@@ -1155,7 +1786,10 @@ def save_flick_markdown(path, report, *, replace=False):
     def milliseconds(value):
         return "-" if value is None else f"{value / 1_000_000:.4f} ms"
 
-    for name in ("contact_raw", "contact", "fast-coast", "post-boundary", "tail"):
+    for name in (
+        "contact_raw", "contact", "fast-coast", "post-boundary", "tail",
+        "transition",
+    ):
         window = cadence.get("pooled", {}).get(name)
         if window is None:
             continue
@@ -1173,6 +1807,41 @@ def save_flick_markdown(path, report, *, replace=False):
             f"{classifications['unknown']} | {markers['batch-append']} | "
             f"{markers['artwork']} | {markers['publication']} | {markers['notice']} |"
         )
+
+    action_latency = cadence.get("action_latency", [])
+    if action_latency:
+        lines.extend([
+            "",
+            "## Transition action latency (report-only)",
+            "",
+            "| Action | First frame (ms) | Within two frames |",
+            "|---:|---:|:---|",
+        ])
+        for action in action_latency:
+            latency = action.get("latency_ns")
+            lines.append(
+                f"| {action['index']} | "
+                f"{'-' if latency is None else f'{latency / 1_000_000:.3f} ms'} | "
+                f"{'yes' if action['within_two_frames'] else 'no'} |"
+            )
+
+    loading = report.get("loading")
+    if loading:
+        waits = loading.get("range_waits", {})
+        boundary = loading.get("append_to_boundary_ms", {})
+        lines.extend([
+            "",
+            "## Suggestions loading (report-only)",
+            "",
+            f"- Range waits: `{waits.get('count', 0)}`; "
+            f"p50 `{waits.get('p50_ms')}` ms; max `{waits.get('max_ms')}` ms",
+            f"- Range wait timeouts: `{loading.get('range_wait_timeouts', 0)}`",
+            "- Coast boundary hits with more content: "
+            f"`{loading.get('coast_boundary_hits_with_more', 0)}`",
+            f"- Claims by reason: `{loading.get('claims_by_reason', {})}`",
+            f"- Append-to-boundary: `{boundary.get('count', 0)}` samples; "
+            f"p50 `{boundary.get('p50')}` ms; max `{boundary.get('max')}` ms",
+        ])
 
     ramp = cadence.get("pooled", {}).get("touch_down_ramp", {})
     if ramp:
@@ -1372,15 +2041,18 @@ def save_flick_markdown(path, report, *, replace=False):
             stream.write(data)
 
 
-def _read_capture_json(path):
-    """Read one capture JSON object with a sanitized error."""
+def _read_capture_json(path, expected_type=dict):
+    """Read one capture JSON value with a sanitized error."""
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise CaptureError(f"Missing capture metadata: {path.name}.") from error
     except json.JSONDecodeError as error:
         raise CaptureError(f"Invalid capture metadata: {path.name}.") from error
-    require(isinstance(value, dict), f"Invalid capture metadata: {path.name}.")
+    require(
+        isinstance(value, expected_type),
+        f"Invalid capture metadata: {path.name}.",
+    )
     return value
 
 
@@ -1411,7 +2083,26 @@ def rescore_capture(directory):
     """Rebuild one aggregate report from the scoring artifacts in a capture directory."""
     directory = Path(directory)
     require(directory.is_dir(), "Capture directory does not exist.")
-    for name in RESCORE_ARTIFACTS:
+    readiness_path = directory / "perf-readiness.json"
+    readiness_timeout = False
+    if readiness_path.is_file():
+        readiness = _read_capture_json(readiness_path, list)
+        readiness_timeout = (
+            isinstance(readiness, list)
+            and any(
+                isinstance(value, dict)
+                and value.get("kind") in {
+                    "driver-failed", "not-applicable", "readiness-timeout",
+                }
+                for value in readiness
+            )
+        )
+    required = (
+        ("capture-metadata.json", "perf-readiness.json")
+        if readiness_timeout
+        else RESCORE_ARTIFACTS
+    )
+    for name in required:
         plain = directory / name
         compressed = directory / (name + ".gz")
         require(
@@ -1435,7 +2126,7 @@ def main(argv=None):
 
     inapp = subs.add_parser("inapp-record")
     inapp.add_argument("--device", required=True)
-    inapp.add_argument("--page", required=True, choices=PAGE_NAMES)
+    inapp.add_argument("--page", required=True)
     inapp.add_argument("--gesture-plan", help="JSON object or path describing flicks/sustained-drags")
     inapp.add_argument("--flick-pattern")
     inapp.add_argument("--flick-velocity", type=float)
@@ -1446,9 +2137,13 @@ def main(argv=None):
     )
     inapp.add_argument(
         "--workload",
-        choices=("flicks", "sustained-drags", "deep-flicks", "deep-drags"),
+        choices=(
+            "flicks", "sustained-drags", "deep-flicks", "deep-drags",
+            "sheet-cycle", "subpage-cycle", "toggle-cycle",
+        ),
         default="flicks",
     )
+    inapp.add_argument("--control", help="Accessibility identifier for toggle-cycle")
     inapp.add_argument("--expected-marker-image-uuid", required=True)
     inapp.add_argument("--output", type=Path, required=True)
     inapp.add_argument("--markdown", type=Path, required=True)
@@ -1482,7 +2177,13 @@ def main(argv=None):
             save_flick_markdown(markdown_path, report, replace=args.in_place)
             status = report["cadence"]["status"]
             print(f"Rescored capture: {status}. Aggregate report: {report_path}")
-            return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
+            return {
+                "pass": 0,
+                "miss": 1,
+                "descriptive": 2,
+                "inconclusive": 2,
+                "not-applicable": 2,
+            }[status]
 
         require(not args.output.exists() and args.output.parent.is_dir(),
                 "Output must be a new file.")
@@ -1498,6 +2199,7 @@ def main(argv=None):
             workload=args.workload,
             dwell_ms=args.dwell_ms,
             page=args.page,
+            control=args.control,
         )
         with tempfile.TemporaryDirectory(prefix="fst-inapp-scroll-") as private:
             try:
@@ -1524,7 +2226,13 @@ def main(argv=None):
                 raise
         status = report["cadence"]["status"]
         print(f"Live in-app page driver: {status}. Aggregate report: {args.output}")
-        return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[status]
+        return {
+            "pass": 0,
+            "miss": 1,
+            "descriptive": 2,
+            "inconclusive": 2,
+            "not-applicable": 2,
+        }[status]
     except (OSError, ValueError, KeyError, ET.ParseError, subprocess.TimeoutExpired) as exc:
         print(f"Unscored: {exc if isinstance(exc, CaptureError) else type(exc).__name__}", file=sys.stderr)
         return 2

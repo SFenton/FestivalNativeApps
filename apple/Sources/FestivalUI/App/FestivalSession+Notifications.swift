@@ -20,6 +20,7 @@ enum NotificationsLoadState: Equatable {
 @MainActor
 @Observable
 final class NotificationsCenter {
+    private let seenDefaults: UserDefaults
     private(set) var notifications: [AppNotification] = []
     private(set) var isGenerated = true
     private(set) var state: NotificationsLoadState = .idle
@@ -37,6 +38,13 @@ final class NotificationsCenter {
 
     /// Unread rows, newest first, for the badge count and "New" section.
     var unreadCount: Int { unreadIds.count }
+
+    /// Creates a feed center backed by the supplied seen-state store.
+    ///
+    /// - Parameter seenDefaults: Per-account notification persistence.
+    init(seenDefaults: UserDefaults = .standard) {
+        self.seenDefaults = seenDefaults
+    }
 
     /// Reload the feed for the given account, replacing any previous account's rows.
     ///
@@ -87,6 +95,13 @@ final class NotificationsCenter {
             loadedItems = payload.envelope.items
             loadedSongs = songs
             loadedPlayerName = identity.displayName
+            if let accountId {
+                NotificationSeenStore.prune(
+                    current: loadedItems.map(\.notificationGuid),
+                    accountId: accountId,
+                    defaults: seenDefaults
+                )
+            }
             rebuild()
             isGenerated = payload.envelope.isGenerated
             state = .loaded
@@ -110,6 +125,13 @@ final class NotificationsCenter {
     /// Format the loaded feed under the current switch; unread counts only surfaced rows
     /// (web `MobileNotificationsModal` / `App` unread count over the surfaced list).
     private func rebuild() {
+        if state == .loaded, let accountId {
+            NotificationSeenStore.prune(
+                current: loadedItems.map(\.notificationGuid),
+                accountId: accountId,
+                defaults: seenDefaults
+            )
+        }
         notifications = loadedItems
             .compactMap { NotificationExperimentalRanks.project($0, experimentalRanks: experimentalRanks) }
             .map {
@@ -118,7 +140,9 @@ final class NotificationsCenter {
                 )
             }
         unreadIds = accountId.map {
-            NotificationSeenStore.unreadIds(current: notifications.map(\.id), accountId: $0)
+            NotificationSeenStore.unreadIds(
+                current: notifications.map(\.id), accountId: $0, defaults: seenDefaults
+            )
         } ?? []
     }
 
@@ -127,7 +151,10 @@ final class NotificationsCenter {
     /// - Parameter ids: Notification GUIDs the sheet reported as visible/read.
     func markSeen(_ ids: some Sequence<String>) {
         guard let accountId else { return }
-        NotificationSeenStore.markSeen(ids, accountId: accountId)
+        NotificationSeenStore.markSeen(
+            ids, current: loadedItems.map(\.notificationGuid),
+            accountId: accountId, defaults: seenDefaults
+        )
         unreadIds.subtract(ids)
     }
 }
@@ -172,11 +199,9 @@ extension FestivalSession {
 // MARK: - Seen-state persistence
 
 /// Per-account "seen" notification GUIDs, ported from `notificationSeenState.ts`
-/// (simplified: no cross-feed staleness pruning, since this app only ever tracks
-/// one profile's own feed at a time).
+/// and bounded to the currently loaded feed.
 enum NotificationSeenStore {
     private static let storageKey = "fst.notifications.seen"
-    private static let maxStoredIds = 200
 
     /// Read seen GUIDs for one account.
     ///
@@ -206,19 +231,38 @@ enum NotificationSeenStore {
         return Set(current.filter { !seen.contains($0) })
     }
 
-    /// Merge newly seen GUIDs into the persisted, size-bounded store.
+    /// Merge newly seen GUIDs, retaining only rows in the loaded feed.
     ///
     /// - Parameters:
     ///   - ids: GUIDs to mark seen.
+    ///   - current: GUIDs currently in the loaded feed.
     ///   - accountId: Selected player.
     ///   - defaults: Backing store; a test-isolated suite in unit tests.
     static func markSeen(
-        _ ids: some Sequence<String>, accountId: String, defaults: UserDefaults = .standard
+        _ ids: some Sequence<String>, current: [String], accountId: String,
+        defaults: UserDefaults = .standard
+    ) {
+        let retained = Set(current)
+        var store = (defaults.dictionary(forKey: storageKey) as? [String: [String]]) ?? [:]
+        var seen = Set(store[accountId] ?? []).intersection(retained)
+        seen.formUnion(ids.filter { retained.contains($0) })
+        store[accountId] = seen.sorted()
+        defaults.set(store, forKey: storageKey)
+    }
+
+    /// Drop seen GUIDs that are no longer present in the loaded feed.
+    ///
+    /// - Parameters:
+    ///   - current: GUIDs currently in the loaded feed.
+    ///   - accountId: Selected player.
+    ///   - defaults: Backing store; a test-isolated suite in unit tests.
+    static func prune(
+        current: [String], accountId: String, defaults: UserDefaults = .standard
     ) {
         var store = (defaults.dictionary(forKey: storageKey) as? [String: [String]]) ?? [:]
-        var current = Set(store[accountId] ?? [])
-        current.formUnion(ids)
-        store[accountId] = Array(current.suffix(maxStoredIds))
+        let retained = Set(store[accountId] ?? []).intersection(current).sorted()
+        guard store[accountId] != retained else { return }
+        store[accountId] = retained
         defaults.set(store, forKey: storageKey)
     }
 

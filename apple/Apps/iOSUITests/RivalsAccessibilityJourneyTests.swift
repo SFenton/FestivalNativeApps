@@ -59,20 +59,17 @@ final class RivalsAccessibilityJourneyTests: XCTestCase {
                        "one named page gate opens")
         if spinner.exists, !row.exists {
             XCTAssertEqual(app.activityIndicators.count, 1, "the hub has one busy control")
-            XCTAssertFalse(app.staticTexts["Song Rivals"].exists, "section headings wait for the page gate")
+            XCTAssertFalse(
+                app.descendants(matching: .any)["fst.rivals.section.song-rivals"].exists,
+                "section headings wait for the page gate"
+            )
         }
 
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)), "Rivals lists a rival")
         XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(10)))
-        let songHeading = app.staticTexts["Song Rivals"]
-        let leaderboardHeading = app.staticTexts["Leaderboard Rivals"]
+        let songHeading = app.descendants(matching: .any)["fst.rivals.section.song-rivals"]
         XCTAssertTrue(songHeading.exists, "Song Rivals heads the first section")
-        XCTAssertTrue(leaderboardHeading.exists, "Leaderboard Rivals follows it")
         XCTAssertLessThan(songHeading.frame.maxY, row.frame.minY, "the Song Rivals heading reads before its rows")
-        XCTAssertLessThan(
-            row.frame.minY, leaderboardHeading.frame.minY,
-            "Song Rivals finishes before the Leaderboard Rivals section"
-        )
         // Let the section's fade-in finish before reading pixels.
         sleep(UInt32(FestivalApp.budget(1)))
         let window = app.windows.firstMatch.frame

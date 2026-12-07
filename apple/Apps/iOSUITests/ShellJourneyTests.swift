@@ -22,6 +22,97 @@ final class ShellJourneyTests: XCTestCase {
         return FestivalApp.makeApp(env)
     }
 
+    /// Read only the dedicated local fixture's refresh counters.
+    ///
+    /// - Returns: Targeted endpoint read counts.
+    /// - Throws: A fixture, transport or decoding error.
+    private static func refreshReads() async throws -> [String: Int] {
+        var url = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+        try XCTSkipUnless(url.scheme == "http" && url.host == "127.0.0.1" && url.port != nil,
+                          "Refresh evidence requires an owned loopback fixture")
+        url.path = "/__fixture__/refresh-test-reads"
+        let (data, response) = try await URLSession.shared.data(
+            for: URLRequest(url: try XCTUnwrap(url.url), timeoutInterval: 5)
+        )
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        return try JSONDecoder().decode([String: Int].self, from: data)
+    }
+
+    /// Require a fresh service read after the pull, not merely a successful swipe.
+    ///
+    /// - Parameters:
+    ///   - scroll: The page's refreshable scroll view.
+    ///   - key: The counter for the page's refreshed resource.
+    /// - Throws: A fixture or timing error.
+    @MainActor
+    private func assertPullRefresh(_ scroll: XCUIElement, key: String) async throws {
+        XCTAssertTrue(scroll.waitForExistence(timeout: 15))
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let initialReads = try await Self.refreshReads()
+        let before = try XCTUnwrap(initialReads[key])
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        var after = before
+        let deadline = Date().addingTimeInterval(FestivalApp.budget(10))
+        while after <= before && Date() < deadline {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            let currentReads = try await Self.refreshReads()
+            after = try XCTUnwrap(currentReads[key])
+        }
+        XCTAssertGreaterThan(after, before, "\(key) pull did not initiate a new read")
+    }
+
+    /// Songs' refresh gesture reissues the catalogue read.
+    @MainActor
+    func testSongsPullToRefreshReadsCatalogue() async throws {
+        let app = fixtureApp(profile: false)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "songs"
+        app.launchEnvironment["FST_UI_TEST_RESET_SONG_CARDS"] = "1"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: 20))
+        try await assertPullRefresh(app.collectionViews["fst.songs.list"], key: "songs")
+    }
+
+    /// Suggestions' pull starts another mix and rereads its catalogue.
+    @MainActor
+    func testSuggestionsPullToRefreshReadsCatalogue() async throws {
+        let app = fixtureApp(profile: true)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "suggestions"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.staticTexts["Fixture Pulse"].firstMatch.waitForExistence(timeout: 20))
+        try await assertPullRefresh(app.collectionViews["fst.suggestions.list"], key: "songs")
+    }
+
+    /// Leaderboards' refresh gesture reissues the Lead rankings read.
+    @MainActor
+    func testLeaderboardsPullToRefreshReadsRankings() async throws {
+        let app = fixtureApp(profile: false)
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = "leaderboards"
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"].waitForExistence(timeout: 20))
+        try await assertPullRefresh(app.scrollViews["fst.leaderboards.list"], key: "lead")
+    }
+
+    /// Band Detail's refresh gesture reissues the selected band's read.
+    @MainActor
+    func testBandDetailPullToRefreshReadsBand() async throws {
+        let app = fixtureApp(profile: false)
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = "bandRankings:Band_Duets"
+        app.launch()
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any)["fst.band-rankings.row.fixture-team-1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20) && row.isHittable)
+        row.tap()
+        let members = app.descendants(matching: .any)["fst.band.members-section"]
+        XCTAssertTrue(members.waitForExistence(timeout: 20))
+        let scroll = app.scrollViews.containing(.any, identifier: "fst.band.members-section").firstMatch
+        try await assertPullRefresh(scroll, key: "bandDetail")
+    }
+
     // MARK: - Drawer
 
     /// The drawer opens on the hamburger button and closes on its own close button.
@@ -40,6 +131,35 @@ final class ShellJourneyTests: XCTestCase {
     }
 
     // MARK: - Tab re-tap pops to root
+
+    /// Drawer routes for Leaderboards and Rivals are hosted by Compete on a phone.
+    @MainActor
+    func testDrawerLeaderboardsAndRivalsSelectCompeteOnPhone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone tab hosting")
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "songs"
+        app.launch()
+        defer { app.terminate() }
+        let songs = SongsUITestSupport.rootControl("Songs", app: app)
+        XCTAssertTrue(songs.waitForExistence(timeout: 15))
+        XCTAssertTrue(songs.isSelected)
+        for (destination, title) in [("leaderboards", "Leaderboards"), ("rivals", "Rivals")] {
+            ShellUITestSupport.tapToolbarItem(
+                "fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app
+            )
+            let entry = app.buttons["fst.shell.drawer.\(destination)"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 10) && entry.isHittable)
+            entry.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 15))
+            let compete = SongsUITestSupport.rootControl("Compete", app: app)
+            XCTAssertTrue(compete.isSelected, "\(title) must belong to Compete")
+            XCTAssertFalse(songs.isSelected)
+            songs.tap()
+            XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 10))
+            XCTAssertTrue(songs.isSelected)
+        }
+    }
 
     /// Re-tapping the already-selected Leaderboards tab pops a pushed Full Rankings
     /// page back to the Leaderboards root, matching the web's tab semantics.
@@ -213,14 +333,13 @@ final class ShellJourneyTests: XCTestCase {
         XCTAssertTrue(drawer.waitForExistence(timeout: 15))
         XCTAssertTrue(bell.waitForExistence(timeout: 15))
         XCTAssertTrue(profile.waitForExistence(timeout: 10))
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitForNonExistence(timeout: 10))
         let unread = NSPredicate(format: "label == %@", "Notifications, 2 unread")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: unread, evaluatedWith: bell)], timeout: 15), .completed)
         XCTAssertEqual(profile.label, "Profile: Fixture Player 1")
-        XCTAssertTrue(drawer.isHittable && bell.isHittable && profile.isHittable && more.isHittable)
+        XCTAssertTrue(drawer.isHittable && bell.isHittable && profile.isHittable)
         XCTAssertLessThan(drawer.frame.midY, bell.frame.midY)
         XCTAssertLessThan(bell.frame.midY, profile.frame.midY)
-        XCTAssertLessThan(profile.frame.midY, more.frame.midY)
 
         bell.tap()
         let close = app.buttons["fst.notifications.close"]
@@ -230,6 +349,149 @@ final class ShellJourneyTests: XCTestCase {
         drawer.tap()
         let panel = app.descendants(matching: .any)["fst.shell.drawer"]
         XCTAssertTrue(panel.waitForExistence(timeout: 10))
+    }
+
+    /// Audit the actual folded rail's navigation and account controls.
+    @MainActor
+    func testFoldedRailAccessibilityAudit() throws {
+        try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                          "Needs the actual folded Duo vertical bar")
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launch()
+        defer { app.terminate() }
+        let ids = Set(["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"])
+        for id in ids {
+            let control = app.buttons[id]
+            XCTAssertTrue(control.waitForExistence(timeout: 15) && control.isHittable, "\(id) missing")
+        }
+        var issues: [String] = []
+        try app.performAccessibilityAudit(for: .all) { issue in
+            guard let element = issue.element else {
+                XCTContext.runActivity(named: "Unattributed audit issue: \(issue.detailedDescription)") { _ in }
+                return true
+            }
+            if ids.contains(element.identifier) {
+                issues.append("\(element.identifier): \(issue.compactDescription)")
+            }
+            return true
+        }
+        XCTAssertEqual(issues, [], "Folded rail audit")
+    }
+
+    /// Audit the folded rail at AX5 and retain every issue for page-level attribution.
+    @MainActor
+    func testFoldedRailAccessibilityAuditAtAX5() throws {
+        try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                          "Needs the actual folded Duo vertical bar")
+        continueAfterFailure = false
+        let ids = ["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"]
+        for tab in ["songs", "settings"] {
+            let app = fixtureApp(profile: true)
+            app.launchEnvironment["FST_DEBUG_TAB"] = tab
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+            ]
+            app.launch()
+            defer { app.terminate() }
+            XCTAssertEqual(app.windows.firstMatch.frame.width, 466, accuracy: 1, "Requires folded portrait")
+            let controls = ids.map { app.buttons[$0] }
+            for control in controls {
+                XCTAssertTrue(control.waitForExistence(timeout: 20) && control.isHittable,
+                              "\(tab): \(control.identifier) missing")
+                XCTAssertFalse(control.label.isEmpty)
+            }
+            XCTAssertLessThan(controls[0].frame.midY, controls[1].frame.midY)
+            XCTAssertLessThan(controls[1].frame.midY, controls[2].frame.midY)
+            XCTAssertFalse(app.buttons["BottomOverflowBarButtonItem"].exists)
+            var railIssues: [String] = []
+            var details: [String] = []
+            try app.performAccessibilityAudit(for: .all) { issue in
+                let element = issue.element
+                let description = """
+                detailed: \(issue.detailedDescription)
+                compact: \(issue.compactDescription)
+                element: \(element?.debugDescription ?? "nil")
+                """
+                details.append(description)
+                if let element, ids.contains(element.identifier) {
+                    railIssues.append(description)
+                }
+                return true
+            }
+            let report = XCTAttachment(string: details.isEmpty ? "No audit issues" : details.joined(separator: "\n---\n"))
+            report.name = "folded-ax5-\(tab)-audit-details"
+            report.lifetime = .keepAlways
+            add(report)
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "folded-ax5-\(tab)"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            XCTAssertEqual(railIssues, [], "\(tab): folded rail audit")
+            app.terminate()
+        }
+    }
+
+    /// The native rail's Menu responds throughout a 44 pt hit region.
+    @MainActor
+    func testFoldedRailMenuHitRegion() throws {
+        try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                          "Needs the actual folded Duo vertical bar")
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launch()
+        defer { app.terminate() }
+        let menu = app.buttons["fst.shell.drawer.open"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15) && menu.isHittable)
+        for offset in [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ] {
+            let frame = menu.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+            let close = app.buttons["fst.shell.drawer.close"]
+            XCTAssertTrue(close.waitForExistence(timeout: 10), "Menu ignored offset \(offset) from \(frame)")
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        }
+    }
+
+    /// Account items respond throughout 44 pt targets despite smaller accessibility frames.
+    @MainActor
+    func testFoldedRailAccountHitRegions() throws {
+        try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+                          "Needs the actual folded Duo vertical bar")
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launch()
+        defer { app.terminate() }
+        let offsets = [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ]
+        for id in ["fst.shell.notifications", "fst.shell.profile"] {
+            for offset in offsets {
+                let control = app.buttons[id]
+                XCTAssertTrue(control.waitForExistence(timeout: 15) && control.isHittable)
+                let frame = control.frame
+                app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+                if id == "fst.shell.notifications" {
+                    let close = app.buttons["fst.notifications.close"]
+                    XCTAssertTrue(close.waitForExistence(timeout: 10), "\(id) ignored offset \(offset) from \(frame)")
+                    close.tap()
+                    XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+                } else {
+                    let player = SongsUITestSupport.playerPage(in: app)
+                    XCTAssertTrue(player.waitForExistence(timeout: 15), "\(id) ignored offset \(offset) from \(frame)")
+                    let back = ShellUITestSupport.backButton(in: app)
+                    XCTAssertTrue(back.waitForExistence(timeout: 10) && back.isHittable)
+                    back.tap()
+                    XCTAssertTrue(player.waitForNonExistence(timeout: 10))
+                }
+            }
+        }
     }
 
     /// Poll for an element to stop existing, since `XCTWaiter` has no

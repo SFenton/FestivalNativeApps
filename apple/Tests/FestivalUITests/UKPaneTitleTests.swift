@@ -1,0 +1,85 @@
+#if DEBUG && os(iOS)
+import FestivalCore
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+@Suite("UIKit pane title geometry")
+struct UKPaneTitleTests {
+    @Test("Pane title centers on the visible span with one accessible heading")
+    func centersOnVisibleSpan() throws {
+        let title = UKPaneTitleView(
+            instrument: .bass, title: "Bass Rankings",
+            identifier: "fst.full-rankings.pane-title"
+        )
+        title.frame = CGRect(x: 0, y: 0, width: 600, height: 44)
+        title.visibleSpanProvider = { _ in
+            CGRect(x: 0, y: 0, width: 520, height: 44)
+        }
+        title.layoutIfNeeded()
+
+        #expect(abs(title.debugContentFrame.midX - 260) <= 1)
+        #expect(title.isAccessibilityElement)
+        #expect(title.accessibilityTraits.contains(.header))
+        #expect(title.accessibilityLabel == "Bass Rankings")
+        #expect(title.accessibilityIdentifier == "fst.full-rankings.pane-title")
+        #expect(title.debugContentFrame.width <= 260)
+    }
+
+    @Test("The painted icon and text, not a padded wrapper, center on the span")
+    func paintedTitleCentersOnSpan() throws {
+        let title = UKPaneTitleView(
+            instrument: .bass, title: "Bass Rankings",
+            identifier: "fst.full-rankings.pane-title"
+        )
+        title.frame = CGRect(x: 0, y: 0, width: 360, height: 44)
+        title.visibleSpanProvider = { _ in CGRect(x: 16, y: 0, width: 350, height: 44) }
+        title.layoutIfNeeded()
+
+        let label = try #require(Self.firstLabel(in: title))
+        let labelFrame = label.convert(label.bounds, to: title)
+        let content = title.debugContentFrame
+        #expect(abs(labelFrame.maxX - content.maxX) <= 1)
+        #expect(abs(content.midX - 191) <= 1)
+        #expect(content.width < 260)
+    }
+
+    private static func firstLabel(in view: UIView) -> UILabel? {
+        for subview in view.subviews {
+            if let label = subview as? UILabel { return label }
+            if let label = firstLabel(in: subview) { return label }
+        }
+        return nil
+    }
+
+    @Test("Pane title offers its name to Large Content Viewer at AX5")
+    func offersLargeContentAtAccessibilitySize() {
+        let title = UKPaneTitleView(
+            instrument: .bass, title: "Bass Rankings",
+            identifier: "fst.full-rankings.pane-title"
+        )
+        title.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+
+        #expect(title.showsLargeContentViewer)
+        #expect(title.largeContentTitle == "Bass Rankings")
+        #expect(title.interactions.contains { $0 is UILargeContentViewerInteraction })
+    }
+
+    @Test("Pane title clamps beside a reserved leading item")
+    func clampsBesideLeadingBarItems() {
+        let title = UKPaneTitleView(
+            instrument: nil, title: "Leaderboards",
+            identifier: "fst.leaderboards.pane-title"
+        )
+        title.frame = CGRect(x: 200, y: 0, width: 400, height: 44)
+        title.visibleSpanProvider = { _ in
+            CGRect(x: -200, y: 0, width: 400, height: 44)
+        }
+        title.layoutIfNeeded()
+
+        #expect(title.debugContentFrame.minX >= -0.5)
+        #expect(abs(title.debugContentFrame.midX - title.debugContentFrame.width / 2) <= 1)
+    }
+}
+#endif

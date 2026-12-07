@@ -128,6 +128,34 @@ final class ModalCloseJourneyTests: XCTestCase {
         closeWithSystemClose("fst.suggestions.filter.done", in: app, shot: "modal-close-suggestions-filter")
     }
 
+    /// The system sheet Close responds near every edge of a 44 pt hit region.
+    @MainActor
+    func testSuggestionsFilterSystemCloseHitRegion() throws {
+        continueAfterFailure = false
+        let app = fixtureApp([
+            "FST_DEBUG_TAB": "suggestions",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
+        ])
+        app.launch()
+        defer { app.terminate() }
+        let open = app.buttons["fst.suggestions.filter-button"]
+        let close = app.buttons["fst.suggestions.filter.done"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        for offset in [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ] {
+            open.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 10) && close.isHittable)
+            XCTAssertEqual(close.label, "Close")
+            let frame = close.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10),
+                          "Close ignored offset \(offset) from \(frame)")
+        }
+    }
+
     /// Find Rival uses the system Close, which UIKit can move to the Duo window rail.
     @MainActor
     func testFindRivalClosesWithSystemClose() throws {

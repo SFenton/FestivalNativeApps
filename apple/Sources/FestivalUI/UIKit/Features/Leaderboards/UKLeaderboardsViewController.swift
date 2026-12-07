@@ -133,7 +133,6 @@ final class UKLeaderboardsViewController:
         super.viewDidLoad()
         view.backgroundColor = .clear
         ukSetPageTitle("Leaderboards")
-        scroll.alwaysBounceVertical = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.delegate = self
         scroll.backgroundColor = .clear
@@ -166,6 +165,7 @@ final class UKLeaderboardsViewController:
             }
         }, for: .valueChanged)
         scroll.refreshControl = refresh
+        scroll.ukScrollsOnlyWhenOverflowing()
         quickLinks.attach(to: scroll, rect: { [weak self] id in
             guard let self, let card = cards[id], card.window != nil else { return nil }
             return card.convert(card.bounds, to: scroll)

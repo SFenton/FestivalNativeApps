@@ -106,6 +106,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         installQuickLinks()
         refresh.addAction(UIAction { [weak self] _ in self?.pullToRefresh() }, for: .valueChanged)
         scrollView.refreshControl = refresh
+        scrollView.ukScrollsOnlyWhenOverflowing()
         updateTitle()
         renderedExperimental = experimentalRanks
         settingsTask = Task { @MainActor [weak self] in

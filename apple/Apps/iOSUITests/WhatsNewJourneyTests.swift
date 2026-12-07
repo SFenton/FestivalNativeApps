@@ -163,17 +163,25 @@ final class WhatsNewJourneyTests: XCTestCase {
         ShellUITestSupport.openSettingsTopic("version", showing: row, in: app)
         SongsUITestSupport.reveal(row, in: app, scrollingUp: true)
         row.tap()
+        let close = app.buttons["fst.whats-new.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
         let dismiss = app.buttons["fst.whats-new.dismiss"]
-        XCTAssertTrue(dismiss.waitForExistence(timeout: 10))
         let window = app.windows.firstMatch.frame
-        XCTAssertEqual(dismiss.frame.midX, window.midX, accuracy: 2, "Dismiss is centred")
+        let foldedDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+            && window.width < 600
+        if !foldedDuo {
+            XCTAssertTrue(dismiss.waitForExistence(timeout: 10))
+        }
+        if dismiss.exists {
+            XCTAssertEqual(dismiss.frame.midX, window.midX, accuracy: 2, "Dismiss is centred")
+        }
         SongsUITestSupport.record(app, name: "whats-new-settings-replay")
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         start.press(
             forDuration: 0.05,
             thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
         )
-        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 10), "Pulling down did not dismiss")
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "Pulling down did not dismiss")
     }
 
     /// Service Info shows the fixture's idle worker and last publication; the First Run Guides

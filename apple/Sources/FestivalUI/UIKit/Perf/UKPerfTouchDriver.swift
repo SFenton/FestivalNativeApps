@@ -27,13 +27,15 @@ enum UKPerfTouchDriver {
             let pageValue = Self.argument("-FSTPerfTouchPage", in: arguments)
             let planValue = Self.argument("-FSTPerfTouchPlan", in: arguments)
             guard let pageValue, let planValue,
-                  let page = UKPerfTouchPage.all.first(where: { $0.name == pageValue.lowercased() })
+                  let page = UKPerfTouchPage.named(pageValue)
             else {
                 throw UKPerfTouchError("activation requires a registered -FSTPerfTouchPage and -FSTPerfTouchPlan")
             }
             let plan = try UKPerfTouchPlan.decode(Self.planData(planValue))
             let run = try UKPerfTouchRun(root: root, page: page, plan: plan)
             active = run
+            // Synthetic touches don't reset Auto-Lock; a locked device ends the capture.
+            UIApplication.shared.isIdleTimerDisabled = true
             run.start()
         } catch {
             UKPerfTouchTrace.fail("activation \(error)")
@@ -70,6 +72,13 @@ protocol UKPerfTouchContentExtending: AnyObject {
 /// Fixed route contracts that can be added without changing touch injection.
 @MainActor
 struct UKPerfTouchPage {
+    enum Sheet {
+        case songsFilter
+        case songsSort
+        case suggestionsFilter
+        case songsFilterSubpage(String)
+    }
+
     enum Destination {
         case section(FestivalSection)
         case route(AppRoute)
@@ -78,6 +87,7 @@ struct UKPerfTouchPage {
         case notifications
         case songDetail
         case songLeaderboard
+        case sheet(Sheet)
     }
 
     let name: String
@@ -85,6 +95,21 @@ struct UKPerfTouchPage {
     let scrollIdentifier: String?
     let destination: Destination
     let primesSelfSizingRange: Bool
+
+    private var isPresentationHosted: Bool {
+        switch destination {
+        case .notifications, .sheet: true
+        default: false
+        }
+    }
+
+    /// Whether a gesture plan may finish as not applicable when this sheet fits.
+    var reportsDefaultSizeSheetFit: Bool {
+        if case .sheet = destination {
+            return true
+        }
+        return false
+    }
 
     init(
         name: String,
@@ -154,7 +179,44 @@ struct UKPerfTouchPage {
             name: "notifications", observedPage: .notifications,
             scrollIdentifier: "fst.notifications.list", destination: .notifications
         ),
+        .init(
+            name: "songs-filter", observedPage: .songsFilter,
+            scrollIdentifier: "fst.songs.filter.form", destination: .sheet(.songsFilter)
+        ),
+        .init(
+            name: "songs-sort", observedPage: .songsSort,
+            scrollIdentifier: "fst.songs.sort.form", destination: .sheet(.songsSort)
+        ),
+        .init(
+            name: "suggestions-filter", observedPage: .suggestionsFilter,
+            scrollIdentifier: "fst.suggestions.filter.form", destination: .sheet(.suggestionsFilter)
+        ),
     ]
+
+    static let songsFilterSubpageIdentifiers: Set<String> = [
+        "year", "duration", "shop", "double-bass",
+        "score.global", "score.individual",
+        "season", "percentile", "stars", "intensity",
+    ]
+
+    /// Resolves a fixed page or a validated `songs-filter-sub:<row suffix>` page.
+    ///
+    /// - Parameter rawName: Driver launch argument.
+    /// - Returns: A registered page contract, or `nil` for an unknown name.
+    static func named(_ rawName: String) -> Self? {
+        let name = rawName.lowercased()
+        if let page = all.first(where: { $0.name == name }) { return page }
+        let prefix = "songs-filter-sub:"
+        guard name.hasPrefix(prefix) else { return nil }
+        let identifier = String(name.dropFirst(prefix.count))
+        guard songsFilterSubpageIdentifiers.contains(identifier) else { return nil }
+        return .init(
+            name: name,
+            observedPage: .songsFilterSub,
+            scrollIdentifier: "fst.songs.filter.form",
+            destination: .sheet(.songsFilterSubpage(identifier))
+        )
+    }
 
     func open(on root: UKRootViewController) async throws {
         root.dismiss(animated: false)
@@ -179,7 +241,138 @@ struct UKPerfTouchPage {
         case .songLeaderboard:
             let song = try await Self.perfCatalogueSong(in: root)
             root.openRoute(.songLeaderboard(song, .lead, 1))
+        case let .sheet(sheet):
+            try await openSheet(sheet, on: root)
         }
+    }
+
+    func prepare(_ sheet: Sheet, on root: UKRootViewController) async throws {
+        switch sheet {
+        case .songsFilter, .songsFilterSubpage:
+            root.select(.songs)
+            try await waitForHost(
+                observedPage: .songs, scrollIdentifier: "fst.songs.list", on: root
+            )
+        case .songsSort:
+            root.select(.songs)
+            try await waitForHost(
+                observedPage: .songs, scrollIdentifier: "fst.songs.list", on: root
+            )
+        case .suggestionsFilter:
+            root.openRoute(.suggestions)
+            try await waitForHost(
+                observedPage: .suggestions, scrollIdentifier: "fst.suggestions.list", on: root
+            )
+        }
+    }
+
+    func openSheet(_ sheet: Sheet, on root: UKRootViewController) async throws {
+        try await prepare(sheet, on: root)
+        switch sheet {
+        case .songsFilter, .songsFilterSubpage:
+            guard let songs = root.frontPage as? UKSongsViewController else {
+                throw UKPerfTouchError("songs-filter could not resolve the Songs host")
+            }
+            songs.presentFilter()
+            if case let .songsFilterSubpage(identifier) = sheet {
+                _ = try await waitForScroll(
+                    observedPage: .songsFilter,
+                    scrollIdentifier: "fst.songs.filter.form",
+                    on: root,
+                    requireScrollable: false
+                )
+                try pushSongsFilterSubpage(identifier, on: root)
+            }
+        case .songsSort:
+            guard let songs = root.frontPage as? UKSongsViewController else {
+                throw UKPerfTouchError("songs-sort could not resolve the Songs host")
+            }
+            songs.presentSort()
+        case .suggestionsFilter:
+            guard let suggestions = root.frontPage as? UKSuggestionsViewController else {
+                throw UKPerfTouchError("suggestions-filter could not resolve the Suggestions host")
+            }
+            suggestions.ukPerfPresentFilter()
+        }
+    }
+
+    /// Opens the root Filter Songs sheet once before a push/pop cycle plan.
+    ///
+    /// - Parameter root: Active UIKit root.
+    /// - Throws: `UKPerfTouchError` if the Songs filter cannot be populated.
+    func prepareSubpageCycle(on root: UKRootViewController) async throws {
+        guard case .sheet(.songsFilterSubpage) = destination else {
+            throw UKPerfTouchError("subpage-cycle requires songs-filter-sub:<id>")
+        }
+        try await prepare(.songsFilterSubpage(""), on: root)
+        guard let songs = root.frontPage as? UKSongsViewController else {
+            throw UKPerfTouchError("subpage-cycle could not resolve the Songs host")
+        }
+        songs.presentFilter()
+        _ = try await waitForScroll(
+            observedPage: .songsFilter,
+            scrollIdentifier: "fst.songs.filter.form",
+            on: root,
+            requireScrollable: false
+        )
+    }
+
+    /// Activates the requested Filter Songs navigation row in the presented sheet.
+    ///
+    /// - Parameters:
+    ///   - identifier: Sub-page suffix after `fst.songs.filter.`.
+    ///   - root: Active UIKit root.
+    /// - Throws: `UKPerfTouchError` if the row or Songs Filter root is unavailable.
+    func pushSongsFilterSubpage(
+        _ identifier: String, on root: UKRootViewController
+    ) throws {
+        guard let navigation = root.presentedViewController as? UINavigationController,
+              navigation.viewControllers.count == 1,
+              navigation.topViewController === navigation.viewControllers.first,
+              let filter = navigation.viewControllers.first
+                as? UKSongsFilterSheetController,
+              filter.ukPerfActivateNavigationRow(
+                  identifier: "fst.songs.filter.\(identifier)"
+              ) else {
+            throw UKPerfTouchError(
+                "songs-filter-sub could not activate fst.songs.filter.\(identifier)"
+            )
+        }
+    }
+
+    private func waitForHost(
+        observedPage: UKObservedScrollPage,
+        scrollIdentifier: String,
+        on root: UKRootViewController
+    ) async throws {
+        let host = UKPerfTouchPage(
+            name: name,
+            observedPage: observedPage,
+            scrollIdentifier: scrollIdentifier,
+            destination: .section(.songs)
+        )
+        _ = try await host.readyScroll(
+            on: root,
+            allowsNonScrollable: false
+        )
+    }
+
+    private func waitForScroll(
+        observedPage: UKObservedScrollPage,
+        scrollIdentifier: String,
+        on root: UKRootViewController,
+        requireScrollable: Bool
+    ) async throws -> UIScrollView {
+        let page = UKPerfTouchPage(
+            name: name,
+            observedPage: observedPage,
+            scrollIdentifier: scrollIdentifier,
+            destination: destination
+        )
+        return try await page.readyScroll(
+            on: root,
+            allowsNonScrollable: !requireScrollable
+        )
     }
 
     private static func perfCatalogueSong(in root: UKRootViewController) async throws -> Song {
@@ -191,7 +384,18 @@ struct UKPerfTouchPage {
         return song
     }
 
-    func scroll(in window: UIWindow) -> UIScrollView? {
+    func scroll(in window: UIWindow, requireScrollable: Bool = true) -> UIScrollView? {
+        guard let scroll = candidateScroll(in: window),
+              let controller = Self.controller(owning: scroll),
+              observedPage.hasProof(
+                  scroll, in: controller, requireScrollable: requireScrollable
+              ) else {
+            return nil
+        }
+        return scroll
+    }
+
+    private func candidateScroll(in window: UIWindow) -> UIScrollView? {
         var pending = [window as UIView]
         var index = 0
         while index < pending.count, pending.count < 4_096 {
@@ -199,15 +403,150 @@ struct UKPerfTouchPage {
             index += 1
             guard !view.isHidden, view.alpha > 0.01 else { continue }
             if let scroll = view as? UIScrollView,
-               scrollIdentifier.map({ scroll.accessibilityIdentifier == $0 }) ?? true,
+               scrollIdentifier.map({
+                   scroll.accessibilityIdentifier == $0
+                       || (scroll.accessibilityIdentifier == nil
+                           && Self.isStaticSheetPage(observedPage))
+               }) ?? true,
                let controller = Self.controller(owning: scroll),
-               UKObservedScrollPage.resolve(type(of: controller), route: controller.ukRoute) == observedPage,
-               observedPage.hasProof(scroll, in: controller) {
+               UKObservedScrollPage.resolve(
+                   type(of: controller), route: controller.ukRoute
+               ) == observedPage {
                 return scroll
             }
             pending.append(contentsOf: view.subviews)
         }
         return nil
+    }
+
+    private static func isStaticSheetPage(_ page: UKObservedScrollPage) -> Bool {
+        page == .songsFilter || page == .songsSort
+            || page == .suggestionsFilter || page == .songsFilterSub
+    }
+
+    /// Waits for the complete presented page, layout, initial rows and scroll range.
+    ///
+    /// - Parameters:
+    ///   - root: Active UIKit root.
+    ///   - allowsNonScrollable: Whether a populated transition-only sheet may have no vertical range.
+    /// - Returns: The stable, target-owned scroll view.
+    /// - Throws: `UKPerfTouchError` after emitting a named readiness timeout marker.
+    func readyScroll(
+        on root: UKRootViewController,
+        allowsNonScrollable: Bool
+    ) async throws -> UIScrollView {
+        let started = CACurrentMediaTime()
+        var policy = UKPerfTouchReadinessPolicy(
+            allowsNonScrollable: allowsNonScrollable
+        )
+        var lastStage = UKPerfTouchReadinessPolicy.Stage.presentation
+
+        repeat {
+            let presentationComplete: Bool
+            if isPresentationHosted {
+                if let presented = root.presentedViewController {
+                    presentationComplete = presented.viewIfLoaded?.window != nil
+                        && !presented.isBeingPresented
+                        && !presented.isBeingDismissed
+                        && presented.transitionCoordinator == nil
+                        && (
+                            (presented as? UKSheetNavigationController)?
+                                .ukPerfHasAppeared ?? true
+                        )
+                } else {
+                    presentationComplete = false
+                }
+            } else {
+                presentationComplete = true
+            }
+
+            let keyWindow = UIApplication.shared.windows.first(where: \.isKeyWindow)
+            let scroll = keyWindow.flatMap(candidateScroll)
+            if let scroll {
+                scroll.window?.layoutIfNeeded()
+                scroll.superview?.layoutIfNeeded()
+                scroll.layoutIfNeeded()
+            }
+            let controller = scroll.flatMap(Self.controller)
+            let navigation = controller?.navigationController
+            let targetIsTopmost = controller.map { owner in
+                navigation.map { $0.topViewController === owner } ?? true
+            } ?? false
+            let targetTransitionComplete = controller?.transitionCoordinator == nil
+                && navigation?.transitionCoordinator == nil
+            let targetLaidOut = scroll.map {
+                !$0.bounds.isEmpty
+                    && $0.bounds.width > 0
+                    && $0.bounds.height > 0
+                    && $0.contentSize.width.isFinite
+                    && $0.contentSize.height.isFinite
+            } ?? false
+            let firstContentPresent = scroll.flatMap { scroll in
+                controller.map {
+                    observedPage.hasProof(
+                        scroll,
+                        in: $0,
+                        requireScrollable: false
+                    )
+                }
+            } ?? false
+            let range = scroll.map { scrollOffsetReadinessRange($0) }
+            let state = UKPerfTouchReadinessPolicy.State(
+                presentationComplete: presentationComplete,
+                targetInWindow: scroll?.window === keyWindow
+                    && scroll?.window?.isKeyWindow == true,
+                targetIsTopmost: targetIsTopmost && targetTransitionComplete,
+                targetLaidOut: targetLaidOut,
+                firstContentPresent: firstContentPresent,
+                scrollable: range.map { $0.maximum > $0.minimum + 1 } ?? false
+            )
+
+            switch policy.observe(state) {
+            case let .ready(scrollable):
+                guard let scroll else {
+                    preconditionFailure("ready target had no scroll view")
+                }
+                UKPerfTouchTrace.readinessSatisfied(
+                    page: observedPage.rawValue,
+                    waitedMilliseconds: Int(
+                        ((CACurrentMediaTime() - started) * 1_000).rounded()
+                    ),
+                    scrollable: scrollable
+                )
+                return scroll
+            case let .waiting(stage):
+                lastStage = stage
+            }
+            if UKPerfTouchReadinessPolicy.timedOut(
+                startedAt: started,
+                now: CACurrentMediaTime()
+            ) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        } while true
+
+        let waitedMilliseconds = Int(
+            ((CACurrentMediaTime() - started) * 1_000).rounded()
+        )
+        UKPerfTouchTrace.readinessTimedOut(
+            page: observedPage.rawValue,
+            stage: lastStage,
+            waitedMilliseconds: waitedMilliseconds
+        )
+        throw UKPerfTouchError(
+            "readiness-timeout page=\(name) stage=\(lastStage.name) "
+                + "waited_ms=\(waitedMilliseconds)"
+        )
+    }
+
+    private func scrollOffsetReadinessRange(
+        _ scroll: UIScrollView
+    ) -> (minimum: CGFloat, maximum: CGFloat) {
+        let inset = scroll.adjustedContentInset
+        let minimum = -inset.top
+        let maximum = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+        return (minimum, maximum)
     }
 
     func canExtendContent(for scroll: UIScrollView) -> Bool {
@@ -216,7 +555,7 @@ struct UKPerfTouchPage {
         return owner.ukPerfCanExtendContent
     }
 
-    private static func controller(owning view: UIView) -> UIViewController? {
+    static func controller(owning view: UIView) -> UIViewController? {
         var responder: UIResponder? = view
         while let current = responder {
             if let controller = current as? UIViewController { return controller }
@@ -248,9 +587,15 @@ private final class UKPerfTouchRun {
             guard let self else { return }
             do {
                 try await execute()
+            } catch let outcome as UKPerfTouchNotApplicable {
+                UKPerfTouchTrace.notApplicable(
+                    page: outcome.page,
+                    reason: outcome.reason
+                )
+                await holdForInstrumentsCapture()
             } catch {
                 UKPerfTouchTrace.fail("\(error)")
-                exit(EX_SOFTWARE)
+                await holdForInstrumentsCapture()
             }
         }
     }
@@ -262,8 +607,28 @@ private final class UKPerfTouchRun {
             root.dismiss(animated: false)
             try await Task.sleep(for: .milliseconds(250))
         }
+        if plan.workload == .subpageCycle,
+           case .sheet(.songsFilterSubpage) = page.destination {
+            // Validated below by prepareSubpageCycle.
+        } else if plan.workload == .subpageCycle {
+            throw UKPerfTouchError("subpage-cycle requires a songs-filter-sub:<id> page")
+        } else if case .sheet(.songsFilterSubpage) = page.destination,
+                  plan.workload == .sheetCycle {
+            throw UKPerfTouchError(
+                "a Songs Filter sub-page supports subpage-cycle or toggle-cycle, not sheet-cycle"
+            )
+        }
+        if plan.workload.isTransition {
+            UKPerfTouchTrace.event(
+                "PerfReady",
+                line: "FST_PERF_READY page=\(page.name)"
+            )
+            try await runTransitionPlan(on: root)
+            await holdForInstrumentsCapture()
+            return
+        }
         try await page.open(on: root)
-        let scroll = try await readyScroll(timeout: 45)
+        let scroll = try await readyScroll()
         if page.primesSelfSizingRange {
             primeSelfSizingRange(on: scroll)
         }
@@ -290,7 +655,7 @@ private final class UKPerfTouchRun {
             )
             let runner = UKPerfTouchGestureRunner(injector: injector)
             gestureRunner = runner
-            let condition = UKPerfTouchCondition.current
+            let condition = UKPerfTouchCondition.current(in: root)
             conditions.append(condition)
             let evidence = try await runner.run(
                 step,
@@ -320,6 +685,12 @@ private final class UKPerfTouchRun {
                     runner.hitContentBoundary || hitBoundaryDuringCoast
                 if !isLast { try await Task.sleep(for: .milliseconds(250)) }
             }
+            if previousGestureHitBoundary,
+               step.direction == .forward,
+               page.name == "suggestions",
+               page.canExtendContent(for: activeScroll) {
+                UKPerfTouchTrace.suggestionsBoundaryWithMore(index: index)
+            }
         }
         let receipt = UKPerfTouchReceipt(
             page: page.name, gestures: gestures, conditions: conditions
@@ -329,7 +700,232 @@ private final class UKPerfTouchRun {
             "PerfPlanComplete",
             line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) gestures=\(gestures.count)"
         )
-        exit(EXIT_SUCCESS)
+        await holdForInstrumentsCapture()
+    }
+
+    private func runTransitionPlan(on root: UKRootViewController) async throws {
+        if plan.workload == .subpageCycle {
+            try await page.prepareSubpageCycle(on: root)
+        } else if case let .sheet(sheet) = page.destination {
+            try await page.prepare(sheet, on: root)
+        }
+        var toggleControls: [UIControl] = []
+        if plan.workload == .toggleCycle {
+            try await page.open(on: root)
+            let scroll = try await readyScroll()
+            guard let identifier = plan.control else {
+                throw UKPerfTouchError("toggle-cycle requires a control identifier")
+            }
+            var control = Self.findControl(identifier, in: scroll.window)
+            if control == nil, identifier.hasSuffix("-available") {
+                let disclosureIdentifier = String(identifier.dropLast("-available".count))
+                Self.findControl(disclosureIdentifier, in: scroll.window)?
+                    .sendActions(for: .touchUpInside)
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+                control = Self.findControl(identifier, in: scroll.window)
+            }
+            guard let control, control.isEnabled else {
+                throw UKPerfTouchError(
+                    "toggle-cycle could not find control \(identifier)"
+                )
+            }
+            toggleControls = [control]
+            if identifier.hasSuffix(".descending") {
+                let ascending = String(identifier.dropLast(".descending".count))
+                    + ".ascending"
+                if let alternate = Self.findControl(ascending, in: scroll.window),
+                   alternate !== control, alternate.isEnabled {
+                    toggleControls.append(alternate)
+                }
+            }
+        }
+        var conditions: [UKPerfTouchCondition] = []
+        var transitionIndex = 0
+        for _ in 1...plan.actionCount {
+            switch plan.workload {
+            case .sheetCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
+                    try await page.open(on: root)
+                    let scroll = try await readyScroll()
+                    try await settlePresentationTransition(of: scroll, on: root)
+                }
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
+                    try await dismissPresentation(on: root)
+                }
+            case .subpageCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
+                    guard case let .sheet(.songsFilterSubpage(identifier)) = page.destination
+                    else {
+                        preconditionFailure(
+                            "subpage-cycle requires a named Songs Filter sub-page"
+                        )
+                    }
+                    try page.pushSongsFilterSubpage(identifier, on: root)
+                    let scroll = try await readyScroll()
+                    try await settleSubpageTransition(of: scroll)
+                }
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
+                    try await popSubpage(on: root)
+                }
+            case .toggleCycle:
+                transitionIndex += 1
+                try await performTransition(
+                    index: transitionIndex, on: root, conditions: &conditions
+                ) {
+                    guard let toggleControl = toggleControls.first else {
+                        preconditionFailure("toggle-cycle did not resolve its control")
+                    }
+                    if let toggle = toggleControl as? UISwitch {
+                        toggle.setOn(!toggle.isOn, animated: true)
+                        toggle.sendActions(for: .valueChanged)
+                    } else {
+                        let nextIndex = UKPerfTouchTogglePolicy.nextIndex(
+                            selected: toggleControls.map {
+                                $0.accessibilityTraits.contains(.selected)
+                            }
+                        )
+                        let next = toggleControls[nextIndex]
+                        next.sendActions(for: .primaryActionTriggered)
+                    }
+                    try await Task.sleep(for: .seconds(plan.settleDuration))
+                }
+            case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
+                preconditionFailure("transition branch received a gesture workload")
+            }
+            if plan.workload != .toggleCycle {
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+            }
+        }
+        precondition(
+            transitionIndex == plan.actionCount * plan.workload.transitionWindowsPerAction
+        )
+        if plan.workload == .toggleCycle || plan.workload == .subpageCycle {
+            root.presentedViewController?.dismiss(animated: true)
+        }
+        let receipt = UKPerfTouchReceipt(
+            page: page.name, gestures: [], conditions: conditions
+        )
+        UKPerfTouchTrace.receipt(receipt)
+        UKPerfTouchTrace.event(
+            "PerfPlanComplete",
+            line: "FST_PERF_PLAN_COMPLETE perf-plan-complete page=\(page.name) actions=\(plan.actionCount)"
+        )
+    }
+
+    private func performTransition(
+        index: Int,
+        on root: UKRootViewController,
+        conditions: inout [UKPerfTouchCondition],
+        action: () async throws -> Void
+    ) async throws {
+        let condition = UKPerfTouchCondition.current(in: root)
+        conditions.append(condition)
+        UKPerfTouchTrace.transitionBegan(
+            kind: plan.workload.rawValue, index: index, condition: condition
+        )
+        do {
+            try await action()
+            await UKPerfNextFrame.wait()
+            UKPerfTouchTrace.transitionEnded(
+                kind: plan.workload.rawValue, index: index
+            )
+        } catch {
+            UKPerfTouchTrace.transitionEnded(
+                kind: plan.workload.rawValue, index: index
+            )
+            throw error
+        }
+    }
+
+    private func settlePresentationTransition(
+        of scroll: UIScrollView, on root: UKRootViewController
+    ) async throws {
+        if let coordinator = root.presentedViewController?.transitionCoordinator {
+            await withCheckedContinuation { continuation in
+                coordinator.animate(alongsideTransition: nil) { _ in
+                    continuation.resume()
+                }
+            }
+        }
+        scroll.layoutIfNeeded()
+    }
+
+    private func dismissPresentation(on root: UKRootViewController) async throws {
+        guard root.presentedViewController != nil else {
+            throw UKPerfTouchError("sheet-cycle had no presented sheet to dismiss")
+        }
+        await withCheckedContinuation { continuation in
+            root.dismiss(animated: true) {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func settleSubpageTransition(of scroll: UIScrollView) async throws {
+        guard let owner = UKPerfTouchPage.controller(owning: scroll),
+              let coordinator = owner.transitionCoordinator else {
+            throw UKPerfTouchError("subpage-cycle push had no transition coordinator")
+        }
+        await withCheckedContinuation { continuation in
+            coordinator.animate(alongsideTransition: nil) { _ in
+                continuation.resume()
+            }
+        }
+        scroll.layoutIfNeeded()
+    }
+
+    private func popSubpage(on root: UKRootViewController) async throws {
+        guard let navigation = root.presentedViewController as? UINavigationController,
+              navigation.viewControllers.count > 1,
+              let popped = navigation.topViewController as? UKModalSubpage,
+              navigation.viewControllers.first is UKSongsFilterSheetController else {
+            throw UKPerfTouchError("subpage-cycle did not reach a pushed Songs Filter sub-page")
+        }
+        _ = navigation.popViewController(animated: true)
+        guard let coordinator = popped.transitionCoordinator
+            ?? navigation.transitionCoordinator else {
+            throw UKPerfTouchError("subpage-cycle pop had no transition coordinator")
+        }
+        await withCheckedContinuation { continuation in
+            coordinator.animate(alongsideTransition: nil) { _ in
+                continuation.resume()
+            }
+        }
+        guard UKObservedScrollPage.isTopmostSongsFilterSubpage(popped) == false,
+              navigation.topViewController is UKSongsFilterSheetController else {
+            throw UKPerfTouchError("subpage-cycle did not return to the Songs Filter root")
+        }
+    }
+
+    private static func findControl(_ identifier: String, in window: UIWindow?) -> UIControl? {
+        guard let window else { return nil }
+        var pending = [window as UIView]
+        var index = 0
+        while index < pending.count, pending.count < 4_096 {
+            let view = pending[index]
+            index += 1
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            if let control = view as? UIControl,
+               control.accessibilityIdentifier == identifier {
+                return control
+            }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
     }
 
     private func primeSelfSizingRange(on scroll: UIScrollView) {
@@ -361,6 +957,7 @@ private final class UKPerfTouchRun {
         on scroll: UIScrollView,
         allowBoundaryReset: Bool
     ) async throws {
+        let waitStarted = CACurrentMediaTime()
         let deadline = CACurrentMediaTime() + (plan.workload.reservesModeledCoast ? 8 : 5)
         var range = scrollOffsetRange(scroll)
         let contactTravel = abs(gesture.endY - gesture.startY) * scroll.bounds.height
@@ -377,6 +974,18 @@ private final class UKPerfTouchRun {
                 modeledCoastDistance: modeledCoastDistance
             )
             : contactTravel
+        if plan.workload.isDeep,
+           !page.canExtendContent(for: scroll),
+           !UKPerfTouchRangePolicy.supportsDeepPlan(
+               minimumOffset: range.minimum,
+               maximumOffset: range.maximum,
+               requiredTravel: required
+           ) {
+            throw UKPerfTouchNotApplicable(
+                page: page.observedPage.rawValue,
+                reason: .deepFlickRangeInsufficient
+            )
+        }
         var offset = scroll.contentOffset.y
         var needsReset = UKPerfTouchRangePolicy.remaining(
             offset: offset,
@@ -430,6 +1039,14 @@ private final class UKPerfTouchRun {
                 availablePoints: max(0, available)
             )
             return
+        }
+        if !needsReset, shouldWait {
+            let waited = Int(((CACurrentMediaTime() - waitStarted) * 1_000).rounded())
+            if waited > 0 {
+                UKPerfTouchTrace.rangeWaitSatisfied(
+                    index: index, waitedMilliseconds: waited, requiredPoints: required
+                )
+            }
         }
         guard needsReset else { return }
         guard allowBoundaryReset || resetFinitePage else {
@@ -555,16 +1172,35 @@ private final class UKPerfTouchRun {
         return (minimum, maximum)
     }
 
-    private func readyScroll(timeout: TimeInterval) async throws -> UIScrollView {
-        let deadline = CACurrentMediaTime() + timeout
-        repeat {
-            if let window = UIApplication.shared.windows.first(where: \.isKeyWindow),
-               let scroll = page.scroll(in: window) {
-                return scroll
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        } while CACurrentMediaTime() < deadline
-        throw UKPerfTouchError("page \(page.name) did not expose readable populated scroll content")
+    private func readyScroll() async throws -> UIScrollView {
+        let reportsDefaultSizeFit = (
+            page.reportsDefaultSizeSheetFit && !plan.workload.isTransition
+        )
+        let scroll = try await page.readyScroll(
+            on: try rootValue(),
+            allowsNonScrollable: plan.workload.isTransition || reportsDefaultSizeFit
+        )
+        let range = scrollOffsetRange(scroll)
+        if reportsDefaultSizeFit, range.maximum <= range.minimum + 1 {
+            throw UKPerfTouchNotApplicable(
+                page: page.observedPage.rawValue,
+                reason: .sheetFitsNoScrollRange
+            )
+        }
+        return scroll
+    }
+
+    private func rootValue() throws -> UKRootViewController {
+        guard let root else {
+            throw UKPerfTouchError("root disappeared during readiness")
+        }
+        return root
+    }
+
+    private func holdForInstrumentsCapture() async {
+        while true {
+            try? await Task.sleep(for: .seconds(60))
+        }
     }
 
     private func readyRoot(timeout: TimeInterval) async throws -> UKRootViewController {
@@ -936,8 +1572,10 @@ private final class UKPerfTouchInjector {
         call(touch, timestampSelector, timestamp, as: Timestamp.self)
         call(touch, phaseSelector, phase.rawValue, as: Phase.self)
         call(touch, windowSelector, window, as: Object.self)
-        let view = window.hitTest(point, with: event) ?? window
-        call(touch, viewSelector, view, as: Object.self)
+        if phase == .began {
+            let view = window.hitTest(point, with: event) ?? window
+            call(touch, viewSelector, view, as: Object.self)
+        }
         call(touch, firstTouchSelector, ObjCBool(phase == .began), as: BoolValue.self)
 
         let bounds = window.screen.bounds
@@ -1056,17 +1694,32 @@ struct UKPerfTouchGestureEvidence: Encodable {
 struct UKPerfTouchCondition: Encodable {
     let thermal: Int
     let lowPower: Bool
+    let maximumFramesPerSecond: Int
+    let duoPose: String
 
-    @MainActor static var current: Self {
+    var perfPoseCode: Int32 {
+        switch duoPose {
+        case "folded": 1
+        case "unfolded": 2
+        case "partiallyFolded": 3
+        default: 0
+        }
+    }
+
+    @MainActor static func current(in root: UKRootViewController) -> Self {
         Self(
             thermal: ProcessInfo.processInfo.thermalState.rawValue,
-            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
+            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            maximumFramesPerSecond: root.view.window?.screen.maximumFramesPerSecond ?? 0,
+            duoPose: String(describing: root.layout.pose)
         )
     }
 
     enum CodingKeys: String, CodingKey {
         case thermal
         case lowPower = "low_power"
+        case maximumFramesPerSecond = "maximum_frames_per_second"
+        case duoPose = "duo_pose"
     }
 }
 
@@ -1089,10 +1742,116 @@ enum UKPerfTouchTrace {
     }
 
     @MainActor
-    static func suggestionsBatchAppend() {
-        event(
-            "PerfSuggestionsBatchAppend",
-            line: "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append"
+    static func transitionBegan(
+        kind: String,
+        index: Int,
+        condition: UKPerfTouchCondition
+    ) {
+        os_signpost(
+            .begin, log: log, name: "PerfTransition",
+            "kind=%{public}d index=%{public}d thermal=%{public}d low_power=%{public}d maximum_fps=%{public}d pose=%{public}d",
+            Self.transitionKindCode(kind),
+            Int32(index),
+            Int32(condition.thermal),
+            condition.lowPower ? Int32(1) : Int32(0),
+            Int32(condition.maximumFramesPerSecond),
+            condition.perfPoseCode
+        )
+    }
+
+    @MainActor
+    static func transitionEnded(kind: String, index: Int) {
+        os_signpost(
+            .end, log: log, name: "PerfTransition",
+            "kind=%{public}d index=%{public}d",
+            Self.transitionKindCode(kind), Int32(index)
+        )
+    }
+
+    private static func transitionKindCode(_ kind: String) -> Int32 {
+        switch kind {
+        case "sheet-cycle": 1
+        case "toggle-cycle": 2
+        case "subpage-cycle": 3
+        default: 0
+        }
+    }
+
+    @MainActor
+    static func suggestionsBatchAppend(
+        addedHeight: CGFloat,
+        remainingHeight: CGFloat,
+        releaseVelocityPointsPerSecond: CGFloat
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsBatchAppend",
+            "added_height=%{public}d remaining=%{public}d velocity=%{public}d",
+            Int32(addedHeight.rounded()),
+            Int32(remainingHeight.rounded()),
+            Int32(releaseVelocityPointsPerSecond.rounded())
+        )
+        write(
+            "FST_PERF_SUGGESTIONS_BATCH_APPEND perf-batch-append "
+                + "added_height=\(Int(addedHeight.rounded())) "
+                + "remaining=\(Int(remainingHeight.rounded())) "
+                + "velocity=\(Int(releaseVelocityPointsPerSecond.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func suggestionsClaim(reason: String, remainingHeight: CGFloat, runway: CGFloat) {
+        suggestionsClaim(
+            reason: reason,
+            reasonCode: 0,
+            remainingHeight: remainingHeight,
+            runway: runway
+        )
+    }
+
+    @MainActor
+    static func suggestionsClaim(
+        reason: String,
+        reasonCode: Int32,
+        remainingHeight: CGFloat,
+        runway: CGFloat
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsClaim",
+            "reason=%{public}d remaining=%{public}d runway=%{public}d",
+            reasonCode,
+            Int32(remainingHeight.rounded()),
+            Int32(runway.rounded())
+        )
+        write(
+            "FST_PERF_SUGGESTIONS_CLAIM perf-suggestions-claim reason=\(reason) "
+                + "remaining=\(Int(remainingHeight.rounded())) runway=\(Int(runway.rounded()))"
+        )
+    }
+
+    @MainActor
+    static func suggestionsBoundaryWithMore(index: Int) {
+        os_signpost(
+            .event, log: log, name: "PerfSuggestionsBoundaryWithMore",
+            "index=%{public}d", Int32(index)
+        )
+    }
+
+    @MainActor
+    static func rangeWaitSatisfied(
+        index: Int,
+        waitedMilliseconds: Int,
+        requiredPoints: Double
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfDeepForwardRangeWaitSatisfied",
+            "index=%{public}d waited_ms=%{public}d required=%{public}d",
+            Int32(index),
+            Int32(clamping: waitedMilliseconds),
+            Int32(requiredPoints.rounded())
+        )
+        write(
+            "FST_PERF_RANGE_WAIT_SATISFIED index=\(index) "
+                + "waited_ms=\(waitedMilliseconds) required=\(Int(requiredPoints.rounded()))"
         )
     }
 
@@ -1142,6 +1901,63 @@ enum UKPerfTouchTrace {
         write(
             "FST_PERF_RANGE_PRIMED perf-range-primed index=\(index) "
                 + "before=\(before) after=\(after)"
+        )
+    }
+
+    @MainActor
+    static func readinessSatisfied(
+        page: Int32,
+        waitedMilliseconds: Int,
+        scrollable: Bool
+    ) {
+        let waited = Int32(clamping: waitedMilliseconds)
+        os_signpost(
+            .event, log: log, name: "PerfDriverReadinessSatisfied",
+            "page=%{public}d waited_ms=%{public}d scrollable=%{public}d",
+            page,
+            waited,
+            scrollable ? Int32(1) : Int32(0)
+        )
+        write(
+            "FST_PERF_DRIVER_READINESS_SATISFIED page=\(page) "
+                + "waited_ms=\(waitedMilliseconds) scrollable=\(scrollable ? 1 : 0)"
+        )
+    }
+
+    @MainActor
+    static func readinessTimedOut(
+        page: Int32,
+        stage: UKPerfTouchReadinessPolicy.Stage,
+        waitedMilliseconds: Int
+    ) {
+        let waited = Int32(clamping: waitedMilliseconds)
+        os_signpost(
+            .event, log: log, name: "PerfDriverReadinessTimeout",
+            "page=%{public}d stage=%{public}d waited_ms=%{public}d",
+            page,
+            Int32(stage.rawValue),
+            waited
+        )
+        write(
+            "FST_PERF_DRIVER_READINESS_TIMEOUT page=\(page) "
+                + "stage=\(stage.name) waited_ms=\(waitedMilliseconds)"
+        )
+    }
+
+    @MainActor
+    fileprivate static func notApplicable(
+        page: Int32,
+        reason: UKPerfTouchNotApplicable.Reason
+    ) {
+        os_signpost(
+            .event, log: log, name: "PerfDriverNotApplicable",
+            "page=%{public}d reason=%{public}d guidance=%{public}d",
+            page, reason.rawValue, reason.guidanceCode
+        )
+        write(
+            "FST_PERF_DRIVER_NOT_APPLICABLE page=\(page) "
+                + "reason=\(reason.name) "
+                + "guidance=\(reason.guidance)"
         )
     }
 
@@ -1207,12 +2023,14 @@ enum UKPerfTouchTrace {
     ) {
         os_signpost(
             .event, log: log, name: "PerfTouchGestureBegan",
-            "index=%{public}d direction=%{public}d start_mach=%{public}llu thermal=%{public}d low_power=%{public}d",
+            "index=%{public}d direction=%{public}d start_mach=%{public}llu thermal=%{public}d low_power=%{public}d maximum_fps=%{public}d pose=%{public}d",
             Int32(index),
             direction == .forward ? Int32(1) : Int32(-1),
             startMach,
             Int32(condition.thermal),
-            condition.lowPower ? 1 : 0
+            condition.lowPower ? 1 : 0,
+            Int32(condition.maximumFramesPerSecond),
+            condition.perfPoseCode
         )
     }
 
@@ -1234,8 +2052,16 @@ enum UKPerfTouchTrace {
 
     @MainActor
     fileprivate static func fail(_ message: String) {
-        os_signpost(.event, log: log, name: "PerfFailed")
-        write("FST_PERF_DRIVER_ERROR \(message.replacingOccurrences(of: "\n", with: " "))")
+        let normalized = String(
+            message.replacingOccurrences(of: "\n", with: " ").prefix(512)
+        )
+        normalized.withCString { pointer in
+            os_signpost(
+                .event, log: log, name: "PerfFailed",
+                "message=%{public}s", pointer
+            )
+        }
+        write("FST_PERF_DRIVER_ERROR \(normalized)")
     }
 
     @MainActor
@@ -1245,8 +2071,67 @@ enum UKPerfTouchTrace {
     }
 }
 
+@MainActor
+private final class UKPerfNextFrame: NSObject {
+    private var link: CADisplayLink?
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    static func wait() async {
+        await withCheckedContinuation { continuation in
+            let waiter = UKPerfNextFrame(continuation)
+            waiter.link?.isPaused = false
+        }
+    }
+
+    private init(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(fired))
+        link.add(to: .main, forMode: .common)
+        link.isPaused = false
+        self.link = link
+    }
+
+    @objc private func fired() {
+        link?.invalidate()
+        link = nil
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 private struct UKPerfTouchError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
+}
+
+private struct UKPerfTouchNotApplicable: Error {
+    enum Reason: Int32 {
+        case sheetFitsNoScrollRange = 1
+        case deepFlickRangeInsufficient = 2
+
+        var name: String {
+            switch self {
+            case .sheetFitsNoScrollRange: "sheet-fits-no-scroll-range"
+            case .deepFlickRangeInsufficient: "deep-flicks-range-insufficient"
+            }
+        }
+
+        var guidance: String {
+            switch self {
+            case .sheetFitsNoScrollRange:
+                "measure-at-ax3-and-gate-transitions-at-default-size"
+            case .deepFlickRangeInsufficient:
+                "use-sized-scroll-plan-or-transition-workload"
+            }
+        }
+
+        var guidanceCode: Int32 {
+            rawValue
+        }
+    }
+
+    let page: Int32
+    let reason: Reason
 }
 #endif

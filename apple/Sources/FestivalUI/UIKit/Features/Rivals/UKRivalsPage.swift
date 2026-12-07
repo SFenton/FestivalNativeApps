@@ -18,7 +18,7 @@ class UKRivalsPageViewController:
     /// The context the page was created in.
     let context: UKContext
     /// The page's scroll view; hidden while a full-page state shows.
-    let scrollView = UIScrollView()
+    let scrollView: UIScrollView
     /// The page's vertical content column.
     let column = UIStackView()
     /// Observations that end with the page.
@@ -54,6 +54,13 @@ class UKRivalsPageViewController:
     /// - Parameter context: The context it was created in.
     init(context: UKContext) {
         self.context = context
+        self.scrollView = UIScrollView()
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    init(context: UKContext, scrollView: UIScrollView) {
+        self.context = context
+        self.scrollView = scrollView
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -71,23 +78,25 @@ class UKRivalsPageViewController:
         super.viewDidLoad()
         view.backgroundColor = .clear
         scrollView.backgroundColor = .clear
-        scrollView.alwaysBounceVertical = true
+        scrollView.ukScrollsOnlyWhenOverflowing()
         scrollView.accessibilityIdentifier = "fst.rivals.page.scroll"
         scrollView.delegate = self
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
-        column.axis = .vertical
-        column.spacing = columnSpacing
-        column.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(column)
         placeScrollView(in: view)
-        let content = scrollView.contentLayoutGuide
-        NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: content.leadingAnchor), column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            column.topAnchor.constraint(equalTo: content.topAnchor, constant: columnInsets.top),
-            column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -columnInsets.bottom),
-            column.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-        ])
+        if !(scrollView is UICollectionView) {
+            column.axis = .vertical
+            column.spacing = columnSpacing
+            column.translatesAutoresizingMaskIntoConstraints = false
+            scrollView.addSubview(column)
+            let content = scrollView.contentLayoutGuide
+            NSLayoutConstraint.activate([
+                column.leadingAnchor.constraint(equalTo: content.leadingAnchor), column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                column.topAnchor.constraint(equalTo: content.topAnchor, constant: columnInsets.top),
+                column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -columnInsets.bottom),
+                column.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            ])
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = self.session.selectedPlayer?.accountId
@@ -344,10 +353,19 @@ class UKRivalsPageViewController:
 
     /// Creates the Quick Links binding over the scroll view and the registered sections.
     ///
-    /// - Parameter title: Menu and rotor title.
-    func makeQuickLinks(title: String = "Quick Links") {
+    /// - Parameters:
+    ///   - title: Menu and rotor title.
+    ///   - activationOffset: Distance below the visible top where a section lands.
+    func makeQuickLinks(
+        title: String = "Quick Links",
+        activationOffset: Double = QuickLinks.defaultActivationOffset
+    ) {
         guard quickLinks == nil else { return }
-        let links = UKQuickLinks(controller: QuickLinksController(), title: title)
+        let links = UKQuickLinks(
+            controller: QuickLinksController(),
+            title: title,
+            activationOffset: activationOffset
+        )
         links.onToolChange = { [weak self] in
             self?.ukPageToolsDidChange()
             self?.refreshSheetTools()
@@ -355,14 +373,29 @@ class UKRivalsPageViewController:
         links.attach(
             to: scrollView,
             rect: { [weak self] id in
-                guard let self, let view = self.quickLinkEntries.first(where: { $0.section.id == id })?.view, view.window != nil
+                guard let self,
+                      let entry = self.quickLinkEntries.first(where: { $0.section.id == id })
                 else { return nil }
-                return self.scrollView.convert(view.bounds, from: view)
+                return self.quickLinkFrame(for: entry.section, view: entry.view)
             },
             element: { [weak self] id in self?.quickLinkEntries.first(where: { $0.section.id == id })?.view }
         )
         quickLinks = links
         ukPageToolsDidChange()
+    }
+
+    /// Returns a registered section's frame in scroll-content coordinates.
+    ///
+    /// Collection pages override this to resolve retained, offscreen sections through
+    /// layout attributes instead of requiring a mounted view.
+    ///
+    /// - Parameters:
+    ///   - section: Quick Link metadata for the target.
+    ///   - view: The retained section container.
+    /// - Returns: The target frame, or nil until its layout is available.
+    func quickLinkFrame(for section: QuickLinkSection, view: UIView) -> CGRect? {
+        guard view.window != nil else { return nil }
+        return scrollView.convert(view.bounds, from: view)
     }
 
     /// Registers (or replaces) a section for the Quick Links menu.
@@ -385,7 +418,9 @@ class UKRivalsPageViewController:
 
     private func publishQuickLinks() {
         guard let quickLinks else { return }
-        let ordered = quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }
+        let ordered = scrollView is UICollectionView
+            ? quickLinkEntries
+            : quickLinkEntries.sorted { precedes(order(of: $0.view), order(of: $1.view)) }
         quickLinks.discover(ordered.map(\.section))
     }
 

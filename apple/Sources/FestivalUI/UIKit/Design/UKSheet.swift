@@ -33,6 +33,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
     private var backdrop: UIView?
     private var observer: UKAccessibilityObserver?
     private var registeredCoverage = false
+    #if FST_PERF_TOUCH_DRIVER
+    private(set) var ukPerfHasAppeared = false
+    #endif
 
     /// Creates the sheet's stack.
     ///
@@ -74,17 +77,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
         configureFixedHeader(controller.navigationItem)
         guard controller === viewControllers.first else { return }
         if let sheetTitle { controller.navigationItem.title = sheetTitle }
-        let close: UIBarButtonItem
-        let action = UIAction { [weak self] _ in self?.close() }
-        if #available(iOS 26.0, *) {
-            close = UIBarButtonItem(systemItem: .close, primaryAction: action)
-            close.style = .prominent
-        } else {
-            close = UIBarButtonItem(title: "Close", primaryAction: action)
-            close.style = .done
+        let close = UKSystemClose.barButton(identifier: closeIdentifier) { [weak self] in
+            self?.close()
         }
-        close.accessibilityLabel = "Close"
-        close.accessibilityIdentifier = closeIdentifier
         controller.navigationItem.rightBarButtonItem = close
     }
 
@@ -167,6 +162,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        #if FST_PERF_TOUCH_DRIVER
+        ukPerfHasAppeared = true
+        #endif
         if !registeredCoverage {
             registeredCoverage = true
             FestivalSheetCoverage.shared.begin()
@@ -253,7 +251,14 @@ enum UKSheet {
         coverage: FestivalModalCoverage = .sheet, onClose: (() -> Void)? = nil
     ) -> UKSheetNavigationController {
         let navigation = UKSheetNavigationController(root: content, title: title, closeIdentifier: closeIdentifier, onClose: onClose)
-        switch coverage {
+        let effectiveCoverage: FestivalModalCoverage
+        #if DEBUG
+        effectiveCoverage = ProcessInfo.processInfo.environment["FST_UI_TEST_FULL_SCREEN_SHEETS"] == "1"
+            ? .fullScreen : coverage
+        #else
+        effectiveCoverage = coverage
+        #endif
+        switch effectiveCoverage {
         case .fullScreen:
             navigation.modalPresentationStyle = .fullScreen
             navigation.view.backgroundColor = BrandUIColors.cardBackground

@@ -15,11 +15,111 @@ import sys
 import tempfile
 
 from tools import live_suggestions_capture as capture
-from tools.live_flick_score import PAGES
+from tools.live_flick_score import PAGES, driver_terminal_score
 from tools.tests.test_live_flick_score import write_capture
 
 
 class ReportTests(unittest.TestCase):
+    def test_device_perf_accepts_only_authorized_wired_iphone_targets(self):
+        for udid, model in capture.AUTHORIZED_PERF_DEVICES.items():
+            with self.subTest(udid=udid), patch.object(
+                capture,
+                "device_info",
+                return_value={
+                    "hardwareProperties": {
+                        "marketingName": model,
+                        "udid": udid.upper(),
+                    },
+                    "connectionProperties": {"transportType": "USB"},
+                },
+            ):
+                self.assertEqual(capture.require_usb_pro(udid.upper()), model)
+        with self.assertRaisesRegex(capture.CaptureError, "authorized physical"):
+            capture.require_usb_pro("00000000-0000000000000000")
+
+    def test_duo_accepts_generic_marketing_name_only_for_its_udid(self):
+        duo, pro = "00008160-000E30D934C00036", "00008160-00022D8230914036"
+        for udid, expected in ((duo, "iPhone Duo"), (pro, None)):
+            with self.subTest(udid=udid), patch.object(
+                capture,
+                "device_info",
+                return_value={
+                    "hardwareProperties": {"marketingName": "iPhone", "udid": udid},
+                    "connectionProperties": {"transportType": "wired"},
+                },
+            ):
+                if expected:
+                    self.assertEqual(capture.require_usb_pro(udid), expected)
+                else:
+                    with self.assertRaisesRegex(capture.CaptureError, "identity"):
+                        capture.require_usb_pro(udid)
+
+    def test_transition_plan_uses_actions_instead_of_scroll_gestures(self):
+        sheet = capture.validated_gesture_plan(
+            None, workload="sheet-cycle", page="songs-filter"
+        )
+        self.assertEqual(sheet["workload"], "sheet-cycle")
+        self.assertEqual(sheet["action_count"], 10)
+        self.assertEqual(sheet["gestures"], [])
+        with self.assertRaises(capture.CaptureError):
+            capture.validated_gesture_plan(
+                None, workload="toggle-cycle", page="songs-sort"
+            )
+        toggle = capture.validated_gesture_plan(
+            None,
+            workload="toggle-cycle",
+            page="songs-sort",
+            control="fst.songs.sort.direction.descending",
+        )
+        self.assertEqual(toggle["action_count"], 64)
+        self.assertEqual(
+            capture.transition_marker_count(
+                toggle["workload"], toggle["action_count"]
+            ),
+            64,
+        )
+        self.assertEqual(
+            capture.transition_marker_count(
+                sheet["workload"], sheet["action_count"]
+            ),
+            20,
+        )
+        self.assertEqual(
+            toggle["control"], "fst.songs.sort.direction.descending"
+        )
+        subpage = capture.validated_gesture_plan(
+            None,
+            workload="subpage-cycle",
+            page="songs-filter-sub:score.individual",
+        )
+        self.assertEqual(subpage["workload"], "subpage-cycle")
+        self.assertEqual(subpage["action_count"], 10)
+        self.assertEqual(subpage["gestures"], [])
+        with self.assertRaisesRegex(
+            capture.CaptureError, "requires songs-filter-sub"
+        ):
+            capture.validated_gesture_plan(
+                None, workload="subpage-cycle", page="songs-filter"
+            )
+        subpage_toggle = capture.validated_gesture_plan(
+            None,
+            workload="toggle-cycle",
+            page="songs-filter-sub:shop",
+            control="fst.songs.filter.shop-available",
+        )
+        self.assertEqual(subpage_toggle["workload"], "toggle-cycle")
+        self.assertEqual(
+            subpage_toggle["control"], "fst.songs.filter.shop-available"
+        )
+        with self.assertRaisesRegex(
+            capture.CaptureError, "subpage-cycle or toggle-cycle"
+        ):
+            capture.validated_gesture_plan(
+                None,
+                workload="sheet-cycle",
+                page="songs-filter-sub:year",
+            )
+
     def test_gesture_plan_accepts_sustained_drags_and_rejects_short_work(self):
         plan = {
             "workload": "sustained-drags",
@@ -58,6 +158,27 @@ class ReportTests(unittest.TestCase):
             ) <= 0.16
             for gesture in plan["gestures"]
         ))
+
+    def test_sheet_gestures_start_in_the_scroll_gutter_not_control_content(self):
+        for page in ("songs-sort", "songs-filter-sub:score.individual"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="flicks", page=page
+                )
+                self.assertTrue(
+                    all(
+                        gesture["horizontal_fraction"] == 0.02
+                        for gesture in plan["gestures"]
+                    )
+                )
+                self.assertTrue(
+                    all(
+                        (gesture["start_y"], gesture["end_y"]) in {
+                            (0.8, 0.25), (0.25, 0.8)
+                        }
+                        for gesture in plan["gestures"]
+                    )
+                )
 
     def test_notifications_deep_flicks_keep_contact_sample_margin(self):
         plan = capture.validated_gesture_plan(
@@ -128,7 +249,7 @@ class ReportTests(unittest.TestCase):
     def test_other_deep_flick_plans_keep_the_existing_generated_bytes(self):
         directions = ["forward"] * 14 + ["reverse"] * 4
         for page in capture.PAGE_NAMES:
-            if page == "song-leaderboard":
+            if page == "song-leaderboard" or page in capture.SHEET_PAGE_NAMES:
                 continue
             with self.subTest(page=page):
                 canonical = capture.canonical_page(page)
@@ -333,7 +454,9 @@ class ReportTests(unittest.TestCase):
                 }
 
             with (
-                patch.object(capture, "require_usb_pro"),
+                patch.object(
+                    capture, "require_usb_pro", return_value="iPhone 18 Pro"
+                ),
                 patch.object(capture, "installed_app", return_value=app),
                 patch.object(
                     capture,
@@ -343,6 +466,12 @@ class ReportTests(unittest.TestCase):
                 patch.object(capture, "checked", side_effect=exported),
                 patch.object(capture, "check_target", return_value=run),
                 patch.object(capture, "named_events", return_value=[]),
+                patch.object(
+                    capture, "named_perf_readiness_events", return_value=[]
+                ),
+                patch.object(
+                    capture, "named_perf_terminal_events", return_value=[]
+                ),
                 patch.object(
                     capture,
                     "named_page_intervals",
@@ -381,6 +510,7 @@ class ReportTests(unittest.TestCase):
                 "gesture_pattern": "forward,forward",
                 "marker_image_uuids": ["AABBCCDD"],
             }))
+            (directory / "perf-readiness.json").write_text("[]")
             compressed_source = directory / "coreanimation-lifetime-interval.xml"
             exports = directory / "exports"
             exports.mkdir()
@@ -509,6 +639,58 @@ class ReportTests(unittest.TestCase):
             cwd=root, check=True, text=True, capture_output=True,
         ).stdout
         self.assertIn("driver=inapp", trailing_dry_run)
+        sheet = subprocess.run(
+            common + ["--page", "songs-filter", "--workload", "sheet-cycle"],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("workload=sheet-cycle", sheet)
+        toggle = subprocess.run(
+            common + [
+                "--page", "songs-sort", "--workload", "toggle-cycle",
+                "--control", "fst.songs.sort.direction.descending",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("control=fst.songs.sort.direction.descending", toggle)
+        missing_control = subprocess.run(
+            common + ["--page", "songs-sort", "--workload", "toggle-cycle"],
+            cwd=root, text=True, capture_output=True,
+        )
+        self.assertEqual(missing_control.returncode, 2)
+        self.assertIn("toggle-cycle needs --control", missing_control.stderr)
+        subpage_scroll = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:year",
+                "--workload", "deep-flicks",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:year", subpage_scroll)
+        self.assertIn("flick_velocity=2000", subpage_scroll)
+        self.assertEqual(subpage_scroll.count("forward"), 10)
+        self.assertEqual(subpage_scroll.count("reverse"), 10)
+        subpage_cycle = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:score.individual",
+                "--workload", "subpage-cycle",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:score.individual", subpage_cycle)
+        self.assertIn("workload=subpage-cycle", subpage_cycle)
+        subpage_toggle = subprocess.run(
+            common + [
+                "--page", "songs-filter-sub:shop",
+                "--workload", "toggle-cycle",
+                "--control", "fst.songs.filter.shop-available",
+            ],
+            cwd=root, check=True, text=True, capture_output=True,
+        ).stdout
+        self.assertIn("page=songs-filter-sub:shop", subpage_toggle)
+        self.assertIn("workload=toggle-cycle", subpage_toggle)
+        self.assertIn(
+            "control=fst.songs.filter.shop-available", subpage_toggle
+        )
 
     def test_harness_cleans_capture_builds_on_success_and_failure(self):
         root = Path(__file__).resolve().parents[2]
@@ -537,6 +719,7 @@ class ReportTests(unittest.TestCase):
             bin_dir.mkdir()
             stub = bin_dir / "stub"
             stub.write_text(f"""#!{sys.executable}
+import json
 import os
 from pathlib import Path
 import sys
@@ -553,9 +736,13 @@ if name == "python3":
         sys.exit(19 if os.environ.get("FST_TEST_FAIL") == "build" else 0)
     if not Path(os.environ["FST_FLICK_APP"]).is_dir():
         sys.exit(20)
-    for artifact in ("report.json", "report.md", "os-signpost.xml", "page-markers.json",
+    for artifact in ("report.md", "os-signpost.xml", "page-markers.json",
                      "frames.trace", "screenshot-before.png"):
         (run / artifact).write_text("0")
+    report_status = os.environ.get("FST_TEST_REPORT_STATUS")
+    (run / "report.json").write_text(
+        json.dumps({{"cadence": {{"status": report_status or "pass"}}}})
+    )
     (run / "capture.exit").write_text(
         os.environ.get("FST_TEST_CAPTURE_STATUS", "0")
     )
@@ -579,6 +766,7 @@ elif name == "xcrun":
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
                     env.pop("FST_TEST_CAPTURE_STATUS", None)
+                    env.pop("FST_TEST_REPORT_STATUS", None)
                     if keep:
                         env["FST_PERF_KEEP_DERIVED_DATA"] = "1"
                     if failure:
@@ -596,6 +784,24 @@ elif name == "xcrun":
                         for artifact in ("identity.json", "report.json", "report.md", "os-signpost.xml",
                                          "page-markers.json", "frames.trace", "screenshot-before.png"):
                             self.assertTrue((run / artifact).exists(), artifact)
+
+            na_label = "capture-status-not-applicable"
+            na_run = output / na_label
+            na_env = os.environ.copy()
+            na_env.update(
+                PATH=f"{bin_dir}{os.pathsep}{env['PATH']}",
+                FST_TEST_RUN=str(na_run),
+                FST_TEST_CAPTURE_STATUS="2",
+                FST_TEST_REPORT_STATUS="not-applicable",
+            )
+            na_env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
+            na_env.pop("FST_TEST_FAIL", None)
+            result = subprocess.run(
+                ["bash", str(harness), str(root), na_label],
+                cwd=root, env=na_env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("result=not-applicable", result.stdout)
             for capture_status, expected in (("1", 1), ("2", 2), ("invalid", 2)):
                 with self.subTest(capture_status=capture_status):
                     label = f"capture-status-{capture_status}"
@@ -608,6 +814,7 @@ elif name == "xcrun":
                     )
                     env.pop("FST_PERF_KEEP_DERIVED_DATA", None)
                     env.pop("FST_TEST_FAIL", None)
+                    env.pop("FST_TEST_REPORT_STATUS", None)
                     result = subprocess.run(
                         ["bash", str(harness), str(root), label],
                         cwd=root, env=env, text=True, capture_output=True,
@@ -651,6 +858,128 @@ class MarkerTests(unittest.TestCase):
         self.assertEqual(tuple(capture.PAGE_CODES), PAGES)
         self.assertIn("search", capture.PAGE_NAMES)
         self.assertEqual(capture.page_code("search"), capture.page_code("global-search"))
+        self.assertEqual(capture.page_code("songs-filter"), 26)
+        self.assertEqual(capture.page_code("songs-sort"), 27)
+        self.assertEqual(capture.page_code("suggestions-filter"), 28)
+        self.assertEqual(capture.page_code("songs-filter-sub:year"), 29)
+        self.assertFalse(capture.is_registered_page("songs-filter-sub"))
+        self.assertFalse(capture.is_registered_page("songs-filter-sub:unknown"))
+
+    def test_sheet_deep_flick_profile_is_finite_and_alternating(self):
+        for page in ("songs-filter", "songs-filter-sub:year"):
+            with self.subTest(page=page):
+                plan = capture.validated_gesture_plan(
+                    None, workload="deep-flicks", page=page
+                )
+                self.assertEqual(
+                    [gesture["direction"] for gesture in plan["gestures"]],
+                    ["forward", "reverse"] * 10,
+                )
+                self.assertTrue(all(
+                    gesture["velocity"] == 2_000
+                    and gesture["start_y"] == 0.80
+                    and gesture["end_y"] == 0.25
+                    for gesture in plan["gestures"][::2]
+                ))
+
+    def test_driver_readiness_markers_classify_a_bounded_timeout(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(
+                ET.SubElement(node.find("schema"), "col"), "mnemonic"
+            ).text = col
+        for stamp, name, message in (
+            (
+                "10",
+                "PerfDriverReadinessSatisfied",
+                "page=26 waited_ms=350 scrollable=0",
+            ),
+            (
+                "45000000000",
+                "PerfDriverReadinessTimeout",
+                "page=23 stage=5 waited_ms=45,000",
+            ),
+        ):
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{message}</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+
+        parsed = capture.named_perf_readiness_events(
+            ET.tostring(root), 12, image
+        )
+
+        self.assertEqual(parsed, [{
+            "time_ns": 10,
+            "kind": "readiness-satisfied",
+            "page": 26,
+            "waited_ms": 350,
+            "scrollable": False,
+        }, {
+            "time_ns": 45_000_000_000,
+            "kind": "readiness-timeout",
+            "page": 23,
+            "stage": "content",
+            "waited_ms": 45_000,
+        }])
+
+    def test_driver_failure_wins_over_unpaired_transition_interval(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(
+                ET.SubElement(node.find("schema"), "col"), "mnemonic"
+            ).text = col
+        rows = (
+            (
+                "10", "Begin", "PerfTransition", "1",
+                "kind=2 index=1 thermal=0 low_power=0 maximum_fps=120 pose=0",
+            ),
+            (
+                "20", "Event", "PerfFailed", "",
+                "message=toggle-cycle could not find control "
+                "fst.songs.filter.shop-available",
+            ),
+        )
+        for stamp, event_type, name, identifier, message in rows:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process>
+                <event-type>{event_type}</event-type><string>{name}</string>
+                <string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{identifier}</string>
+                <string>{message}</string>
+                <return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        raw = ET.tostring(root)
+
+        outcomes = capture.named_perf_terminal_events(raw, 12, image)
+        report = driver_terminal_score("songs-filter-sub:shop", outcomes[0])
+        with self.assertRaisesRegex(
+            capture.CaptureError, "Missing in-app transition interval end"
+        ):
+            capture.named_perf_transitions(
+                raw, 12, image, expected_count=12
+            )
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["driver_failure"], "failed")
+        self.assertEqual(report["issues"], [
+            "driver-failed: toggle-cycle could not find control "
+            "fst.songs.filter.shop-available",
+        ])
 
     def page_export(
         self,
@@ -738,6 +1067,109 @@ class MarkerTests(unittest.TestCase):
         root.append(node)
         return ET.tostring(root)
 
+    def loading_export(self, image):
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        rows = [
+            ("1", "PerfDeepForwardRangeWaitSatisfied",
+             "index=1 waited_ms=40 required=2,800"),
+            ("2", "PerfDeepForwardRangeWaitSatisfied",
+             "index=2 waited_ms=120 required=2,800"),
+            ("3", "PerfDeepForwardRangeWaitTimeout",
+             "index=3 required=2,800 available=1,200"),
+            ("4", "PerfSuggestionsClaim",
+             "reason=4 remaining=2,800 runway=2,845"),
+            ("5", "PerfSuggestionsClaim",
+             "reason=5 remaining=1,200 runway=1,500"),
+            ("6", "PerfSuggestionsBatchAppend",
+             "added_height=2,200 remaining=1,000 velocity=2,500"),
+            ("6", "PerfSuggestionsBatchAppend", ""),
+            ("7", "PerfSuggestionsBatchAppend",
+             "added_height=100 remaining=900 velocity=2,000"),
+            ("8", "PerfSuggestionsBoundaryWithMore", "index=4"),
+        ]
+        for stamp, name, message in rows:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>Event</event-type>
+                <string>{name}</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string></string>
+                <string>{message}</string><return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        return ET.tostring(root)
+
+    def transition_export(self, image, kind=1):
+        cols = (
+            "time", "process", "event-type", "name", "subsystem", "category",
+            "identifier", "message", "emit-location",
+        )
+        node = ET.fromstring("<node><schema/></node>")
+        for col in cols:
+            ET.SubElement(ET.SubElement(node.find("schema"), "col"), "mnemonic").text = col
+        for stamp, event_type, identifier, message in [
+            ("10", "Begin", "1",
+             f"kind={kind} index=1 thermal=0 low_power=0 maximum_fps=120 pose=2"),
+            ("410000000", "End", "1", f"kind={kind} index=1"),
+        ]:
+            node.append(ET.fromstring(f"""<row><event-time>{stamp}</event-time>
+                <process><pid>12</pid></process><event-type>{event_type}</event-type>
+                <string>PerfTransition</string><string>{capture.PAGE_SUBSYSTEM}</string>
+                <string>DynamicTracing</string><string>{identifier}</string>
+                <string>{message}</string><return-location><uuid>{image}</uuid></return-location></row>"""))
+        root = ET.Element("trace-query-result")
+        root.append(node)
+        return ET.tostring(root)
+
+    def test_transition_markers_require_matching_kind_and_conditions(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        transitions, conditions = capture.named_perf_transitions(
+            self.transition_export(image), 12, image, expected_count=1
+        )
+        self.assertEqual(transitions, [{
+            "index": 1, "start_ns": 10, "end_ns": 410_000_000,
+        }])
+        self.assertEqual(conditions, [{
+            "thermal": 0,
+            "low_power": False,
+            "maximum_frames_per_second": 120,
+            "duo_pose": "unfolded",
+        }])
+
+    def test_transition_markers_carry_each_workload_kind(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        for kind, workload in ((1, "sheet-cycle"), (2, "toggle-cycle"), (3, "subpage-cycle")):
+            with self.subTest(workload=workload):
+                transitions, _ = capture.named_perf_transitions(
+                    self.transition_export(image, kind=kind), 12, image,
+                    expected_count=1, workload=workload,
+                )
+                self.assertEqual(len(transitions), 1)
+        with self.assertRaisesRegex(capture.CaptureError, "kind does not match"):
+            capture.named_perf_transitions(
+                self.transition_export(image, kind=1), 12, image,
+                expected_count=1, workload="subpage-cycle",
+            )
+
+    def test_suggestions_loading_metrics_are_bounded_and_anonymous(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        parsed = capture.named_suggestions_loading_metrics(
+            self.loading_export(image), 12, image
+        )
+        self.assertEqual(parsed["range_waits"], {
+            "count": 2, "p50_ms": 40, "max_ms": 120,
+        })
+        self.assertEqual(parsed["range_wait_timeouts"], 1)
+        self.assertEqual(parsed["coast_boundary_hits_with_more"], 1)
+        self.assertEqual(parsed["claims_by_reason"], {"fling": 1, "chain": 1})
+        self.assertEqual(parsed["append_to_boundary_ms"], {
+            "count": 2, "p50": 400.0, "max": 450.0,
+        })
+
     def test_shared_page_intervals_require_exact_uuid_and_numeric_contract(self):
         image = "AABBCCDD-1122-3344-5566-001122334455"
         parsed = capture.named_page_intervals(
@@ -767,6 +1199,23 @@ class MarkerTests(unittest.TestCase):
         )
 
         self.assertEqual(parsed["contacts"][0]["travel"], 180)
+        self.assertEqual(parsed["coasts"], [])
+
+    def test_missing_contact_is_attributed_to_its_gesture_not_list_position(self):
+        image = "AABBCCDD-1122-3344-5566-001122334455"
+        parsed = capture.named_page_intervals(
+            self.page_export(image, coast=False),
+            12,
+            image,
+            "suggestions",
+            gesture_windows={
+                1: {"start_ns": 9, "end_ns": 21},
+                2: {"start_ns": 30, "end_ns": 40},
+            },
+        )
+
+        self.assertEqual(parsed["contacts"][0]["index"], 1)
+        self.assertEqual(parsed["missing_contact_gestures"], [2])
         self.assertEqual(parsed["coasts"], [])
 
     def test_shared_coast_boundary_is_attributed_by_signpost_identity(self):

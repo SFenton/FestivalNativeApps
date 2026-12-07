@@ -226,8 +226,93 @@ final class UKRootViewController: UIViewController {
         guard didApplyLaunch, !openingApplied else { return }
         openingApplied = true
         if launch.opensDrawer { openDrawer(animated: false) }
-        if launch.opensProfileSheet { presentProfile() }
+        #if DEBUG
+        guard let sheet = launch.sheet else { return }
+        switch sheet {
+        case .profile:
+            presentProfile()
+        case .songsFilter:
+            Task { [weak self] in await self?.presentDebugSongsSheet(filter: true) }
+        case let .songsFilterSubpage(identifier):
+            Task { [weak self] in
+                await self?.presentDebugSongsSheet(
+                    filter: true, subpageIdentifier: identifier
+                )
+            }
+        case .songsSort:
+            Task { [weak self] in await self?.presentDebugSongsSheet(filter: false) }
+        case .suggestionsFilter:
+            Task { [weak self] in await self?.presentDebugSuggestionsFilter() }
+        }
+        #endif
     }
+
+    #if DEBUG
+    @MainActor
+    private func presentDebugSongsSheet(
+        filter: Bool, subpageIdentifier: String? = nil
+    ) async {
+        select(.songs)
+        let deadline = CACurrentMediaTime() + 45
+        while CACurrentMediaTime() < deadline {
+            if let songs = frontPage as? UKSongsViewController,
+               debugHasPopulatedSongsViewport(in: songs) {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+        }
+        guard let songs = frontPage as? UKSongsViewController else { return }
+        guard debugHasPopulatedSongsViewport(in: songs) else { return }
+        if filter { songs.presentFilter() } else { songs.presentSort() }
+        guard let subpageIdentifier else { return }
+        while CACurrentMediaTime() < deadline {
+            if let navigation = presentedViewController as? UINavigationController,
+               navigation.viewControllers.count == 1,
+               let sheet = navigation.topViewController
+                as? UKSongsFilterSheetController,
+               sheet.ukPerfActivateNavigationRow(
+                   identifier: "fst.songs.filter.\(subpageIdentifier)"
+               ) {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+        }
+    }
+
+    @MainActor
+    private func presentDebugSuggestionsFilter() async {
+        openRoute(.suggestions)
+        let deadline = CACurrentMediaTime() + 45
+        while frontPage is UKSuggestionsViewController == false, CACurrentMediaTime() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+        }
+        while let suggestions = frontPage as? UKSuggestionsViewController,
+              !suggestions.ukDebugCanPresentFilter,
+              CACurrentMediaTime() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+        }
+        (frontPage as? UKSuggestionsViewController)?.ukDebugPresentFilter()
+    }
+
+    private func debugHasPopulatedSongsViewport(in songs: UKSongsViewController) -> Bool {
+        var pending = [songs.viewIfLoaded].compactMap { $0 }
+        var index = 0
+        while index < pending.count, pending.count < 4_096 {
+            let candidate = pending[index]
+            index += 1
+            if let scroll = candidate as? UIScrollView,
+               UKObservedScrollPage.songs.hasProof(scroll, in: songs) {
+                return true
+            }
+            pending.append(contentsOf: candidate.subviews)
+        }
+        return false
+    }
+    #endif
 }
 
 #endif

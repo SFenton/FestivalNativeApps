@@ -38,6 +38,25 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
     }
 
+    @Test func deepModalProofRemainsBoundedForPreflowStackRows() {
+        let page = UIViewController()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        scroll.contentSize = CGSize(width: 320, height: 900)
+        scroll.accessibilityIdentifier = "fst.songs.filter.form"
+        page.view.addSubview(scroll)
+        var parent = scroll as UIView
+        for _ in 0..<12 {
+            let nested = UIView()
+            parent.addSubview(nested)
+            parent = nested
+        }
+        let proof = UIView()
+        proof.accessibilityIdentifier = "fst.songs.filter.year"
+        parent.addSubview(proof)
+
+        #expect(UKObservedScrollPage.songsFilter.hasProof(scroll, in: page))
+    }
+
     @Test func songBoardProvesVisibleChunkedRowsWithoutGenericTreeDepth() throws {
         let song = try JSONDecoder().decode(Song.self, from: Data(
             """
@@ -113,6 +132,80 @@ struct UKObservedPageDragTests {
 
     @Test func suggestionsHasAStaticRouteInTheSharedWitness() {
         #expect(UKObservedScrollPage.resolve(UKSuggestionsViewController.self, route: .suggestions) == .suggestions)
+    }
+
+    @Test func modalSheetsReserveStableObservedCodesAndControllers() {
+        #expect(UKObservedScrollPage.songsFilter.rawValue == 26)
+        #expect(UKObservedScrollPage.songsSort.rawValue == 27)
+        #expect(UKObservedScrollPage.suggestionsFilter.rawValue == 28)
+        #expect(UKObservedScrollPage.songsFilterSub.rawValue == 29)
+        #expect(UKObservedScrollPage.resolve(UKSongsFilterSheetController.self, route: nil) == .songsFilter)
+        #expect(UKObservedScrollPage.resolve(UKSongsSortSheetController.self, route: nil) == .songsSort)
+        #expect(UKObservedScrollPage.resolve(UKSuggestionsFilterViewController.self, route: nil) == .suggestionsFilter)
+        #expect(UKObservedScrollPage.resolve(UKModalSubpage.self, route: nil) == .songsFilterSub)
+    }
+
+    @Test func songsFilterSubpageProofRequiresThePushedTopController() {
+        let root = UKSongsFilterSheetController(.init(
+            appliedGeneral: SongGeneralFilter(),
+            showShop: true,
+            shopAvailable: false,
+            availableDecades: [2020],
+            availableDurations: [120],
+            appliedPlayerFilter: SongPlayerScoreFilter(),
+            appliedInstrument: nil,
+            visibleInstruments: [.lead],
+            selectedPlayer: false,
+            scoreAvailable: false,
+            invalidScoreFilteringEnabled: false,
+            availableSeasons: []
+        )) { _, _, _ in }
+        let subpage = UKModalSubpage { _ in }
+        let navigation = UINavigationController(rootViewController: root)
+
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(root))
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
+
+        navigation.pushViewController(subpage, animated: false)
+        #expect(UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(root))
+
+        navigation.popViewController(animated: false)
+        #expect(!UKObservedScrollPage.isTopmostSongsFilterSubpage(subpage))
+    }
+
+    @Test func modalSheetProofUsesItsOwningScrollAndRenderedRow() {
+        let controller = UIViewController()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        let row = UIView()
+        controller.view.addSubview(scroll)
+        scroll.addSubview(row)
+        scroll.contentSize = CGSize(width: 320, height: 1_000)
+        for (page, identifier, proof) in [
+            (UKObservedScrollPage.songsFilter, "fst.songs.filter.form", "fst.songs.filter.year"),
+            (UKObservedScrollPage.songsSort, "fst.songs.sort.form", "fst.songs.sort.mode"),
+            (UKObservedScrollPage.suggestionsFilter, "fst.suggestions.filter.form", "fst.suggestions.filter.type.near_fc")
+        ] {
+            scroll.accessibilityIdentifier = identifier
+            row.accessibilityIdentifier = proof
+            #expect(page.hasProof(scroll, in: controller))
+        }
+        row.removeFromSuperview()
+        scroll.accessibilityIdentifier = "fst.songs.filter.form"
+        #expect(UKObservedScrollPage.songsFilter.hasProof(
+            scroll, in: controller, requireScrollable: true
+        ))
+        scroll.contentSize = CGSize(width: 320, height: 500)
+        scroll.accessibilityIdentifier = "fst.songs.sort.form"
+        row.accessibilityIdentifier = "fst.songs.sort.mode"
+        #expect(!UKObservedScrollPage.songsSort.hasProof(scroll, in: controller))
+        #expect(UKObservedScrollPage.songsSort.hasProof(
+            scroll, in: controller, requireScrollable: false
+        ))
+        scroll.accessibilityIdentifier = nil
+        #expect(UKObservedScrollPage.songsSort.hasProof(
+            scroll, in: controller, requireScrollable: false
+        ))
     }
 
     @Test func coastReleaseEvidenceUsesUIKitVelocityUnitsAndBoundedRate() {

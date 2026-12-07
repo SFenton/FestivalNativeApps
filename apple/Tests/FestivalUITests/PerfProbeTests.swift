@@ -155,6 +155,19 @@ struct PerfProbeTests {
         #expect(UIKitLayoutCostProbe.summary.contains("suggestions_card_builds=1"))
         #expect(UIKitLayoutCostProbe.summary.contains("suggestions_warmup_cancellations=1"))
     }
+
+    @Test func sheetCostsReportRecomputeAndFormBuildTime() {
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+        let recompute = UIKitLayoutCostProbe.begin(.songsRecompute)
+        UIKitLayoutCostProbe.end(recompute)
+        let form = UIKitLayoutCostProbe.begin(.formBuild)
+        UIKitLayoutCostProbe.end(form)
+        #expect(UIKitLayoutCostProbe.summary.contains("songs_recomputes=1"))
+        #expect(UIKitLayoutCostProbe.summary.contains("songs_recompute_ms="))
+        #expect(UIKitLayoutCostProbe.summary.contains("form_builds=1"))
+        #expect(UIKitLayoutCostProbe.summary.contains("form_build_ms="))
+    }
     #endif
 
     @Test func paintCensusSeparatesBlendedOpaqueAndClippedArea() {

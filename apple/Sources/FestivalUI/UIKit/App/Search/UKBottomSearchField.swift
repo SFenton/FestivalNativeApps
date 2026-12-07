@@ -24,6 +24,16 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onTopChange: ((CGFloat) -> Void)?
     /// Called after the native editable field lays out a new nonzero width.
     var onFieldWidthChange: ((CGFloat) -> Void)?
+    /// Called when the row's laid-out control height changes.
+    var onControlHeightChange: ((CGFloat) -> Void)?
+    /// The row's current control height, never below its placement minimum.
+    var controlHeight: CGFloat {
+        max(
+            PageToolMetrics.minimumTarget,
+            height?.constant ?? BottomSearchFieldPlacement.railSearchButtonSize,
+            bounds.height
+        )
+    }
     /// Smallest width of a companion action group, when it can occupy the other book pane.
     var bookActionMinimumWidth: CGFloat?
     /// Measured width reserved after the field for standalone companion actions.
@@ -51,6 +61,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private weak var host: UIViewController?
     private var layoutProvider: (() -> DeviceLayout)?
     private var reportedTop: CGFloat?
+    private var reportedControlHeight: CGFloat?
     private var keyboardActive = false
     private static let horizontalReflowKey = "festival.bottom-search-horizontal-reflow"
     private let movingContents = NSHashTable<UIView>.weakObjects()
@@ -261,6 +272,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
+        reportControlHeight(max(minimumHeight, bounds.height))
         let container = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
         let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -320,11 +332,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         super.layoutSubviews()
         refreshPlacement()
         guard window != nil else { return }
+        reportControlHeight(controlHeight)
         let top = convert(bounds, to: nil).minY
         if reportedTop.map({ abs($0 - top) > 0.01 }) ?? true {
             reportedTop = top
             onTopChange?(top)
         }
+    }
+
+    private func reportControlHeight(_ value: CGFloat) {
+        guard value > 0, reportedControlHeight.map({ abs($0 - value) > 0.5 }) ?? true else {
+            return
+        }
+        reportedControlHeight = value
+        onControlHeightChange?(value)
     }
 
     override func didMoveToWindow() {

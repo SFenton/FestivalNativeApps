@@ -6,20 +6,24 @@ import Testing
 @testable import FestivalUI
 import FestivalDesign
 
-/// Host the Sort sheet with and without the selected-player "Filtered Instrument Sort
-/// Mode" section (Score / Percentile / Stars), including a chosen player mode.
+/// Host the Sort sheet with and without the selected-player catalogue and
+/// "Filtered Instrument Sort Mode" sections, including a chosen instrument mode.
 @MainActor
 @Test func songsSortSheetPaintsPlayerModesOnlyWhenOffered() throws {
     let size = CGSize(width: 390, height: 1100)
     var images: [String: Data] = [:]
-    for (name, mode, offered) in [
-        ("catalogue-only", SongSortMode.title, [SongSortMode]()),
-        ("player-modes", .title, SongSortMode.playerChartModes),
-        ("player-stars-chosen", .stars, SongSortMode.playerChartModes),
-        ("player-score-only", .score, [.score]),
+    let cataloguePlayerModes = SongSortMode.catalogueModes + SongSortMode.playerModes
+    for (name, mode, modes, offered) in [
+        ("catalogue-only", SongSortMode.title, SongSortMode.catalogueModes, [SongSortMode]()),
+        ("player-catalogue", SongSortMode.lastPlayed, cataloguePlayerModes, [SongSortMode]()),
+        ("all-instrument-modes", .title, cataloguePlayerModes, SongSortMode.singleChartModes),
+        ("player-max-diff-chosen", .maxScoreDiff, cataloguePlayerModes, SongSortMode.singleChartModes),
+        ("player-score-only", .score, cataloguePlayerModes, [.score]),
     ] {
         let host = nativeHostedView(
-            SongsSortSheet(mode: mode, ascending: true, playerModes: offered) { _, _ in }
+            SongsSortSheet(
+                mode: mode, ascending: true, instrumentModes: offered, modes: modes
+            ) { _, _ in }
                 .preferredColorScheme(.dark)
                 .tint(BrandTokens.accentBlue)
                 .background(BrandTokens.appBackground),
@@ -32,9 +36,10 @@ import FestivalDesign
             image, filename: "songs-sort-\(name).png", environment: "FST_SORT_RENDER_OUT"
         )
     }
-    #expect(images["catalogue-only"] != images["player-modes"])
-    #expect(images["player-modes"] != images["player-stars-chosen"])
-    #expect(images["player-modes"] != images["player-score-only"])
+    #expect(images["catalogue-only"] != images["player-catalogue"])
+    #expect(images["player-catalogue"] != images["all-instrument-modes"])
+    #expect(images["all-instrument-modes"] != images["player-max-diff-chosen"])
+    #expect(images["all-instrument-modes"] != images["player-score-only"])
 }
 
 /// Host the Filter sheet's Percentile and Stars sections: absent without a Songs

@@ -216,7 +216,7 @@ struct UKLeaderboardRow {
 /// The one collection-view cell every leaderboard board uses: flat grouped-row content,
 /// a hairline above all but the first row and the selected-player band. Grouped boards
 /// are backed by one ``UKCardView`` per column in ``UKBoardMaterialDecorationView``;
-/// `separateCards` boards still retain one card in each row.
+/// separate-card boards still retain one card in each row.
 final class UKLeaderboardRowCell: UKSelfSizingCell {
     /// Reuse identifier.
     static let reuseIdentifier = "UKLeaderboardRowCell"
@@ -602,11 +602,13 @@ final class UKRankingRowView: UIView {
             line.addArrangedSubview(nameHolder)
             if !hidesSongs { line.addArrangedSubview(songsSlot) }
             line.addArrangedSubview(ratingSlot)
-            if model.showsChevron {
+            if next.showsChevron || next.reservesChevron {
+                // A hidden arranged subview collapses out of a stack, so reserve this slot
+                // with opacity when an aligned read-only row has no destination.
                 chevron.isHidden = false
-                line.addArrangedSubview(chevron)
-            } else if model.columns != nil {
-                chevron.isHidden = true
+                chevron.alpha = next.showsChevron ? 1 : 0
+                chevron.isAccessibilityElement = false
+                chevron.accessibilityElementsHidden = true
                 line.addArrangedSubview(chevron)
             }
         }
@@ -661,6 +663,12 @@ final class UKRankingRowView: UIView {
     var debugRankWidthConstraint: NSLayoutConstraint? { rankSlot.debugWidthConstraint }
     /// The rating slot's installed width constraint.
     var debugRatingWidthConstraint: NSLayoutConstraint? { ratingSlot.debugWidthConstraint }
+    /// The value label used to verify fixed-column trailing alignment.
+    var debugRatingLabel: UILabel { ratingLabel }
+    /// The songs label used to verify fixed-column trailing alignment.
+    var debugSongsLabel: UILabel { songsLabel }
+    /// The disclosure view, including an opacity-reserved slot.
+    var debugChevron: UIImageView { chevron }
     #endif
 }
 #endif

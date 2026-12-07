@@ -15,9 +15,10 @@ Usage:
     [--page suggestions] \
     [--flick-pattern forward,forward,forward,reverse] \
     [--flick-velocity 700] \
-    [--workload flicks|sustained-drags|deep-flicks|deep-drags] \
+    [--workload flicks|sustained-drags|deep-flicks|deep-drags|sheet-cycle|subpage-cycle|toggle-cycle] \
     [--dwell-ms 80] \
     [--gesture-plan plan.json] \
+    [--control fst.songs.sort.direction.descending] \
     [--dry-run]
 
 Build and sign FestivalMobile Release, install it in place on
@@ -51,6 +52,7 @@ VELOCITY_SET=0
 WORKLOAD="flicks"
 DWELL_MS=""
 GESTURE_PLAN=""
+CONTROL=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --page)
@@ -79,6 +81,10 @@ while [[ $# -gt 0 ]]; do
       GESTURE_PLAN="${2:-}"
       shift 2
       ;;
+    --control)
+      CONTROL="${2:-}"
+      shift 2
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -99,7 +105,7 @@ if [[ ! "$LABEL" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "Label must be a safe path component." >&2
   exit 2
 fi
-if [[ ! "$PAGE" =~ ^[a-z0-9-]+$ ]]; then
+if [[ ! "$PAGE" =~ ^[a-z0-9-]+(:[a-z0-9.-]+)?$ ]]; then
   echo "Page must be a registered lowercase identifier." >&2
   exit 2
 fi
@@ -120,8 +126,47 @@ if [[ -n "$GESTURE_PLAN" ]]; then
   GESTURE_PLAN="$(cd "$(dirname "$GESTURE_PLAN")" && pwd)/$(basename "$GESTURE_PLAN")"
 fi
 if [[ "$WORKLOAD" != "flicks" && "$WORKLOAD" != "sustained-drags" \
-    && "$WORKLOAD" != "deep-flicks" && "$WORKLOAD" != "deep-drags" ]]; then
-  echo "Workload must be flicks, sustained-drags, deep-flicks or deep-drags." >&2
+    && "$WORKLOAD" != "deep-flicks" && "$WORKLOAD" != "deep-drags" \
+    && "$WORKLOAD" != "sheet-cycle" && "$WORKLOAD" != "subpage-cycle" \
+    && "$WORKLOAD" != "toggle-cycle" ]]; then
+  echo "Workload must be a registered scroll or transition workload." >&2
+  exit 2
+fi
+if [[ "$WORKLOAD" == "sheet-cycle" || "$WORKLOAD" == "subpage-cycle" \
+   || "$WORKLOAD" == "toggle-cycle" ]]; then
+  if [[ "$WORKLOAD" == "subpage-cycle" ]]; then
+    case "$PAGE" in
+      songs-filter-sub:*) ;;
+      *)
+        echo "subpage-cycle requires songs-filter-sub:<id>." >&2
+        exit 2
+        ;;
+    esac
+  else
+    case "$PAGE" in
+      songs-filter|songs-sort|suggestions-filter) ;;
+      songs-filter-sub:*)
+        if [[ "$WORKLOAD" != "toggle-cycle" ]]; then
+          echo "Songs Filter sub-pages accept subpage-cycle or toggle-cycle." >&2
+          exit 2
+        fi
+        ;;
+      *)
+        echo "Transition workloads require a registered sheet page key." >&2
+        exit 2
+        ;;
+    esac
+  fi
+  if [[ $PATTERN_SET -ne 0 || $VELOCITY_SET -ne 0 || -n "$DWELL_MS" ]]; then
+    echo "Transition workloads do not accept gesture pattern, velocity or dwell options." >&2
+    exit 2
+  fi
+  if [[ "$WORKLOAD" == "toggle-cycle" && -z "$GESTURE_PLAN" && -z "$CONTROL" ]]; then
+    echo "toggle-cycle needs --control <accessibility identifier>." >&2
+    exit 2
+  fi
+elif [[ -n "$CONTROL" ]]; then
+  echo "--control is only valid for toggle-cycle." >&2
   exit 2
 fi
 if [[ -n "$DWELL_MS" ]]; then
@@ -133,7 +178,14 @@ if [[ -n "$DWELL_MS" ]]; then
 fi
 if (( PATTERN_SET == 0 )); then
   if [[ "$WORKLOAD" == "deep-flicks" ]]; then
-    PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
+    case "$PAGE" in
+      songs-filter|songs-sort|suggestions-filter|songs-filter-sub:*)
+        PATTERN="forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse,forward,reverse"
+        ;;
+      *)
+        PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
+        ;;
+    esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
     PATTERN="forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,forward,reverse,reverse,reverse,reverse"
   fi
@@ -145,6 +197,7 @@ if [[ $VELOCITY_SET -eq 0 ]]; then
       notifications) VELOCITY="3800" ;;
       search|global-search) VELOCITY="3000" ;;
       song-leaderboard) VELOCITY="3000" ;;
+      songs-filter|songs-sort|suggestions-filter|songs-filter-sub:*) VELOCITY="2000" ;;
       *) VELOCITY="4500" ;;
     esac
   elif [[ "$WORKLOAD" == "deep-drags" ]]; then
@@ -187,11 +240,11 @@ fi
 SOURCE_DIR="$RUN/source"
 
 PYTHONPATH="$ROOT/tools" python3 - \
-  "$PAGE" "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" "$DWELL_MS" <<'PY'
+  "$PAGE" "$PATTERN" "$VELOCITY" "$WORKLOAD" "$GESTURE_PLAN" "$DWELL_MS" "$CONTROL" <<'PY'
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
-page, pattern, velocity, workload, plan_value, dwell_ms = sys.argv[1:]
+page, pattern, velocity, workload, plan_value, dwell_ms, control = sys.argv[1:]
 validated_gesture_plan(
     plan_value or None,
     pattern=pattern,
@@ -199,6 +252,7 @@ validated_gesture_plan(
     workload=workload,
     dwell_ms=float(dwell_ms) if dwell_ms else None,
     page=page,
+    control=control or None,
 )
 PY
 
@@ -213,6 +267,7 @@ flick_pattern=$PATTERN
 flick_velocity=$VELOCITY
 workload=$WORKLOAD
 dwell_ms=${DWELL_MS:-0}
+control=${CONTROL:-<none>}
 driver=inapp
 gesture_plan=${GESTURE_PLAN:-<generated>}
 device=\${FST_PERF_DEVICE_UDID:-$DEFAULT_DEVICE_UDID}
@@ -298,14 +353,14 @@ BINARY_SHA256="$(shasum -a 256 "$BINARY" | awk '{print $1}')"
 PYTHONPATH="$ROOT/tools" python3 - \
   "$RUN/identity.json" "$SOURCE_MODE" "$SOURCE_SHA" "$SOURCE_DIRTY" \
   "$MACH_O_UUID" "$BINARY_SHA256" "$PAGE" "$PATTERN" "$VELOCITY" \
-  "$WORKLOAD" "$GESTURE_PLAN" "inapp" "$DWELL_MS" <<'PY'
+  "$WORKLOAD" "$GESTURE_PLAN" "inapp" "$DWELL_MS" "$CONTROL" <<'PY'
 import json
 import sys
 from live_suggestions_capture import validated_gesture_plan
 
 (
     path, mode, sha, dirty, uuid, binary_sha, page, pattern, velocity,
-    workload, plan_value, driver, dwell_ms,
+    workload, plan_value, driver, dwell_ms, control,
 ) = sys.argv[1:]
 plan = validated_gesture_plan(
     plan_value or None,
@@ -314,6 +369,7 @@ plan = validated_gesture_plan(
     workload=workload,
     dwell_ms=float(dwell_ms) if dwell_ms else None,
     page=page,
+    control=control or None,
 )
 with open(path, "x", encoding="utf-8") as stream:
     json.dump({
@@ -347,6 +403,7 @@ export FST_FLICK_PATTERN="$PATTERN"
 export FST_FLICK_VELOCITY="$VELOCITY"
 export FST_FLICK_WORKLOAD="$WORKLOAD"
 export FST_FLICK_DWELL_MS="$DWELL_MS"
+export FST_PERF_CONTROL="$CONTROL"
 export FST_FLICK_GESTURE_PLAN="$GESTURE_PLAN"
 export FST_FLICK_UUID="$MACH_O_UUID"
 export FST_FLICK_REPORT="$REPORT"
@@ -374,6 +431,9 @@ DEVELOPER_DIR="$DEVELOPER_DIR" python3 "$ROOT/tools/devcap.py" run \
         --flick-velocity "$FST_FLICK_VELOCITY"
         --workload "$FST_FLICK_WORKLOAD"
       )
+      if [[ -n "$FST_PERF_CONTROL" ]]; then
+        plan_args+=(--control "$FST_PERF_CONTROL")
+      fi
     fi
     if [[ -n "$FST_FLICK_DWELL_MS" ]]; then
       plan_args+=(--dwell-ms "$FST_FLICK_DWELL_MS")
@@ -405,6 +465,33 @@ capture_status="$(cat "$CAPTURE_STATUS" 2>/dev/null || true)"
 echo "  capture_status=$capture_status"
 if [[ ! "$capture_status" =~ ^[0-9]+$ ]]; then
   exit 2
+fi
+capture_result="$(
+  python3 - "$REPORT" <<'PY' 2>/dev/null || true
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        print(json.load(stream).get("cadence", {}).get("status", ""))
+except (OSError, ValueError, TypeError):
+    pass
+PY
+)"
+if [[ "$capture_result" == "not-applicable" ]]; then
+  capture_na_reason="$(
+    python3 - "$REPORT" <<'PY' 2>/dev/null || true
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        issues = json.load(stream).get("cadence", {}).get("issues", [])
+        print(issues[0] if issues else "measurement-not-applicable")
+except (OSError, ValueError, TypeError, IndexError):
+    print("measurement-not-applicable")
+PY
+)"
+  echo "  result=not-applicable ($capture_na_reason)"
+  exit 0
 fi
 if (( capture_status != 0 )); then
   exit "$capture_status"

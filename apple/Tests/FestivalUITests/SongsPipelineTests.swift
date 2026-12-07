@@ -51,24 +51,97 @@ struct SongsPipelineTests {
     @Test func summaryNamesEachLoadState() {
         let json = Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8)
         let player = try! JSONDecoder().decode(SelectedPlayerIdentity.self, from: json)
-        func line(_ state: SelectedPlayerLoadState, chart: Instrument? = .lead, available: Bool = true) -> SongProfileSummaryText.Line {
+        func line(_ state: SelectedPlayerLoadState, chart: Instrument? = .lead, available: Bool = true) -> SongProfileSummaryText.Line? {
             SongProfileSummaryText.line(
                 player: player, chart: chart, chartAvailable: available, score: nil, state: state,
                 visibility: SongMetadataVisibility()
             )
         }
-        #expect(line(.loading).text == "Loading Fixture Player 1's scores")
-        #expect(line(.syncing).symbol == "arrow.triangle.2.circlepath")
-        #expect(line(.failed(.other(message: "offline"))).gold)
-        #expect(line(.none).text == "Selected player scores are not loaded")
-        #expect(line(.available, available: false).text == "\(Instrument.lead.label) is not charted for this song")
-        #expect(line(.available).text == "No \(Instrument.lead.label) score for Fixture Player 1")
-        #expect(line(.available, chart: nil).text == "No visible instrument in Settings")
-        #expect(line(.available, chart: nil).gold)
+        #expect(line(.loading)?.text == "Loading Fixture Player 1's scores")
+        #expect(line(.syncing)?.symbol == "arrow.triangle.2.circlepath")
+        #expect(line(.failed(.other(message: "offline")))?.gold == true)
+        #expect(line(.none)?.text == "Selected player scores are not loaded")
+        #expect(line(.available, available: false) == nil)
+        #expect(line(.available) == nil)
+        #expect(line(.available, chart: nil)?.text == "No visible instrument in Settings")
+        #expect(line(.available, chart: nil)?.gold == true)
     }
 
     @Test func noGroupsWithoutSectionsOfAKind() {
         #expect(SongsPipeline.listGroups(indexSections: nil, shopSections: nil, durationSections: nil, yearSections: nil) == nil)
+    }
+
+    @Test func catalogueSortModesAddPlayerModesOnlyForASelectedPlayer() {
+        #expect(SongsPipeline.catalogueSortModes(hasPlayer: false) == SongSortMode.catalogueModes)
+        #expect(SongsPipeline.catalogueSortModes(hasPlayer: true)
+                == SongSortMode.catalogueModes + SongSortMode.playerModes)
+    }
+
+    @Test func instrumentSortModesFollowMetadataVisibilityAndContext() {
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: .init(), hasInstrument: true, hasPlayer: true
+        ) == [
+            .score, .percentage, .percentile, .stars, .season, .intensity, .difficulty,
+            .maxDistance, .maxScoreDiff,
+        ])
+        let visible = SongMetadataVisibility(
+            score: false, percentage: true, percentile: false, season: true,
+            intensity: false, difficulty: true, stars: false, lastPlayed: false
+        )
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: visible, hasInstrument: true, hasPlayer: true
+        ) == [.percentage, .season, .difficulty, .maxDistance, .maxScoreDiff])
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: .init(), hasInstrument: false, hasPlayer: true
+        ).isEmpty)
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: .init(), hasInstrument: true, hasPlayer: false
+        ).isEmpty)
+        let hidden = SongMetadataVisibility(
+            score: false, percentage: false, percentile: false, season: false,
+            intensity: false, difficulty: false, stars: false, lastPlayed: false
+        )
+        #expect(SongsPipeline.instrumentSortModes(
+            metadata: hidden, hasInstrument: true, hasPlayer: true
+        ) == [.maxDistance, .maxScoreDiff])
+    }
+
+    @Test func scoreSortsPauseWithoutCurrentScoresButIntensityDoesNot() throws {
+        let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
+        {"accountId":"fixture-pause","displayName":"Fixture Pause"}
+        """.utf8))
+        let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+        {"count":1,"currentSeason":9,"songs":[
+          {"songId":"pause","title":"Pause","artist":"Fixture","difficulty":{"guitar":2}}
+        ]}
+        """.utf8))
+        let payload = CatalogPayload(
+            catalog: catalogue, publicationId: 7,
+            observedPublicationId: 7, isStale: false
+        )
+        let session = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource },
+            debugSelectedPlayer: player
+        )
+        for mode: SongSortMode in [.hasFC, .lastPlayed, .maxDistance] {
+            var settings = SongsSettings()
+            settings.sortMode = mode
+            let pipeline = SongsPipeline(
+                session: session, payload: payload, settings: settings,
+                instrument: mode.needsChart ? .lead : nil,
+                visibleInstruments: [.lead]
+            )
+            #expect(pipeline.sortPausedMessage?.contains(mode.label) == true)
+            #expect(pipeline.effectiveSortMode == .title)
+        }
+        var intensity = SongsSettings()
+        intensity.sortMode = .intensity
+        let pipeline = SongsPipeline(
+            session: session, payload: payload, settings: intensity,
+            instrument: .lead, visibleInstruments: [.lead]
+        )
+        #expect(pipeline.sortPausedMessage == nil)
+        #expect(pipeline.effectiveSortMode == .intensity)
     }
 
     @Test func indexSectionsBecomeScrubberGroups() throws {

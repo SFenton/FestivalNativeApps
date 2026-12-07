@@ -189,6 +189,21 @@ struct BottomSearchFieldPlacementTests {
         #expect(BottomSearchFieldPlacement.fieldHeight(for: .tabBar) == 62)
     }
 
+    @Test func pageToolsShareTheSearchRowsHeightAndWidth() {
+        #expect(PageToolMetrics.rowControlHeight(for: .verticalBar(.trailing)) == 48)
+        #expect(PageToolMetrics.rowControlHeight(for: .verticalBar(.leading)) == 48)
+        #expect(PageToolMetrics.rowControlHeight(for: .tabBar) == 62)
+        #expect(PageToolMetrics.rowControlHeight(for: .sidebar) >= PageToolMetrics.minimumTarget)
+        #expect(PageToolMetrics.iconRowWidth(count: 2, height: 48) == 104)
+        #expect(PageToolMetrics.iconRowWidth(count: 2, height: 62) == 132)
+        #expect(PageToolMetrics.iconRowWidth(count: 0, height: 48) == 0)
+    }
+
+    @Test func railSearchCenterIsSharedByTheFieldAndItsToolRow() {
+        #expect(BottomSearchFieldPlacement.railSearchButtonCenter(windowBottom: 669) == 621)
+        #expect(BottomSearchFieldPlacement.railSearchButtonCenter(windowBottom: 678) == 630)
+    }
+
     @Test func innerLandscapeCentresTheFieldOnTheRailSearchButton() {
         // Measured (iOS 27.1 simulator, 951 × 669): rail Search 48 pt at y 597–645,
         // the row's safe-area bottom at 635. The field reaches 10 pt into the bottom

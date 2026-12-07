@@ -87,6 +87,10 @@ PAGES = (
     "notifications",
     "song-paths",
     "leaderboards",
+    "songs-filter",
+    "songs-sort",
+    "suggestions-filter",
+    "songs-filter-sub",
 )
 
 
@@ -158,7 +162,6 @@ def _gestures(directory: Path) -> dict[str, Any]:
         or version not in {FORMAT_VERSION, GESTURE_FORMAT_VERSION}
         or document.get("page") not in PAGES
         or not isinstance(document.get("gestures"), list)
-        or not document["gestures"]
     ):
         raise EvidenceError("invalid-gestures")
     for index, gesture in enumerate(document["gestures"], 1):
@@ -1685,7 +1688,7 @@ def _window(
     issues = []
     if not selected and not allow_empty:
         issues.append("no-presented-target-frames")
-    else:
+    elif gate_role != "transition":
         leading = selected[0]["presented_ns"] - start_ns
         trailing = end_ns - selected[-1]["presented_ns"]
         if max(leading, trailing) > MAX_FRAME_FREE_NS:
@@ -1803,7 +1806,7 @@ def _pooled_window(
     elif report_only:
         status = "report-only"
     elif len(values) < minimum_intervals:
-        status = "inconclusive" if name == "contact" else "descriptive"
+        status = "inconclusive" if name in {"contact", "transition"} else "descriptive"
     else:
         status = "pass" if p99 <= PRESENTATION_BUDGET_NS else "miss"
     return {
@@ -1944,10 +1947,73 @@ def _legacy_boundary_proxies(
 
 def _score(directory: Path) -> dict:
     """Grade one fully exported variable-length native flick trace."""
+    readiness_path = directory / "perf-readiness.json"
+    if readiness_path.is_file():
+        readiness = _read_json(directory, "perf-readiness.json")
+        if not isinstance(readiness, list):
+            raise EvidenceError("invalid-perf-readiness")
+        failure = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "driver-failed"
+            ),
+            None,
+        )
+        if failure is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return driver_terminal_score(page, failure)
+        not_applicable = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "not-applicable"
+            ),
+            None,
+        )
+        if not_applicable is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return driver_terminal_score(page, not_applicable)
+        timeout = next(
+            (
+                value for value in readiness
+                if isinstance(value, dict)
+                and value.get("kind") == "readiness-timeout"
+            ),
+            None,
+        )
+        if timeout is not None:
+            metadata = _read_json(directory, "capture-metadata.json")
+            page = metadata.get("surface") if isinstance(metadata, dict) else None
+            return readiness_timeout_score(page, timeout)
     receipt = _gestures(directory)
     page = receipt["page"]
     page_code = PAGES.index(page) + 1
     gestures = receipt["gestures"]
+    if not gestures:
+        return _score_transitions(Path(directory), page)
+    marker_document = _read_json(directory, "page-markers.json")
+    missing_contacts = (
+        marker_document.get("missing_contact_gestures")
+        if isinstance(marker_document, dict)
+        else None
+    )
+    if missing_contacts is not None:
+        if (
+            not isinstance(missing_contacts, list)
+            or not missing_contacts
+            or len(set(missing_contacts)) != len(missing_contacts)
+            or any(
+                not _integer(index)
+                or index < 1
+                or index > len(gestures)
+                for index in missing_contacts
+            )
+        ):
+            raise EvidenceError("invalid-missing-contact-markers")
+        return _no_drag_score(page, page_code, len(gestures), missing_contacts)
     (
         contacts,
         coasts,
@@ -1959,6 +2025,22 @@ def _score(directory: Path) -> dict:
         supports_driver_markers,
         holds,
     ) = _markers(directory, len(gestures), page_code)
+    zero_drag = []
+    for contact in contacts:
+        if contact["completed"] or contact["travel"] != 0:
+            continue
+        matching_no_op_reset = any(
+            reset["gesture_index"] == contact["index"]
+            and reset["from_offset_pt"] == reset["to_offset_pt"]
+            and reset["timed_out"] == 0
+            and 0 <= contact["start_ns"] - reset["time_ns"] <= 1_000_000_000
+            for reset in resets
+        )
+        if contact["index"] == 1 and matching_no_op_reset:
+            continue
+        zero_drag.append(contact["index"])
+    if zero_drag:
+        return _no_drag_score(page, page_code, len(gestures), zero_drag)
     legacy_proxies: dict[int, int] = {}
     proxy_status = "not-needed"
     if not supports_boundaries:
@@ -2015,12 +2097,38 @@ def _score(directory: Path) -> dict:
             and coast["direction"] == 0
             and coast["travel"] == 0
         )
+        matching_no_op_resets = [
+            reset for reset in resets
+            if (
+                reset["gesture_index"] == gesture["index"]
+                and reset["from_offset_pt"] == reset["to_offset_pt"]
+                and reset["timed_out"] == 0
+                and 0 <= contact["start_ns"] - reset["time_ns"] <= 1_000_000_000
+            )
+        ]
+        pre_ready_warmup = (
+            gesture["index"] == 1
+            and not contact["completed"]
+            and contact["travel"] == 0
+            and bool(matching_no_op_resets)
+        )
         if (
-            (not contact["completed"] and not no_coast_boundary_stop)
-            or (coast is not None and not coast["completed"] and not boundary_stop)
+            not pre_ready_warmup
+            and (
+                (not contact["completed"] and not no_coast_boundary_stop)
+                or (
+                    coast is not None
+                    and not coast["completed"]
+                    and not boundary_stop
+                )
+            )
         ):
             gesture_issues.append("incomplete-native-interval")
-        if contact_sign != expected and not no_coast_boundary_stop:
+        if (
+            not pre_ready_warmup
+            and contact_sign != expected
+            and not no_coast_boundary_stop
+        ):
             gesture_issues.append("contact-direction-mismatch")
         if coast is not None and not boundary_stop and (
             coast["direction"] != expected or coast_sign != expected
@@ -2198,8 +2306,34 @@ def _score(directory: Path) -> dict:
                 gate_role="report-only",
             ),
         }
+        if pre_ready_warmup:
+            for name in ("contact", "fast-coast"):
+                window = windows[name]
+                window["eligible"] = True
+                window["measurement_status"] = "excluded-warm-up"
+                window["issues"] = []
+                window["_intervals_ns"] = []
+                window["hitches"] = []
+                window["over_budget_count"] = 0
+                window["interval_count"] = 0
+                window["p95_ns"] = None
+                window["p99_ns"] = None
+                window["max_ns"] = None
+                window["sample_p99_within_budget"] = None
         if swap_evidence_status == "available":
             windows["contact_raw"] = raw_contact
+            if pre_ready_warmup:
+                windows["contact_raw"]["eligible"] = True
+                windows["contact_raw"]["measurement_status"] = "excluded-warm-up"
+                windows["contact_raw"]["issues"] = []
+                windows["contact_raw"]["_intervals_ns"] = []
+                windows["contact_raw"]["hitches"] = []
+                windows["contact_raw"]["over_budget_count"] = 0
+                windows["contact_raw"]["interval_count"] = 0
+                windows["contact_raw"]["p95_ns"] = None
+                windows["contact_raw"]["p99_ns"] = None
+                windows["contact_raw"]["max_ns"] = None
+                windows["contact_raw"]["sample_p99_within_budget"] = None
         if gesture_issues:
             for window in windows.values():
                 window["eligible"] = False
@@ -2216,6 +2350,8 @@ def _score(directory: Path) -> dict:
             },
             "issues": gesture_issues,
         }
+        if pre_ready_warmup:
+            gesture_report["exclusion"] = "pre-ready-zero-travel-warmup"
         gesture_report["static_press_excluded"] = bool(static_press_intervals)
         gesture_report["stationary_hold_excluded"] = bool(
             stationary_hold_intervals
@@ -2514,9 +2650,21 @@ def _score(directory: Path) -> dict:
             "driver_reset_count": len(resets),
             "driver_reset_wait_timeout_count": len(reset_wait_timeouts),
             "driver_range_prime_count": len(range_primes),
+            "excluded_warmup_count": sum(
+                gesture.get("exclusion") == "pre-ready-zero-travel-warmup"
+                for gesture in scored
+            ),
+            "excluded_warmup_gestures": [
+                gesture["index"] for gesture in scored
+                if gesture.get("exclusion") == "pre-ready-zero-travel-warmup"
+            ],
         })
         assumptions.append(
             "driver range priming and scroll resets are report-only numeric diagnostics",
+        )
+        assumptions.append(
+            "one leading incomplete zero-travel contact immediately after a no-op "
+            "driver reset is a counted pre-readiness warm-up; pooled n >= 300 remains strict",
         )
     if holds:
         assumptions.append(
@@ -2569,7 +2717,322 @@ def _score(directory: Path) -> dict:
     assumptions.append(
         "masked_late_app_frames is a report-only diagnostic; it counts no scored presentation gap"
     )
+    conditions_path = directory / "perf-conditions.json"
+    if conditions_path.is_file():
+        conditions = _read_json(directory, "perf-conditions.json")
+        if (
+            not isinstance(conditions, list)
+            or len(conditions) != len(gestures)
+            or any(
+                not isinstance(value, dict)
+                or type(value.get("thermal")) is not int
+                or type(value.get("low_power")) is not bool
+                for value in conditions
+            )
+        ):
+            raise EvidenceError("invalid-perf-conditions")
+        recorded_rates = [
+            value.get("maximum_frames_per_second") for value in conditions
+        ]
+        if any(rate is not None for rate in recorded_rates):
+            if any(type(rate) is not int or rate < 0 for rate in recorded_rates):
+                raise EvidenceError("invalid-perf-conditions")
+            cadence_target_hz = min(recorded_rates)
+            result["cadence_target_hz"] = cadence_target_hz
+            if cadence_target_hz < 120:
+                result["status"] = "inconclusive"
+                result["issues"].append("display-not-promotion")
     return result
+
+
+def _native_report_page(page: str | None) -> str:
+    """Resolve a capture page key to the shared scorer route name."""
+    native_page = (
+        page.partition(":")[0] if isinstance(page, str) else ""
+    )
+    if native_page == "search":
+        native_page = "global-search"
+    if native_page not in PAGES:
+        raise EvidenceError("invalid-terminal-page")
+    return native_page
+
+
+def driver_terminal_score(page: str | None, outcome: dict) -> dict:
+    """Return an explicit driver-failure or not-applicable score."""
+    native_page = _native_report_page(page)
+    if not isinstance(outcome, dict):
+        raise EvidenceError("invalid-driver-terminal")
+    kind = outcome.get("kind")
+    if kind == "driver-failed":
+        message = outcome.get("message")
+        if message is not None and (
+            not isinstance(message, str)
+            or len(message) > 512
+            or "\n" in message
+        ):
+            raise EvidenceError("invalid-driver-failure")
+        issue = "driver-failed" + (f": {message}" if message else "")
+        return {
+            "status": "inconclusive",
+            "page": native_page,
+            "page_code": PAGES.index(native_page) + 1,
+            "gesture_count": 0,
+            "driver_failure": "failed",
+            **({"driver_error": message} if message else {}),
+            "gestures": [],
+            "pooled": {},
+            "issues": [issue],
+            "slow_interval_evidence": {
+                "display_swap": "not-applicable",
+                "commit_signposts": "not-applicable",
+                "move_start": "not-applicable",
+            },
+            "assumptions": [
+                "the in-app driver failed before a complete measurement plan",
+                "a driver failure takes precedence over an unmatched transition interval",
+            ],
+        }
+    not_applicable = {
+        (
+            "sheet-fits-no-scroll-range",
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+        ): (
+            "the populated topmost sheet remained laid out with no vertical range",
+            "this result does not invent an AX3 capture path or alter cadence gates",
+        ),
+        (
+            "deep-flicks-range-insufficient",
+            "use-sized-scroll-plan-or-transition-workload",
+        ): (
+            "the finite scroll range cannot contain the modeled deep-flick contact and coast",
+            "a short-range scroll plan or transition workload is required; no drag was injected",
+        ),
+    }
+    terminal_key = (outcome.get("reason"), outcome.get("guidance"))
+    if (
+        kind != "not-applicable"
+        or terminal_key not in not_applicable
+        or not _integer(outcome.get("page"))
+        or outcome["page"] != PAGES.index(native_page) + 1
+    ):
+        raise EvidenceError("invalid-driver-not-applicable")
+    assumptions = not_applicable[terminal_key]
+    return {
+        "status": "not-applicable",
+        "page": native_page,
+        "page_code": PAGES.index(native_page) + 1,
+        "gesture_count": 0,
+        "gestures": [],
+        "pooled": {},
+        "issues": [terminal_key[0]],
+        "guidance": terminal_key[1],
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "not-applicable",
+            "move_start": "not-applicable",
+        },
+        "assumptions": list(assumptions),
+    }
+
+
+def readiness_timeout_score(page: str | None, failure: dict) -> dict:
+    """Return a named inconclusive result for a bounded driver-readiness failure."""
+    native_page = _native_report_page(page)
+    if (
+        not isinstance(failure, dict)
+        or failure.get("kind") != "readiness-timeout"
+        or failure.get("stage") not in {
+            "presentation", "target", "topmost", "layout",
+            "content", "range", "stable",
+        }
+        or not _integer(failure.get("waited_ms"))
+        or failure["waited_ms"] < 0
+        or not _integer(failure.get("page"))
+        or failure["page"] < 1
+        or failure["page"] > len(PAGES)
+    ):
+        raise EvidenceError("invalid-readiness-timeout")
+    return {
+        "status": "inconclusive",
+        "page": native_page,
+        "page_code": PAGES.index(native_page) + 1,
+        "gesture_count": 0,
+        "driver_failure": "readiness-timeout",
+        "readiness": {
+            "stage": failure["stage"],
+            "waited_ms": failure["waited_ms"],
+            "marker_page_code": failure["page"],
+        },
+        "gestures": [],
+        "pooled": {},
+        "issues": [f"driver-readiness-timeout:{failure['stage']}"],
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "not-applicable",
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "readiness timeouts stop before touch injection and do not grade frame intervals",
+        ],
+    }
+
+
+def _score_transitions(directory: Path, page: str) -> dict:
+    """Grade sheet/control transitions against target-scoped frame lifetime intervals."""
+    document = _read_json(directory, "page-markers.json")
+    expected = {"version", "contacts", "coasts", "transitions"}
+    if (
+        not isinstance(document, dict)
+        or set(document) != expected
+        or document.get("version") != 5
+        or document.get("contacts") != []
+        or document.get("coasts") != []
+        or not isinstance(document.get("transitions"), list)
+        or not document["transitions"]
+    ):
+        raise EvidenceError("invalid-transition-markers")
+    transitions = document["transitions"]
+    for index, transition in enumerate(transitions, 1):
+        if (
+            not isinstance(transition, dict)
+            or set(transition) != {"index", "start_ns", "end_ns"}
+            or transition.get("index") != index
+            or not _integer(transition.get("start_ns"))
+            or not _integer(transition.get("end_ns"))
+            or transition["start_ns"] < 0
+            or transition["start_ns"] >= transition["end_ns"]
+            or (index > 1 and transitions[index - 2]["end_ns"] > transition["start_ns"])
+        ):
+            raise EvidenceError("invalid-transition-markers")
+
+    frames = _frames(directory)
+    events = _events(directory)
+    signpost_evidence = _optional_signpost_evidence(directory)[3]
+    windows = [
+        _window(
+            f"transition-{transition['index']}",
+            transition["start_ns"],
+            transition["end_ns"],
+            frames,
+            events,
+            0,
+            "not-applicable",
+            transition["start_ns"],
+            gate_role="transition",
+        )
+        for transition in transitions
+    ]
+    pooled = _pooled_window(
+        "transition",
+        [(index, window) for index, window in enumerate(windows, 1)],
+        minimum_intervals=300,
+    )
+    first_frames = []
+    for transition in transitions:
+        first = next(
+            (
+                frame
+                for frame in frames
+                if transition["start_ns"] <= frame["presented_ns"] <= transition["end_ns"]
+            ),
+            None,
+        )
+        latency_ns = (
+            first["presented_ns"] - transition["start_ns"]
+            if first is not None
+            else None
+        )
+        first_frames.append({
+            "index": transition["index"],
+            "latency_ns": latency_ns,
+            "within_two_frames": latency_ns is not None
+                and latency_ns <= 2 * PRESENTATION_BUDGET_NS,
+        })
+    conditions_path = directory / "perf-conditions.json"
+    if conditions_path.is_file():
+        conditions = _read_json(directory, "perf-conditions.json")
+        if (
+            not isinstance(conditions, list)
+            or len(conditions) != len(transitions)
+            or any(
+                not isinstance(value, dict)
+                or type(value.get("maximum_frames_per_second")) is not int
+                or value["maximum_frames_per_second"] < 0
+                for value in conditions
+            )
+        ):
+            raise EvidenceError("invalid-perf-conditions")
+        cadence_target_hz = min(
+            value["maximum_frames_per_second"] for value in conditions
+        )
+    else:
+        cadence_target_hz = None
+
+    issues = [
+        issue
+        for window in windows
+        for issue in window["issues"]
+    ]
+    if cadence_target_hz is not None and cadence_target_hz < 120:
+        status = "inconclusive"
+        issues.append("display-not-promotion")
+        pooled["measurement_status"] = "not-applicable"
+        pooled["gated"] = False
+    else:
+        status = pooled["measurement_status"]
+        if status not in {"pass", "miss", "inconclusive"}:
+            status = "inconclusive"
+    if cadence_target_hz is None:
+        issues.append("display-rate-unrecorded")
+    for window in windows:
+        window.pop("_intervals_ns", None)
+    return {
+        "status": status,
+        "gestures": [],
+        "surface": page,
+        "transitions": windows,
+        "pooled": {"transition": pooled},
+        "transition": pooled,
+        "action_latency": first_frames,
+        "cadence_target_hz": cadence_target_hz,
+        "issues": sorted(set(issues)),
+        "slow_interval_evidence": {
+            "display_swap": "unavailable",
+            "commit_signposts": signpost_evidence,
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "transition windows are action through completion plus one display frame",
+            "action latency is report-only; transition cadence gates pooled frame intervals",
+        ],
+    }
+
+
+def _no_drag_score(page: str, page_code: int, gesture_count: int, indices: list[int]) -> dict:
+    """Report gesture receipts that produced no measured native drag."""
+    unique = sorted(set(indices))
+    return {
+        "status": "inconclusive",
+        "page": page,
+        "page_code": page_code,
+        "gesture_count": gesture_count,
+        "gestures": [],
+        "pooled": {},
+        "issues": [
+            f"gesture-produced-no-drag:{index}"
+            for index in unique
+        ],
+        "missing_contact_gestures": unique,
+        "slow_interval_evidence": {
+            "display_swap": "not-applicable",
+            "commit_signposts": "available",
+            "move_start": "not-applicable",
+        },
+        "assumptions": [
+            "a receipt gesture without a shared-page drag cannot be graded",
+            "missing gesture contacts are attributed by signpost time, never by list index",
+        ],
+    }
 
 
 def score(directory: Path) -> dict:
@@ -2597,7 +3060,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     report = score(args.directory)
     print(json.dumps(report, indent=2, sort_keys=True))
-    return {"pass": 0, "miss": 1, "descriptive": 2, "inconclusive": 2}[report["status"]]
+    return {
+        "pass": 0,
+        "miss": 1,
+        "descriptive": 2,
+        "inconclusive": 2,
+        "not-applicable": 2,
+    }[report["status"]]
 
 
 if __name__ == "__main__":

@@ -162,7 +162,7 @@ final class UKPlayerBandsViewController:
         ])
         collection.backgroundColor = .clear
         collection.delegate = self
-        collection.alwaysBounceVertical = true
+        collection.ukScrollsOnlyWhenOverflowing()
         collection.accessibilityIdentifier = "fst.player-bands.list"
         ukRegisterScrollReflow(collection, source: self)
         let registration = UICollectionView.CellRegistration<UKPlayerBandCell, [String]> { [weak self] cell, _, ids in

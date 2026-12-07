@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import Testing
 @testable import FestivalUI
 
@@ -73,7 +76,62 @@ struct UKBoardMaterialTests {
         #expect(UKBoardMaterialPolicy.materialColumns(
             rowFrames: frames, columnCount: 1, separateCards: true
         ).isEmpty)
+        #expect(UKBoardMaterialPolicy.materialColumns(
+            rowFrames: frames, columnCount: 2, separateCards: true
+        ).isEmpty)
     }
+
+    #if os(iOS)
+    @Test("Two-column boards draw each row as its own card")
+    func twoColumnBoardUsesIndividualRowCards() throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 640))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let board = UKBoardView(
+            gateKey: 0, isLoading: false, spinnerLabel: "Rankings",
+            spinnerIdentifier: nil, retainsFrame: false, shell: nil
+        )
+        host.view.ukPin(board)
+        host.view.layoutIfNeeded()
+        let rows = (0..<5).map { index in
+            (
+                id: "row-\(index)",
+                row: UKLeaderboardRow(
+                    kind: .ranking,
+                    make: {
+                        let view = UKLabel("Row \(index)", style: .body)
+                        view.heightAnchor.constraint(equalToConstant: 48).isActive = true
+                        return view
+                    },
+                    apply: { _ in }
+                )
+            )
+        }
+        board.setColumns(2)
+        board.setContent(headViews: [], rowItems: rows)
+        board.collectionView.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+
+        let cells = try #require(board.collectionView.visibleCells as? [UKLeaderboardRowCell])
+        #expect(cells.count == 5)
+        #expect(cells.allSatisfy { $0.ownsMaterial })
+        #expect(board.materialColumns().isEmpty)
+        let frames = (0..<5).compactMap { board.rowFrame("row-\($0)") }
+        #expect(frames.count == 5)
+        #expect(abs(frames[0].minY - frames[1].minY) <= 0.5)
+        #expect(frames[2].minY >= frames[1].maxY + UKLeaderboardMetrics.rowGap - 0.5)
+
+        board.setColumns(1)
+        board.collectionView.layoutIfNeeded()
+        #expect(board.materialColumns().count == 1)
+        #expect(
+            board.collectionView.visibleCells.compactMap { $0 as? UKLeaderboardRowCell }
+                .allSatisfy { !$0.ownsMaterial }
+        )
+    }
+    #endif
 
     @Test("Reduce Transparency and the in-app toggles resolve to an opaque card; system Increase Contrast does not")
     func opaqueCardInputs() {

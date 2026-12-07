@@ -10,6 +10,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
     case songs = 1, fullRankings, fullComboRankings, compete, songDetail, songLeaderboard, songBandLeaderboard
     case bandRankings, playerProfile, statistics, rivals, allRivals, rivalDetail, rivalry, suggestions, shop
     case playerBands, bandDetail, playerHistory, settings, globalSearch, privacyPolicy, notifications, songPaths, leaderboards
+    case songsFilter = 26, songsSort, suggestionsFilter, songsFilterSub
 
     @MainActor
     static func resolve(_ controller: UIViewController.Type, route: AppRoute?) -> Self? {
@@ -39,6 +40,10 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case (is UKNotificationsViewController.Type, nil): .notifications
         case (is UKSongPathsViewController.Type, nil): .songPaths
         case (is UKLeaderboardsViewController.Type, nil), (is UKLeaderboardsViewController.Type, .leaderboards?): .leaderboards
+        case (is UKSongsFilterSheetController.Type, nil): .songsFilter
+        case (is UKSongsSortSheetController.Type, nil): .songsSort
+        case (is UKSuggestionsFilterViewController.Type, nil): .suggestionsFilter
+        case (is UKModalSubpage.Type, nil): .songsFilterSub
         default: nil
         }
     }
@@ -69,26 +74,53 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case .notifications: ("fst.notifications.list", ["fst.notifications.row."])
         case .songPaths: ("fst.paths.text.", ["fst.paths.activation."])
         case .leaderboards: ("fst.leaderboards.list", [])
+        case .songsFilter: ("fst.songs.filter.form", ["fst.songs.filter."])
+        case .songsFilterSub: ("fst.songs.filter.form", ["fst.songs.filter."])
+        case .songsSort: ("fst.songs.sort.form", ["fst.songs.sort."])
+        case .suggestionsFilter: ("fst.suggestions.filter.form", ["fst.suggestions.filter.type."])
         }
     }
 
-    /// Reject alternate scroll owners and loading, empty and error states. The bounded scan runs only under Instruments.
+    /// Rejects alternate owners and loading, empty and error states.
+    ///
+    /// - Parameters:
+    ///   - scroll: Candidate viewport.
+    ///   - controller: Controller that owns the viewport.
+    ///   - requireScrollable: Whether transition-ready but finite sheets must have vertical range.
+    /// - Returns: Whether the viewport is populated and belongs to this page.
     @MainActor
-    func hasProof(_ scroll: UIScrollView, in controller: UIViewController) -> Bool {
+    func hasProof(
+        _ scroll: UIScrollView,
+        in controller: UIViewController,
+        requireScrollable: Bool = true
+    ) -> Bool {
+        if self == .songsFilterSub,
+           !Self.isTopmostSongsFilterSubpage(controller) {
+            return false
+        }
         let inset = scroll.adjustedContentInset
         let minimumOffset = -inset.top
         let maximumOffset = scroll.contentSize.height - scroll.bounds.height + inset.bottom
-        guard minimumOffset.isFinite, maximumOffset.isFinite, maximumOffset > minimumOffset + 1 else {
+        guard minimumOffset.isFinite, maximumOffset.isFinite,
+              !requireScrollable || maximumOffset > minimumOffset + 1 else {
             return false
         }
         let (viewport, prefixes) = contract
         if self == .songPaths {
             guard scroll.accessibilityIdentifier?.hasPrefix("fst.paths.text.") == true else { return false }
         } else if let viewport {
-            guard scroll.accessibilityIdentifier == viewport else { return false }
+            let isUnidentifiedLegacySheet =
+                scroll.accessibilityIdentifier == nil
+                    && (self == .songsFilter || self == .songsSort
+                        || self == .suggestionsFilter || self == .songsFilterSub)
+            guard scroll.accessibilityIdentifier == viewport || isUnidentifiedLegacySheet else { return false }
         } else if self == .bandDetail {
             guard scroll.superview === controller.viewIfLoaded else { return false }
         } else if !(scroll is UICollectionView) { return false }
+        if self == .songsFilter || self == .songsSort
+            || self == .suggestionsFilter || self == .songsFilterSub {
+            return true
+        }
         if let overview = controller as? UKLeaderboardsViewController { return overview.ukHasRankedOverviewContent }
         if let rankings = controller as? UKFullRankingsViewController { return rankings.ukDisplaysRankedRows(in: scroll) }
         if let board = controller as? UKSongBoardViewController { return board.ukDisplaysBoardRows(in: scroll) }
@@ -105,11 +137,27 @@ enum UKObservedScrollPage: Int32, CaseIterable {
             index += 1
             guard !view.isHidden, view.alpha > 0.01 else { continue }
             if let id = view.accessibilityIdentifier, prefixes.contains(where: id.hasPrefix) { return true }
-            if depth < 8, queue.count < 96 {
-                queue.append(contentsOf: view.subviews.prefix(96 - queue.count).map { ($0, depth + 1) })
+            if depth < 32, queue.count < 512 {
+                queue.append(contentsOf: view.subviews.prefix(512 - queue.count).map { ($0, depth + 1) })
             }
         }
         return false
+    }
+
+    /// Resolves the controller-collision rule for Songs Filter's shared sub-page scroll ID.
+    ///
+    /// - Parameter controller: The scroll-owning candidate controller.
+    /// - Returns: Whether it is the pushed top controller of a Songs Filter navigation stack.
+    @MainActor
+    static func isTopmostSongsFilterSubpage(_ controller: UIViewController) -> Bool {
+        guard controller is UKModalSubpage,
+              let navigation = controller.navigationController,
+              navigation.viewControllers.count > 1,
+              navigation.topViewController === controller,
+              navigation.viewControllers.first is UKSongsFilterSheetController else {
+            return false
+        }
+        return true
     }
 }
 
@@ -154,12 +202,18 @@ final class UKObservedPageDrag {
     }
 
     /// A matching release must retain the viewport, readable content and scrollable range and actually move it.
-    func finish(scrollView: UIScrollView, completed: Bool) {
+    func finish(scrollView: UIScrollView?, completed: Bool) {
         guard !finished else { return }
         finished = true
-        let delta = scrollView.contentOffset.y - initialOffset
         var valid: Int32 = 0
-        if completed, scrollView === originalView, scrollView.window === originalWindow,
+        var delta: CGFloat = 0
+        if let scrollView, scrollView === originalView {
+            let raw = scrollView.contentOffset.y - initialOffset
+            if raw.isFinite, abs(raw) < CGFloat(Int32.max) {
+                delta = raw
+            }
+        }
+        if completed, let scrollView, scrollView === originalView, scrollView.window === originalWindow,
            let (controller, endPage, endRange) = Self.eligibility(scrollView), controller === originalController,
            endPage == page, scrollView.bounds.size == viewport,
            Self.provesTravel(from: initialOffset, to: scrollView.contentOffset.y, was: range, now: endRange) {
@@ -167,7 +221,7 @@ final class UKObservedPageDrag {
         }
         os_signpost(.end, log: Self.log, name: "NativePageDrag", signpostID: id,
                     "route=%{public}d completed=%{public}d travel=%{public}d",
-                    page.rawValue, valid, valid == 1 ? Int32(delta.rounded()) : 0)
+                    page.rawValue, valid, Int32(delta.rounded()))
     }
 
     /// Self-sizing can refine an offscreen bottom by a few points. Neither measured offset may have been clamped.

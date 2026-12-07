@@ -203,12 +203,16 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
         _ target: Target, in app: XCUIApplication, hittable: Bool = true,
         file: StaticString = #filePath, line: UInt = #line
     ) -> (node: XCUIElementSnapshot, root: XCUIElementSnapshot)? {
+        #if FST_UIKIT_PORT
+        preparePage(for: target.name, in: app)
+        #endif
         guard var root = appSnapshot(app, file: file, line: line) else { return nil }
         guard var form = FestivalApp.node(Self.prefix + "form", in: root)?.frame,
               let windowBottom = SongsUITestSupport.sheetVisibleBottom(in: root) else {
             XCTFail("No Filter Form or window to reveal \(target.name) in", file: file, line: line)
             return nil
         }
+
         // The iPad form sheet ends above the window's bottom.
         let bottom = min(windowBottom, form.maxY - 8)
         var node = target.find(root)
@@ -322,6 +326,47 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
             file: file, line: line
         )
         return node.map { ($0, root) }
+    }
+
+    /// Move the root or the matching drill-down into place before a snapshot read.
+    @MainActor
+    private func preparePage(for identifier: String, in app: XCUIApplication) {
+        let exactRoots = [
+            "general", "year", "duration", "shop", "double-bass", "season",
+            "percentile", "stars", "intensity", "score.global",
+            "score.individual", "instrument", "instrument-section", "reset",
+            "reset-section",
+        ]
+        let suffix = identifier.hasPrefix(Self.prefix)
+            ? String(identifier.dropFirst(Self.prefix.count)) : ""
+        if exactRoots.contains(suffix)
+            || suffix.hasPrefix("reset")
+            || suffix == "form" {
+            SongsUITestSupport.returnToFilterRoot(in: app)
+            return
+        }
+        let pages = [
+            ("year", "Year"), ("duration", "Duration"), ("shop", "Item Shop"),
+            ("double-bass", "Double Bass"), ("season", "Season"),
+            ("percentile", "Percentile"), ("stars", "Stars"),
+            ("intensity", "Intensity"),
+        ]
+        for (id, title) in pages where suffix.hasPrefix(id + ".") {
+            SongsUITestSupport.openFilterSubpage(
+                Self.prefix + id, title: title, in: app
+            )
+            return
+        }
+        if suffix.hasPrefix("score.global.") {
+            SongsUITestSupport.openFilterSubpage(
+                Self.prefix + "score.global", title: "All Enabled Charts", in: app
+            )
+        } else if suffix.hasPrefix("score.chart.")
+                    || suffix.hasPrefix("score.instrument.") {
+            SongsUITestSupport.openFilterSubpage(
+                Self.prefix + "score.individual", title: "Individual Charts", in: app
+            )
+        }
     }
 
     /// Open Filter from the floating tools: the Filter Songs button, or at large text the
@@ -476,9 +521,16 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
         for group in Self.groups {
             guard let shown = revealNode(target(group.id, in: app), in: app, file: file, line: line) else { return }
             let label = shown.node
+            #if FST_UIKIT_PORT
+            XCTAssertEqual(label.label, group.title, "\(group.id) named \(label.label)",
+                           file: file, line: line)
+            XCTAssertFalse(label.value as? String == "", "\(group.id) exposes its value",
+                           file: file, line: line)
+            #else
             XCTAssertTrue(label.label.hasPrefix(group.title), "\(group.id) named \(label.label)", file: file, line: line)
             XCTAssertGreaterThan(label.label.count, group.title.count + 10, "\(group.id) reads its hint",
                                  file: file, line: line)
+            #endif
             // Compared in one snapshot; a group scrolled out of the tree is above.
             if let above = FestivalApp.node(previous, in: shown.root) {
                 XCTAssertLessThan(above.frame.minY, label.frame.minY, "\(group.id) follows \(previous)",
@@ -742,10 +794,26 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private func assertHintsWrap(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         for group in Self.hints {
+            #if FST_UIKIT_PORT
+            let id = Self.groups.first { $0.title == group.title }!.id
+            guard let title = revealNode(
+                target(id, in: app), in: app, file: file, line: line
+            ) else { continue }
+            tap(title, in: app)
+            let titleHeight = title.node.frame.height
+            let hint = revealNode(text(group.hint, in: app), in: app, file: file, line: line)?.node.frame.height ?? 0
+            XCTAssertGreaterThan(hint, 0, "\(group.title) hint is readable", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(
+                hint + titleHeight, titleHeight * 1.5, "\(group.title) footer wraps",
+                file: file, line: line
+            )
+            SongsUITestSupport.returnToFilterRoot(in: app)
+            #else
             let title = revealNode(text(group.title, in: app), in: app, file: file, line: line)?.node.frame.height ?? 0
             let hint = revealNode(text(group.hint, in: app), in: app, file: file, line: line)?.node.frame.height ?? 0
             XCTAssertGreaterThanOrEqual(hint, title * 1.5, "\(group.title) hint wraps: title \(title), hint \(hint)",
                                         file: file, line: line)
+            #endif
         }
     }
 
@@ -754,9 +822,22 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
     /// - Returns: Frame heights in ``shopTexts`` order.
     @MainActor
     private func shopTextHeights(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> [CGFloat] {
+        #if FST_UIKIT_PORT
+        guard let title = revealNode(
+            target("shop", in: app), in: app, file: file, line: line
+        ) else { return [0, 0] }
+        tap(title, in: app)
+        let hint = revealNode(
+            text(Self.shopTexts[1], in: app), in: app, file: file, line: line
+        )?.node.frame.height ?? 0
+        let titleHeight = title.node.frame.height
+        SongsUITestSupport.returnToFilterRoot(in: app)
+        return [titleHeight, hint]
+        #else
         Self.shopTexts.map { shopText in
             revealNode(text(shopText, in: app), in: app, file: file, line: line)?.node.frame.height ?? 0
         }
+        #endif
     }
 
     /// The height of a Year decade switch's label text (the switch's own frame when it
@@ -894,7 +975,7 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
         let noDoubleBass = revealNode(toggle(noDoubleBassID, in: app), in: app)?.node
         XCTAssertEqual(noDoubleBass?.label, "No Double Bass Support")
         try SongsUITestSupport.setSwitch(noDoubleBassID, to: "0", in: app)
-        app.buttons[Self.prefix + "done"].tap()
+        SongsUITestSupport.closeFilterSheet(in: app)
         let named = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@",
                                    "Double Bass filter", "Double Bass filter"), object: filter
@@ -1038,9 +1119,19 @@ final class SongsFilterAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
         openSheet(app)
-        let title = app.navigationBars["Filter Songs"]
-        XCTAssertTrue(title.exists)
-        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        #if FST_UIKIT_PORT
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.year", title: "Year", in: app
+        )
+        XCTAssertTrue(app.navigationBars["Year"].exists)
+        #endif
+        #if FST_UIKIT_PORT
+        let swipeTitle = app.navigationBars["Year"]
+        #else
+        let swipeTitle = app.navigationBars["Filter Songs"]
+        #endif
+        XCTAssertTrue(swipeTitle.exists)
+        let start = swipeTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The native sheet still dismisses by swiping")

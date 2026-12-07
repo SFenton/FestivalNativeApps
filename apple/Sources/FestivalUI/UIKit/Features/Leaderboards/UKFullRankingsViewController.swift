@@ -157,7 +157,10 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         super.viewDidLoad()
         view.backgroundColor = .clear
         ukInstallAccountItems()
-        ukSetPageTitle(pageTitle, mode: .inline)
+        ukSetPageTitle(
+            pageTitle, mode: .inline, titleIcon: combo == nil ? instrument : nil,
+            titleIdentifier: "fst.full-rankings.pane-title"
+        )
         setContentScrollView(boardView.collectionView, for: .top)
         ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
@@ -491,7 +494,9 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 titleSlot = nil
                 titleKey = nil
                 titleHidden = false
-                navigationItem.titleView = nil
+                if !(navigationItem.titleView is UKPaneTitleView) {
+                    navigationItem.titleView = nil
+                }
             }
             return
         }
@@ -521,7 +526,10 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func render() {
         guard isViewLoaded else { return }
-        ukSetPageTitle(pageTitle, mode: .inline)
+        ukSetPageTitle(
+            pageTitle, mode: .inline, titleIcon: combo == nil ? instrument : nil,
+            titleIdentifier: "fst.full-rankings.pane-title"
+        )
         updatePinnedTitle()
         let columns = fittedColumns()
         var heads: [(id: String, view: UIView)] = []

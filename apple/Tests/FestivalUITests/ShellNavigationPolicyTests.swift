@@ -24,6 +24,42 @@ import FestivalCore
         == [.songs, .suggestions, .leaderboards, .rivals, .statistics, .settings])
 }
 
+@Test func competeHostsPhoneLeaderboardsAndRivals() {
+    let visible = FestivalTabPolicy.sections(profile: .player, regularWidth: false)
+    #expect(FestivalTabPolicy.hostSection(for: .leaderboards, visible: visible) == .compete)
+    #expect(FestivalTabPolicy.hostSection(for: .rivals, visible: visible) == .compete)
+}
+
+@Test func visibleSectionsKeepTheirOwnHost() {
+    let visible = FestivalTabPolicy.sections(profile: .player, regularWidth: true)
+    #expect(FestivalTabPolicy.hostSection(for: .leaderboards, visible: visible) == nil)
+    #expect(FestivalTabPolicy.hostSection(for: .rivals, visible: visible) == nil)
+}
+
+@Test func shopUsesSongsAsItsPhoneHost() {
+    let visible = FestivalTabPolicy.sections(profile: .player, regularWidth: false)
+    #expect(FestivalTabPolicy.hostSection(for: .shop, visible: visible) == .songs)
+}
+
+@Test func nestedRoutesDoNotChangeTabs() {
+    let visible = FestivalTabPolicy.sections(profile: .player, regularWidth: false)
+    #expect(FestivalTabPolicy.hostSection(
+        for: .fullRankings(instrument: .lead, rankBy: "totalscore"),
+        visible: visible
+    ) == nil)
+    #expect(FestivalTabPolicy.hostSection(
+        for: .rivalDetail(rivalId: "fixture-rival", name: "Rival", scope: nil),
+        visible: visible
+    ) == nil)
+}
+
+@Test func parentPolicyMatchesPhoneDrawerRouting() {
+    #expect(FestivalTabPolicy.parent(of: .leaderboards) == .compete)
+    #expect(FestivalTabPolicy.parent(of: .rivals) == .compete)
+    #expect(FestivalTabPolicy.parent(of: .shop) == .songs)
+    #expect(FestivalTabPolicy.parent(of: .settings) == nil)
+}
+
 /// Bands get Suggestions and Statistics but keep Leaderboards (no Compete/Rivals).
 @Test(arguments: [false, true])
 func bandSections(regularWidth: Bool) {
@@ -195,6 +231,14 @@ func selectionKeepsVisibleTabAndPaths(selected: FestivalSection) {
     #expect(debug.anonymous)
     #expect(debug.profile?.accountId == "f1c7fea37bf9b1069250832ae4211461")
     #expect(debug.profile?.displayName == "Some Name")
+    #expect(DebugLaunchRoute(environment: ["FST_DEBUG_SHEET": "songs-filter"]).sheet == .songsFilter)
+    #expect(DebugLaunchRoute(environment: ["FST_DEBUG_SHEET": "songs-sort"]).sheet == .songsSort)
+    #expect(DebugLaunchRoute(
+        environment: ["FST_DEBUG_SHEET": "suggestions-filter"]
+    ).sheet == .suggestionsFilter)
+    #expect(DebugLaunchRoute(
+        environment: ["FST_DEBUG_SHEET": "songs-filter-sub:year"]
+    ).sheet == .songsFilterSubpage("year"))
 }
 
 /// `FST_DEBUG_PROFILE` selects a validated identity in memory only: building it, and

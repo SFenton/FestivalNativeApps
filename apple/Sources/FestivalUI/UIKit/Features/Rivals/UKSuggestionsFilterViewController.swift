@@ -7,15 +7,15 @@ import UIKit
 
 /// The live Suggestions filter (``SuggestionsFilterSheet``): per-instrument visibility,
 /// global category switches, and the selected chart's overrides.
-final class UKSuggestionsFilterViewController: UKFormViewController {
+final class UKSuggestionsFilterViewController: UKModalListViewController {
     private static let categoryFill = UIColor.white.withAlphaComponent(0.06)
     private var draft: SuggestionFilterSettings
+    private var committed: SuggestionFilterSettings
     private let visibleInstruments: [Instrument]
     private let onChange: (SuggestionFilterSettings) -> Void
-    private lazy var instrumentAccordion = UKAccordionView<Instrument> { [weak self] instrument in
-        self?.perInstrumentToggles(instrument) ?? UIView()
-    }
-    private var instrumentPanels: [Instrument: UIView] = [:]
+    private var instrumentPanels: [Instrument: [UIView]] = [:]
+    private var revealedInstrument: Instrument?
+    private var applyTask: Task<Void, Never>?
 
     /// Creates the sheet's page.
     ///
@@ -25,16 +25,17 @@ final class UKSuggestionsFilterViewController: UKFormViewController {
     ///   - onChange: Saves each change as it happens.
     init(applied: SuggestionFilterSettings, visibleInstruments: [Instrument], onChange: @escaping (SuggestionFilterSettings) -> Void) {
         draft = applied
+        committed = applied
         self.visibleInstruments = visibleInstruments
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
+        listIdentifier = "fst.suggestions.filter.form"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func build() {
-        scroll.accessibilityIdentifier = "fst.suggestions.filter.form"
         if !visibleInstruments.isEmpty {
             let instrumentRows = visibleInstruments.map { instrument in
                 let icon = UKInstrumentIconView(instrument, size: 28, hidesFromAccessibility: true)
@@ -48,8 +49,9 @@ final class UKSuggestionsFilterViewController: UKFormViewController {
                 ) { [unowned self] enabled in update { $0.setInstrumentEnabled(instrument, enabled: enabled) } }
             }
             addSection(
-                "Instruments", subtitle: "Hide suggestions for specific charts. Only instruments enabled in Settings are listed.",
-                rows: instrumentRows, fill: Self.categoryFill
+                "Instruments", rows: instrumentRows,
+                footer: "Hide suggestions for specific charts. Only instruments enabled in Settings are listed.",
+                fill: Self.categoryFill
             )
         }
         let generalRows = SuggestionCategoryType.allCases.map { type in
@@ -67,17 +69,23 @@ final class UKSuggestionsFilterViewController: UKFormViewController {
                 update { $0.setGlobalType(type, enabled: enabled, instruments: visibleInstruments) }
             }
         }
-        addSection("General", subtitle: "Turn whole suggestion categories on or off.", rows: generalRows, fill: Self.categoryFill)
+        addSection(
+            "General", rows: generalRows,
+            footer: "Turn whole suggestion categories on or off.", fill: Self.categoryFill
+        )
         if !visibleInstruments.isEmpty { addInstrumentSelector() }
-        let reset = buttonRow("Reset Filters", color: BrandUIColors.textPrimary, identifier: "fst.suggestions.filter.reset") {
-            [unowned self] in update { $0.reset() }
+        addResetSection(
+            title: "Reset Suggestion Filters",
+            hint: "Restore all suggestion filter options to their defaults.",
+            identifier: "fst.suggestions.filter.reset"
+        ) { [unowned self] in
+            update { $0.reset() }
         }
-        addSection(rows: [reset])
     }
 
     private func update(_ change: (inout SuggestionFilterSettings) -> Void) {
         change(&draft)
-        onChange(draft)
+        scheduleApply()
     }
 
     private func paddedLabel(_ label: UIView) -> UIView {
@@ -85,23 +93,30 @@ final class UKSuggestionsFilterViewController: UKFormViewController {
     }
 
     private func addInstrumentSelector() {
-        let selector = UKInstrumentSelectorView(
-            instruments: visibleInstruments, selected: nil, deferSelection: true,
+        let selector = instrumentSelectorRow(
+            instruments: visibleInstruments, selected: nil,
             identifier: "fst.suggestions.filter.instrument-picker"
+        ) { [unowned self] instrument in
+            if let revealedInstrument {
+                setRows(
+                    instrumentPanels[revealedInstrument] ?? [],
+                    visible: false, animated: true
+                )
+            }
+            if let instrument, let panel = instrumentPanels[instrument] {
+                setRows(panel, visible: true, animated: true)
+            }
+            revealedInstrument = instrument
+        }
+        let panels = visibleInstruments.map(perInstrumentToggles)
+        addSection(
+            "Instrument-Specific", rows: [selector] + panels.flatMap { $0 },
+            footer: "Fine-tune one chart at a time.", fill: Self.categoryFill
         )
-        selector.onSelect = { [weak self] in self?.instrumentAccordion.follow($0) }
-        let selectorRow = UKGroupSectionView.formRow(paddedLabel(selector), vertical: 10)
-        let content = UIStackView(arrangedSubviews: [selectorRow, instrumentAccordion])
-        content.axis = .vertical
-        let section = UKGroupSectionView(
-            "Instrument-Specific", subtitle: "Fine-tune one chart at a time.",
-            rows: .flush(separatorInset: 0), surface: .form, formFill: Self.categoryFill
-        )
-        section.setRows([content])
-        appendSection(section, titled: true)
+        setRows(panels.flatMap { $0 }, visible: false, animated: false)
     }
 
-    private func perInstrumentToggles(_ instrument: Instrument) -> UIView {
+    private func perInstrumentToggles(_ instrument: Instrument) -> [UIView] {
         if let panel = instrumentPanels[instrument] { return panel }
         let rows = SuggestionCategoryType.allCases.map { type in
             toggleRow(
@@ -111,10 +126,35 @@ final class UKSuggestionsFilterViewController: UKFormViewController {
                 update { $0.setPerInstrumentType(type, instrument: instrument, enabled: enabled, allInstruments: visibleInstruments) }
             }
         }
-        let panel = UIStackView(arrangedSubviews: UKGroupSectionView.formRows(rows, startsWithSeparator: true))
-        panel.axis = .vertical
-        instrumentPanels[instrument] = panel
-        return panel
+        instrumentPanels[instrument] = rows
+        return rows
+    }
+
+    private func scheduleApply() {
+        guard committed != draft else { return }
+        applyTask?.cancel()
+        applyTask = Task { @MainActor [self] in
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch is CancellationError {
+                return
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, committed != draft else { return }
+            committed = draft
+            onChange(draft)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed || navigationController?.isBeingDismissed == true {
+            applyTask?.cancel()
+            guard committed != draft else { return }
+            committed = draft
+            onChange(draft)
+        }
     }
 }
 #endif

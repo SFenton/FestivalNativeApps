@@ -35,7 +35,8 @@ Row content details: SongInfo appends a positive formatted duration after artist
 
 ## Intentional native corrections (all platforms)
 
-- Keep missing scores last in **both** sort directions; normalize expanded accuracy by 10,000 before 90–100% quick-link buckets. The PWA reverses missing-score placement and compares raw accuracy with percent thresholds (`src/utils/songSort.ts:4-9`, `src/pages/songs/songQuickLinks.ts:269-283`). Not pixel-parity evidence.
+- Score sorts follow the web's missing-value placement (last ascending, first descending; measurable-first in both directions for Intensity, max and unfiltered Last Played). Normalize expanded accuracy by 10,000 before the 90–100% quick-link buckets.
+- Single-chart sorts reset to Title when the chart filter is cleared. Has FC reads the first Settings-visible chart; Last Played reads the newest play across all Settings-visible charts.
 - Hiding Shop disables effective highlighting/filters and a stale saved Shop sort but preserves the preference.
 - Never project a newer Shop feed or selected-player score index onto retained older rows; show a readable paused state ([AGENTS.md invariants](../../../AGENTS.md)).
 - Zero score = "no score", never "Score 0". HTTP 200 does not prove an account is registered.

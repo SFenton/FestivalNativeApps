@@ -45,6 +45,7 @@ from tools.ios_sim import (
     parse_steps,
     resolve_device,
     source_hash,
+    unit_test_argv,
     write_driver_hash,
 )
 
@@ -139,12 +140,108 @@ class ResolveDeviceTests(unittest.TestCase):
     """Aliases map to UDIDs; anything else (a raw UDID) passes through."""
 
     def test_known_alias(self):
-        self.assertEqual(
-            resolve_device("iphone"), "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"
-        )
+        with unittest.mock.patch.dict(
+                ios_sim.DEVICES, {"iphone": "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"}):
+            self.assertEqual(
+                resolve_device("iphone"), "4E9F2A49-127D-40BC-A909-08AF3D4BE6A5"
+            )
 
     def test_unknown_alias_passes_through_as_udid(self):
         self.assertEqual(resolve_device("SOME-OTHER-UDID"), "SOME-OTHER-UDID")
+
+
+class UnitTestCommandTests(unittest.TestCase):
+    """App-hosted Swift Testing suites use the locked simulator runner."""
+
+    def test_argument_vector_targets_the_mobile_unit_test_bundle(self):
+        argv = unit_test_argv(
+            "UDID", ["ModalListShellTests", "UKPaneTitleTests"],
+            Path("/tmp/lane"), Path("/tmp/result.xcresult"),
+        )
+        self.assertEqual(argv[:3], ["xcodebuild", "-project", "FestivalNativeApple.xcodeproj"])
+        self.assertEqual(argv[argv.index("-scheme") + 1], "FestivalMobile")
+        self.assertIn("platform=iOS Simulator,id=UDID", argv)
+        self.assertEqual(argv[argv.index("-derivedDataPath") + 1], "/tmp/lane")
+        self.assertEqual(argv[argv.index("-resultBundlePath") + 1], "/tmp/result.xcresult")
+        self.assertIn("-only-testing:FestivalMobileUnitTests/ModalListShellTests", argv)
+        self.assertIn("-only-testing:FestivalMobileUnitTests/UKPaneTitleTests", argv)
+        self.assertEqual(
+            argv[-4:],
+            ["-collect-test-diagnostics", "never", "test-without-building", "-quiet"],
+        )
+
+    def test_command_boots_inside_one_simulator_lock_and_runs_bounded(self):
+        import argparse
+        import contextlib
+        from unittest import mock
+
+        events = []
+        commands = []
+
+        @contextlib.contextmanager
+        def fake_lock(udid, purpose):
+            events.append(("lock", udid, purpose))
+            yield
+
+        def fake_bounded(command, timeout, **_kwargs):
+            commands.append((command, timeout))
+            return 0
+
+        with TemporaryDirectory() as tmp, \
+                mock.patch.object(ios_sim, "derived_data", return_value=Path(tmp)), \
+                mock.patch.object(ios_sim, "sim_lock", side_effect=fake_lock), \
+                mock.patch.object(ios_sim, "boot_exclusive",
+                                  side_effect=lambda udid: events.append(("boot", udid))), \
+                mock.patch.object(ios_sim, "run_bounded", side_effect=fake_bounded), \
+                mock.patch.object(ios_sim, "_result_summary",
+                                  return_value={"passedTests": 2, "failedTests": 0}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            built = Path(tmp) / "Build/Products/Debug-iphonesimulator/FestivalMobile.app/PlugIns"
+            built.mkdir(parents=True)
+            (built / "FestivalMobileUnitTests.xctest").mkdir()
+            code = ios_sim.cmd_unittest(argparse.Namespace(
+                device="iphone", only=["ModalListShellTests"], rebuild=False, timeout=42
+            ))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(events, [
+            ("lock", resolve_device("iphone"), "unit tests"),
+            ("boot", resolve_device("iphone")),
+        ])
+        self.assertEqual(commands[0][1], 42)
+        self.assertIn(
+            "-only-testing:FestivalMobileUnitTests/ModalListShellTests",
+            commands[0][0],
+        )
+
+    def test_cli_requires_a_suite_selector(self):
+        from unittest import mock
+
+        with mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                ios_sim.main(["unittest"])
+
+
+class HostDevicesTests(unittest.TestCase):
+    """A host-local JSON file may remap aliases when the shared UDIDs are gone."""
+
+    def test_missing_file_means_no_overrides(self):
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(ios_sim._load_host_devices(Path(tmp) / "none.json"), {})
+
+    def test_valid_file_maps_aliases(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "devices.json"
+            path.write_text('{"duo": "NEW-DUO-UDID"}', encoding="utf-8")
+            self.assertEqual(ios_sim._load_host_devices(path), {"duo": "NEW-DUO-UDID"})
+
+    def test_malformed_file_fails_loudly(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "devices.json"
+            for text in ("not json", '["duo"]', '{"duo": 1}'):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    ios_sim._load_host_devices(path)
 
 
 class CiDeviceTests(unittest.TestCase):

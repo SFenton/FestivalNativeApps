@@ -15,7 +15,7 @@ struct SongsSortSheet: View {
     let showShop: Bool
     let shopAvailable: Bool
     /// Selected-player sorts offered for the one Songs instrument (empty hides them).
-    let playerModes: [SongSortMode]
+    let instrumentModes: [SongSortMode]
     /// Catalogue modes in sheet order (Songs: ``SongSortMode/catalogueModes``; Item Shop:
     /// ``ShopSortChoice/modes``).
     let modes: [SongSortMode]
@@ -30,7 +30,7 @@ struct SongsSortSheet: View {
     ///   - ascending: Applied direction.
     ///   - showShop: False when Settings hides the entire Shop feature.
     ///   - shopAvailable: True only after receiving a validated public feed.
-    ///   - playerModes: Score/Percentile/Stars sorts offered with a selected player and
+    ///   - instrumentModes: Web's single-chart sorts offered with a selected player and
     ///     one Songs instrument (web "Filtered Instrument Sort Mode"); empty hides them.
     ///   - modes: Catalogue modes the page offers, in order.
     ///   - identifier: Prefix of the sheet's accessibility identifiers.
@@ -38,7 +38,7 @@ struct SongsSortSheet: View {
     init(
         mode: SongSortMode, ascending: Bool,
         showShop: Bool = false, shopAvailable: Bool = false,
-        playerModes: [SongSortMode] = [],
+        instrumentModes: [SongSortMode] = [],
         modes: [SongSortMode] = SongSortMode.catalogueModes,
         identifier: String = "fst.songs.sort",
         onApply: @escaping (SongSortMode, Bool) -> Void
@@ -47,7 +47,7 @@ struct SongsSortSheet: View {
         self.ascending = ascending
         self.showShop = showShop
         self.shopAvailable = shopAvailable
-        self.playerModes = playerModes
+        self.instrumentModes = instrumentModes
         self.modes = modes
         self.identifier = identifier
         self.onApply = onApply
@@ -57,7 +57,7 @@ struct SongsSortSheet: View {
 
     /// A choice the list can actually use (Item Shop needs a visible, loaded feed).
     private var isApplicable: Bool {
-        if draftMode.isPlayerChartMode { return playerModes.contains(draftMode) }
+        if draftMode.needsChart { return instrumentModes.contains(draftMode) }
         guard modes.contains(draftMode) else { return false }
         return draftMode != .shop || (showShop && shopAvailable)
     }
@@ -65,11 +65,11 @@ struct SongsSortSheet: View {
     /// One of two pickers sharing the draft mode: each shows a checkmark only for its
     /// own group's modes.
     ///
-    /// - Parameter player: True for the selected-player group.
+    /// - Parameter instrument: True for the explicit-instrument group.
     /// - Returns: A binding that is nil while the other group's mode is chosen.
-    private func modeBinding(player: Bool) -> Binding<SongSortMode?> {
+    private func modeBinding(instrument: Bool) -> Binding<SongSortMode?> {
         Binding(
-            get: { draftMode.isPlayerChartMode == player ? draftMode : nil },
+            get: { draftMode.needsChart == instrument ? draftMode : nil },
             set: { if let choice = $0 { draftMode = choice } }
         )
     }
@@ -78,11 +78,12 @@ struct SongsSortSheet: View {
         FestivalModal("Sort By", closeIdentifier: "\(identifier).done") {
             Form {
                 Section {
-                    Picker("Sort By", selection: modeBinding(player: false)) {
+                    Picker("Sort By", selection: modeBinding(instrument: false)) {
                         ForEach(modes.filter {
                             showShop || $0 != .shop
                         }) { choice in
                             Text(choice.label).tag(SongSortMode?.some(choice))
+                                .accessibilityLabel(choice.accessibilityLabel)
                                 .disabled(choice == .shop && !shopAvailable)
                         }
                     }
@@ -103,11 +104,12 @@ struct SongsSortSheet: View {
                 } header: {
                     FestivalSectionHeader("Sort Mode")
                 }
-                if !playerModes.isEmpty {
+                if !instrumentModes.isEmpty {
                     Section {
-                        Picker("Instrument Sort", selection: modeBinding(player: true)) {
-                            ForEach(playerModes) { choice in
+                        Picker("Instrument Sort", selection: modeBinding(instrument: true)) {
+                            ForEach(instrumentModes) { choice in
                                 Text(choice.label).tag(SongSortMode?.some(choice))
+                                    .accessibilityLabel(choice.accessibilityLabel)
                             }
                         }
                         .pickerStyle(.inline)
@@ -187,22 +189,55 @@ extension View {
 /// (`SortModal.tsx` direction row). Shared by every sort sheet (Songs, Score History).
 struct SortDirectionControl: View {
     @Binding var ascending: Bool
+    @State private var displayedAscending: Bool
+    @State private var upBounce = 0
+    @State private var downBounce = 0
+    @State private var selectionTrigger = 0
+    @Namespace private var thumbNamespace
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     /// Identifier of the control; its buttons append `.ascending` / `.descending`.
-    var identifier = "fst.songs.sort.direction"
+    let identifier: String
     /// Subtitle for ascending (the sheet's own web copy).
-    var ascendingDetail = "A–Z, low to high"
+    let ascendingDetail: String
     /// Subtitle for descending.
-    var descendingDetail = "Z–A, high to low"
+    let descendingDetail: String
+
+    /// Create a shared two-arrow direction picker.
+    ///
+    /// - Parameters:
+    ///   - ascending: Applied direction; user changes are deferred to the next run loop.
+    ///   - identifier: Prefix for the group and each arrow button.
+    ///   - ascendingDetail: Native vocabulary for ascending.
+    ///   - descendingDetail: Native vocabulary for descending.
+    init(
+        ascending: Binding<Bool>,
+        identifier: String = "fst.songs.sort.direction",
+        ascendingDetail: String = "A–Z, low to high",
+        descendingDetail: String = "Z–A, high to low"
+    ) {
+        _ascending = ascending
+        _displayedAscending = State(initialValue: ascending.wrappedValue)
+        self.identifier = identifier
+        self.ascendingDetail = ascendingDetail
+        self.descendingDetail = descendingDetail
+    }
+
+    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
 
     var body: some View {
         HStack(spacing: 12) {
             // Titled row with the description as a subtitle (operator batch 7).
             VStack(alignment: .leading, spacing: 2) {
-                Text(ascending ? "Ascending" : "Descending")
+                Text(displayedAscending ? "Ascending" : "Descending")
                     .foregroundStyle(FestivalText.primary)
-                Text(ascending ? ascendingDetail : descendingDetail)
+                    .id("sort-title-\(displayedAscending)")
+                    .transition(.opacity)
+                Text(displayedAscending ? ascendingDetail : descendingDetail)
                     .font(.footnote)
                     .foregroundStyle(FestivalText.primary)
+                    .id("sort-detail-\(displayedAscending)")
+                    .transition(.opacity)
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -215,24 +250,64 @@ struct SortDirectionControl: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
+        .sensoryFeedback(.selection, trigger: selectionTrigger)
+        .onChange(of: ascending) { _, next in
+            guard next != displayedAscending else { return }
+            withAnimation(animation) { displayedAscending = next }
+        }
     }
 
     private func button(up: Bool) -> some View {
-        let selected = ascending == up
+        let selected = displayedAscending == up
         return Button {
-            ascending = up
+            guard displayedAscending != up else { return }
+            withAnimation(animation) {
+                displayedAscending = up
+            }
+            if !reduceMotion {
+                if up { upBounce &+= 1 } else { downBounce &+= 1 }
+            }
+            selectionTrigger &+= 1
+            DispatchQueue.main.async {
+                guard ascending != up else { return }
+                ascending = up
+            }
         } label: {
-            Image(systemName: up ? "arrow.up" : "arrow.down")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(selected ? FestivalText.primary : FestivalText.deemphasized)
-                .frame(width: 44, height: 36)
-                .background(selected ? BrandTokens.accentPurple : .clear, in: Capsule())
-                .contentShape(Capsule())
+            ZStack {
+                if selected {
+                    if reduceMotion {
+                        Capsule()
+                            .fill(BrandTokens.accentPurple)
+                            .transition(.opacity)
+                    } else {
+                        Capsule()
+                            .fill(BrandTokens.accentPurple)
+                            .matchedGeometryEffect(id: "sort-direction-thumb", in: thumbNamespace)
+                    }
+                }
+                if up {
+                    Image(systemName: "arrow.up")
+                        .symbolEffect(.bounce.up, options: .nonRepeating, value: upBounce)
+                } else {
+                    Image(systemName: "arrow.down")
+                        .symbolEffect(.bounce.down, options: .nonRepeating, value: downBounce)
+                }
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(selected ? FestivalText.primary : FestivalText.deemphasized)
+            .frame(width: 44, height: 36)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(up ? "Ascending" : "Descending")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("\(identifier).\(up ? "ascending" : "descending")")
+    }
+
+    private var animation: Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.15)
+            : .spring(duration: 0.35, bounce: 0.22)
     }
 }
 

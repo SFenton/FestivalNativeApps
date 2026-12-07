@@ -85,7 +85,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         item.accessibilityIdentifier = "fst.history.sort.open"
         item.accessibilityLabel = "Sort"
         item.accessibilityValue = PlayerScoreHistorySort.spokenValue(mode: sortMode, ascending: sortAscending)
-        item.tintColor = PlayerScoreHistorySort.isCustomized(mode: sortMode, ascending: sortAscending) ? BrandUIColors.gold : BrandUIColors.accentBlue
+        UKPageToolAppearance.apply(
+            active: PlayerScoreHistorySort.isCustomized(mode: sortMode, ascending: sortAscending),
+            to: item
+        )
         return [UKPageTool(order: PageToolOrder.primary, item: item)]
     }
 
@@ -234,7 +237,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
 
 /// Score History's sort choices (``PlayerHistorySortSheet``): Date, Score, Accuracy or
 /// Season, ascending or descending, applied as they are made, with a red reset.
-final class UKPlayerHistorySortViewController: UKFormViewController {
+final class UKPlayerHistorySortViewController: UKModalListViewController {
     private var mode: PlayerScoreSortMode
     private var ascending: Bool
     private let onApply: (PlayerScoreSortMode, Bool) -> Void
@@ -250,6 +253,7 @@ final class UKPlayerHistorySortViewController: UKFormViewController {
         self.ascending = ascending
         self.onApply = onApply
         super.init(nibName: nil, bundle: nil)
+        listIdentifier = "fst.history.sort.form"
     }
 
     @available(*, unavailable)
@@ -265,8 +269,8 @@ final class UKPlayerHistorySortViewController: UKFormViewController {
             }
         }
         addSection(
-            "Mode", subtitle: "Choose which property to sort your score history by.",
-            titleIdentifier: "fst.history.sort.mode", rows: modes
+            "Mode", identifier: "fst.history.sort.mode", rows: modes,
+            footer: "Choose which property to sort your score history by."
         )
         let direction = UKSortDirectionControl(
             ascending: ascending, identifier: "fst.history.sort.direction",
@@ -276,14 +280,17 @@ final class UKPlayerHistorySortViewController: UKFormViewController {
             ascending = value
             onApply(mode, ascending)
         }
-        addSection("Sort Direction", rows: [direction])
-        let reset = buttonRow("Reset Sort Settings", color: Self.destructive, identifier: "fst.history.sort.reset") { [unowned self] in
+        addSection("Sort Direction", rows: [customRow(direction)])
+        addResetSection(
+            title: "Reset Sort Settings",
+            hint: "Restore sort mode and direction to their defaults.",
+            identifier: "fst.history.sort.reset"
+        ) { [unowned self] in
             mode = PlayerScoreHistorySort.defaultMode
             ascending = PlayerScoreHistorySort.defaultAscending
             direction.ascending = ascending
             onApply(mode, ascending)
         }
-        addSection(rows: [reset])
     }
 }
 #endif

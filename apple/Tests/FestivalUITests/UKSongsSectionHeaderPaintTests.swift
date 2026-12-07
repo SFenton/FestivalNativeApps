@@ -1,12 +1,13 @@
 #if os(iOS)
 import Testing
 import UIKit
+import FestivalDesign
 @testable import FestivalUI
 
 @MainActor
 @Suite("UIKit Songs section header paint")
 struct UKSongsSectionHeaderPaintTests {
-    private struct AccessibilityPaint: CustomTestStringConvertible, Sendable {
+    struct AccessibilityPaint: CustomTestStringConvertible, Sendable {
         let systemReduceTransparency: Bool
         let systemIncreasedContrast: Bool
         let lessTransparency: Bool

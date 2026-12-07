@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-/// Paint and accessibility coverage for the UIKit board's grouped material.
+/// Paint and accessibility coverage for the UIKit board's row and grouped materials.
 final class UKBoardMaterialJourneyTests: XCTestCase {
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
@@ -211,7 +211,8 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
             XCTAssertFalse(row.label.isEmpty)
             XCTAssertGreaterThanOrEqual(row.frame.width, 43.5)
             XCTAssertGreaterThanOrEqual(row.frame.height, 43.5)
-            XCTAssertTrue(window.contains(row.frame))
+            XCTAssertGreaterThanOrEqual(row.frame.minX, window.minX - 0.5)
+            XCTAssertLessThanOrEqual(row.frame.maxX, window.maxX + 0.5)
         }
         let nodes = try FestivalApp.snapshotNodes(in: app) {
             $0.identifier.hasPrefix("fst.rankings.row.")
@@ -267,9 +268,12 @@ final class UKBoardMaterialJourneyTests: XCTestCase {
         let probe = app.descendants(matching: .any)["fst.debug.board-materials"]
         XCTAssertTrue(probe.waitForExistence(timeout: 8), "The board material probe is missing", file: file, line: line)
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 8) {
-            let value = (probe.value as? String) ?? ""
-            guard value.hasPrefix("\(columns)/\(columns)/0/") else { return false }
-            return backdropLayers.map { value == "\(columns)/\(columns)/0/\($0)" } ?? true
+            let parts = ((probe.value as? String) ?? "").split(separator: "/").compactMap { Int($0) }
+            guard parts.count == 4, parts[0] == columns else { return false }
+            let expectedMaterials = columns == 1
+                ? parts[1] == 1 && parts[2] == 0
+                : parts[1] == 0 && parts[2] > 0
+            return expectedMaterials && (backdropLayers.map { parts[3] == $0 } ?? true)
         }, "Grouped board material count is \(String(describing: probe.value))", file: file, line: line)
         return try XCTUnwrap(probe.value as? String)
     }

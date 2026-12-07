@@ -187,6 +187,167 @@ final class UKSettingsJourneyTests: XCTestCase {
     // MARK: - Settings page
 
     #if FST_UIKIT_PORT
+    /// Opening a split topic changes its accessibility state, not its rendered row.
+    @MainActor
+    func testSplitSettingsSelectionHasNoVisibleMarker() throws {
+        func assertUnchanged(_ before: ButtonFillPixels, _ after: ButtonFillPixels, topic: String) {
+            XCTAssertEqual(after.width, before.width)
+            XCTAssertEqual(after.height, before.height)
+            XCTAssertEqual(after.pixels.count, before.pixels.count)
+            guard after.pixels.count == before.pixels.count else { return }
+            let changed = stride(from: 0, to: before.pixels.count, by: 4).filter { offset in
+                (0..<3).contains { channel in
+                    abs(Int(before.pixels[offset + channel]) - Int(after.pixels[offset + channel])) > 12
+                }
+            }.count
+            XCTAssertLessThan(Double(changed) / Double(before.width * before.height), 0.05,
+                              "\(topic) visibly changed after selection")
+        }
+
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { if isPad { XCUIDevice.shared.orientation = .portrait } }
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer { app.terminate() }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                abs(app.windows.firstMatch.frame.width - 951) < 1
+            }, "Requires unfolded Duo")
+        }
+        let placeholder = element(app, "fst.settings.placeholder")
+        try XCTSkipUnless(placeholder.waitForExistence(timeout: 15), "Requires a real wide Settings split")
+        SongsUITestSupport.record(app, name: "settings-split-root")
+        let row = app.buttons["fst.settings.topic.appSettings"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10) && row.isHittable)
+        XCTAssertFalse(row.isSelected)
+        let beforeFrame = row.frame
+        let beforeImage = try XCTUnwrap(row.screenshot().image.cgImage)
+        let before = try XCTUnwrap(ButtonFillPixels(image: beforeImage, pointWidth: beforeFrame.width))
+
+        row.tap()
+        let toggle = app.switches["fst.settings.show-instrument-icons"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        let selected = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND isSelected == true", "fst.settings.topic."
+        ))
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertTrue(row.isSelected)
+        XCTAssertEqual(row.label, "App Settings")
+        XCTAssertEqual(row.elementType, .button)
+        XCTAssertEqual(row.frame.minX, beforeFrame.minX, accuracy: 1)
+        XCTAssertEqual(row.frame.minY, beforeFrame.minY, accuracy: 1)
+        XCTAssertEqual(row.frame.width, beforeFrame.width, accuracy: 1)
+        XCTAssertEqual(row.frame.height, beforeFrame.height, accuracy: 1)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let afterImage = try XCTUnwrap(row.screenshot().image.cgImage)
+        let after = try XCTUnwrap(ButtonFillPixels(image: afterImage, pointWidth: row.frame.width))
+        assertUnchanged(before, after, topic: "App Settings")
+        SongsUITestSupport.record(app, name: "settings-split-selected-no-marker")
+
+        let next = app.buttons["fst.settings.topic.scoreAndPath"]
+        XCTAssertTrue(next.isHittable)
+        let nextImage = try XCTUnwrap(next.screenshot().image.cgImage)
+        let nextBefore = try XCTUnwrap(ButtonFillPixels(image: nextImage, pointWidth: next.frame.width))
+        next.tap()
+        XCTAssertTrue(next.isSelected)
+        XCTAssertFalse(row.isSelected)
+        XCTAssertEqual(selected.count, 1, "Only the newly opened topic is selected")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let nextSelectedImage = try XCTUnwrap(next.screenshot().image.cgImage)
+        let nextAfter = try XCTUnwrap(ButtonFillPixels(image: nextSelectedImage, pointWidth: next.frame.width))
+        assertUnchanged(nextBefore, nextAfter, topic: "Score and Path")
+    }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Exercise the same selection and pixel assertions on the actual unfolded Duo.
+    @MainActor
+    func testPhysicalUnfoldedSettingsSelectionHasNoVisibleMarker() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let angle = hinge.angle
+        let orientation = device.orientation
+        defer {
+            device.orientation = orientation
+            hinge.angle = angle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        try testSplitSettingsSelectionHasNoVisibleMarker()
+    }
+    #endif
+
+    /// A fitting App Settings page returns to the same position after a drag.
+    @MainActor
+    func testFittingAppSettingsDoesNotScroll() throws {
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"], topic: "appSettings")
+        defer { app.terminate() }
+        let first = app.switches["fst.settings.show-instrument-icons"]
+        let last = app.buttons["fst.settings.feedback.feature"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        XCTAssertTrue(last.waitForExistence(timeout: 10))
+        let scroll = app.scrollViews.containing(.switch, identifier: first.identifier).firstMatch
+        XCTAssertTrue(scroll.exists)
+        XCTAssertTrue(scroll.frame.contains(first.frame) && scroll.frame.contains(last.frame),
+                      "This check needs the whole App Settings content to fit")
+        let before = first.frame
+        scroll.swipeUp()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(first.frame.minY, before.minY, accuracy: 1, "Fitting content changed its resting position")
+        SongsUITestSupport.record(app, name: "settings-fitting-after-drag")
+    }
+
+    /// The iPad's native Quick Links item responds throughout a 44 pt hit region.
+    @MainActor
+    func testIPadQuickLinksHitRegion() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad")
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        defer { app.terminate() }
+        let open = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15) && open.isHittable)
+        for offset in [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ] {
+            let frame = open.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+            let row = FestivalApp.quickLinkRow("app-settings", label: "App Settings", in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "Quick Links ignored offset \(offset) from \(frame)")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+        }
+    }
+
+    /// Largest text overflows a phone's App Settings and remains reachable by scrolling.
+    @MainActor
+    func testAppSettingsScrollsAtLargestTextOnPhone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires a phone-sized window")
+        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"],
+                         topic: "appSettings", largeText: true)
+        defer { app.terminate() }
+        let first = app.switches["fst.settings.show-instrument-icons"]
+        let last = app.switches["fst.settings.enable-visual-order"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        let scroll = app.scrollViews.containing(.switch, identifier: first.identifier).firstMatch
+        XCTAssertTrue(scroll.exists)
+        let before = first.frame.minY
+        scroll.swipeUp()
+        XCTAssertLessThan(first.frame.minY, before - 10, "Overflowing content did not move")
+        XCTAssertTrue(last.waitForExistence(timeout: 10))
+        SongsUITestSupport.reveal(last, in: app, scrollingUp: true)
+        XCTAssertTrue(last.isHittable)
+        SongsUITestSupport.record(app, name: "settings-overflow-ax5")
+    }
+
     /// Quick Links land on described topic rows without opening them. Compact Back and
     /// split Back both return to the same list position, preserving the setting.
     @MainActor

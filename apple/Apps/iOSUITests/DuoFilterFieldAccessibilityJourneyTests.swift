@@ -85,6 +85,13 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertEqual(field.frame.midY, search.frame.midY, accuracy: 3)
         XCTAssertLessThanOrEqual(field.frame.maxX, search.frame.minX)
         XCTAssertGreaterThanOrEqual(field.frame.height, Self.minimumTarget)
+        XCTAssertEqual(field.frame.height, search.frame.height, accuracy: 1)
+        for id in [Self.sort, Self.filterAction] {
+            let action = app.buttons[id]
+            XCTAssertTrue(action.isHittable, "\(id) must be reachable")
+            XCTAssertGreaterThanOrEqual(action.frame.height, Self.minimumTarget)
+            XCTAssertEqual(action.frame.height, field.frame.height, accuracy: 1, "\(id) height")
+        }
     }
 
     /// The field in each unfolded pose at the default text size, then at AX5, where its

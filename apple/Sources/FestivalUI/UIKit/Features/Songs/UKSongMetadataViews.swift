@@ -153,6 +153,10 @@ final class UKSongMetadataFieldView: UIView {
             style(label, .title3, bold: true, mono: true)
             label.text = value.formatted()
             addSubview(label)
+        case let .scoreOverMax(score, max):
+            style(label, .title3, bold: true, mono: true)
+            label.text = "\(score.formatted()) / \(max?.formatted() ?? "—")"
+            addSubview(label)
         case let .accuracy(value, combo, percentageVisible, tint):
             style(label, .callout, bold: true, italic: combo)
             label.textAlignment = .center
@@ -245,6 +249,38 @@ final class UKSongMetadataFieldView: UIView {
             layer.cornerRadius = 6
             layer.cornerCurve = .continuous
             addSubview(label)
+        case let .lastPlayedChart(value, chart):
+            style(label, .footnote)
+            label.text = value
+            let image = UIImageView(image: UKInstrumentIconView.image(for: chart))
+            image.contentMode = .scaleAspectFit
+            image.isAccessibilityElement = false
+            icon = image
+            addSubview(image)
+            backgroundColor = BrandUIColors.surfaceSubtle
+            layer.cornerRadius = 6
+            layer.cornerCurve = .continuous
+            addSubview(label)
+        case let .maxScore(text, percent):
+            style(label, .callout, bold: true)
+            label.text = text
+            label.textAlignment = .center
+            label.numberOfLines = 1
+            if let tint = SongMaxScoreColor.tint(percent: percent) {
+                label.textColor = tint.usesDarkText
+                    ? BrandUIColors.cardBackground : BrandUIColors.textPrimary
+                backgroundColor = UIColor(
+                    red: CGFloat(tint.red) / 255,
+                    green: CGFloat(tint.green) / 255,
+                    blue: CGFloat(tint.blue) / 255, alpha: 1
+                )
+            } else {
+                label.textColor = BrandUIColors.textPrimary
+                backgroundColor = BrandUIColors.surfaceMuted
+            }
+            layer.cornerRadius = 6
+            layer.cornerCurve = .continuous
+            addSubview(label)
         }
     }
 
@@ -278,6 +314,8 @@ final class UKSongMetadataFieldView: UIView {
         switch field {
         case let .score(value):
             label.text = value.formatted()
+        case let .scoreOverMax(score, max):
+            label.text = "\(score.formatted()) / \(max?.formatted() ?? "—")"
         case let .accuracy(value, combo, percentageVisible, tint):
             label.text = Self.accuracyLabel(
                 value: value, fullCombo: combo, percentageVisible: percentageVisible, tint: tint
@@ -309,6 +347,23 @@ final class UKSongMetadataFieldView: UIView {
             backgroundColor = Self.difficultyBackground(number)
         case let .lastPlayed(value):
             label.text = value
+        case let .lastPlayedChart(value, chart):
+            label.text = value
+            icon?.image = UKInstrumentIconView.image(for: chart)
+        case let .maxScore(text, percent):
+            label.text = text
+            if let tint = SongMaxScoreColor.tint(percent: percent) {
+                label.textColor = tint.usesDarkText
+                    ? BrandUIColors.cardBackground : BrandUIColors.textPrimary
+                backgroundColor = UIColor(
+                    red: CGFloat(tint.red) / 255,
+                    green: CGFloat(tint.green) / 255,
+                    blue: CGFloat(tint.blue) / 255, alpha: 1
+                )
+            } else {
+                label.textColor = BrandUIColors.textPrimary
+                backgroundColor = BrandUIColors.surfaceMuted
+            }
         }
         setNeedsLayout()
         return true
@@ -340,7 +395,7 @@ final class UKSongMetadataFieldView: UIView {
     /// - Returns: Its size.
     func fittedSize(maxWidth: CGFloat) -> CGSize {
         switch field {
-        case .score:
+        case .score, .scoreOverMax:
             return label.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
         case .accuracy:
             return CGSize(width: min(percentWidth, maxWidth), height: badgeHeight)
@@ -366,6 +421,12 @@ final class UKSongMetadataFieldView: UIView {
         case .lastPlayed:
             let text = label.sizeThatFits(CGSize(width: maxWidth - 2 * inset, height: .greatestFiniteMagnitude))
             return CGSize(width: min(maxWidth, max(108, text.width + 2 * inset)), height: max(badgeHeight, text.height))
+        case .lastPlayedChart:
+            let text = label.sizeThatFits(CGSize(width: maxWidth - 28 - 4 - 2 * inset, height: .greatestFiniteMagnitude))
+            return CGSize(width: min(maxWidth, 28 + 4 + text.width + 2 * inset), height: max(badgeHeight, text.height))
+        case .maxScore:
+            let text = label.sizeThatFits(CGSize(width: maxWidth - 2 * inset, height: .greatestFiniteMagnitude))
+            return CGSize(width: min(maxWidth, max(80, text.width + 2 * inset)), height: badgeHeight)
         }
     }
 
@@ -373,9 +434,9 @@ final class UKSongMetadataFieldView: UIView {
         super.layoutSubviews()
         let bounds = self.bounds
         switch field {
-        case .score:
+        case .score, .scoreOverMax:
             label.frame = bounds
-        case .accuracy, .percentile, .season, .difficulty, .lastPlayed:
+        case .accuracy, .percentile, .season, .difficulty, .lastPlayed, .maxScore:
             label.frame = bounds.insetBy(dx: inset, dy: 0)
         case .stars:
             if isAX {
@@ -389,6 +450,13 @@ final class UKSongMetadataFieldView: UIView {
             meter?.bounds = CGRect(x: 0, y: 0, width: 62, height: 20)
             meter?.center = CGPoint(x: bounds.midX, y: bounds.midY)
             meter?.transform = CGAffineTransform(scaleX: scale, y: scale)
+        case .lastPlayedChart:
+            icon?.frame = CGRect(x: inset, y: (bounds.height - 28) / 2, width: 28, height: 28)
+            label.frame = CGRect(
+                x: inset + 32, y: 0,
+                width: max(0, bounds.width - inset - 32 - inset),
+                height: bounds.height
+            )
         }
         if let outline {
             outline.path = bounds.width > outline.lineWidth && bounds.height > outline.lineWidth
@@ -435,13 +503,15 @@ final class UKSongMetadataFieldView: UIView {
     }
 
     private enum Structure: Equatable {
-        case score, accuracy(combo: Bool, tinted: Bool), percentile(tier: SongPercentileTier)
-        case stars(count: Int, gold: Bool), season(current: Bool), intensity, difficulty, lastPlayed
+        case score, scoreOverMax, accuracy(combo: Bool, tinted: Bool), percentile(tier: SongPercentileTier)
+        case stars(count: Int, gold: Bool), season(current: Bool), intensity, difficulty
+        case lastPlayed, lastPlayedChart, maxScore
     }
 
     private static func structure(of field: SongMetadataField) -> Structure {
         switch field {
         case .score: return .score
+        case .scoreOverMax: return .scoreOverMax
         case let .accuracy(_, combo, _, tint): return .accuracy(combo: combo, tinted: tint != nil)
         case let .percentile(_, tier): return .percentile(tier: tier)
         case let .stars(count, gold):
@@ -451,6 +521,8 @@ final class UKSongMetadataFieldView: UIView {
         case .intensity: return .intensity
         case .difficulty: return .difficulty
         case .lastPlayed: return .lastPlayed
+        case .lastPlayedChart: return .lastPlayedChart
+        case .maxScore: return .maxScore
         }
     }
 }

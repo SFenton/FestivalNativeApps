@@ -49,25 +49,38 @@ struct UKFormContentLayout {
     ///   - view: The sheet root, before the scroll view has been inset to its safe area.
     ///   - layout: The current window layout, including the rail's directional edge.
     func updateGutters(in view: UIView, layout: DeviceLayout) {
-        var leadingMargin = Self.horizontalMargin
-        var trailingMargin = Self.horizontalMargin
+        let margins = Self.gutters(in: view, layout: layout)
+        if leading.constant != margins.leading { leading.constant = margins.leading }
+        if trailing.constant != -margins.trailing { trailing.constant = -margins.trailing }
+    }
+
+    /// Resolves the form's native horizontal insets around the folded-Duo rail.
+    ///
+    /// - Parameters:
+    ///   - view: Sheet root whose safe area supplies the rail gutter.
+    ///   - layout: Current window layout and directional rail edge.
+    /// - Returns: Leading and trailing insets for a form or modal list.
+    static func gutters(in view: UIView, layout: DeviceLayout) -> NSDirectionalEdgeInsets {
+        var leadingMargin = horizontalMargin
+        var trailingMargin = horizontalMargin
         if layout.pose == .folded, case let .verticalBar(edge) = layout.sectionChrome {
             let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             let railOnLeft = edge == .leading ? !rtl : rtl
             let insets = view.safeAreaInsets
-            if (railOnLeft ? insets.left : insets.right) >= Self.horizontalMargin {
+            if (railOnLeft ? insets.left : insets.right) >= horizontalMargin {
                 if edge == .leading { leadingMargin = 0 } else { trailingMargin = 0 }
             }
         }
-        if leading.constant != leadingMargin { leading.constant = leadingMargin }
-        if trailing.constant != -trailingMargin { trailing.constant = -trailingMargin }
+        return NSDirectionalEdgeInsets(
+            top: 0, leading: leadingMargin, bottom: 0, trailing: trailingMargin
+        )
     }
 }
 
 // MARK: - Form page
 
-/// A sheet page of grouped rows (the SwiftUI `Form` in `FestivalModal`): a scrolling stack of
-/// ``UKGroupSectionView`` form sections with the sheet's top edge fade driven by its scroll view.
+/// The keyboard editing form used by ``UKFindRivalViewController``. New list-style filter and
+/// sort sheets use ``UKModalListViewController`` instead.
 class UKFormViewController: UIViewController, UKModalScrollProviding {
     /// Vertical separation between adjacent form sections, including accordion sections.
     static let sectionSpacing: CGFloat = 35
@@ -96,7 +109,7 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.alwaysBounceVertical = true
+        scroll.ukScrollsOnlyWhenOverflowing()
         scroll.keyboardDismissMode = .onDrag
         stack.axis = .vertical
         stack.spacing = Self.sectionSpacing
@@ -110,6 +123,10 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
             scroll.bottomAnchor.constraint(equalTo: scrollBottom),
         ])
         contentLayout = UKFormContentLayout(stack, in: scroll, bottom: 20)
+        #if DEBUG
+        let measurement = UIKitLayoutCostProbe.begin(.formBuild)
+        defer { UIKitLayoutCostProbe.end(measurement) }
+        #endif
         build()
     }
 
@@ -236,7 +253,7 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     }
 
     /// The destructive sheet action colour (#FF8C88).
-    static let destructive = UIColor(red: 1.0, green: 140.0 / 255, blue: 136.0 / 255, alpha: 1)
+    static var destructive: UIColor { UKModalStyle.destructive }
 }
 
 // MARK: - Toggle row
@@ -260,6 +277,8 @@ final class UKToggleRow: UIView {
         texts.accessibilityElementsHidden = accessibilityLabel != nil
         toggle.onTintColor = BrandUIColors.accentBlue
         toggle.setContentHuggingPriority(.required, for: .horizontal)
+        // At large Dynamic Type the title wraps; the switch never compresses past the card.
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         toggle.accessibilityLabel = accessibilityLabel ?? title
         toggle.accessibilityHint = accessibilityHint
         toggle.accessibilityIdentifier = identifier
@@ -300,6 +319,7 @@ final class UKRadioRow: UIControl {
         texts.isUserInteractionEnabled = false
         check.tintColor = BrandUIColors.accentBlue
         check.setContentHuggingPriority(.required, for: .horizontal)
+        check.setContentCompressionResistancePriority(.required, for: .horizontal)
         check.isHidden = true
         check.isUserInteractionEnabled = false
         let row = UIStackView(arrangedSubviews: [texts, check])
@@ -339,14 +359,56 @@ final class UKRadioRow: UIControl {
 
 // MARK: - Sort direction
 
+/// Grows a rect to at least the 44 pt minimum target, centred on the original.
+private func ukMinimumTarget(_ rect: CGRect) -> CGRect {
+    let minimum = UKSortDirectionControl.minimumTarget
+    return rect.insetBy(
+        dx: -max(0, (minimum - rect.width) / 2),
+        dy: -max(0, (minimum - rect.height) / 2)
+    )
+}
+
+/// A direction segment whose 36 pt capsule keeps a 44 pt hit and accessibility frame.
+private final class UKSortDirectionButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        ukMinimumTarget(bounds).contains(point)
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { ukMinimumTarget(super.accessibilityFrame) }
+        set { super.accessibilityFrame = newValue }
+    }
+}
+
+/// The direction pill; accepts touches in its segments' 44 pt targets beyond its edge.
+private final class UKSortDirectionPill: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        arrangedSubviews.contains { ukMinimumTarget($0.frame).contains(point) }
+            || super.point(inside: point, with: event)
+    }
+}
+
 /// The Ascending / Descending control (``SortDirectionControl``).
 final class UKSortDirectionControl: UIView {
+    /// Minimum hit and accessibility height for each direction segment.
+    static let minimumTarget: CGFloat = 44
     private let title = UKLabel()
     private let detail = UKLabel(style: .footnote)
+    private let copy = UIStackView()
+    private let pill = UKSortDirectionPill()
+    private let thumb = UIView()
+    private let selectionFeedback = UISelectionFeedbackGenerator()
     private var choices: [(ascending: Bool, button: UIButton, arrow: UIImageView)] = []
     private let ascendingDetail: String
     private let descendingDetail: String
-    var ascending: Bool { didSet { update() } }
+    private var userInitiatedChange = false
+    var ascending: Bool {
+        didSet {
+            guard ascending != oldValue else { return }
+            apply(animated: window != nil, userInitiated: userInitiatedChange)
+            userInitiatedChange = false
+        }
+    }
     var onChange: ((Bool) -> Void)?
 
     init(ascending: Bool, identifier: String, ascendingDetail: String = "A–Z, low to high", descendingDetail: String = "Z–A, high to low") {
@@ -354,26 +416,42 @@ final class UKSortDirectionControl: UIView {
         self.ascendingDetail = ascendingDetail
         self.descendingDetail = descendingDetail
         super.init(frame: .zero)
-        let texts = UIStackView(arrangedSubviews: [title, detail])
-        texts.axis = .vertical
-        texts.spacing = 2
-        let pill = UIStackView()
+        title.isAccessibilityElement = false
+        detail.isAccessibilityElement = false
+        copy.addArrangedSubview(title)
+        copy.addArrangedSubview(detail)
+        copy.axis = .vertical
+        copy.spacing = 2
+        copy.isAccessibilityElement = true
+        copy.accessibilityTraits = .staticText
         pill.spacing = 4
         pill.isLayoutMarginsRelativeArrangement = true
         pill.layoutMargins = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
         pill.backgroundColor = BrandUIColors.surfaceMuted
         pill.layer.cornerCurve = .continuous
         pill.layer.cornerRadius = 22
+        thumb.backgroundColor = BrandUIColors.accentPurple
+        thumb.layer.cornerCurve = .continuous
+        thumb.isUserInteractionEnabled = false
+        pill.addSubview(thumb)
         let buttonWidth: CGFloat = 44
         let pillWidth = 2 * buttonWidth + pill.spacing + pill.layoutMargins.left + pill.layoutMargins.right
         pill.widthAnchor.constraint(equalToConstant: pillWidth).isActive = true
         for up in [true, false] {
             var configuration = UIButton.Configuration.plain()
             configuration.cornerStyle = .capsule
-            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
-                self?.ascending = up
-                self?.onChange?(up)
+            let button = UKSortDirectionButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+                guard let self, self.ascending != up else { return }
+                self.userInitiatedChange = true
+                self.ascending = up
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.onChange?(up)
+                }
             })
+            button.addAction(UIAction { [weak self] _ in
+                self?.selectionFeedback.prepare()
+            }, for: .touchDown)
             button.accessibilityLabel = up ? "Ascending" : "Descending"
             button.accessibilityIdentifier = "\(identifier).\(up ? "ascending" : "descending")"
             button.widthAnchor.constraint(equalToConstant: buttonWidth).isActive = true
@@ -390,7 +468,7 @@ final class UKSortDirectionControl: UIView {
             choices.append((up, button, arrow))
             pill.addArrangedSubview(button)
         }
-        let row = UIStackView(arrangedSubviews: [texts, pill])
+        let row = UIStackView(arrangedSubviews: [copy, pill])
         // Match the reference's 8 pt spacer and the 12 pt spacing on either side.
         row.spacing = 12 + 8 + 12
         row.alignment = .center
@@ -402,15 +480,38 @@ final class UKSortDirectionControl: UIView {
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
         ])
         accessibilityIdentifier = identifier
+        accessibilityLabel = "Sort Direction"
+        accessibilityContainerType = .semanticGroup
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (control: UKSortDirectionControl, _) in
             control.updateArrowFonts()
         }
         updateArrowFonts()
-        update()
+        apply(animated: false, userInitiated: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        pill.layoutIfNeeded()
+        guard let ascending = choices.first(where: { $0.ascending })?.button,
+              let descending = choices.first(where: { !$0.ascending })?.button else { return }
+        let base = pill.convert(ascending.bounds, from: ascending)
+        let selected = pill.convert((self.ascending ? ascending : descending).bounds,
+                                    from: self.ascending ? ascending : descending)
+        placeThumb(at: base)
+        thumb.transform = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+    }
+
+    /// Sizes the untransformed thumb over the ascending segment. Uses `bounds`/`center`
+    /// because `frame` is undefined under the selection's translation transform: assigning it
+    /// on a later layout pass left the thumb under Ascending while Descending was selected.
+    private func placeThumb(at base: CGRect) {
+        thumb.bounds = CGRect(origin: .zero, size: base.size)
+        thumb.center = CGPoint(x: base.midX, y: base.midY)
+        thumb.layer.cornerRadius = base.height / 2
+    }
 
     private func updateArrowFonts() {
         let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -418,29 +519,94 @@ final class UKSortDirectionControl: UIView {
         choices.forEach { $0.arrow.preferredSymbolConfiguration = symbol }
     }
 
-    private func update() {
+    private func apply(animated: Bool, userInitiated: Bool) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.usesDefaultHyphenation = true
-        title.attributedText = NSAttributedString(
-            string: ascending ? "Ascending" : "Descending", attributes: [.paragraphStyle: paragraph]
-        )
-        detail.text = ascending ? ascendingDetail : descendingDetail
+        let directionTitle = ascending ? "Ascending" : "Descending"
+        let directionDetail = ascending ? ascendingDetail : descendingDetail
+        let updateTitle = {
+            self.title.attributedText = NSAttributedString(
+                string: directionTitle, attributes: [.paragraphStyle: paragraph]
+            )
+        }
+        let updateDetail = {
+            self.detail.text = directionDetail
+        }
+        if animated {
+            UIView.transition(with: title, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                updateTitle()
+            }
+            UIView.transition(with: detail, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                updateDetail()
+            }
+        } else {
+            updateTitle()
+            updateDetail()
+        }
+        copy.accessibilityLabel = "\(directionTitle), \(directionDetail)"
         for (up, button, arrow) in choices {
             let selected = ascending == up
             var configuration = button.configuration
-            configuration?.background.backgroundColor = selected ? BrandUIColors.accentPurple : .clear
+            configuration?.background.backgroundColor = .clear
             button.configuration = configuration
-            arrow.tintColor = selected ? BrandUIColors.textPrimary : BrandUIColors.textMuted
             button.accessibilityTraits = selected ? [.button, .selected] : .button
+            let updateTint = { arrow.tintColor = selected ? BrandUIColors.textPrimary : BrandUIColors.textMuted }
+            if animated {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    updateTint()
+                }
+            } else {
+                updateTint()
+            }
+            if userInitiated, selected, !UKAccessibility.reduceMotion,
+               #available(iOS 17.0, *) {
+                arrow.addSymbolEffect(up ? .bounce.up : .bounce.down, options: .nonRepeating)
+            }
+        }
+        moveThumb(animated: animated)
+        if userInitiated {
+            selectionFeedback.selectionChanged()
         }
     }
+
+    private func moveThumb(animated: Bool) {
+        pill.layoutIfNeeded()
+        guard let ascending = choices.first(where: { $0.ascending })?.button,
+              let descending = choices.first(where: { !$0.ascending })?.button else { return }
+        let base = pill.convert(ascending.bounds, from: ascending)
+        let selected = pill.convert((self.ascending ? ascending : descending).bounds,
+                                    from: self.ascending ? ascending : descending)
+        placeThumb(at: base)
+        let target = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+        if !animated {
+            thumb.transform = target
+            return
+        }
+        if UKAccessibility.reduceMotion {
+            UIView.transition(
+                with: pill, duration: 0.15,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                // Crossfade only: the transition block would otherwise animate the travel.
+                UIView.performWithoutAnimation { self.thumb.transform = target }
+            }
+            return
+        }
+        UIView.animate(
+            springDuration: 0.35, bounce: 0.22, initialSpringVelocity: 0, delay: 0,
+            options: [.allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.thumb.transform = target
+        }
+    }
+
 }
 
 // MARK: - Sort sheet
 
 /// The Sort sheet (``SongsSortSheet``): sort mode, the filtered-instrument modes, the
 /// direction and Reset; each change applies at once.
-final class UKSongsSortSheetController: UKFormViewController {
+final class UKSongsSortSheetController: UKModalListViewController {
     private var draftMode: SongSortMode
     private var draftAscending: Bool
     private let mode: SongSortMode
@@ -467,13 +633,14 @@ final class UKSongsSortSheetController: UKFormViewController {
         self.identifier = identifier
         self.onApply = onApply
         super.init(nibName: nil, bundle: nil)
+        listIdentifier = "\(identifier).form"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var isApplicable: Bool {
-        if draftMode.isPlayerChartMode { return playerModes.contains(draftMode) }
+        if draftMode.needsChart { return playerModes.contains(draftMode) }
         guard modes.contains(draftMode) else { return false }
         return draftMode != .shop || (showShop && shopAvailable)
     }
@@ -486,13 +653,15 @@ final class UKSongsSortSheetController: UKFormViewController {
     override func build() {
         let choices = modes.filter { showShop || $0 != .shop }
         var rows = choices.map { choice in
-            radioRow(
+            let row = radioRow(
                 choice.label, identifier: "\(identifier).mode", selected: { [unowned self] in draftMode == choice },
                 enabled: !(choice == .shop && !shopAvailable)
             ) { [unowned self] in
                 draftMode = choice
                 commit()
             }
+            row.accessibilityLabel = choice.accessibilityLabel
+            return row
         }
         if showShop && !shopAvailable {
             rows.append(UKGroupSectionView.formNote("Item Shop sorting requires matching public Songs and Shop data."))
@@ -502,13 +671,16 @@ final class UKSongsSortSheetController: UKFormViewController {
         addSection("Sort Mode", rows: rows)
         if !playerModes.isEmpty {
             let playerRows = playerModes.map { choice in
-                radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
+                let row = radioRow(choice.label, identifier: "\(identifier).player-mode", selected: { [unowned self] in draftMode == choice }) { [unowned self] in
                     draftMode = choice
                     commit()
                 }
+                row.accessibilityLabel = choice.accessibilityLabel
+                return row
             }
             addSection(
-                "Filtered Instrument Sort Mode", subtitle: "Filtering to a single instrument enables more sort options.", rows: playerRows
+                "Filtered Instrument Sort Mode", rows: playerRows,
+                footer: "Filtering to a single instrument enables more sort options."
             )
         }
         let direction = UKSortDirectionControl(ascending: draftAscending, identifier: "\(identifier).direction")
@@ -516,14 +688,17 @@ final class UKSongsSortSheetController: UKFormViewController {
             draftAscending = value
             commit()
         }
-        addSection("Sort Direction", rows: [direction])
-        let reset = buttonRow("Reset to Title A–Z", color: Self.destructive, identifier: "\(identifier).reset") { [unowned self] in
+        addSection("Sort Direction", rows: [customRow(direction)])
+        addResetSection(
+            title: "Reset Sort Settings",
+            hint: "Restore sort mode and direction to their defaults.",
+            identifier: "\(identifier).reset"
+        ) { [unowned self] in
             draftMode = .title
             draftAscending = true
             direction.ascending = true
             commit()
         }
-        addSection(rows: [reset])
     }
 }
 #endif

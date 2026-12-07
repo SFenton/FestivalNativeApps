@@ -30,11 +30,16 @@ enum UIKitLayoutCostProbe {
         case songsChromeUpdate
         case songsVisibleRowCheck
         case songsSupplementaryCheck
+        case songsRecompute
+        case formBuild
         case suggestionGeneration
         case suggestionListUpdate
         case suggestionCardBuild
         case suggestionVisibleScan
         case suggestionWarmupCancellation
+        case notificationChipWidthMismatch
+        case notificationContentOverflow
+        case notificationPostFitRebind
     }
 
     /// A monotonic start marker for one enabled operation.
@@ -79,6 +84,10 @@ enum UIKitLayoutCostProbe {
         var songsChromeNanoseconds: UInt64 = 0
         var songsVisibleRowChecks = 0
         var songsSupplementaryChecks = 0
+        var songsRecomputes = 0
+        var songsRecomputeNanoseconds: UInt64 = 0
+        var formBuilds = 0
+        var formBuildNanoseconds: UInt64 = 0
         var suggestionGenerations = 0
         var suggestionGenerationNanoseconds: UInt64 = 0
         var suggestionListUpdates = 0
@@ -88,6 +97,9 @@ enum UIKitLayoutCostProbe {
         var suggestionVisibleScans = 0
         var suggestionVisibleScanNanoseconds: UInt64 = 0
         var suggestionWarmupCancellations = 0
+        var notificationChipWidthMismatches = 0
+        var notificationContentOverflows = 0
+        var notificationPostFitRebinds = 0
     }
 
     private static let environmentEnabled =
@@ -174,6 +186,10 @@ enum UIKitLayoutCostProbe {
             "songs_chrome_ms=\(milliseconds(values.songsChromeNanoseconds))",
             "songs_visible_checks=\(values.songsVisibleRowChecks)",
             "songs_supplementary_checks=\(values.songsSupplementaryChecks)",
+            "songs_recomputes=\(values.songsRecomputes)",
+            "songs_recompute_ms=\(milliseconds(values.songsRecomputeNanoseconds))",
+            "form_builds=\(values.formBuilds)",
+            "form_build_ms=\(milliseconds(values.formBuildNanoseconds))",
             "suggestions_generations=\(values.suggestionGenerations)",
             "suggestions_generation_ms=\(milliseconds(values.suggestionGenerationNanoseconds))",
             "suggestions_list_updates=\(values.suggestionListUpdates)",
@@ -183,6 +199,9 @@ enum UIKitLayoutCostProbe {
             "suggestions_visible_scans=\(values.suggestionVisibleScans)",
             "suggestions_visible_scan_ms=\(milliseconds(values.suggestionVisibleScanNanoseconds))",
             "suggestions_warmup_cancellations=\(values.suggestionWarmupCancellations)",
+            "notification_chip_width_mismatches=\(values.notificationChipWidthMismatches)",
+            "notification_content_overflows=\(values.notificationContentOverflows)",
+            "notification_post_fit_rebinds=\(values.notificationPostFitRebinds)",
         ].joined(separator: " ")
     }
 
@@ -257,6 +276,12 @@ enum UIKitLayoutCostProbe {
             values.songsVisibleRowChecks += 1
         case .songsSupplementaryCheck:
             values.songsSupplementaryChecks += 1
+        case .songsRecompute:
+            values.songsRecomputes += 1
+            values.songsRecomputeNanoseconds += nanoseconds
+        case .formBuild:
+            values.formBuilds += 1
+            values.formBuildNanoseconds += nanoseconds
         case .suggestionGeneration:
             values.suggestionGenerations += 1
             values.suggestionGenerationNanoseconds += nanoseconds
@@ -271,6 +296,12 @@ enum UIKitLayoutCostProbe {
             values.suggestionVisibleScanNanoseconds += nanoseconds
         case .suggestionWarmupCancellation:
             values.suggestionWarmupCancellations += 1
+        case .notificationChipWidthMismatch:
+            values.notificationChipWidthMismatches += 1
+        case .notificationContentOverflow:
+            values.notificationContentOverflows += 1
+        case .notificationPostFitRebind:
+            values.notificationPostFitRebinds += 1
         }
     }
 }

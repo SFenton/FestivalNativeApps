@@ -73,15 +73,22 @@ extension UKSongsViewController: UISearchResultsUpdating {
                 actions.onFilter = { [weak self] in self?.presentFilter() }
                 bottomFilterActions = actions
                 bottomField = field
-                field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth
                 let updateActions: (CGFloat?) -> Void = { [weak self] _ in
                     guard let self else { return }
                     self.updateTools(pipeline: self.makePipeline())
                 }
                 field.onFieldWidthChange = updateActions
                 field.onBookActionWidthChange = updateActions
+                field.onControlHeightChange = { [weak self, weak field] height in
+                    guard let self, let field else { return }
+                    self.bottomFilterActions?.setControlHeight(height)
+                    field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: height)
+                    self.updateTools(pipeline: self.makePipeline())
+                }
                 field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
-                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth
+                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth(
+                    controlHeight: field.controlHeight
+                )
                 actions.install(beside: field, in: view, split: false)
             }
             if bottomEdge == nil, let bottomField, let bottomFilterActions {
@@ -831,12 +838,24 @@ extension UKSongsViewController {
                 filter.accessibilityIdentifier = "fst.songs.tools.filter"
                 children.append(filter)
             }
-            let item = UIBarButtonItem(title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"), menu: UIMenu(children: children))
-            item.preferredMenuElementOrder = .fixed
-            item.tintColor = highlighted ? BrandUIColors.gold : BrandUIColors.accentBlue
-            item.accessibilityLabel = "Sort and Filter"
-            item.accessibilityIdentifier = "fst.songs.tools"
-            built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            if MenuFlattening.flattens(childCount: children.count), let sort = children.first as? UIAction {
+                let item = UIBarButtonItem(title: "Sort", image: sort.image, primaryAction: sort)
+                item.accessibilityLabel = "Sort"
+                item.accessibilityValue = sortValue
+                item.accessibilityIdentifier = "fst.songs.sort"
+                UKPageToolAppearance.apply(active: sortCustomized, to: item)
+                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            } else {
+                let item = UIBarButtonItem(
+                    title: "Sort and Filter", image: UIImage(systemName: "slider.horizontal.3"),
+                    menu: UIMenu(children: children)
+                )
+                item.preferredMenuElementOrder = .fixed
+                UKPageToolAppearance.apply(active: highlighted, to: item)
+                item.accessibilityLabel = "Sort and Filter"
+                item.accessibilityIdentifier = "fst.songs.tools"
+                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            }
         } else {
             let sort = UIBarButtonItem(
                 title: "Sort", image: UIImage(systemName: "arrow.up.arrow.down"), primaryAction: UIAction { [weak self] _ in self?.presentSort() }
@@ -845,7 +864,7 @@ extension UKSongsViewController {
             sort.accessibilityValue = "\(settings.sortMode.label), \(settings.sortAscending ? "ascending" : "descending")"
                 + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
             sort.accessibilityIdentifier = "fst.songs.sort"
-            sort.tintColor = sortCustomized ? BrandUIColors.gold : BrandUIColors.accentBlue
+            UKPageToolAppearance.apply(active: sortCustomized, to: sort)
             built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
             if canFilter {
                 let filter = UIBarButtonItem(
@@ -855,7 +874,7 @@ extension UKSongsViewController {
                 filter.accessibilityLabel = "Filter Songs"
                 filter.accessibilityValue = pipeline.filterAccessibilityValue
                 filter.accessibilityIdentifier = "fst.songs.filter"
-                filter.tintColor = filterActive ? BrandUIColors.gold : BrandUIColors.accentBlue
+                UKPageToolAppearance.apply(active: filterActive, to: filter)
                 built.append(UKPageTool(order: PageToolOrder.secondary, item: filter))
             }
         }

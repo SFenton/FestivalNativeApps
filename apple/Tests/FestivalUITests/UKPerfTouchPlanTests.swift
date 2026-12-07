@@ -30,6 +30,64 @@ struct UKPerfTouchPlanTests {
         #expect(!model.ukPerfUsesNetworkSearch)
     }
 
+    @Test func transitionPlansSeparateActionsFromGestures() throws {
+        let sheet = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "sheet-cycle",
+              "action_count": 10,
+              "settle_duration": 0.35
+            }
+            """.utf8
+        ))
+        #expect(sheet.workload == .sheetCycle)
+        #expect(sheet.actionCount == 10 && sheet.gestures.isEmpty)
+        #expect(sheet.settleDuration == 0.35)
+        #expect(sheet.workload.transitionWindowsPerAction == 2)
+
+        let toggle = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "toggle-cycle",
+              "action_count": 48,
+              "control": "fst.songs.sort.direction.descending"
+            }
+            """.utf8
+        ))
+        #expect(toggle.control == "fst.songs.sort.direction.descending")
+        #expect(toggle.actionCount == 48)
+        #expect(toggle.workload.transitionWindowsPerAction == 1)
+
+        let subpage = try UKPerfTouchPlan.decode(Data(
+            """
+            {
+              "workload": "subpage-cycle",
+              "action_count": 10,
+              "settle_duration": 0.35
+            }
+            """.utf8
+        ))
+        #expect(subpage.workload == .subpageCycle)
+        #expect(subpage.actionCount == 10 && subpage.gestures.isEmpty)
+        #expect(subpage.control == nil)
+        #expect(subpage.workload.transitionWindowsPerAction == 2)
+
+        #expect(throws: DecodingError.self) {
+            try UKPerfTouchPlan.decode(Data(
+                """
+                {"workload":"toggle-cycle","action_count":12}
+                """.utf8
+            ))
+        }
+    }
+
+    @Test func pairedToggleSelectsTheNextUnselectedControl() {
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [false]) == 0)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [true, false]) == 1)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [false, true]) == 0)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [true, true]) == 0)
+    }
+
     #if os(iOS)
     @Test @MainActor func perfRegistryExposesTheFourAdditionalPages() throws {
         let registry = Dictionary(uniqueKeysWithValues: UKPerfTouchPage.all.map { ($0.name, $0) })
@@ -51,6 +109,39 @@ struct UKPerfTouchPlanTests {
                 .map(\.name)
                 .sorted() == ["global-search", "search", "song-leaderboard"]
         )
+        #expect(registry["songs-filter"]?.observedPage == .songsFilter)
+        #expect(registry["songs-sort"]?.observedPage == .songsSort)
+        #expect(registry["suggestions-filter"]?.observedPage == .suggestionsFilter)
+        #expect(registry["songs"]?.reportsDefaultSizeSheetFit == false)
+        #expect(registry["songs-filter"]?.reportsDefaultSizeSheetFit == true)
+        #expect(registry["songs-filter"]?.scrollIdentifier == "fst.songs.filter.form")
+        #expect(registry["songs-sort"]?.scrollIdentifier == "fst.songs.sort.form")
+        #expect(registry["suggestions-filter"]?.scrollIdentifier == "fst.suggestions.filter.form")
+
+        let year = try #require(UKPerfTouchPage.named("songs-filter-sub:year"))
+        #expect(year.name == "songs-filter-sub:year")
+        #expect(year.observedPage == .songsFilterSub)
+        #expect(year.scrollIdentifier == "fst.songs.filter.form")
+        #expect(year.reportsDefaultSizeSheetFit)
+        if case let .sheet(.songsFilterSubpage(identifier)) = year.destination {
+            #expect(identifier == "year")
+        } else {
+            Issue.record("Songs Filter sub-page did not resolve to a dynamic sheet destination")
+        }
+        #expect(UKPerfTouchPage.named("songs-filter-sub") == nil)
+        #expect(UKPerfTouchPage.named("songs-filter-sub:unknown") == nil)
+    }
+
+    @Test func displayConditionReceiptIncludesRateAndDuoPose() throws {
+        let condition = UKPerfTouchCondition(
+            thermal: 0, lowPower: false,
+            maximumFramesPerSecond: 120, duoPose: "unfolded"
+        )
+        let value = try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(condition)
+        ) as? [String: Any]
+        #expect(value?["maximum_frames_per_second"] as? Int == 120)
+        #expect(value?["duo_pose"] as? String == "unfolded")
     }
     #endif
 
@@ -272,6 +363,90 @@ struct UKPerfTouchPlanTests {
         #expect(lateFrame.timedOut)
     }
 
+    @Test func pageReadinessRequiresPresentationTargetLayoutContentAndRange() {
+        var policy = UKPerfTouchReadinessPolicy(allowsNonScrollable: false)
+        let missing = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: false,
+            targetInWindow: false,
+            targetIsTopmost: false,
+            targetLaidOut: false,
+            firstContentPresent: false,
+            scrollable: false
+        )
+        #expect(policy.observe(missing) == .waiting(.presentation))
+
+        let present = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: false,
+            targetIsTopmost: false,
+            targetLaidOut: false,
+            firstContentPresent: false,
+            scrollable: false
+        )
+        #expect(policy.observe(present) == .waiting(.target))
+
+        let loaded = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: true
+        )
+        #expect(policy.observe(loaded) == .waiting(.stable))
+        #expect(policy.observe(loaded) == .ready(scrollable: true))
+
+        var fittingNonSheet = UKPerfTouchReadinessPolicy(
+            allowsNonScrollable: false
+        )
+        let populatedWithoutRange = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: false
+        )
+        #expect(
+            fittingNonSheet.observe(populatedWithoutRange) == .waiting(.range)
+        )
+        #expect(
+            fittingNonSheet.observe(populatedWithoutRange) == .waiting(.range)
+        )
+    }
+
+    @Test func transitionReadinessDocumentsANonScrollablePopulatedOutcome() {
+        var policy = UKPerfTouchReadinessPolicy(allowsNonScrollable: true)
+        let state = UKPerfTouchReadinessPolicy.State(
+            presentationComplete: true,
+            targetInWindow: true,
+            targetIsTopmost: true,
+            targetLaidOut: true,
+            firstContentPresent: true,
+            scrollable: false
+        )
+
+        for _ in 1..<UKPerfTouchReadinessPolicy.requiredNonScrollableStablePasses {
+            #expect(policy.observe(state) == .waiting(.stable))
+        }
+        #expect(policy.observe(state) == .ready(scrollable: false))
+    }
+
+    @Test func pageReadinessTimeoutIsNamedAndBounded() {
+        #expect(UKPerfTouchReadinessPolicy.timeout == 45)
+        #expect(!UKPerfTouchReadinessPolicy.timedOut(
+            startedAt: 100,
+            now: 144.999
+        ))
+        #expect(UKPerfTouchReadinessPolicy.timedOut(
+            startedAt: 100,
+            now: 145
+        ))
+        #expect(
+            UKPerfTouchReadinessPolicy.Stage.content.name == "content"
+        )
+    }
+
     @Test func flickPlanDefaultsToConstantReleaseAndInterpolatesEveryFrame() throws {
         let plan = try UKPerfTouchPlan.decode(Data(
             """
@@ -435,6 +610,24 @@ struct UKPerfTouchPlanTests {
         #expect(withEstimate == 2_779)
         #expect(withoutEstimate == 1_464)
         #expect(UKPerfTouchRangePolicy.fallbackViewportAllowance == 1)
+    }
+
+    @Test func shortFiniteDeepRangeIsExplicitlyUnsupported() {
+        #expect(!UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: -116,
+            maximumOffset: 427,
+            requiredTravel: 1_296
+        ))
+        #expect(UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: -116,
+            maximumOffset: 1_180,
+            requiredTravel: 1_296
+        ))
+        #expect(!UKPerfTouchRangePolicy.supportsDeepPlan(
+            minimumOffset: 0,
+            maximumOffset: 1_000,
+            requiredTravel: .nan
+        ))
     }
 
     @Test func deepRangeWaitResetsFinitePagesInBothDirections() {

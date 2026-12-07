@@ -6,7 +6,7 @@ Source: `FortniteFestivalWeb/src/utils/songSettings.ts:66-80`, `FortniteFestival
 
 ## When this presentation applies
 
-Selected-player scores are available, identity- and publication-validated, and **positive** on the first enabled / explicitly filtered chart, **and** Show Instrument Icons is off or one chart is filtered. Default icons-on "All instruments" uses [status chips](../songs-instrument-status-chips/spec.md). Missing chart, 200 empty/zero, 202, 403/error, failed publication or the Filter Invalid Scores pause keep an explicit non-scored state. No per-row GET, no selected-profile headers, no blocked reads, no raw profile bytes kept across a switch. A selected band's row shows its `/song-rows` score with the same pills (no Intensity or game difficulty; [songs-profile-panel](../../patterns/songs-profile-panel.md) R5).
+Selected-player scores are available, identity- and publication-validated, and **positive** on the first enabled / explicitly filtered chart, **and** Show Instrument Icons is off or one chart is filtered. Default icons-on "All instruments" uses [status chips](../songs-instrument-status-chips/spec.md). Loading, syncing, 202, 403/error, failed or mismatched publication and Filter Invalid Scores pauses keep an explicit state. A **confirmed** chart with no positive score, or an uncharted chart, shows song info only: no text and no meter (web `SongRow.tsx:271`; agent decision R4.3, 2026-12; owner may override). No per-row GET, no selected-profile headers, no blocked reads, no raw profile bytes kept across a switch. A selected band's row shows its `/song-rows` score with the same pills (no Intensity or game difficulty; [songs-profile-panel](../../patterns/songs-profile-panel.md) R5).
 
 ## Wide rows: the profile panel
 
@@ -25,9 +25,11 @@ Wide shells (Apple: iPad, the iPhone Duo inner display and Mac) split a selected
 | Season | `S9`, inverted when equal to the current catalogue season |
 | Song Intensity | Catalogue chart raw + 1 on the seven-bar [meter](../difficulty-meter/spec.md); once per card |
 | Game Difficulty | Player E/M/H/X (0–3), separate from Intensity; Easy/Hard use **dark** glyphs, Medium/Expert white |
-| Last Played | Web: hidden under every sort but Last Played, whatever the toggle says; under that sort it leads the row as the date alone (unfiltered: the latest play across charts, that chart's icon + date). Android and Windows follow the web (#647). Apple: toggle-controlled date under Title, as the **final** pill (explicit deviation until its sort ships) |
+| Last Played | Web, Android, Windows and Apple: hidden under every sort but Last Played regardless of the toggle. Under that sort it leads the row as the date alone; unfiltered it shows the latest visible chart's icon + date. |
+| Max Score | Only under Max Score % / Diff: Score shows `score / max` (`—` without a max), then a pill of `98.7%` or a signed difference. The web red→green `maxScoreColor` fill uses contrast-safe foreground text. |
 
 - The first **renderable** field becomes the primary top-trailing value (Score hidden → Accuracy/FC). The rest wrap right-aligned by measured width; grow rather than clip at large text or narrow panes. The row stays one navigation action; art and Shop badge are separate.
+- The active effective sort's field leads the row (web `SongRow.tsx:224-240`); a paused saved mode never reorders fields.
 - A positive score on a non-Lead chart shows and speaks that chart's name (e.g. "Drums chart").
 - Web layout: 390px phone wraps six fields 3+3 under a top-right score; 820px fits one row; 298/322px hysteresis for compact top placement; hiding Score at 820 switches the page to inline mode. Long titles marquee/clip on the phone.
 - Not v1 goals: 64px clipped wide row, editable metadata order, the web's hidden-Lead fallback (natives use the first **visible** chart to respect Settings).

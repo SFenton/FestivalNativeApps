@@ -38,7 +38,7 @@ extension SongsSavedState {
     ///
     /// - Returns: The saved state after a deselect or a player/band switch.
     public func resetForProfileChange() -> SongsSavedState {
-        let keepsSort = !sortMode.isPlayerChartMode
+        let keepsSort = !sortMode.needsScores && !sortMode.needsChart
         return SongsSavedState(
             instrument: nil,
             sortMode: keepsSort ? sortMode : .title,

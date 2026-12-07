@@ -45,6 +45,45 @@ final class DrawerAccessibilityJourneyTests: XCTestCase {
         ("deselect-profile", "Deselect Profile"), ("settings", "Settings"),
     ]
 
+    /// Close and Deselect expose their full touch targets, even though their artwork is smaller.
+    @MainActor
+    func testDrawerCloseAndDeselectHaveAccessibleTargets() throws {
+        continueAfterFailure = false
+        let app = launch()
+        defer { app.terminate() }
+        openDrawer(app)
+        let close = app.buttons["fst.shell.drawer.close"]
+        let deselect = app.buttons["fst.shell.drawer.deselect-profile"]
+        XCTAssertTrue(close.isHittable && deselect.isHittable)
+        XCTAssertEqual(close.label, "Close Navigation")
+        XCTAssertEqual(deselect.label, "Deselect Profile")
+        for control in [close, deselect] {
+            XCTAssertEqual(control.elementType, .button)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, "\(control.identifier) width")
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(control.identifier) height")
+        }
+        SongsUITestSupport.record(app, name: "drawer-close-deselect-targets")
+        for offset in [
+            CGVector(dx: -21.5, dy: 0), CGVector(dx: 21.5, dy: 0),
+            CGVector(dx: 0, dy: -21.5), CGVector(dx: 0, dy: 21.5),
+        ] {
+            let frame = deselect.frame
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
+            let confirmation = app.sheets["Deselect Fixture Player 1?"]
+            XCTAssertTrue(confirmation.waitForExistence(timeout: 10),
+                          "Deselect ignored offset \(offset) from \(frame)")
+            let cancel = confirmation.buttons["Cancel"]
+            if cancel.exists && cancel.isHittable {
+                cancel.tap()
+            } else {
+                app.otherElements["PopoverDismissRegion"]
+                    .coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+            }
+            XCTAssertTrue(confirmation.waitForNonExistence(timeout: 10))
+        }
+    }
+
     /// The controls this drawer lists, omitting Statistics when `DrawerPolicy` does.
     ///
     /// - Parameter app: The app with the drawer open.

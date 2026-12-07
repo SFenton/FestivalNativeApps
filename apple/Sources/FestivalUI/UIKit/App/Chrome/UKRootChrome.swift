@@ -194,20 +194,8 @@ enum UKRootChrome {
         }
         if drawer {
             let button = configureDrawerItem(installation.drawer, actions: actions)
-            let layout = actions.chromeLayout
-            if layout.pose == .folded, layout.orientation == .portrait, layout.sectionChrome.isVerticalBar,
-               showsAccount, showsNotifications, actions.chromeSession.selectedPlayer != nil {
-                // UIKit reserves the leading slot before considering trailing priorities.
-                item.leftBarButtonItem = nil
-                sync([button], in: installation.drawerGroup)
-                installation.drawerGroup.menuRepresentation = button.menuRepresentation
-                if !sameObjects(item.centerItemGroups, [installation.drawerGroup]) {
-                    item.centerItemGroups = [installation.drawerGroup]
-                }
-            } else {
-                if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
-                if item.leftBarButtonItem !== button { item.leftBarButtonItem = button }
-            }
+            if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
+            if item.leftBarButtonItem !== button { item.leftBarButtonItem = button }
         } else {
             clearDrawer(from: item, installation: installation)
         }
@@ -274,7 +262,7 @@ enum UKRootChrome {
 
     private static func clearDrawer(from item: UINavigationItem, installation: UKRootChromeInstallation) {
         if item.leftBarButtonItem === installation.drawer { item.leftBarButtonItem = nil }
-        if sameObjects(item.centerItemGroups, [installation.drawerGroup]) { item.centerItemGroups = [] }
+        if !item.centerItemGroups.isEmpty { item.centerItemGroups = [] }
     }
 
     /// Installs pinned navigation actions as a stable leading group on a vertical bar.
@@ -338,10 +326,9 @@ private final class UKRootChromeInstallation {
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let fixedSpace: UIBarButtonItem
     let pageRepresentative: UIBarButtonItem
-    private(set) var pageGroup: UIBarButtonItemGroup
+    let pageGroup: UIBarButtonItemGroup
     let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     let leadingGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
-    let drawerGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     private var pageItems: [String: UIBarButtonItem] = [:]
     private var leadingItems: [String: UIBarButtonItem] = [:]
 
@@ -368,18 +355,28 @@ private final class UKRootChromeInstallation {
     ///
     /// - Parameter items: Contextual actions in their displayed order.
     func updatePageGroup(_ items: [UIBarButtonItem]) {
-        let current = pageGroup.barButtonItems
-        guard current.count != items.count || !zip(current, items).allSatisfy({ $0 === $1 }) else { return }
-        pageGroup = Self.makePageGroup(items, representative: pageRepresentative)
+        if pageGroup.barButtonItems.count != items.count
+            || !zip(pageGroup.barButtonItems, items).allSatisfy({ $0 === $1 }) {
+            pageGroup.barButtonItems = items
+        }
+        switch RailGroupShape.forItemCount(items.count) {
+        case .none, .inline:
+            pageGroup.representativeItem = nil
+            pageGroup.alwaysAvailable = false
+        case .collapsible:
+            pageGroup.representativeItem = pageRepresentative
+            pageGroup.alwaysAvailable = true
+        }
     }
 
     private static func makePageGroup(
         _ items: [UIBarButtonItem], representative: UIBarButtonItem
     ) -> UIBarButtonItemGroup {
         let group = UIBarButtonItemGroup(barButtonItems: items, representativeItem: representative)
-        // UIKit adds always-available groups to overflow even when their items are visible.
-        // Account and navigation actions use priority, not overflow duplication.
-        group.alwaysAvailable = true
+        group.alwaysAvailable = RailGroupShape.forItemCount(items.count) == .collapsible
+        if group.alwaysAvailable == false, items.count < 2 {
+            group.representativeItem = nil
+        }
         return group
     }
 

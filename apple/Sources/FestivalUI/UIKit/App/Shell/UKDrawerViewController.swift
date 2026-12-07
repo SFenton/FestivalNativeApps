@@ -4,6 +4,53 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+// MARK: - Drawer pill button
+
+/// A visually small secondary action centred in a 44 pt target.
+private final class UKDrawerPillButton: UIButton {
+    init() {
+        super.init(frame: .zero)
+        var configuration = UIButton.Configuration.gray()
+        configuration.title = "Deselect"
+        configuration.baseForegroundColor = BrandUIColors.textPrimary
+        configuration.buttonSize = .small
+        configuration.cornerStyle = .fixed
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UKFont.font(.subheadline, weight: .semibold)
+            return attributes
+        }
+        self.configuration = configuration
+        titleLabel?.adjustsFontForContentSizeCategory = true
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard var configuration else { return }
+        let pillHeight = min(bounds.height, (titleLabel?.intrinsicContentSize.height ?? 0) + 12)
+        let verticalInset = max(0, (bounds.height - pillHeight) / 2)
+        let insets = NSDirectionalEdgeInsets(
+            top: verticalInset, leading: 0, bottom: verticalInset, trailing: 0
+        )
+        let cornerRadius = pillHeight / 2
+        guard abs(configuration.background.backgroundInsets.top - insets.top) > 0.5
+                || abs(configuration.background.backgroundInsets.bottom - insets.bottom) > 0.5
+                || abs(configuration.background.cornerRadius - cornerRadius) > 0.5 else {
+            return
+        }
+        configuration.background.backgroundInsets = insets
+        configuration.background.cornerRadius = cornerRadius
+        self.configuration = configuration
+    }
+}
+
 // MARK: - Drawer
 
 /// The leading slide-over navigation panel (iPhone drawer, iPad and iPhone Duo flyout) on
@@ -46,7 +93,11 @@ final class UKDrawerViewController: UIViewController {
     private let content = UIView()
     private let header = UIStackView()
     private let titleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private lazy var closeButton = UKSystemClose.button(
+        label: "Close Navigation", identifier: "fst.shell.drawer.close"
+    ) { [weak self] in
+        self?.onClose()
+    }
     private let scroll = UIScrollView()
     private let rows = UIStackView()
     private let footer = UIStackView()
@@ -65,6 +116,7 @@ final class UKDrawerViewController: UIViewController {
     private var transitionAnnouncesOpening = false
     private var dragOffset: CGFloat = 0
     private var placement: DrawerPlacement?
+    private var appliedCornerFloors: UKGlassCornerFloors?
     /// Creates a drawer.
     ///
     /// - Parameters:
@@ -146,7 +198,7 @@ final class UKDrawerViewController: UIViewController {
         content.accessibilityViewIsModal = true
         glass.contentView.addSubview(content)
         content.clipsToBounds = true
-        applyCorners(to: content)
+        applyCorners(to: content, floors: nil)
         buildStructure()
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.delegate = self
@@ -159,9 +211,20 @@ final class UKDrawerViewController: UIViewController {
         applyPanelEndpoint(open: false)
     }
 
-    private func applyCorners(to target: UIView) {
+    private func applyCorners(to target: UIView, floors: UKGlassCornerFloors?) {
         if #available(iOS 26.0, *) {
-            target.cornerConfiguration = .corners(radius: .containerConcentric(minimum: DrawerCorners.minimumRadius))
+            if let floors {
+                target.cornerConfiguration = .corners(
+                    topLeftRadius: .containerConcentric(minimum: floors.topLeft),
+                    topRightRadius: .containerConcentric(minimum: floors.topRight),
+                    bottomLeftRadius: .containerConcentric(minimum: floors.bottomLeft),
+                    bottomRightRadius: .containerConcentric(minimum: floors.bottomRight)
+                )
+            } else {
+                target.cornerConfiguration = .corners(
+                    radius: .containerConcentric(minimum: DrawerCorners.minimumRadius)
+                )
+            }
         } else {
             target.layer.cornerRadius = DrawerCorners.legacyRadius
             target.layer.cornerCurve = .continuous
@@ -188,9 +251,13 @@ final class UKDrawerViewController: UIViewController {
             height: 0
         )
         glass.frame = panel.bounds
+        applyCornerFloors(resolved)
         glass.layoutIfNeeded()
         content.frame = glass.contentView.bounds
         layoutContent(resolved)
+        #if DEBUG
+        logDebugCornerRadii(resolved, frame: frame)
+        #endif
         if transition == nil {
             if dragOffset != 0 {
                 applyDrag()
@@ -200,6 +267,38 @@ final class UKDrawerViewController: UIViewController {
             }
         }
     }
+
+    private func applyCornerFloors(_ placement: DrawerPlacement) {
+        let logical = placement.cornerFloors
+        let physical: UKGlassCornerFloors
+        if view.effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            physical = UKGlassCornerFloors(
+                topLeft: logical.topTrailing, topRight: logical.topLeading,
+                bottomLeft: logical.bottomTrailing, bottomRight: logical.bottomLeading
+            )
+        } else {
+            physical = UKGlassCornerFloors(
+                topLeft: logical.topLeading, topRight: logical.topTrailing,
+                bottomLeft: logical.bottomLeading, bottomRight: logical.bottomTrailing
+            )
+        }
+        guard physical != appliedCornerFloors else { return }
+        appliedCornerFloors = physical
+        glass.concentricCornerFloors = physical
+        applyCorners(to: content, floors: physical)
+    }
+
+    #if DEBUG
+    private func logDebugCornerRadii(_ placement: DrawerPlacement, frame: CGRect) {
+        guard ProcessInfo.processInfo.environment["FST_DEBUG_DRAWER_RADII"] == "1" else { return }
+        let radii = glass.debugEffectiveCornerRadii()
+        print(
+            "FST_DRAWER_RADII frame=\(frame) overlay=\(placement.panelPadding) "
+                + "topLeft=\(radii[0]) topRight=\(radii[1]) "
+                + "bottomLeft=\(radii[2]) bottomRight=\(radii[3])"
+        )
+    }
+    #endif
 
     private func layoutContent(_ placement: DrawerPlacement) {
         let inset = DrawerCorners.contentInset
@@ -237,21 +336,7 @@ final class UKDrawerViewController: UIViewController {
         titleLabel.accessibilityTraits = .header
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .default))
-        configuration.baseForegroundColor = BrandUIColors.textSecondary
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12)
-        closeButton.configuration = configuration
-        closeButton.accessibilityLabel = "Close Navigation"
-        closeButton.accessibilityIdentifier = "fst.shell.drawer.close"
-        closeButton.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .touchUpInside)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
-        // A fixed 44 pt target at every size, as SwiftUI's `.frame(width: 44, height: 44)`: a
-        // growing button squeezed the title column at AX5.
-        configuration.contentInsets = .zero
-        closeButton.configuration = configuration
-        closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
         header.axis = .horizontal
         header.alignment = .center
@@ -392,16 +477,9 @@ final class UKDrawerViewController: UIViewController {
         name.addAction(UIAction { [weak self] _ in
             self?.onIntent(.push(.player(accountId: player.accountId, displayName: player.displayName)))
         }, for: .touchUpInside)
-        var configuration = UIButton.Configuration.filled()
-        configuration.title = "Deselect"
-        configuration.baseBackgroundColor = BrandUIColors.statusRed
-        configuration.baseForegroundColor = .white
-        configuration.buttonSize = .large
-        configuration.cornerStyle = .capsule
-        let deselect = UIButton(configuration: configuration)
+        let deselect = UKDrawerPillButton()
         deselect.accessibilityLabel = "Deselect Profile"
         deselect.accessibilityIdentifier = "fst.shell.drawer.deselect-profile"
-        deselect.titleLabel?.adjustsFontForContentSizeCategory = true
         deselect.setContentHuggingPriority(.required, for: .horizontal)
         deselect.addAction(UIAction { [weak self] _ in self?.confirmDeselect(from: deselect) }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [name, deselect])

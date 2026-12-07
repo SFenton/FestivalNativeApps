@@ -327,45 +327,157 @@ enum SongsUITestSupport {
         ShellUITestSupport.tapToolbarItem(
             "fst.songs.filter", overflowLabels: ["Filter", "Filter Songs"], in: app
         )
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(
+                identifier: "fst.songs.filter.form"
+            ).firstMatch.waitForExistence(timeout: 10)
+        )
         XCTAssertTrue(app.buttons["fst.songs.filter.done"].waitForExistence(timeout: 10))
         return filter
     }
 
-    /// Open the Filter sheet and expand its General Item Shop accordion.
-    ///
-    /// The accordion opens by itself only while a Shop category is off; otherwise
-    /// tap its label once so `fst.songs.filter.shop-available` / `shop-unavailable` exist.
+    /// Open the Filter sheet at its root.
     ///
     /// - Parameter app: Fixture app showing Songs with the Item Shop visible.
     @MainActor
     static func openSongsFilter(in app: XCUIApplication) {
         _ = openFilterSheet(in: app)
+    }
+
+    /// Open the Item Shop filter page or disclosure.
+    ///
+    /// - Parameter app: Fixture app showing Songs with the Item Shop visible.
+    @MainActor
+    static func openShopFilter(in app: XCUIApplication) {
+        openSongsFilter(in: app)
+        #if FST_UIKIT_PORT
+        openFilterSubpage(
+            "fst.songs.filter.shop", title: "Item Shop", in: app
+        )
+        #else
+        let group = app.descendants(matching: .any)
+            .matching(identifier: "fst.songs.filter.shop").firstMatch
+        _ = revealFilterOption(group, in: app)
+        if group.value as? String != "Expanded" { group.tap() }
+        #endif
         let unavailable = app.switches["fst.songs.filter.shop-unavailable"]
-        if !unavailable.exists {
-            let group = app.descendants(matching: .any)
-                .matching(identifier: "fst.songs.filter.shop").firstMatch
-            revealFilterOption(group, in: app).tap()
-        }
         _ = revealFilterOption(unavailable, in: app)
+    }
+
+    /// Push a Filter Songs drill-down page from the root.
+    ///
+    /// - Parameters:
+    ///   - id: Root navigation row identifier.
+    ///   - title: Navigation title announced on the pushed page.
+    ///   - app: Foreground Filter Songs sheet.
+    @MainActor
+    static func openFilterSubpage(
+        _ id: String, title: String, in app: XCUIApplication
+    ) {
+        if app.navigationBars[title].exists { return }
+        returnToFilterRoot(in: app)
+        let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        _ = revealFilterOption(row, identifier: id, in: app)
+        if !app.navigationBars[title].exists {
+            row.tap()
+        }
+        XCTAssertTrue(
+            app.navigationBars[title].waitForExistence(timeout: 10),
+            "\(title) sub-page did not push"
+        )
+    }
+
+    /// Return from a Filter Songs sub-page to its sticky-section root.
+    ///
+    /// - Parameter app: Foreground Filter Songs sheet.
+    @MainActor
+    static func returnToFilterRoot(in app: XCUIApplication) {
+        if app.navigationBars["Filter Songs"].exists { return }
+        let back = app.navigationBars.buttons["Filter Songs"].firstMatch
+        let railBack = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "Filter Songs")
+        ).firstMatch
+        if back.exists {
+            back.tap()
+        } else if railBack.exists {
+            railBack.tap()
+        } else {
+            app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(app.navigationBars["Filter Songs"].waitForExistence(timeout: 10))
+    }
+
+    /// Close Filter Songs from either its root or a one-level UIKit sub-page.
+    ///
+    /// - Parameter app: Foreground Filter Songs sheet.
+    @MainActor
+    static func closeFilterSheet(in app: XCUIApplication) {
+        #if FST_UIKIT_PORT
+        returnToFilterRoot(in: app)
+        #endif
+        let close = app.buttons["fst.songs.filter.done"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+    }
+
+    /// Select a Songs instrument in the icon selector, including folded compact mode.
+    ///
+    /// - Parameters:
+    ///   - raw: `Instrument.rawValue`.
+    ///   - app: Foreground Filter Songs root.
+    @MainActor
+    static func selectFilterInstrument(_ raw: String, in app: XCUIApplication) {
+        returnToFilterRoot(in: app)
+        let direct = app.buttons["fst.songs.filter.instrument.\(raw)"]
+        if direct.waitForExistence(timeout: 2) {
+            revealFilterOption(direct, in: app).tap()
+            return
+        }
+        let centre = app.buttons["fst.songs.filter.instrument.centre"]
+        let next = app.buttons["fst.songs.filter.instrument.next"]
+        let labels = [
+            "Solo_Guitar": "Lead", "Solo_Bass": "Bass", "Solo_Drums": "Drums",
+            "Solo_Vocals": "Tap Vocals", "Solo_PeripheralGuitar": "Pro Lead",
+            "Solo_PeripheralBass": "Pro Bass", "Solo_PeripheralVocals": "Karaoke",
+            "Solo_PeripheralCymbals": "Pro Drums + Cymbals",
+            "Solo_PeripheralDrums": "Pro Drums",
+        ]
+        let expected = labels[raw] ?? raw
+        XCTAssertTrue(centre.waitForExistence(timeout: 10), "Compact instrument selector is missing")
+        for _ in 0..<labels.count {
+            if centre.label == expected { break }
+            next.tap()
+        }
+        centre.tap()
     }
 
     /// Scroll the native Filter Form until a score control clears its pinned actions.
     ///
     /// - Parameters:
     ///   - element: Named global switch, chart disclosure or chart switch.
+    ///   - identifier: Known identifier when the control has not yet been rendered.
     ///   - app: Active fixture app with the full-height native Filter Form.
     /// - Returns: A visibly hittable control above the Cancel/Apply footer.
     @MainActor
     static func revealFilterOption(
-        _ element: XCUIElement, in app: XCUIApplication
+        _ element: XCUIElement, identifier: String? = nil, in app: XCUIApplication
     ) -> XCUIElement {
+        #if FST_UIKIT_PORT
+        let subpage = filterSubpage(for: identifier ?? element.identifier)
+        if let subpage, !app.navigationBars[subpage.title].exists {
+            openFilterSubpage(subpage.row, title: subpage.title, in: app)
+        } else if app.navigationBars["Filter Songs"].exists == false, subpage == nil {
+            returnToFilterRoot(in: app)
+        }
+        #endif
         let form = app.descendants(matching: .any).matching(
             identifier: "fst.songs.filter.form"
         ).firstMatch
-        let footer = app.buttons["fst.songs.filter.done"]
+        let sheetNavigation = app.navigationBars.firstMatch
         XCTAssertTrue(
-            form.exists && footer.exists,
-            "Missing Filter Form or pinned actions: "
+            form.exists && sheetNavigation.exists,
+            "Missing Filter Form or sheet navigation: "
                 + "\(app.collectionViews.allElementsBoundByIndex.prefix(4).map(\.identifier))"
         )
         for _ in 0..<12 {
@@ -377,6 +489,30 @@ enum SongsUITestSupport {
             "\(element.identifier) is not reachable above the Filter footer"
         )
         return element
+    }
+
+    /// Resolves a legacy filter option identifier to its new drill-down page.
+    private static func filterSubpage(
+        for identifier: String
+    ) -> (row: String, title: String)? {
+        let roots = [
+            ("year", "Year"), ("duration", "Duration"), ("shop", "Item Shop"),
+            ("double-bass", "Double Bass"), ("season", "Season"),
+            ("percentile", "Percentile"), ("stars", "Stars"), ("intensity", "Intensity"),
+        ]
+        for (id, title) in roots {
+            let root = "fst.songs.filter.\(id)"
+            if identifier == root { continue }
+            if identifier.hasPrefix(root + ".") { return (root, title) }
+        }
+        if identifier.hasPrefix("fst.songs.filter.score.global.") {
+            return ("fst.songs.filter.score.global", "All Enabled Charts")
+        }
+        if identifier.hasPrefix("fst.songs.filter.score.chart.")
+            || identifier.hasPrefix("fst.songs.filter.score.instrument.") {
+            return ("fst.songs.filter.score.individual", "Individual Charts")
+        }
+        return nil
     }
 
     /// Reach a short disclosure or Song row above the native tab with small drags.
@@ -454,7 +590,9 @@ enum SongsUITestSupport {
     /// - Returns: A fully visible, hittable Reset action.
     @MainActor
     static func revealFilterReset(in app: XCUIApplication) -> XCUIElement {
-        revealFilterOption(app.buttons["fst.songs.filter.reset"], in: app)
+        revealFilterOption(
+            app.buttons["fst.songs.filter.reset"], identifier: "fst.songs.filter.reset", in: app
+        )
     }
 
     /// Scroll the sheet's own Form instead of skipping Reset with root gestures.
@@ -473,7 +611,8 @@ enum SongsUITestSupport {
         let reset = app.buttons[identifier]
         let table = app.tables.containing(.button, identifier: identifier)
             .firstMatch
-        let list = table.exists ? table : app.tables.firstMatch.exists
+        let form = app.collectionViews[identifier.replacingOccurrences(of: ".reset", with: ".form")]
+        let list = form.exists ? form : table.exists ? table : app.tables.firstMatch.exists
             ? app.tables.firstMatch : app.collectionViews.containing(
                 .button, identifier: identifier
             ).firstMatch
@@ -516,7 +655,7 @@ enum SongsUITestSupport {
         ).firstMatch
         let footer = app.buttons["fst.songs.sort.done"]
         XCTAssertTrue(form.exists && footer.exists)
-        let header = app.navigationBars["Sort By"]
+        let header = app.navigationBars["Sort Songs"]
         for _ in 0..<8 {
             let bottom = sheetVisibleBottom(in: app)
             let top = header.exists ? header.frame.maxY : form.frame.minY

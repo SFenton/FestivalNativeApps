@@ -7,9 +7,25 @@ enum UKPerfTouchWorkload: String, Codable, Sendable {
     case sustainedDrags = "sustained-drags"
     case deepFlicks = "deep-flicks"
     case deepDrags = "deep-drags"
+    case sheetCycle = "sheet-cycle"
+    case subpageCycle = "subpage-cycle"
+    case toggleCycle = "toggle-cycle"
 
     var isDeep: Bool { self == .deepFlicks || self == .deepDrags }
     var reservesModeledCoast: Bool { self == .deepFlicks }
+    var isTransition: Bool {
+        switch self {
+        case .sheetCycle, .subpageCycle, .toggleCycle: true
+        case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: false
+        }
+    }
+    var transitionWindowsPerAction: Int {
+        switch self {
+        case .sheetCycle, .subpageCycle: 2
+        case .toggleCycle: 1
+        case .flicks, .sustainedDrags, .deepFlicks, .deepDrags: 0
+        }
+    }
 }
 
 /// Finger travel direction in the native page's vertical coordinate space.
@@ -44,6 +60,7 @@ struct UKPerfTouchRangePolicy {
         case .reverse:
             return max(0, offset - minimumOffset)
         }
+
     }
 
     /// Resolves the point range needed for contact plus the expected release travel.
@@ -82,6 +99,34 @@ struct UKPerfTouchRangePolicy {
         direction: UKPerfTouchDirection
     ) -> Double {
         direction == .forward ? minimumOffset : maximumOffset
+    }
+
+    /// Resolves whether one finite range supports contact plus modeled coast travel.
+    ///
+    /// - Parameters:
+    ///   - minimumOffset: Lower adjusted-content bound.
+    ///   - maximumOffset: Upper adjusted-content bound.
+    ///   - requiredTravel: Total modeled contact and coast travel.
+    /// - Returns: Whether the complete bounded range can satisfy the plan.
+    static func supportsDeepPlan(
+        minimumOffset: Double,
+        maximumOffset: Double,
+        requiredTravel: Double
+    ) -> Bool {
+        minimumOffset.isFinite && maximumOffset.isFinite && requiredTravel.isFinite
+            && minimumOffset <= maximumOffset
+            && maximumOffset - minimumOffset + 0.5 >= requiredTravel
+    }
+}
+
+/// Alternation policy for paired controls such as Ascending / Descending.
+enum UKPerfTouchTogglePolicy {
+    /// Selects the unselected member of a paired control.
+    ///
+    /// - Parameter selected: Ordered accessibility-selected states.
+    /// - Returns: The first unselected member, or zero for a generic control.
+    static func nextIndex(selected: [Bool]) -> Int {
+        selected.firstIndex(of: false) ?? 0
     }
 }
 
@@ -302,6 +347,102 @@ struct UKPerfTouchScrollSettlePolicy {
     }
 }
 
+/// The bounded readiness contract for a perf target after presentation or navigation.
+struct UKPerfTouchReadinessPolicy {
+    static let timeout: TimeInterval = 45
+    static let requiredStablePasses = 2
+    static let requiredNonScrollableStablePasses = 6
+
+    enum Stage: Int, Sendable {
+        case presentation = 1
+        case target
+        case topmost
+        case layout
+        case content
+        case range
+        case stable
+
+        var name: String {
+            switch self {
+            case .presentation: "presentation"
+            case .target: "target"
+            case .topmost: "topmost"
+            case .layout: "layout"
+            case .content: "content"
+            case .range: "range"
+            case .stable: "stable"
+            }
+        }
+    }
+
+    struct State: Equatable, Sendable {
+        let presentationComplete: Bool
+        let targetInWindow: Bool
+        let targetIsTopmost: Bool
+        let targetLaidOut: Bool
+        let firstContentPresent: Bool
+        let scrollable: Bool
+    }
+
+    enum Decision: Equatable, Sendable {
+        case waiting(Stage)
+        case ready(scrollable: Bool)
+    }
+
+    private let allowsNonScrollable: Bool
+    private var stablePasses = 0
+
+    init(allowsNonScrollable: Bool) {
+        self.allowsNonScrollable = allowsNonScrollable
+    }
+
+    /// Advances the readiness contract by one layout/display pass.
+    ///
+    /// - Parameter state: The latest target observations on the main thread.
+    /// - Returns: The named blocking stage or a stable ready result.
+    mutating func observe(_ state: State) -> Decision {
+        let blockingStage: Stage?
+        if !state.presentationComplete {
+            blockingStage = .presentation
+        } else if !state.targetInWindow {
+            blockingStage = .target
+        } else if !state.targetIsTopmost {
+            blockingStage = .topmost
+        } else if !state.targetLaidOut {
+            blockingStage = .layout
+        } else if !state.firstContentPresent {
+            blockingStage = .content
+        } else if !state.scrollable && !allowsNonScrollable {
+            blockingStage = .range
+        } else {
+            blockingStage = nil
+        }
+
+        if let blockingStage {
+            stablePasses = 0
+            return .waiting(blockingStage)
+        }
+        stablePasses += 1
+        let requiredPasses = state.scrollable
+            ? Self.requiredStablePasses
+            : Self.requiredNonScrollableStablePasses
+        guard stablePasses >= requiredPasses else {
+            return .waiting(.stable)
+        }
+        return .ready(scrollable: state.scrollable)
+    }
+
+    /// Reports whether a readiness wait has exceeded its bounded deadline.
+    ///
+    /// - Parameters:
+    ///   - startedAt: Monotonic start time.
+    ///   - now: Current monotonic time.
+    /// - Returns: `true` only when the fixed timeout has elapsed.
+    static func timedOut(startedAt: TimeInterval, now: TimeInterval) -> Bool {
+        now >= startedAt + timeout
+    }
+}
+
 /// Velocity progression over the moving portion of a synthetic touch.
 enum UKPerfTouchVelocityProfile: String, Codable, Sendable {
     case constant
@@ -425,6 +566,9 @@ struct UKPerfTouchPlan: Sendable {
     let workload: UKPerfTouchWorkload
     let dwellDuration: TimeInterval
     let gestures: [UKPerfTouchGesture]
+    let actionCount: Int
+    let settleDuration: TimeInterval
+    let control: String?
 
     /// Decodes the harness's JSON plan from a base64 argument or app-container file.
     ///
@@ -440,28 +584,65 @@ struct UKPerfTouchPlan: Sendable {
                 .init(codingPath: [CodingKeys.dwellDuration], debugDescription: "Dwell must be 0-300 ms.")
             )
         }
-        guard (1...20).contains(raw.gestures.count) else {
+        if raw.workload.isTransition {
+            guard (raw.gestures ?? []).isEmpty, (1...100).contains(raw.actionCount ?? 0) else {
+                throw DecodingError.dataCorrupted(
+                    .init(
+                        codingPath: [CodingKeys.gestures],
+                        debugDescription: "Expected 1-100 transition actions and no gestures."
+                    )
+                )
+            }
+            let settle = raw.settleDuration ?? 0.35
+            guard (0...1.5).contains(settle), settle.isFinite else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [CodingKeys.settleDuration], debugDescription: "Settle must be 0-1.5 seconds.")
+                )
+            }
+            guard raw.workload != .toggleCycle || raw.control?.isEmpty == false else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: [CodingKeys.control], debugDescription: "toggle-cycle needs a control identifier.")
+                )
+            }
+            return Self(
+                workload: raw.workload,
+                dwellDuration: 0,
+                gestures: [],
+                actionCount: raw.actionCount ?? 0,
+                settleDuration: settle,
+                control: raw.control
+            )
+        }
+        guard (1...20).contains(raw.gestures?.count ?? 0) else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [CodingKeys.gestures], debugDescription: "Expected 1-20 gestures.")
             )
         }
-        let gestures = try raw.gestures.map { try $0.validated() }
+        let gestures = try (raw.gestures ?? []).map { try $0.validated() }
         return Self(
             workload: raw.workload,
             dwellDuration: raw.dwellDuration ?? 0,
-            gestures: gestures
+            gestures: gestures,
+            actionCount: 0,
+            settleDuration: 0,
+            control: nil
         )
     }
 
     private enum CodingKeys: String, CodingKey {
         case gestures
         case dwellDuration = "dwell_duration"
+        case settleDuration = "settle_duration"
+        case control
     }
 
     private struct RawPlan: Decodable {
         let workload: UKPerfTouchWorkload
         let dwellDuration: Double?
-        let gestures: [RawGesture]
+        let gestures: [RawGesture]?
+        let actionCount: Int?
+        let settleDuration: Double?
+        let control: String?
     }
 
     private struct RawGesture: Decodable {
@@ -489,7 +670,7 @@ struct UKPerfTouchPlan: Sendable {
                   (0...1).contains(pressDuration),
                   (0...0.25).contains(holdDuration),
                   (0...0.75).contains(gapAfter ?? 0),
-                  (0.05...0.95).contains(horizontalFraction ?? 0.72),
+                  (0.01...0.99).contains(horizontalFraction ?? 0.72),
                   duration.map({ (0.1...10).contains($0) }) ?? true
             else {
                 throw DecodingError.dataCorrupted(

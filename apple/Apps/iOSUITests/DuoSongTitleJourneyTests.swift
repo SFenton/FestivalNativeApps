@@ -98,10 +98,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertEqual(bandSize.label, "Band size: Duos")
             XCTAssertTrue(notifications.exists && notifications.isHittable, "Notifications left the rail")
             XCTAssertTrue(profile.exists && profile.isHittable, "Profile left the rail")
-            XCTAssertTrue(more.exists && more.isHittable)
+            XCTAssertFalse(more.exists, "A single Band Size tool must render directly, not in More")
             XCTAssertLessThan(notifications.frame.midY, profile.frame.midY)
             XCTAssertLessThan(profile.frame.midY, bandSize.frame.midY)
-            XCTAssertLessThan(bandSize.frame.midY, more.frame.midY)
 
             // The system may report the artwork's bounds instead of the full rail hit region.
             bandSize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

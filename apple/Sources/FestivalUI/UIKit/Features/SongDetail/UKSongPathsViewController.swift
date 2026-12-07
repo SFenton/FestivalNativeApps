@@ -100,7 +100,7 @@ private final class UKPathImageScrollView: UIScrollView {
         addSubview(imageView)
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
-        alwaysBounceVertical = true
+        ukScrollsOnlyWhenOverflowing()
         accessibilityIdentifier = "fst.paths.image-viewport"
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
     }
@@ -451,7 +451,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             return container(freshness: payload.publicationId, content: scroll)
         case let .text(payload):
             let scroll = UKControlScrollView()
-            scroll.alwaysBounceVertical = true
+            scroll.ukScrollsOnlyWhenOverflowing()
             let stack = UIStackView()
             stack.axis = .vertical
             stack.spacing = 8
@@ -492,6 +492,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private func installPullDown(_ scroll: UIScrollView) {
         guard coverage == .fullScreen else { return }
         pullDowns.append(UKPullDownToDismiss(scrollView: scroll) { [weak self] in self?.dismiss(animated: true) })
+        scroll.ukScrollsOnlyWhenOverflowing(keepsPullGesture: true)
     }
 
     private func caption(_ text: String) -> UILabel {

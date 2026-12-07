@@ -188,8 +188,9 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
 /// the bottom edge above the scrolling rows.
 ///
 /// Rows use ``UKLeaderboardRowCell`` or a small chunk of compact solo scores, laid out in `columns` columns
-/// (row-major pairs in wide landscape, pattern `wide-columns`), each column one group
-/// card (leaderboard-row R10). Headers scroll with the rows.
+/// (row-major pairs in wide landscape, pattern `wide-columns`). One column keeps its
+/// group card; two columns draw every paired row as its own card (leaderboard-row R10).
+/// Headers scroll with the rows.
 @MainActor
 final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource {
     private static let headReuseIdentifierCapacity = 12
@@ -258,6 +259,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             updateMaterialProbe()
         }
     }
+    private var rowsAreCards: Bool { separateCards || columns > 1 }
     /// Space between groups in the rows section, not between parts of a grouped card.
     var rowSpacing: CGFloat = 0 {
         didSet { collectionView.collectionViewLayout.invalidateLayout() }
@@ -303,7 +305,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.showsVerticalScrollIndicator = true
-        collectionView.alwaysBounceVertical = true
+        collectionView.ukScrollsOnlyWhenOverflowing()
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.register(UKLeaderboardRowCell.self, forCellWithReuseIdentifier: UKLeaderboardRowCell.reuseIdentifier)
         headReuseIdentifiers.allIdentifiers.forEach {
@@ -393,10 +395,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
                     let index = rowIndex[item.id] ?? 0
                     cell.configure(
                         row,
-                        segment: separateCards
+                        segment: rowsAreCards
                             ? FestivalGroupSegment(isFirst: true, isLast: true)
                             : .position(index: index, count: rowOrder.count, columns: columns),
-                        grouped: !separateCards
+                        grouped: !rowsAreCards
                     )
                 }
                 return cell
@@ -542,8 +544,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         }
         let section = NSCollectionLayoutSection(group: group)
         section.contentInsets = isRows ? rowsInsets : (index == 2 ? tailInsets : headInsets)
-        section.interGroupSpacing = isRows ? rowSpacing : 0
-        if isRows && !separateCards {
+        section.interGroupSpacing = isRows
+            ? (rowsAreCards && columns > 1 ? UKLeaderboardMetrics.rowGap : rowSpacing)
+            : 0
+        if isRows && !rowsAreCards {
             section.decorationItems = [
                 .background(elementKind: UKBoardMaterialDecorationView.reuseIdentifier)
             ]
@@ -845,12 +849,12 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
             UKFadeIn.fadeIn(cell, staggerIndex: 0)
         }
-        if !separateCards { materialDecorations().forEach { $0.fadeInSurfaces() } }
+        if !rowsAreCards { materialDecorations().forEach { $0.fadeInSurfaces() } }
     }
 
     /// The final card spans of the rows section, empty for separate-card boards.
     func materialColumns() -> [UKBoardMaterialColumn] {
-        guard !separateCards, !rowOrder.isEmpty else { return [] }
+        guard !rowsAreCards, !rowOrder.isEmpty else { return [] }
         return UKBoardMaterialPolicy.columns(
             rowCount: rowOrder.count, columns: columns
         ).compactMap { range in

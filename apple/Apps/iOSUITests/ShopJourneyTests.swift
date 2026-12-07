@@ -599,7 +599,7 @@ final class ShopJourneyTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = SongsUITestSupport.fixtureApp()
-        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:8765"
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launch()
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: 15))
         SongsUITestSupport.openItemShop(in: app)
@@ -613,6 +613,9 @@ final class ShopJourneyTests: XCTestCase {
         let reset = app.buttons["fst.shop.filter.reset"]
         XCTAssertTrue(reset.waitForExistence(timeout: 10))
         reset.tap()
+        app.buttons["fst.shop.filter.done"].tap()
+        assertFloatingShopTool(filter, selected: false)
+        filter.tap()
         let new = app.switches["fst.shop.filter.new"]
         let available = app.switches["fst.shop.filter.available"]
         let leaving = app.switches["fst.shop.filter.leavingTomorrow"]
@@ -630,6 +633,7 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertFalse(orbit.exists, "Leaving Tomorrow switched off left its offer visible")
         XCTAssertEqual(filter.value as? String, "Hiding Leaving Tomorrow")
+        assertFloatingShopTool(filter, selected: true)
 
         filter.tap()
         XCTAssertTrue(leaving.waitForExistence(timeout: 10))
@@ -664,6 +668,7 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertTrue(orbit.exists)
         XCTAssertEqual(filter.value as? String, "No filters")
+        assertFloatingShopTool(filter, selected: false)
     }
 
     /// Issue #379: the Shop's Sort sheet offers Songs' Title, Artist, Year and Duration
@@ -675,7 +680,7 @@ final class ShopJourneyTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = SongsUITestSupport.fixtureApp()
-        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:8765"
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
         app.launch()
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: 15))
         SongsUITestSupport.openItemShop(in: app)
@@ -691,16 +696,40 @@ final class ShopJourneyTests: XCTestCase {
             "fst.shop.sort.reset", cancelId: "fst.shop.sort.done", sheetName: "Shop Sort", in: app
         )
         reset.tap()
+        app.buttons["fst.shop.sort.done"].tap()
+        assertFloatingShopTool(sort, selected: false)
+        sort.tap()
         let modes = app.buttons.matching(identifier: "fst.shop.sort.mode")
         let labels = modes.allElementsBoundByIndex.map(\.label)
         XCTAssertEqual(labels, ["Title", "Artist", "Year", "Duration"])
-        try app.performAccessibilityAudit(for: .all)
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "shop-sort-audit-hierarchy"
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let auditType = issue.auditType == .elementDetection
+                ? "elementDetection (\(issue.auditType))"
+                : "\(issue.auditType)"
+            let report = (
+                "SHOP_SORT_AUDIT auditType=\(auditType) "
+                    + "compact=\(issue.compactDescription) "
+                    + "detailed=\(issue.detailedDescription) "
+                    + "element=\(issue.element?.debugDescription ?? "nil")"
+            )
+            print(report)
+            let diagnostic = XCTAttachment(string: report + "\n\nHierarchy:\n" + app.debugDescription)
+            diagnostic.name = "shop-sort-audit-issue"
+            diagnostic.lifetime = .keepAlways
+            self.add(diagnostic)
+            return false
+        }
         app.buttons["fst.shop.sort.direction.descending"].tap()
         SongsUITestSupport.record(app, name: "shop-sort-sheet-title-descending")
         app.buttons["fst.shop.sort.done"].tap()
 
         XCTAssertTrue(pulse.waitForExistence(timeout: 10))
         XCTAssertEqual(sort.value as? String, "Title, descending")
+        assertFloatingShopTool(sort, selected: true)
         XCTAssertLessThan(pulse.frame.minY, orbit.frame.minY, "Title Z–A left Orbit first")
 
         app.terminate()
@@ -718,7 +747,19 @@ final class ShopJourneyTests: XCTestCase {
         app.buttons["fst.shop.sort.done"].tap()
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
         XCTAssertEqual(sort.value as? String, "Title, ascending")
+        assertFloatingShopTool(sort, selected: false)
         XCTAssertLessThan(orbit.frame.minY, pulse.frame.minY, "Reset left Title Z–A")
+    }
+
+    /// App-drawn phone tools expose selection directly; system bar items speak their value.
+    @MainActor
+    private func assertFloatingShopTool(_ tool: XCUIElement, selected: Bool) {
+        let isDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+        if UIDevice.current.userInterfaceIdiom == .phone && !isDuo {
+            XCTAssertEqual(tool.isSelected, selected, "\(tool.identifier) selected state")
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 43.5)
+            XCTAssertGreaterThanOrEqual(tool.frame.height, 43.5)
+        }
     }
 
     /// PWA parity (gap #17): compact two-line rows with the bag before the chevron,

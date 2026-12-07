@@ -530,6 +530,70 @@ final class SuggestionsJourneyTests: XCTestCase {
         try assertSuggestionsIncrementalLoadWhenMixIsLargeEnough(in: app, largeCatalogue: largeCatalogue)
     }
 
+    /// Appending after a sheet closes preserves the first card's row identities and reading
+    /// order, and fast scrolling reaches categories beyond the initial batch.
+    @MainActor
+    func testFastContinuationPreservesFirstCardAcrossFilterSheet() throws {
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"])
+        let url = try XCTUnwrap(URLComponents(string: origin))
+        XCTAssertEqual(url.scheme, "http")
+        XCTAssertEqual(url.host, "127.0.0.1")
+        XCTAssertNotNil(url.port)
+
+        let app = fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = origin
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-suggestions-dense:Dense Suggestions"
+        app.launchArguments += ["-fst.suggestions.filter", ""]
+        app.launch()
+        defer { app.terminate() }
+
+        let list = awaitSuggestionsSettled(in: app)
+        XCTAssertEqual(list.identifier, "fst.suggestions.list")
+        let categoryQuery = list.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.category."))
+        let first = categoryQuery.firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let firstID = first.identifier
+        let firstCard = list.descendants(matching: .any).matching(identifier: firstID).firstMatch
+        let initialRows = try FestivalApp.snapshotNodes(in: firstCard) {
+            $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.")
+        }
+        XCTAssertFalse(initialRows.isEmpty)
+        let initialIDs = initialRows.map(\.identifier)
+        let initialLabels = initialRows.map(\.label)
+        XCTAssertTrue(initialRows.allSatisfy { !$0.label.isEmpty && $0.frame.height >= 44 && $0.frame.width >= 44 })
+        XCTAssertEqual(initialRows.map(\.frame.minY), initialRows.map(\.frame.minY).sorted())
+
+        _ = openFilter(in: app)
+        let done = app.buttons["fst.suggestions.filter.done"]
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 10))
+
+        var seen = Set<String>()
+        for _ in 0..<14 {
+            let categories = try FestivalApp.snapshotNodes(in: list) {
+                $0.identifier.hasPrefix("fst.suggestions.category.")
+            }
+            seen.formUnion(categories.map(\.identifier))
+            if app.buttons["fst.suggestions.start-new-mix"].exists { break }
+            list.swipeUp(velocity: .fast)
+        }
+        XCTAssertGreaterThan(seen.count, 10, "Fast scrolling did not reach a continuation batch after the sheet")
+
+        for _ in 0..<18 where !firstCard.isHittable {
+            list.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(firstCard.isHittable, "The original first card did not return")
+        let returnedRows = try FestivalApp.snapshotNodes(in: firstCard) {
+            $0.elementType == .button && $0.identifier.hasPrefix("fst.suggestions.row.")
+        }
+        XCTAssertEqual(returnedRows.map(\.identifier), initialIDs)
+        XCTAssertEqual(returnedRows.map(\.label), initialLabels)
+        XCTAssertEqual(returnedRows.map(\.frame.minY), returnedRows.map(\.frame.minY).sorted())
+        record(app, name: "suggestions-fast-continuation-return")
+    }
+
     #if FST_UIKIT_PORT
     /// A recycled song beyond the first compact batch remains a named, full-height button opening the song it displays.
     @MainActor

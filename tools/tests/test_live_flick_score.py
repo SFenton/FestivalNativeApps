@@ -759,6 +759,153 @@ class LiveFlickScoreTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_transition_workload_gates_pooled_action_windows_and_display_rate(self):
+        self.directory.joinpath("gestures.json").write_text(json.dumps({
+            "version": 2,
+            "page": "songs-filter-sub",
+            "gestures": [],
+        }))
+        transitions = []
+        rows = []
+        swap_id = 1
+        for index in range(1, 11):
+            start = index * 500_000_000
+            end = start + 400_000_000
+            transitions.append({"index": index, "start_ns": start, "end_ns": end})
+            for frame in range(46):
+                presented = start + 1_000_000 + frame * 8_000_000
+                rows.append((presented - 1, 1, swap_id, 1, 0, None))
+                swap_id += 1
+        self.directory.joinpath("page-markers.json").write_text(json.dumps({
+            "version": 5,
+            "contacts": [],
+            "coasts": [],
+            "transitions": transitions,
+        }))
+        self.directory.joinpath("perf-conditions.json").write_text(json.dumps([
+            {
+                "thermal": 0,
+                "low_power": False,
+                "maximum_frames_per_second": 120,
+                "duo_pose": "standard",
+            }
+            for _ in transitions
+        ]))
+        self.directory.joinpath("live-markers.json").write_text("[]")
+        self.directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
+            ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
+            rows,
+        ))
+
+        report = score(self.directory)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["transition"]["interval_count"], 450)
+        self.assertEqual(report["transition"]["p99_ns"], 8_000_000)
+
+        conditions = json.loads(
+            self.directory.joinpath("perf-conditions.json").read_text()
+        )
+        for condition in conditions:
+            condition["maximum_frames_per_second"] = 60
+        self.directory.joinpath("perf-conditions.json").write_text(
+            json.dumps(conditions)
+        )
+        report = score(self.directory)
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertIn("display-not-promotion", report["issues"])
+
+    def test_transition_grading_excludes_idle_gap_between_visual_windows(self):
+        self.directory.joinpath("gestures.json").write_text(json.dumps({
+            "version": 2,
+            "page": "songs-sort",
+            "gestures": [],
+        }))
+        transitions = [
+            {"index": 1, "start_ns": 1_000_000_000, "end_ns": 2_800_000_000},
+            {"index": 2, "start_ns": 2_900_000_000, "end_ns": 4_700_000_000},
+        ]
+        rows = []
+        swap_id = 1
+        for start, end in (
+            (transitions[0]["start_ns"], transitions[0]["end_ns"]),
+            (transitions[1]["start_ns"], transitions[1]["end_ns"]),
+        ):
+            presented = start + 150_000_000
+            for _ in range(176):
+                rows.append((presented - 1, 1, swap_id, 1, 0, None))
+                swap_id += 1
+                presented += 8_000_000
+        rows.append((2_850_000_000 - 1, 1, swap_id, 1, 0, None))
+        rows.append((2_891_666_666 - 1, 1, swap_id + 1, 1, 0, None))
+        self.directory.joinpath("page-markers.json").write_text(json.dumps({
+            "version": 5,
+            "contacts": [],
+            "coasts": [],
+            "transitions": transitions,
+        }))
+        self.directory.joinpath("perf-conditions.json").write_text(json.dumps([
+            {
+                "thermal": 0,
+                "low_power": False,
+                "maximum_frames_per_second": 120,
+                "duo_pose": "standard",
+            }
+            for _ in transitions
+        ]))
+        self.directory.joinpath("live-markers.json").write_text("[]")
+        self.directory.joinpath("coreanimation-lifetime-interval.xml").write_text(table(
+            ("start", "duration", "swap-id", "render-duration", "hitch-duration", "type-label"),
+            rows,
+        ))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["transition"]["interval_count"], 350)
+        self.assertEqual(report["transition"]["max_ns"], 8_000_000)
+        self.assertNotIn("window-edge-frame-gap", report["issues"])
+
+    def test_missing_gesture_contact_has_an_explicit_inconclusive_reason(self):
+        self.directory.joinpath("gestures.json").write_text(json.dumps({
+            "version": 2,
+            "page": "songs-filter-sub",
+            "gestures": [{
+                "index": 1,
+                "direction": "forward",
+                "start_mach": 100,
+                "end_mach": 200,
+                "moved": True,
+            }],
+        }))
+        self.directory.joinpath("page-markers.json").write_text(json.dumps({
+            "version": 4,
+            "contacts": [],
+            "coasts": [],
+            "boundaries": [],
+            "resets": [],
+            "reset_wait_timeouts": [],
+            "range_primes": [],
+            "missing_contact_gestures": [1],
+        }))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["issues"], ["gesture-produced-no-drag:1"])
+        self.assertEqual(report["missing_contact_gestures"], [1])
+
+    def test_legacy_gesture_conditions_remain_rescorable(self):
+        write_capture(self.directory)
+        self.directory.joinpath("perf-conditions.json").write_text(json.dumps([
+            {"thermal": 0, "low_power": False},
+            {"thermal": 0, "low_power": False},
+        ]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertNotIn("cadence_target_hz", report)
+
     def test_lone_stalls_span_classifies_app_late_without_ramp_override(self):
         write_capture(
             self.directory,
@@ -1749,7 +1896,7 @@ class LiveFlickScoreTests(unittest.TestCase):
                     f"`{classification}`", markdown.read_text()
                 )
 
-    def test_real_boundary_gap_scores_as_a_no_coast_sample(self):
+    def test_real_boundary_gap_reports_an_explicit_no_drag(self):
         fixture = Path(__file__).parent / "fixtures" / (
             "h3-base-songs-1-page-markers.json"
         )
@@ -1813,36 +1960,14 @@ class LiveFlickScoreTests(unittest.TestCase):
         report = score(self.directory)
 
         self.assertEqual(report["status"], "inconclusive")
-        self.assertEqual(
-            report["pooled"]["contact"]["measurement_status"],
-            "inconclusive",
-        )
-        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["issues"], ["gesture-produced-no-drag:2"])
+        self.assertEqual(report["missing_contact_gestures"], [2])
         self.assertEqual(report["gesture_count"], 3)
-        self.assertEqual(
-            report["gestures"][1]["coast_status"],
-            "no-coast",
-        )
-        self.assertGreater(
-            report["gestures"][1]["windows"]["contact"]["interval_count"],
-            0,
-        )
-        self.assertEqual(
-            report["gestures"][1]["windows"]["fast-coast"]["interval_count"],
-            0,
-        )
-        self.assertEqual(
-            report["gestures"][1]["windows"]["fast-coast"]["measurement_status"],
-            "not-applicable",
-        )
         save_flick_markdown(
             self.directory / "report.md",
             {"cadence": report},
         )
-        self.assertIn(
-            "| 2 | no-coast | fast-coast | not-applicable |",
-            (self.directory / "report.md").read_text(),
-        )
+        self.assertIn("gesture-produced-no-drag:2", (self.directory / "report.md").read_text())
 
     def test_one_nanosecond_raw_miss_and_event_counts_are_preserved(self):
         write_capture(self.directory, late=True)
@@ -2030,6 +2155,98 @@ class LiveFlickScoreTests(unittest.TestCase):
             rendered,
         )
 
+    def test_initial_zero_travel_after_no_op_reset_is_counted_warmup(self):
+        write_capture(self.directory, resets=(1,))
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        document["resets"][0].update({
+            "from_offset_pt": -70,
+            "to_offset_pt": -70,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["excluded_warmup_count"], 1)
+        self.assertEqual(report["excluded_warmup_gestures"], [1])
+        self.assertEqual(report["gestures"][0]["issues"], [])
+        self.assertEqual(
+            report["gestures"][0]["exclusion"],
+            "pre-ready-zero-travel-warmup",
+        )
+        self.assertEqual(report["pooled"]["contact"]["interval_count"], 355)
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn(
+            "Excluded pre-readiness warm-up: `1` (gestures=[1])",
+            markdown.read_text(),
+        )
+
+    def test_warmup_exclusion_does_not_relax_contact_sample_gate(self):
+        write_capture(self.directory, gesture_count=1, resets=(1,))
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        document["resets"][0].update({
+            "from_offset_pt": -70,
+            "to_offset_pt": -70,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["pooled"]["contact"]["interval_count"], 0)
+        self.assertEqual(report["excluded_warmup_count"], 1)
+
+    def test_zero_travel_without_the_no_op_reset_remains_inconclusive(self):
+        write_capture(self.directory)
+        document = json.loads(
+            self.directory.joinpath("page-markers.json").read_text()
+        )
+        document["contacts"][0].update({
+            "completed": False,
+            "travel": 0,
+        })
+        document["coasts"][0].update({
+            "completed": False,
+            "direction": 0,
+            "travel": 0,
+        })
+        self.directory.joinpath("page-markers.json").write_text(
+            json.dumps(document)
+        )
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["issues"], ["gesture-produced-no-drag:1"])
+        self.assertEqual(report["missing_contact_gestures"], [1])
+
     def test_driver_reset_timeout_is_report_only_and_attributed_per_gesture(self):
         write_capture(self.directory, reset_wait_timeouts=(2,))
 
@@ -2054,6 +2271,92 @@ class LiveFlickScoreTests(unittest.TestCase):
             "| 2 | `PerfDriverResetWaitTimeout` | -6.000 | 2001 | - | - | 1 |",
             markdown.read_text(),
         )
+
+    def test_driver_readiness_timeout_is_named_and_does_not_grade(self):
+        self.directory.joinpath("capture-metadata.json").write_text(json.dumps({
+            "surface": "songs-filter-sub:year",
+        }))
+        self.directory.joinpath("perf-readiness.json").write_text(json.dumps([{
+            "time_ns": 45_000_000_000,
+            "kind": "readiness-timeout",
+            "page": 29,
+            "stage": "content",
+            "waited_ms": 45_000,
+        }]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "inconclusive")
+        self.assertEqual(report["page"], "songs-filter-sub")
+        self.assertEqual(report["driver_failure"], "readiness-timeout")
+        self.assertEqual(report["readiness"]["stage"], "content")
+        self.assertEqual(report["issues"], [
+            "driver-readiness-timeout:content",
+        ])
+
+    def test_driver_sheet_fit_is_not_applicable_and_does_not_grade(self):
+        self.directory.joinpath("capture-metadata.json").write_text(json.dumps({
+            "surface": "songs-filter",
+        }))
+        self.directory.joinpath("perf-readiness.json").write_text(json.dumps([{
+            "time_ns": 1_500_000_000,
+            "kind": "readiness-satisfied",
+            "page": 26,
+            "waited_ms": 300,
+            "scrollable": False,
+        }, {
+            "time_ns": 1_501_000_000,
+            "kind": "not-applicable",
+            "page": 26,
+            "reason": "sheet-fits-no-scroll-range",
+            "guidance": "measure-at-ax3-and-gate-transitions-at-default-size",
+        }]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "not-applicable")
+        self.assertEqual(report["page"], "songs-filter")
+        self.assertEqual(report["issues"], ["sheet-fits-no-scroll-range"])
+        self.assertEqual(
+            report["guidance"],
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+        )
+        self.assertEqual(report["pooled"], {})
+        markdown = self.directory / "report.md"
+        save_flick_markdown(markdown, {"cadence": report})
+        self.assertIn("sheet-fits-no-scroll-range", markdown.read_text())
+        self.assertIn(
+            "measure-at-ax3-and-gate-transitions-at-default-size",
+            markdown.read_text(),
+        )
+
+    def test_short_deep_flick_range_is_not_applicable_before_touch(self):
+        self.directory.joinpath("capture-metadata.json").write_text(json.dumps({
+            "surface": "songs-filter-sub:score.individual",
+        }))
+        self.directory.joinpath("perf-readiness.json").write_text(json.dumps([{
+            "time_ns": 1_500_000_000,
+            "kind": "readiness-satisfied",
+            "page": 29,
+            "waited_ms": 300,
+            "scrollable": True,
+        }, {
+            "time_ns": 1_501_000_000,
+            "kind": "not-applicable",
+            "page": 29,
+            "reason": "deep-flicks-range-insufficient",
+            "guidance": "use-sized-scroll-plan-or-transition-workload",
+        }]))
+
+        report = score(self.directory)
+
+        self.assertEqual(report["status"], "not-applicable")
+        self.assertEqual(report["issues"], ["deep-flicks-range-insufficient"])
+        self.assertEqual(
+            report["guidance"],
+            "use-sized-scroll-plan-or-transition-workload",
+        )
+        self.assertEqual(report["gesture_count"], 0)
 
     def test_driver_range_prime_is_report_only_and_rendered_per_plan(self):
         write_capture(self.directory, range_prime=True)
