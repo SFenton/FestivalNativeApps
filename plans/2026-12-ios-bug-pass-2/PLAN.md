@@ -159,11 +159,11 @@ Every owner bullet maps to exactly one item ID.
 | S1 Scroll/tab-bar policy | running | pending | pending | |
 | S2 Account chrome/badge | running | pending | pending | |
 | S3 Nav ownership/headers/background | running | pending | pending | |
-| S4 Settings layout | running | pending | pending | |
+| S4 Settings layout | done ([S4](research/S4.md)) | running | pending | |
 | S5 Headings/fades | done ([S5](research/S5.md)) | running | pending | |
-| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | pending | pending | |
+| S6 Page tools/rail/glass | done ([S6](research/S6.md)) | running | pending | |
 | S7 Suggestions loading | done ([S7](research/S7.md)) | running | pending | |
-| S8 Band pages | running | pending | pending | |
+| S8 Band pages | done ([S8](research/S8.md)) | running | pending | |
 
 ## 4. Answers and decisions
 
@@ -174,8 +174,12 @@ Every owner bullet maps to exactly one item ID.
 - **S6:** the pager stays page-owned board chrome and is placed on the Duo Search row by `BottomSearchFieldPlacement` (no shell "pager" tool kind). `UKPageToolAppearance` is the single glass owner for pager, Songs/Shop/Suggestions tools. Glass on the pager is an owner-approved variant of surface-materials R1/R2. One `ContentColumnInsets`/`UKContentColumnProviding` guide aligns bottom rows to cards (shared with S4).
 - **S7:** accepted as written (2-batch look-ahead, runway 6/10 viewports, chain budget 6, `.boundary` trigger, zero-yield cap 10, shared `UKLoadMoreFooter` under load-transition R17 with 150/400/500 ms timings).
 - **Waves:** S7 and S5 implement first (independent). S2 rebases on S5 (both touch `UKNotifications.swift`). S6 waits for S4's rail-inset design (shared content-column guide).
+- **S4:** accepted as written. `UKSectionStack` becomes the only writer of horizontal page `additionalSafeAreaInsets` (per pane, every page in each nav, pure `UKPageSafeAreaPolicy`); untitled topic sections drop the subtitle, with a `note:` for guidance that differs from the list row; `settleWrappedText(in:)` replaces the one-pass remeasure; repo-owned `hinge:` driver step. S6 consumes the corrected safe area and must not write horizontal insets.
+- **S8:** accepted as written. Band Detail adopts the Profile `.readablePair` grid through a shared `UKProfilePageBody`; supersedes the #555 decision; band pages stay in their owning tab (not re-homed to Songs).
+- **Waves (revised):** S4, S6 and S8 implement in parallel with S5/S7. Merge order S5 → S7 → S4 → S6 → S8; later merges rebase on earlier ones. S6 leaves `UKSuggestionsViewController` continuation/footer code to S7 and chrome placement files to S2/S3 except where its spec names them.
 
 ## 5. Log
 
 - 2026-12-07 — Plan written; research wave launched.
 - 2026-12-07 — Baseline gates on `9e6e14170`: `pattern_guard` 0 errors, `check_docs` 0 errors. The web source was missing on this host; shallow-cloned `SFenton/FortniteFestivalLeaderboardScraper` master (read-only) at the documented path `~/repos/FortniteFestivalLeaderboardScraper`.
+- 2026-12-07 — S5, S6, S7, S8, S4 research landed; S5/S7 implementation started, then S4/S6/S8.
