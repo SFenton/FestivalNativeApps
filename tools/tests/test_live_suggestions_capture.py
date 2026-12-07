@@ -154,6 +154,14 @@ class ReportTests(unittest.TestCase):
                         for gesture in plan["gestures"]
                     )
                 )
+                self.assertTrue(
+                    all(
+                        (gesture["start_y"], gesture["end_y"]) in {
+                            (0.8, 0.25), (0.25, 0.8)
+                        }
+                        for gesture in plan["gestures"]
+                    )
+                )
 
     def test_notifications_deep_flicks_keep_contact_sample_margin(self):
         plan = capture.validated_gesture_plan(

@@ -1204,7 +1204,7 @@ def validated_gesture_plan(
             speed = velocity
         require(math.isfinite(speed) and 250 <= speed <= 10_000,
                 "Native gesture velocity must be 250-10000 points/second.")
-        if workload == "deep-flicks":
+        if workload == "deep-flicks" or canonical_page(page) in SHEET_PAGE_NAMES:
             forward_start_y = deep_flick_profile["start_y"]
             forward_end_y = deep_flick_profile["end_y"]
         elif deep:
