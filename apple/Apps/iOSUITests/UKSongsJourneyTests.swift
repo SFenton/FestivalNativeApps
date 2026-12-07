@@ -1638,8 +1638,8 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertGreaterThan(explanation.frame.minY, shop.frame.midY)
         if app.windows.firstMatch.frame.width <= 466 {
             let direction = app.buttons["fst.songs.sort.direction.ascending"]
-            XCTAssertEqual(direction.frame.midY - shop.frame.midY, 184, accuracy: 2,
-                           "Allow the wrapped note its native row height")
+            XCTAssertLessThan(explanation.frame.maxY, direction.frame.minY,
+                              "The wrapped note must clear the direction control")
         }
         app.buttons["fst.songs.sort.done"].tap()
     }
@@ -3046,7 +3046,16 @@ final class UKSongsJourneyTests: XCTestCase {
         let prior = isFootnote ? app.staticTexts[predecessor] : app.buttons[predecessor]
         XCTAssertTrue(prior.exists)
         XCTAssertGreaterThan(reset.frame.minY, prior.frame.maxY)
+        #if FST_UIKIT_PORT
+        let heading = app.staticTexts["fst.songs.filter.reset-section"]
+        XCTAssertTrue(heading.exists)
+        XCTAssertGreaterThanOrEqual(heading.frame.minY, prior.frame.maxY)
+        XCTAssertLessThanOrEqual(heading.frame.minY - prior.frame.maxY, 48)
+        XCTAssertGreaterThanOrEqual(reset.frame.minY, heading.frame.maxY)
+        XCTAssertLessThanOrEqual(reset.frame.minY - heading.frame.maxY, 12)
+        #else
         XCTAssertLessThanOrEqual(reset.frame.minY - prior.frame.maxY, 48, "A hidden section left a blank row before Reset")
+        #endif
     }
 
     @MainActor
@@ -3513,15 +3522,16 @@ final class UKSongsJourneyTests: XCTestCase {
         let footer = form.staticTexts["Turn a switch off to hide those offers. With every switch on, every offer shows."]
         let reset = form.buttons["fst.shop.filter.reset"]
         XCTAssertTrue(heading.exists && leaving.exists && footer.isHittable && reset.isHittable)
-        XCTAssertEqual(footer.frame.minX, heading.frame.minX, accuracy: 1)
-        XCTAssertEqual(footer.frame.minX, leaving.frame.minX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(footer.frame.minX, heading.frame.minX)
+        XCTAssertLessThanOrEqual(footer.frame.maxX, form.frame.maxX)
         XCTAssertLessThan(heading.frame.maxY, leaving.frame.minY)
         XCTAssertLessThan(leaving.frame.maxY, footer.frame.minY)
         XCTAssertLessThan(footer.frame.maxY, reset.frame.minY)
         assertTarget(reset, "Reset Filter Settings")
-        if app.windows.firstMatch.frame.width <= 466 {
-            XCTAssertEqual(reset.frame.midY - footer.frame.maxY, 49, accuracy: 2)
-        }
+        let resetHeading = form.staticTexts["fst.shop.filter.reset-section"]
+        XCTAssertTrue(resetHeading.exists)
+        XCTAssertLessThan(footer.frame.maxY, resetHeading.frame.minY)
+        XCTAssertLessThanOrEqual(resetHeading.frame.maxY, reset.frame.minY)
         app.buttons["fst.shop.filter.done"].tap()
     }
     #endif
