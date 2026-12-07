@@ -150,7 +150,7 @@ class ReportTests(unittest.TestCase):
                 )
                 self.assertTrue(
                     all(
-                        gesture["horizontal_fraction"] == 0.05
+                        gesture["horizontal_fraction"] == 0.02
                         for gesture in plan["gestures"]
                     )
                 )

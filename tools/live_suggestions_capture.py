@@ -1232,7 +1232,7 @@ def validated_gesture_plan(
                     "hold_duration": 0,
                     **({"gap_after": 0.3 if workload == "deep-flicks" else 0.1} if deep else {}),
                     **(
-                        {"horizontal_fraction": 0.05}
+                        {"horizontal_fraction": 0.02}
                         if canonical_page(page) in SHEET_PAGE_NAMES
                         else {}
                     ),
@@ -1326,7 +1326,7 @@ def validated_gesture_plan(
             and 0 <= gesture["press_duration"] <= 1
             and 0 <= gesture["hold_duration"] <= 0.25
             and 0 <= gesture.get("gap_after", 0) <= 0.75
-            and 0.05 <= gesture.get("horizontal_fraction", 0.72) <= 0.95
+            and 0.01 <= gesture.get("horizontal_fraction", 0.72) <= 0.99
             and 0.1 <= gesture.get("duration", 1) <= 10
             and gesture.get("velocity_profile", "constant")
             in {"constant", "accelerating-release"},

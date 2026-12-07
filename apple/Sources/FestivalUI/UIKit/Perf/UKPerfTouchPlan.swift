@@ -670,7 +670,7 @@ struct UKPerfTouchPlan: Sendable {
                   (0...1).contains(pressDuration),
                   (0...0.25).contains(holdDuration),
                   (0...0.75).contains(gapAfter ?? 0),
-                  (0.05...0.95).contains(horizontalFraction ?? 0.72),
+                  (0.01...0.99).contains(horizontalFraction ?? 0.72),
                   duration.map({ (0.1...10).contains($0) }) ?? true
             else {
                 throw DecodingError.dataCorrupted(
