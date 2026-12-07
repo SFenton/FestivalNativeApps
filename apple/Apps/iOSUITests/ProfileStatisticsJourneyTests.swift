@@ -18,6 +18,40 @@ import XCTest
 /// independently via `tools/ios_sim.py drive` while building this test before
 /// the rebase that picked up Lane Z2's fix.
 final class ProfileStatisticsJourneyTests: XCTestCase {
+    /// A selected player's account row on Compete moves to the owning Songs tab; Back
+    /// lands on Songs while Compete keeps its own page.
+    @MainActor
+    func testCompeteOwnProfileOpensUnderSongs() throws {
+        continueAfterFailure = false
+        let app = SongsUITestSupport.fixtureApp()
+        app.launchEnvironment["FST_API_BASE_URL"] = SongsUITestSupport.fixtureURL
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchEnvironment["FST_DEBUG_TAB"] = "compete"
+        app.launch()
+        defer { app.terminate() }
+
+        let row = app.buttons.matching(identifier: "fst.rankings.row.fixture-player-1").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "Compete did not load its selected row")
+        row.tap()
+        SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
+        XCTAssertTrue(
+            SongsUITestSupport.rootControl("Songs", app: app).isSelected,
+            "The selected player's profile did not select Songs"
+        )
+
+        let back = ShellUITestSupport.backButton(in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 10))
+
+        SongsUITestSupport.rootControl("Compete", app: app).tap()
+        XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: 10))
+        XCTAssertFalse(
+            app.navigationBars["Fixture Player 1"].exists,
+            "Compete's own path should not contain the redirected profile"
+        )
+    }
+
     @MainActor
     func testSearchViewSelectStatisticsThenDeselect() throws {
         continueAfterFailure = false
