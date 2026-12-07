@@ -35,7 +35,13 @@ final class DuoRailClearanceJourneyTests: XCTestCase {
         try assertPageClear(prefix: "fst.settings.", in: settings)
 
         try setHinge(.pi, in: settings, hinge: hinge)
-        SongsUITestSupport.rootControl("Leaderboards", app: settings).tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) {
+            ShellUITestSupport.tabButtons("Leaderboards", in: settings).contains(where: \.isHittable)
+        }, "Leaderboards did not enter the unfolded rail")
+        let leaderboards = try XCTUnwrap(
+            ShellUITestSupport.tabButtons("Leaderboards", in: settings).first(where: \.isHittable)
+        )
+        leaderboards.tap()
         let full = settings.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
         XCTAssertTrue(full.waitForExistence(timeout: 20))
         full.tap()
