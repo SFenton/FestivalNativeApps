@@ -117,6 +117,35 @@ struct ModalListShellTests {
         #expect(header.accessibilityIdentifier == "fst.modal.header")
     }
 
+    @Test("A modal header's icon scales with its heading text")
+    func headerIconScalesWithText() throws {
+        let header = UKModalSectionHeader(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        header.configure(
+            title: "Lead", icon: UIImage(systemName: "guitars"),
+            identifier: "fst.modal.header", isFirst: true
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.addSubview(header)
+        defer { header.removeFromSuperview() }
+        let icon = try #require(header.subviews.first?.subviews.first as? UIImageView)
+        func fit(_ size: UIContentSizeCategory) {
+            header.traitOverrides.preferredContentSizeCategory = size
+            header.updateTraitsIfNeeded()
+            header.frame.size = header.systemLayoutSizeFitting(
+                CGSize(width: 320, height: 0), withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            header.layoutIfNeeded()
+        }
+
+        fit(.large)
+        #expect(abs(icon.bounds.width - 20) < 0.5)
+
+        fit(.accessibilityExtraExtraExtraLarge)
+        #expect(icon.bounds.width > 30)
+        #expect(abs(icon.bounds.height - icon.bounds.width) <= 1)
+    }
+
     @Test("A wholly covered row owns the fade and leaves the accessibility tree")
     func rowFadeRemovesOnlyTheCoveredStop() {
         let cell = UKModalRowCell(frame: CGRect(x: 0, y: 0, width: 320, height: 52))

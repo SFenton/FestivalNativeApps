@@ -56,7 +56,14 @@ final class SongsModalJourneyTests: XCTestCase {
 
     /// Audits the visible sheet; unattributed issues remain failures rather than being waived.
     @MainActor
-    private func auditSheet(_ app: XCUIApplication, form: XCUIElement, name: String) throws {
+    /// Audits the visible sheet, failing on every issue except deferred element-less Dynamic Type ones.
+    ///
+    /// - Returns: Whether an element-less Dynamic Type issue was deferred to growth evidence.
+    @discardableResult
+    private func auditSheet(
+        _ app: XCUIApplication, form: XCUIElement, name: String,
+        defersUnattributedDynamicType: Bool = false
+    ) throws -> Bool {
         let title: String
         if name.hasPrefix("Filter root") {
             title = "Filter Songs"
@@ -71,7 +78,12 @@ final class SongsModalJourneyTests: XCTestCase {
         XCTAssertTrue(navigation.exists, "Missing \(title) navigation bar")
         let bounds = form.frame.union(navigation.frame)
         var issues: [String] = []
+        var deferred = false
         try app.performAccessibilityAudit(for: .all) { issue in
+            if defersUnattributedDynamicType, issue.auditType == .dynamicType, issue.element == nil {
+                deferred = true
+                return true
+            }
             if let element = issue.element,
                !element.frame.intersects(bounds),
                !element.identifier.hasPrefix("fst.songs.filter."),
@@ -82,6 +94,7 @@ final class SongsModalJourneyTests: XCTestCase {
             return true
         }
         XCTAssertTrue(issues.isEmpty, "\(name) audit:\n\(issues.joined(separator: "\n"))")
+        return deferred
     }
 
     /// Year exposes its summary, pushes a sub-page, and updates the root after Back.
@@ -279,7 +292,36 @@ final class SongsModalJourneyTests: XCTestCase {
         let painted = RecognizedText.recognize(toggle, label: toggle.label, frame: toggle.frame)
         XCTAssertTrue(RecognizedText.showsWhole(toggle.label, in: painted.text), "\(painted)")
         SongsUITestSupport.record(app, name: "songs-individual-charts-ax5")
-        try auditSheet(app, form: app.collectionViews["fst.songs.filter.form"], name: "Individual Charts AX5")
+        let large = individualChartsTextHeights(app)
+        let deferred = try auditSheet(
+            app, form: app.collectionViews["fst.songs.filter.form"], name: "Individual Charts AX5",
+            defersUnattributedDynamicType: true
+        )
+        guard deferred else { return }
+        // `unattributed-dynamic-type-page-growth`: iOS 26 raises an element-less "partially
+        // unsupported" here; it passes only when every drawn text kind grows ≥ 1.35x.
+        app.terminate()
+        let regularApp = launchSongs(profile: true)
+        defer { regularApp.terminate() }
+        openCleanFilter(regularApp)
+        SongsUITestSupport.openFilterSubpage(
+            "fst.songs.filter.score.individual", title: "Individual Charts", in: regularApp
+        )
+        let regular = individualChartsTextHeights(regularApp)
+        XCTAssertGreaterThanOrEqual(large.header, regular.header * 1.35,
+                                    "Instrument heading grows: \(regular.header) → \(large.header)")
+        XCTAssertGreaterThanOrEqual(large.row, regular.row * 1.35,
+                                    "Chart switch row grows: \(regular.row) → \(large.row)")
+    }
+
+    /// Heights of the first instrument heading and its first switch row, the page's two text kinds on screen.
+    private func individualChartsTextHeights(_ app: XCUIApplication) -> (header: CGFloat, row: CGFloat) {
+        let header = app.descendants(matching: .any)["fst.songs.filter.score.instrument.Solo_Guitar"]
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "Missing Lead heading")
+        let id = "fst.songs.filter.score.chart.Solo_Guitar.missingScores"
+        let cell = app.cells.containing(.switch, identifier: id).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 10), "Missing Lead switch row")
+        return (header.frame.height, cell.frame.height)
     }
 
     /// The visible switch stays inside its card when its label wraps at AX5.

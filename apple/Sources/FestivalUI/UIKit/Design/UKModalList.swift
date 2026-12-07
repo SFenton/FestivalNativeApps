@@ -107,7 +107,13 @@ final class UKModalSectionHeader: UICollectionReusableView {
     private let line = UIStackView()
     private var leading: NSLayoutConstraint?
     private var trailing: NSLayoutConstraint?
+    private var iconSize: NSLayoutConstraint?
     private(set) var isFirst = false
+
+    /// The decorative icon's side, scaled with the heading's text style.
+    static func iconSide(for traits: UITraitCollection) -> CGFloat {
+        UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: 20, compatibleWith: traits)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -119,8 +125,13 @@ final class UKModalSectionHeader: UICollectionReusableView {
         icon.isHidden = true
         icon.isAccessibilityElement = false
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        iconSize = icon.widthAnchor.constraint(equalToConstant: Self.iconSide(for: traitCollection))
+        iconSize?.isActive = true
         icon.heightAnchor.constraint(equalTo: icon.widthAnchor).isActive = true
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (self: Self, _: UITraitCollection) in
+            self.iconSize?.constant = Self.iconSide(for: self.traitCollection)
+        }
         label.isAccessibilityElement = false
         line.addArrangedSubview(icon)
         line.addArrangedSubview(label)
