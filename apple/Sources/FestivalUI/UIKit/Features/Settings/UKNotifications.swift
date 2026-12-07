@@ -404,6 +404,8 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedR
     private var boundSession: FestivalSession?
     #if DEBUG
     private var debugHasFitted = false
+    private var debugFittedSize: CGSize?
+    private var debugOverflowCheckScheduled = false
     #endif
 
     #if DEBUG
@@ -467,11 +469,32 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedR
     }
 
     override func layoutSubviews() {
+        flags.availableWidth = Self.textColumnWidth(
+            cellWidth: bounds.width,
+            safeAreaInsets: resolvedSafeAreaInsets,
+            trailingVisible: !trailing.isHidden
+        )
         super.layoutSubviews()
         #if DEBUG
         if UIKitLayoutCostProbe.isEnabled,
+           !debugOverflowCheckScheduled,
+           let debugFittedSize,
+           abs(bounds.width - debugFittedSize.width) <= 0.5,
+           abs(bounds.height - debugFittedSize.height) <= 0.5,
            title.bounds.height + 0.5 < title.font.lineHeight {
-            UIKitLayoutCostProbe.record(.notificationContentOverflow)
+            debugOverflowCheckScheduled = true
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self else { return }
+                self.debugOverflowCheckScheduled = false
+                guard UIKitLayoutCostProbe.isEnabled,
+                      self.window != nil,
+                      self.debugFittedSize == debugFittedSize,
+                      abs(self.bounds.width - debugFittedSize.width) <= 0.5,
+                      abs(self.bounds.height - debugFittedSize.height) <= 0.5,
+                      self.title.bounds.height + 0.5 < self.title.font.lineHeight else { return }
+                UIKitLayoutCostProbe.record(.notificationContentOverflow)
+            }
         }
         #endif
         edgeFade.layout()
@@ -506,6 +529,9 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedR
         edgeFade.updateRow(top: 0, edge: nil, depth: 0)
         hiddenInCut = false
         proxy.onActivate = nil
+        #if DEBUG
+        debugFittedSize = nil
+        #endif
         layoutProxy()
     }
 
@@ -535,6 +561,7 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedR
         boundSession = session
         guard ukBindingDidChange(key) else { return }
         #if DEBUG
+        debugFittedSize = nil
         debugFullConfigureCount += 1
         #endif
         renderedTraits.performAsCurrent {
@@ -696,16 +723,32 @@ final class UKNotificationCell: UKSelfSizingCell, UKBindingKeyed, UKModalPinnedR
         )
     }
 
+    private var resolvedSafeAreaInsets: UIEdgeInsets {
+        let owned = safeAreaInsets
+        let content = contentView.safeAreaInsets
+        return UIEdgeInsets(
+            top: max(owned.top, content.top),
+            left: max(owned.left, content.left),
+            bottom: max(owned.bottom, content.bottom),
+            right: max(owned.right, content.right)
+        )
+    }
+
     override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         #if DEBUG
-        debugHasFitted = true
+        debugFittedSize = nil
         #endif
         flags.availableWidth = Self.textColumnWidth(
             cellWidth: layoutAttributes.size.width,
-            safeAreaInsets: contentView.safeAreaInsets,
+            safeAreaInsets: resolvedSafeAreaInsets,
             trailingVisible: !trailing.isHidden
         )
-        return super.preferredLayoutAttributesFitting(layoutAttributes)
+        let fitted = super.preferredLayoutAttributesFitting(layoutAttributes)
+        #if DEBUG
+        debugHasFitted = true
+        debugFittedSize = fitted.size
+        #endif
+        return fitted
     }
 }
 
@@ -735,6 +778,7 @@ final class UKNotificationFlagsView: UIStackView {
         axis = .vertical
         spacing = 4
         translatesAutoresizingMaskIntoConstraints = false
+        setContentCompressionResistancePriority(.required, for: .vertical)
     }
 
     @available(*, unavailable)
@@ -776,6 +820,7 @@ final class UKNotificationFlagsView: UIStackView {
                     line.axis = .horizontal
                     line.alignment = .center
                     line.spacing = 4
+                    line.setContentCompressionResistancePriority(.required, for: .vertical)
                     addArrangedSubview(line)
                     flows.append(flow)
                 }
@@ -797,12 +842,13 @@ final class UKChipFlowView: UIView {
     private var sizes: [CGSize]
     private var arrangedWidth: CGFloat = 0
     private var measuredSize: UIContentSizeCategory
+    private var heightConstraint: NSLayoutConstraint?
     /// A pre-layout width hint; layout replaces it with the laid-out width.
     var availableWidth: CGFloat = 0 {
         didSet {
             guard abs(availableWidth - oldValue) > 0.5 else { return }
             arrangedWidth = availableWidth
-            invalidateIntrinsicContentSize()
+            updateMeasuredHeight()
         }
     }
 
@@ -818,6 +864,11 @@ final class UKChipFlowView: UIView {
         sizes = []
         measuredSize = traits.preferredContentSizeCategory
         super.init(frame: .zero)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        setContentHuggingPriority(.required, for: .vertical)
+        let measuredHeight = heightAnchor.constraint(equalToConstant: 0)
+        measuredHeight.isActive = true
+        heightConstraint = measuredHeight
         traits.performAsCurrent {
             sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
         }
@@ -858,6 +909,15 @@ final class UKChipFlowView: UIView {
         NotificationChipFlow.arrange(sizes, width: width, spacing: 4)
     }
 
+    private func updateMeasuredHeight() {
+        let width = arrangedWidth > 0 ? arrangedWidth : .infinity
+        let height = frames(width: width).map(\.maxY).max() ?? 0
+        if abs((heightConstraint?.constant ?? 0) - height) > 0.5 {
+            heightConstraint?.constant = height
+            invalidateIntrinsicContentSize()
+        }
+    }
+
     override var intrinsicContentSize: CGSize {
         let width = arrangedWidth > 0 ? arrangedWidth : .infinity
         let height = frames(width: width).map(\.maxY).max() ?? 0
@@ -874,7 +934,7 @@ final class UKChipFlowView: UIView {
             }
             #endif
             arrangedWidth = bounds.width
-            invalidateIntrinsicContentSize()
+            updateMeasuredHeight()
         }
         let layoutWidth = arrangedWidth > 0 ? arrangedWidth : .infinity
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -888,7 +948,7 @@ final class UKChipFlowView: UIView {
         guard measuredSize != category else { return }
         measuredSize = category
         sizes = chips.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
-        invalidateIntrinsicContentSize()
+        updateMeasuredHeight()
         setNeedsLayout()
     }
 

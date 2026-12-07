@@ -172,12 +172,20 @@ struct UKCardViewTests {
         #expect(await FrameTicker.wait(timeout: 4) { !arc.prefersDisplayRate && !gate.contentView.accessibilityElementsHidden } != nil)
     }
 
-    private func suggestionsHost(_ transport: Catalogue, navigation: Bool = false) throws -> (FestivalSession, UKSuggestionsViewController, UIWindow) {
+    private func suggestionsHost(
+        _ transport: Catalogue, navigation: Bool = false, fixedDisplayCount: Int? = nil
+    ) throws -> (FestivalSession, UKSuggestionsViewController, UIWindow) {
         let origin = try #require(URL(string: "http://127.0.0.1:9"))
         let api = try FestivalAPI(baseURL: origin, transport: transport)
         let identity = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8))
         let session = FestivalSession(factory: { api }, debugSelectedPlayer: identity)
-        let page = UKSuggestionsViewController(context: UKContext(session: session))
+        let page = if let fixedDisplayCount {
+            UKSuggestionsViewController(
+                context: UKContext(session: session), fixedDisplayCount: fixedDisplayCount
+            )
+        } else {
+            UKSuggestionsViewController(context: UKContext(session: session))
+        }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
         let window = UIWindow(windowScene: scene)
         window.rootViewController = navigation ? UINavigationController(rootViewController: page) : page
@@ -447,7 +455,9 @@ struct UKCardViewTests {
         let saved = defaults.object(forKey: key)
         defaults.set(try SuggestionFilterSettings.defaults().encoded(), forKey: key)
         defer { defaults.set(saved, forKey: key) }
-        let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
+        let (_, page, window) = try suggestionsHost(
+            Catalogue(paged: true), fixedDisplayCount: 10
+        )
         defer { window.isHidden = true }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         try #require(await FrameTicker.wait(timeout: 8) {
@@ -505,7 +515,9 @@ struct UKCardViewTests {
             filter.setInstrumentEnabled(chart, enabled: false)
         }
         defaults.set(try filter.encoded(), forKey: key)
-        let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
+        let (_, page, window) = try suggestionsHost(
+            Catalogue(paged: true), fixedDisplayCount: 10
+        )
         defer { window.isHidden = true }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         func firstBatch() -> UKSuggestionInitialBatchCell? {
@@ -514,13 +526,16 @@ struct UKCardViewTests {
         try #require(await FrameTicker.wait(timeout: 8) {
             guard let batch = firstBatch() else { return false }
             return (2..<SuggestionsViewModel.pageSize).contains(batch.cards.count)
-                && list.numberOfItems(inSection: 1) == 0 && list.superview?.isUserInteractionEnabled == true
+                && list.numberOfItems(inSection: 1) == 0
+                && list.superview?.isUserInteractionEnabled == true
         } != nil)
         let initial = try #require(firstBatch()).cards
         let anchor = try #require(descendants(of: initial[0]).compactMap { $0 as? UKSuggestionSongRowView }.first)
         let name = try #require(anchor.accessibilityLabel)
         page.requestContinuation()
-        try #require(await FrameTicker.wait(timeout: 6) { list.numberOfItems(inSection: 1) > 0 } != nil)
+        try #require(await FrameTicker.wait(timeout: 6) {
+            list.numberOfItems(inSection: 1) > 0
+        } != nil)
         let retained = try #require(firstBatch()).cards
         #expect(retained.elementsEqual(initial, by: { $0 === $1 }))
         #expect(anchor.window === window && anchor.isAccessibilityElement && anchor.accessibilityTraits.contains(.button))

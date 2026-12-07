@@ -141,7 +141,7 @@ final class UKSuggestionsViewController:
         case noProfile, syncing, playerFailed, list
     }
 
-    private let viewModel = SuggestionsViewModel(filter: .defaults())
+    private let viewModel: SuggestionsViewModel
     private lazy var collection = UKScrollReflowCollectionView(
         frame: .zero, collectionViewLayout: makeLayout()
     )
@@ -234,9 +234,25 @@ final class UKSuggestionsViewController:
     ///
     /// - Parameter context: The context it was created in.
     override init(context: UKContext) {
+        viewModel = SuggestionsViewModel(filter: .defaults())
         super.init(context: context)
         ukSetPageTitle("Suggestions")
     }
+
+    #if DEBUG
+    /// Creates a hosted Suggestions page with deterministic fixture cards.
+    ///
+    /// - Parameters:
+    ///   - context: The context it was created in.
+    ///   - fixedDisplayCount: Number of songs in every generated fixture category.
+    init(context: UKContext, fixedDisplayCount: Int) {
+        viewModel = SuggestionsViewModel(
+            filter: .defaults(), fixedDisplayCount: fixedDisplayCount
+        )
+        super.init(context: context)
+        ukSetPageTitle("Suggestions")
+    }
+    #endif
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

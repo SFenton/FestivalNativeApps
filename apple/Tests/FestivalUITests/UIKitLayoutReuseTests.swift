@@ -618,8 +618,10 @@ struct UIKitLayoutReuseTests {
         harness.openListDetail()
         #expect(harness.hasTrailingNavigationResource)
         #expect(harness.animatedPageGroups.last == ["fst.rival-detail.view-profile", "fst.quick-links.open"])
-        #expect(harness.listBackIdentifier == nil)
+        // The leading item owns the vertical rail while the detail slides in.
+        #expect(harness.listBackIdentifier == "fst.split.close")
         #expect(harness.listHidesBack)
+        #expect(harness.splitBackItemCount == 1)
         try await Task.sleep(for: .milliseconds(450))
         #expect(harness.railOwnerIsDetail)
         #expect(harness.detailBackIdentifier == "fst.split.close")
@@ -663,11 +665,14 @@ struct UIKitLayoutReuseTests {
     }
 
     @Test("Folded Full Rankings unfolds with chrome only on the rail owner")
-    func foldedPushThenUnfoldClearsLeadingChrome() {
+    func foldedPushThenUnfoldClearsLeadingChrome() async throws {
         let harness = UKSectionStackLifecycleHarness(.foldedFullRankings)
         let window = harness.mount(size: CGSize(width: 466, height: 678))
         defer { harness.unmount(window) }
         harness.unfoldFoldedFullRankings()
+        for _ in 0..<20 where !harness.railOwnerIsDetail {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(harness.railOwnerIsDetail)
         #expect(harness.detailBackIdentifier == "fst.split.close")
         #expect(harness.listBackIdentifier == nil)
@@ -1527,7 +1532,10 @@ struct UIKitLayoutReuseTests {
                                     #expect(frame.minX >= -0.5)
                                     #expect(frame.minY >= -0.5)
                                     #expect(frame.maxX <= flow.bounds.width + 0.5)
-                                    #expect(frame.maxY <= flow.bounds.height + 0.5)
+                                    #expect(
+                                        frame.maxY <= flow.bounds.height + 0.5,
+                                        "width=\(width) safe=\(safeAreaLeading) trailing=\(trailingVisible) grouped=\(grouped) chips=\(chipCount) flow=\(flow.bounds.size) available=\(flow.availableWidth) intrinsic=\(flow.intrinsicContentSize)"
+                                    )
                                 }
                                 for (index, frame) in frames.enumerated() {
                                     for other in frames.dropFirst(index + 1) {
@@ -1546,7 +1554,7 @@ struct UIKitLayoutReuseTests {
         }
     }
 
-    @Test("Notification chips reflow after a width change without a new fit")
+    @Test("Notification chips reflow after a width change and a new fit")
     func notificationChipsFollowAWidthChangeWithoutRefit() throws {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
         let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 402, height: 1))
@@ -1567,6 +1575,10 @@ struct UIKitLayoutReuseTests {
         cell.layoutIfNeeded()
 
         #expect(flow.intrinsicContentSize.height > wideHeight)
+        // A collection row already assigned this fitted height cannot grow during a width-only
+        // layout pass. A real width invalidation asks the cell for a new self-sized height.
+        let narrowHeight = fitNotificationCell(cell, width: 320)
+        #expect(narrowHeight > fittedHeight)
         for frame in flow.debugChipFrames {
             #expect(frame.minX >= -0.5)
             #expect(frame.minY >= -0.5)
@@ -1752,6 +1764,44 @@ struct UIKitLayoutReuseTests {
         #expect(probe.notificationChipWidthMismatches == 0)
         #expect(probe.notificationContentOverflows == 0)
         #expect(probe.notificationPostFitRebinds == 0)
+    }
+
+    @Test("Notification overflow probe ignores pre-fit rows and catches a committed row")
+    func notificationOverflowProbeCountsCommittedRows() async throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let cell = UKNotificationCell(frame: CGRect(x: 0, y: 0, width: 320, height: 1))
+        host.view.addSubview(cell)
+        cell.configure(
+            notification: notificationChipFixture(chipCount: 6, grouped: true),
+            isUnread: true,
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        ) {}
+        UIKitLayoutCostProbe.beginTesting()
+        defer { UIKitLayoutCostProbe.endTesting() }
+
+        cell.layoutIfNeeded()
+        #expect(UIKitLayoutCostProbe.snapshot.notificationContentOverflows == 0)
+        _ = fitNotificationCell(cell, width: 320)
+        await Task.yield()
+        #expect(UIKitLayoutCostProbe.snapshot.notificationContentOverflows == 0)
+
+        let title = try #require(descendants(of: UKRowLabel.self, in: cell).first)
+        title.setContentCompressionResistancePriority(.fittingSizeLevel, for: .vertical)
+        let blocker = UIView()
+        let blockerHeight = cell.debugTextColumn.bounds.height
+        blocker.translatesAutoresizingMaskIntoConstraints = false
+        blocker.setContentCompressionResistancePriority(.required, for: .vertical)
+        cell.debugTextColumn.insertArrangedSubview(blocker, at: 0)
+        blocker.heightAnchor.constraint(equalToConstant: blockerHeight).isActive = true
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+        await Task.yield()
+
+        #expect(UIKitLayoutCostProbe.snapshot.notificationContentOverflows > 0)
     }
 
     @Test("Notification pool collisions match fresh layout, rail, chips and accessibility")

@@ -156,8 +156,10 @@ actor SuggestionPageSource {
     private var generation: Int
 
     /// Starts at the mix generation belonging to this player and catalogue.
-    init(season: Int, generation: Int) {
-        generator = SuggestionGenerator(options: .init(currentSeason: season))
+    init(season: Int, generation: Int, fixedDisplayCount: Int? = nil) {
+        var options = SuggestionGenerator.Options(currentSeason: season)
+        options.fixedDisplayCount = fixedDisplayCount
+        generator = SuggestionGenerator(options: options)
         self.generation = generation
     }
 
@@ -228,12 +230,17 @@ final class SuggestionsViewModel {
     private var sourceIdentity: String?
     @ObservationIgnored
     private weak var sourceSession: FestivalSession?
+    @ObservationIgnored
+    private let fixedDisplayCount: Int?
 
     /// Start with a previously saved (or default) filter draft.
     ///
-    /// - Parameter filter: Persisted `SuggestionFilterSettings`.
-    init(filter: SuggestionFilterSettings) {
+    /// - Parameters:
+    ///   - filter: Persisted `SuggestionFilterSettings`.
+    ///   - fixedDisplayCount: Test-only category song count, or nil for production random 2–5.
+    init(filter: SuggestionFilterSettings, fixedDisplayCount: Int? = nil) {
         self.filter = filter
+        self.fixedDisplayCount = fixedDisplayCount
     }
 
     /// Restrict (or stop restricting) the generator's candidate songs, rebuilding it
@@ -320,7 +327,11 @@ final class SuggestionsViewModel {
                     currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
                 )
                 currentSeason = season
-                let engine = SuggestionPageSource(season: season, generation: requestedMixGeneration)
+                let engine = SuggestionPageSource(
+                    season: season,
+                    generation: requestedMixGeneration,
+                    fixedDisplayCount: fixedDisplayCount
+                )
                 let scores = session.selectedPlayerScores, candidates = candidateSongIds
                 let rivals = await rivalsAll(session: session, accountId: player.accountId)
                 guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
