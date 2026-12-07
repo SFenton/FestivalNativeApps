@@ -125,6 +125,7 @@ targets:
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKBoardMaterialTests.swift
       - path: Tests/FestivalUITests/UKPaneTitleTests.swift
+      - path: Tests/FestivalUITests/UKBackgroundOwnerTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsSectionHeaderPaintTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift

@@ -15,7 +15,6 @@ import UIKit
 @MainActor
 final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding, UIScrollViewDelegate {
     private let topic: SettingsTopic?
-    private lazy var background = UKBackgroundRegistration(session: context.session, mode: .carousel)
     private var didBuild = false
     private var didFade = false
     private var cardsByID: [String: UIView] = [:]
@@ -101,8 +100,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        background.registers = ukSplitPane != .trailing
-        background.viewWillAppear()
         if topic != nil { ukInstallAccountItems() }
         serviceInfo?.startPolling()
         loadServiceVersionIfNeeded()
@@ -128,7 +125,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        background.viewDidDisappear()
         serviceInfo?.stopPolling()
     }
 

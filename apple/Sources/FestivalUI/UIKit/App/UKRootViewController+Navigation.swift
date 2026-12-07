@@ -101,6 +101,7 @@ extension UKRootViewController {
         updateFloatingTools()
         updateEdgeSwipe()
         drawerReload()
+        refreshBackground()
     }
 
     /// Changes the root section with web tab semantics.
@@ -341,6 +342,7 @@ extension UKRootViewController: UKNavigating {
         updateFloatingTools()
         updateEdgeSwipe()
         drawerReload()
+        refreshBackground()
     }
 }
 
@@ -360,7 +362,11 @@ extension UKRootViewController: UKSectionStackHost {
             installRootChrome(on: controller)
         }
         if stack.section == selected {
+            refreshBackground(incoming: controller, in: stack, navigation: navigation)
             updateEdgeSwipe()
+            navigation.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.refreshBackground()
+            }
         }
     }
 
@@ -369,6 +375,7 @@ extension UKRootViewController: UKSectionStackHost {
             publishSplitSelection()
             updateEdgeSwipe()
             drawerReload()
+            refreshBackground()
         }
         refreshChrome()
     }

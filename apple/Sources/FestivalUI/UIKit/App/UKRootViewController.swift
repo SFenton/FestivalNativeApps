@@ -79,6 +79,8 @@ final class UKRootViewController: UIViewController {
 
     /// The shared artwork backdrop, installed once under the shell (``UKBackgroundView``).
     lazy var background = UKBackgroundView(session: session)
+    /// The window's sole registration with the shared artwork coordinator.
+    lazy var backgroundRegistration = UKBackgroundRegistration(session: session, mode: .carousel)
 
     /// Creates a window's root.
     ///
@@ -153,6 +155,17 @@ final class UKRootViewController: UIViewController {
         Task { await applyWindowRoute() }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        backgroundRegistration.viewWillAppear()
+        refreshBackground()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        backgroundRegistration.viewDidDisappear()
+    }
+
     deinit {
         let token = liveToken
         let session = launch.session
@@ -162,8 +175,10 @@ final class UKRootViewController: UIViewController {
 
     @objc private func sceneForeground(_ notification: Notification) {
         session.acquireLiveUpdates(liveToken)
-        guard needsNotificationRefreshOnForeground,
-              let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        guard let scene = notification.object as? UIWindowScene,
+              scene === view.window?.windowScene else { return }
+        backgroundRegistration.reclaim()
+        guard needsNotificationRefreshOnForeground else { return }
         needsNotificationRefreshOnForeground = false
         refreshNotifications()
     }
