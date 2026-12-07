@@ -299,3 +299,11 @@ Short answers; the research docs have the evidence (file:line).
   - The Songs Filter toggle-cycle failed with "Missing in-app transition interval end", a harness issue.
   - The Songs Sort toggle-cycle was inconclusive (n = 90 < 300).
   - A third Suggestions A/B arm (`-c`) is queued.
+- 2026-12 (orchestrator): The device queue's key-29 subpage-cycle captures could not be scored: "Invalid in-app transition begin marker". The driver mapped `subpage-cycle` to kind 0, which the scorer rejects. Fixed in `ff916ad9b`: subpage-cycle is now kind 3, and the scorer requires each marker's kind to match the plan's workload. The new pytest fails before the fix and passes after.
+  The Songs Filter toggle-cycle failed because its `shop-available` switch moved to the Item Shop sub-page in R3. The driver threw "control not found" after it had written the begin marker, and the scorer reported only "missing end". F5 owns that fix, toggle-cycle on Filter sub-pages, and reporting sheets that fit (Songs Filter/Sort and the Year sub-page) as not applicable.
+  Still open:
+  - The Individual Charts sub-page scroll left one `NativePageDrag` interval open.
+  - The Suggestions Filter toggle misses at exactly 16.67 ms (60 Hz) while system switches animate; a baseline arm is needed.
+- 2026-12 (orchestrator): Cherry-picked F4 (`5b0d32798`). On iPhone, the Sort direction's adjacent title and detail labels triggered XCTest's unattributed "Potentially inaccessible text" (`elementDetection`). The two labels are now one `.staticText` element ("Descending, Z–A, high to low"); the arrow buttons keep their labels, selected traits and 44 pt targets.
+  On iPad, the same finding came from dimmed Songs text behind the form sheet. `194344bd8` had already set `FST_UI_TEST_FULL_SCREEN_SHEETS`, but no product code read it, so that isolation did nothing. F4 adds the Debug-only hook in `UKSheet`. Trade-off: iPad sheet audits run at full-screen width, and form-sheet width stays covered by the layout journeys.
+  Results: iPhone Shop Sort and Songs Sort reopen audits 2/2, iPad 2/2, `UKSortDirectionControlTests` 4/4. The thumb fixes (`placeThumb` with bounds and center, and Reduce Motion's `performWithoutAnimation`) are preserved.
