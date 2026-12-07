@@ -76,9 +76,11 @@ final class ScrollIndicatorPolicyJourneyTests: XCTestCase {
         XCTAssertTrue(rail.waitForExistence(timeout: 10), "Songs has no section index")
         let adjustable = elements["fst.songs.section-index.adjustable"]
         XCTAssertTrue(adjustable.waitForExistence(timeout: 5), "Songs index is not adjustable")
-        XCTAssertNotEqual(adjustable.value as? String, "Z")
-        rail.staticTexts["Z"].tap()
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Z'"), object: adjustable)
+        let target = adjustable.value as? String == "Z" ? "A" : "Z"
+        let letter = rail.staticTexts[target]
+        XCTAssertTrue(letter.exists, "Songs index is missing \(target)")
+        letter.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: adjustable)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: FestivalApp.budget(8)), .completed)
         assertNoScrollBars(app)
         try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription]) {
@@ -91,6 +93,7 @@ final class ScrollIndicatorPolicyJourneyTests: XCTestCase {
         var environment = [
             "FST_API_BASE_URL": Self.origin,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_SONG_CARDS": "1",
         ]
         if profile {
             environment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"

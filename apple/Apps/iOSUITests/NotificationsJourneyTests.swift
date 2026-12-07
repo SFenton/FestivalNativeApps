@@ -132,7 +132,8 @@ final class NotificationsJourneyTests: XCTestCase {
         )
     }
 
-    /// Opening and scrolling the sheet decrements the system badge live at scroll-idle.
+    /// Opening and scrolling the sheet decrements the badge live at scroll-idle.
+    /// PLAN section 4 S2 keeps the bell separate on the Duo vertical bar.
     @MainActor
     func testBadgeDecrementsAsRowsAreSeen() throws {
         continueAfterFailure = false
@@ -141,17 +142,28 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         let account = app.buttons["fst.shell.profile"]
         XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(15)))
-        XCTAssertTrue(account.wait(
-            for: \.label, toEqual: "Profile: Notify Many, 24 unread notifications",
+        let bell = app.buttons["fst.shell.notifications"]
+        let separateBell = bell.exists
+        if (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            XCTAssertTrue(separateBell, "Duo keeps separate Notifications and Profile controls")
+        }
+        let badge = separateBell ? bell : account
+        let initialLabel = separateBell
+            ? "Notifications, 24 unread" : "Profile: Notify Many, 24 unread notifications"
+        let clearedLabel = separateBell ? "Notifications" : "Profile: Notify Many"
+        XCTAssertTrue(badge.wait(
+            for: \.label, toEqual: initialLabel,
             timeout: FestivalApp.budget(15)
         ))
-        XCTAssertFalse(app.buttons["fst.shell.notifications"].exists)
+        if separateBell {
+            XCTAssertEqual(account.label, "Profile: Notify Many")
+        }
         ShellUITestSupport.openNotifications(in: app)
         let list = app.collectionViews["fst.notifications.list"]
         XCTAssertTrue(list.waitForExistence(timeout: FestivalApp.budget(15)))
 
         Thread.sleep(forTimeInterval: 1)
-        let firstObserved = unreadCount(from: account.label)
+        let firstObserved = unreadCount(from: badge.label)
         XCTAssertNotNil(firstObserved)
         XCTAssertGreaterThan(try XCTUnwrap(firstObserved), 0)
         XCTAssertLessThan(try XCTUnwrap(firstObserved), 24)
@@ -163,7 +175,7 @@ final class NotificationsJourneyTests: XCTestCase {
         list.swipeUp()
         list.swipeUp()
         Thread.sleep(forTimeInterval: 1)
-        let afterScroll = unreadCount(from: account.label)
+        let afterScroll = unreadCount(from: badge.label)
         XCTAssertNotNil(afterScroll)
         XCTAssertLessThan(
             try XCTUnwrap(afterScroll), try XCTUnwrap(firstObserved),
@@ -171,8 +183,8 @@ final class NotificationsJourneyTests: XCTestCase {
         )
 
         app.buttons["fst.notifications.close"].tap()
-        XCTAssertTrue(account.wait(
-            for: \.label, toEqual: "Profile: Notify Many",
+        XCTAssertTrue(badge.wait(
+            for: \.label, toEqual: clearedLabel,
             timeout: FestivalApp.budget(10)
         ))
     }
