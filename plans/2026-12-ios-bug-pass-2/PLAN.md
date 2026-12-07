@@ -158,7 +158,7 @@ Every owner bullet maps to exactly one item ID.
 |---|---|---|---|---|
 | S1 Scroll/tab-bar policy | running | pending | pending | |
 | S2 Account chrome/badge | running | pending | pending | |
-| S3 Nav ownership/headers/background | running | pending | pending | |
+| S3 Nav ownership/headers/background | done ([S3](research/S3.md)) | running | pending | |
 | S4 Settings layout | done ([S4](research/S4.md)) | running | pending | |
 | S5 Headings/fades | done ([S5](research/S5.md)) | running | pending | |
 | S6 Page tools/rail/glass | done ([S6](research/S6.md)) | running | pending | |
@@ -177,9 +177,11 @@ Every owner bullet maps to exactly one item ID.
 - **S4:** accepted as written. `UKSectionStack` becomes the only writer of horizontal page `additionalSafeAreaInsets` (per pane, every page in each nav, pure `UKPageSafeAreaPolicy`); untitled topic sections drop the subtitle, with a `note:` for guidance that differs from the list row; `settleWrappedText(in:)` replaces the one-pass remeasure; repo-owned `hinge:` driver step. S6 consumes the corrected safe area and must not write horizontal insets.
 - **S8:** accepted as written. Band Detail adopts the Profile `.readablePair` grid through a shared `UKProfilePageBody`; supersedes the #555 decision; band pages stay in their owning tab (not re-homed to Songs).
 - **Waves (revised):** S4, S6 and S8 implement in parallel with S5/S7. Merge order S5 → S7 → S4 → S6 → S8; later merges rebase on earlier ones. S6 leaves `UKSuggestionsViewController` continuation/footer code to S7 and chrome placement files to S2/S3 except where its spec names them.
+- **S3:** accepted as written, including Q1–Q6 defaults (only the selected player's own profile moves to Songs; reset Songs to `Songs › Profile` when opened from another tab; inline-large leading root titles on iPad; window-owned background mode via `UKBackgroundProviding`). S3 also applies `role: .root` to Band Detail's title (one line) so S8 doesn't have to; S8 adds no background registration. S2's avatar menu must open Profile/Notifications through `openRoute`.
 
 ## 5. Log
 
 - 2026-12-07 — Plan written; research wave launched.
 - 2026-12-07 — Baseline gates on `9e6e14170`: `pattern_guard` 0 errors, `check_docs` 0 errors. The web source was missing on this host; shallow-cloned `SFenton/FortniteFestivalLeaderboardScraper` master (read-only) at the documented path `~/repos/FortniteFestivalLeaderboardScraper`.
 - 2026-12-07 — S5, S6, S7, S8, S4 research landed; S5/S7 implementation started, then S4/S6/S8.
+- 2026-12-07 — S3 research landed; S3 implementation started.
