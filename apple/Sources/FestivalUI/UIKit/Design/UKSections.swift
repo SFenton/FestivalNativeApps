@@ -73,7 +73,7 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
 /// A native collection supplementary that keeps ``UKSectionHeaderView``'s heading
 /// semantics and hinge lane while UIKit performs the sticky handoff.
 @MainActor
-final class UKPinnedSectionHeaderView: UICollectionReusableView {
+final class UKPinnedSectionHeaderView: UICollectionReusableView, UKPinnedFadeHeading {
     /// Collection reusable-view kind.
     static let kind = "UKPinnedSectionHeader"
     private let horizontalInset: CGFloat = 16

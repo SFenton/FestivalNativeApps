@@ -9,6 +9,8 @@ import UIKit
 enum UKModalStyle {
     /// The destructive action colour used by every Reset section (#FF8C88).
     static let destructive = UIColor(red: 1, green: 140 / 255, blue: 136 / 255, alpha: 1)
+    /// Row text inset inside an inset-grouped card; headings and footers align to it.
+    static let rowContentInset: CGFloat = 20
 }
 
 // MARK: - Section model
@@ -40,68 +42,11 @@ final class UKModalSection {
     }
 }
 
-// MARK: - Pinned rows
-
-/// A collection cell that can fade below the current pinned section heading.
-@MainActor
-protocol UKModalPinnedRow: AnyObject {
-    /// Fades the cell before the heading edge and removes wholly covered accessibility stops.
-    ///
-    /// - Parameters:
-    ///   - frame: Cell frame in collection coordinates.
-    ///   - edge: Pinned heading's live bottom edge.
-    ///   - visibleTop: Collection's visible top.
-    ///   - fadeDepth: Current fade depth.
-    func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat)
-}
-
-/// Updates every visible modal row from the current native pinned headings.
-@MainActor
-enum UKModalPinnedRows {
-    /// Applies the Notifications-style pinned-heading fade to all visible rows.
-    ///
-    /// - Parameter collection: A collection whose headings are ``UKModalSectionHeader``.
-    static func update(in collection: UICollectionView) {
-        let visibleTop = collection.bounds.minY
-        let pinLine = visibleTop + collection.adjustedContentInset.top
-        var edge = pinLine
-        for case let header as UKModalSectionHeader in
-            collection.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
-            let frame = header.convert(header.bounds, to: collection)
-            let gap = min(max(frame.minY, 0), PinnedHeaderEdgeFade.maximumHeaderGap)
-            let lift = header.isFirst ? min(gap, max(0, frame.minY - pinLine)) : 0
-            header.setLift(lift)
-            if frame.minY - lift <= pinLine + 1 {
-                edge = max(edge, frame.maxY - lift)
-            }
-        }
-        let fade = PinnedHeaderEdgeFade.height(
-            hardEdge: UKAccessibility.hardEdge(collection.traitCollection)
-        )
-        let fadeDepth = PinnedHeaderEdgeFade.depth(scrollOffset: pinLine, fade: fade)
-        for cell in collection.visibleCells {
-            guard let row = cell as? any UKModalPinnedRow else { continue }
-            let frame = cell.convert(cell.bounds, to: collection)
-            row.updateFade(frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth)
-        }
-    }
-}
-
-/// Reports each collection layout pass for the pinned-row engine and scroll reflow.
-final class UKModalCollectionView: UICollectionView {
-    var didLayOutRows: (() -> Void)?
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        didLayOutRows?()
-    }
-}
-
 // MARK: - Supplementaries
 
 /// One accessible, natively pinned modal section heading.
 @MainActor
-final class UKModalSectionHeader: UICollectionReusableView {
+final class UKModalSectionHeader: UICollectionReusableView, UKPinnedFadeHeading {
     private let icon = UIImageView()
     private let label = UKLabel(style: .subheadline, weight: .semibold)
     private let line = UIStackView()
@@ -166,8 +111,8 @@ final class UKModalSectionHeader: UICollectionReusableView {
     ///   - identifier: Stable accessibility identifier.
     ///   - isFirst: Whether the heading receives the first-section lift.
     ///   - lines: Maximum lines, or zero for wrapping.
-    ///   - leadingInset: Leading alignment from the visible safe area.
-    ///   - trailingInset: Trailing alignment from the visible safe area.
+    ///   - leadingInset: Text inset from the header frame, which starts at the section content inset.
+    ///   - trailingInset: Text inset from the header frame, which ends at the section content inset.
     func configure(
         title: String, icon: UIImage? = nil, identifier: String?,
         isFirst: Bool, lines: Int = 0,
@@ -189,6 +134,8 @@ final class UKModalSectionHeader: UICollectionReusableView {
     func setLift(_ lift: CGFloat) {
         line.transform = CGAffineTransform(translationX: 0, y: -lift)
     }
+
+    var liftsToPinLine: Bool { isFirst }
 
     /// Pins a compositional supplementary to the collection's visible bounds.
     ///
@@ -243,8 +190,7 @@ private final class UKModalSectionFooter: UICollectionReusableView {
 
 /// A list cell that permanently hosts one prebuilt modal row.
 @MainActor
-final class UKModalRowCell: UICollectionViewListCell, UKModalPinnedRow {
-    private static let horizontalInset: CGFloat = 20
+final class UKModalRowCell: UICollectionViewListCell, UKPinnedFadeRow {
     private var hosted: UIView?
     private let separator = UKHairlineView(leadingInset: 0, trailingInset: 0, color: .separator)
     private lazy var edgeFade = UKPinnedHeaderEdgeFade(maskedView: self)
@@ -258,8 +204,12 @@ final class UKModalRowCell: UICollectionViewListCell, UKModalPinnedRow {
         separator.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(separator)
         NSLayoutConstraint.activate([
-            separator.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalInset),
-            separator.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalInset),
+            separator.leadingAnchor.constraint(
+                equalTo: contentView.leadingAnchor, constant: UKModalStyle.rowContentInset
+            ),
+            separator.trailingAnchor.constraint(
+                equalTo: contentView.trailingAnchor, constant: -UKModalStyle.rowContentInset
+            ),
             separator.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
     }
@@ -279,8 +229,12 @@ final class UKModalRowCell: UICollectionViewListCell, UKModalPinnedRow {
             row.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(row)
             NSLayoutConstraint.activate([
-                row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.horizontalInset),
-                row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.horizontalInset),
+                row.leadingAnchor.constraint(
+                    equalTo: contentView.leadingAnchor, constant: UKModalStyle.rowContentInset
+                ),
+                row.trailingAnchor.constraint(
+                    equalTo: contentView.trailingAnchor, constant: -UKModalStyle.rowContentInset
+                ),
                 row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
                 row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
                 contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
@@ -343,7 +297,7 @@ class UKModalListViewController:
     /// The root page refreshed after a sub-page edit.
     weak var owner: UKModalListViewController?
 
-    private(set) var collection: UKModalCollectionView!
+    private(set) var collection: UKPinnedFadeCollectionView!
     var ukModalScrollView: UIScrollView? { collection }
 
     private var sections: [UKModalSection] = []
@@ -389,11 +343,11 @@ class UKModalListViewController:
             section.contentInsetsReference = .none
             return section
         }
-        collection = UKModalCollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = UKPinnedFadeCollectionView(frame: .zero, collectionViewLayout: layout)
         collection.didLayOutRows = { [weak self] in
             guard let self else { return }
             collection.ukScrollReflowLayoutDidFinish()
-            UKModalPinnedRows.update(in: collection)
+            UKPinnedRowFade.update(in: collection)
         }
         collection.backgroundColor = .clear
         collection.showsHorizontalScrollIndicator = false
@@ -421,7 +375,7 @@ class UKModalListViewController:
         #endif
         edgeSettings = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
-            UKModalPinnedRows.update(in: collection)
+            UKPinnedRowFade.update(in: collection)
         }
     }
 
@@ -866,12 +820,8 @@ class UKModalListViewController:
                 title: section.title ?? "", icon: section.headerIcon,
                 identifier: section.headerIdentifier,
                 isFirst: visibleSections.first === section,
-                leadingInset: 20 + UKFormContentLayout.gutters(
-                    in: self.view, layout: ukWindowLayout
-                ).leading,
-                trailingInset: 20 + UKFormContentLayout.gutters(
-                    in: self.view, layout: ukWindowLayout
-                ).trailing
+                leadingInset: UKModalStyle.rowContentInset,
+                trailingInset: UKModalStyle.rowContentInset
             )
         }
         let footer = UICollectionView.SupplementaryRegistration<UKModalSectionFooter>(
@@ -879,12 +829,10 @@ class UKModalListViewController:
         ) { [weak self] view, _, indexPath in
             guard let self, let id = dataSource?.snapshot().sectionIdentifiers[indexPath.section],
                   let section = sectionByID[id], let text = section.footer else { return }
-            let gutters = UKFormContentLayout.gutters(
-                in: self.view, layout: ukWindowLayout
-            )
             view.configure(
-                text, leadingInset: 20 + gutters.leading,
-                trailingInset: 20 + gutters.trailing
+                text,
+                leadingInset: UKModalStyle.rowContentInset,
+                trailingInset: UKModalStyle.rowContentInset
             )
         }
         dataSource?.supplementaryViewProvider = { [weak self] collection, kind, indexPath in
