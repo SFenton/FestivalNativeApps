@@ -81,6 +81,13 @@ struct UKPerfTouchPlanTests {
         }
     }
 
+    @Test func pairedToggleSelectsTheNextUnselectedControl() {
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [false]) == 0)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [true, false]) == 1)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [false, true]) == 0)
+        #expect(UKPerfTouchTogglePolicy.nextIndex(selected: [true, true]) == 0)
+    }
+
     #if os(iOS)
     @Test @MainActor func perfRegistryExposesTheFourAdditionalPages() throws {
         let registry = Dictionary(uniqueKeysWithValues: UKPerfTouchPage.all.map { ($0.name, $0) })

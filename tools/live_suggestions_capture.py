@@ -1176,7 +1176,7 @@ def validated_gesture_plan(
     if value is None and workload in TRANSITION_WORKLOADS:
         value = {
             "workload": workload,
-            "action_count": 48 if workload == "toggle-cycle" else 10,
+            "action_count": 64 if workload == "toggle-cycle" else 10,
             "settle_duration": 0.35,
             **({"control": control} if control else {}),
         }

@@ -60,6 +60,17 @@ struct UKPerfTouchRangePolicy {
         case .reverse:
             return max(0, offset - minimumOffset)
         }
+
+        /// Alternation policy for paired controls such as Ascending / Descending.
+        enum UKPerfTouchTogglePolicy {
+            /// Selects the unselected member of a paired control.
+            ///
+            /// - Parameter selected: Ordered accessibility-selected states.
+            /// - Returns: The first unselected member, or zero for a generic control.
+            static func nextIndex(selected: [Bool]) -> Int {
+                selected.firstIndex(of: false) ?? 0
+            }
+        }
     }
 
     /// Resolves the point range needed for contact plus the expected release travel.

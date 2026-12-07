@@ -54,12 +54,12 @@ class ReportTests(unittest.TestCase):
             page="songs-sort",
             control="fst.songs.sort.direction.descending",
         )
-        self.assertEqual(toggle["action_count"], 48)
+        self.assertEqual(toggle["action_count"], 64)
         self.assertEqual(
             capture.transition_marker_count(
                 toggle["workload"], toggle["action_count"]
             ),
-            48,
+            64,
         )
         self.assertEqual(
             capture.transition_marker_count(

@@ -707,7 +707,7 @@ private final class UKPerfTouchRun {
         } else if case let .sheet(sheet) = page.destination {
             try await page.prepare(sheet, on: root)
         }
-        var toggleControl: UIControl?
+        var toggleControls: [UIControl] = []
         if plan.workload == .toggleCycle {
             try await page.open(on: root)
             let scroll = try await readyScroll()
@@ -720,7 +720,15 @@ private final class UKPerfTouchRun {
                     "toggle-cycle could not find control \(identifier)"
                 )
             }
-            toggleControl = control
+            toggleControls = [control]
+            if identifier.hasSuffix(".descending") {
+                let ascending = String(identifier.dropLast(".descending".count))
+                    + ".ascending"
+                if let alternate = Self.findControl(ascending, in: scroll.window),
+                   alternate !== control, alternate.isEnabled {
+                    toggleControls.append(alternate)
+                }
+            }
         }
         var conditions: [UKPerfTouchCondition] = []
         var transitionIndex = 0
@@ -769,14 +777,20 @@ private final class UKPerfTouchRun {
                 try await performTransition(
                     index: transitionIndex, on: root, conditions: &conditions
                 ) {
-                    guard let toggleControl else {
+                    guard let toggleControl = toggleControls.first else {
                         preconditionFailure("toggle-cycle did not resolve its control")
                     }
                     if let toggle = toggleControl as? UISwitch {
                         toggle.setOn(!toggle.isOn, animated: true)
                         toggle.sendActions(for: .valueChanged)
                     } else {
-                        toggleControl.sendActions(for: .primaryActionTriggered)
+                        let nextIndex = UKPerfTouchTogglePolicy.nextIndex(
+                            selected: toggleControls.map {
+                                $0.accessibilityTraits.contains(.selected)
+                            }
+                        )
+                        let next = toggleControls[nextIndex]
+                        next.sendActions(for: .primaryActionTriggered)
                     }
                     try await Task.sleep(for: .seconds(plan.settleDuration))
                 }
