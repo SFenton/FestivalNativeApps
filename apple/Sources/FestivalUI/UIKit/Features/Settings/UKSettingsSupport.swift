@@ -579,10 +579,9 @@ enum UKSettingsButtons {
 // MARK: - Section card
 
 /// A Settings section on the shared group card (``SettingsSectionCard`` over
-/// ``FestivalGlassSection``): titled with its description above the card, or untitled with
-/// only the description above (a topic page, whose pane title names it). Rows are separated
-/// by inset hairlines; an accordion row (``UKSettingsAccordionRow``) joins the card only
-/// while it is open, as ``FestivalAccordionContent`` does.
+/// ``FestivalGlassSection``): titled with its description above the card, or untitled on
+/// a topic page whose pane title names it. Untitled pages can show page-specific `note`
+/// guidance; they never repeat their list row's subtitle.
 @MainActor
 final class UKSettingsSection: UIView {
     /// The card; rows live in it.
@@ -593,9 +592,10 @@ final class UKSettingsSection: UIView {
     ///
     /// - Parameters:
     ///   - title: Title Case section title.
-    ///   - subtitle: Sentence-case description.
-    ///   - titled: False on a topic page: no header, only the description.
-    init(_ title: String, subtitle: String? = nil, titled: Bool = true) {
+    ///   - subtitle: Sentence-case description for a titled section.
+    ///   - note: Page-specific guidance shown on an untitled topic page.
+    ///   - titled: False on a topic page: no header or repeated list-row subtitle.
+    init(_ title: String, subtitle: String? = nil, note: String? = nil, titled: Bool = true) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         rowStack.axis = .vertical
@@ -606,8 +606,10 @@ final class UKSettingsSection: UIView {
         outer.translatesAutoresizingMaskIntoConstraints = false
         if titled {
             outer.addArrangedSubview(Self.inset(UKSectionHeaderView(title, subtitle: subtitle)))
-        } else if let subtitle {
-            outer.addArrangedSubview(Self.inset(UKLabel(subtitle, style: .subheadline)))
+        } else if let note {
+            let label = UKLabel(note, style: .subheadline)
+            label.accessibilityIdentifier = "fst.settings.topic-note"
+            outer.addArrangedSubview(Self.inset(label))
         }
         outer.addArrangedSubview(card)
         addSubview(outer)

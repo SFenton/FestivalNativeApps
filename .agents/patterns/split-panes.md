@@ -37,7 +37,7 @@ None: the web app has no list/detail split. This is a native layout pattern deci
    - Licenses
    - Privacy Policy (shown inline; a sheet everywhere else)
 
-   A topic page reuses the full page's rows, keys and identifiers. Its card is untitled because the pane's title names the topic, and the description sits above the card. Quick Links stay on the list.
+   A topic page reuses the full page's rows, keys and identifiers. Its card is untitled because the pane's title names the topic, and the list row already shows the description, so the page does not repeat it (a page-specific note may sit above the card). Quick Links stay on the list.
 
    On Apple this variant does not apply to iPhone, a folded Duo, portrait, compact tiles or the Mac Settings window: they keep the single page, or the Mac's toolbar panes.
 

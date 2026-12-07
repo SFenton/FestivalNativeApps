@@ -1,5 +1,6 @@
 #if DEBUG && os(iOS)
 import FestivalCore
+import FestivalAppSupport
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -18,6 +19,26 @@ struct UIKitSettingsLayoutTests {
             context: .accessibilityExtraExtraExtraLarge,
             size: CGSize(width: 320, height: 1200)
         )
+    }
+
+    @Test("Topic pages do not repeat their list-row subtitle")
+    func topicPagesDoNotRepeatRowSubtitle() {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        for topic in SettingsTopic.allCases {
+            let page = UKSettingsViewController(context: UKContext(session: session), topic: topic)
+            page.loadViewIfNeeded()
+            let labels = descendants(of: UILabel.self, in: page.view)
+
+            #expect(
+                !labels.contains { $0.text == topic.subtitle },
+                "\(topic.rawValue) repeated its list-row subtitle"
+            )
+            if topic == .accessibility || topic == .metadata {
+                #expect(labels.contains {
+                    $0.accessibilityIdentifier == "fst.settings.topic-note" && $0.text?.isEmpty == false
+                }, "\(topic.rawValue) lost its page-specific note")
+            }
+        }
     }
 
     private func assertRowsFit(

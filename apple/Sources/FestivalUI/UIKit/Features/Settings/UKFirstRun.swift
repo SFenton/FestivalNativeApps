@@ -775,7 +775,7 @@ final class UKFirstRunSettingsSection: UIView {
         self.session = session
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let section = UKSettingsSection("First Run Guides", subtitle: "Re-visit the first run experience for each page.", titled: titled)
+        let section = UKSettingsSection("First Run Guides", titled: titled)
         section.setRows(FirstRunSettingsSection.settingsOrder.map(row))
         section.translatesAutoresizingMaskIntoConstraints = false
         addSubview(section)
