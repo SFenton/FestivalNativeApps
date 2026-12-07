@@ -831,8 +831,10 @@ private final class UKPerfTouchRun {
     }
 
     private static func hasActiveAnimations(in layer: CALayer) -> Bool {
-        if layer.animationKeys?.isEmpty == false { return true }
-        return (layer.sublayers ?? []).contains(where: hasActiveAnimations)
+        if layer.animationKeys()?.isEmpty == false { return true }
+        return (layer.sublayers ?? []).contains {
+            hasActiveAnimations(in: $0)
+        }
     }
 
     private func settlePresentationTransition(
