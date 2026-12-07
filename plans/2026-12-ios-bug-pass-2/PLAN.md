@@ -172,3 +172,4 @@ Every owner bullet maps to exactly one item ID.
 ## 5. Log
 
 - 2026-12-07 — Plan written; research wave launched.
+- 2026-12-07 — Baseline gates on `9e6e14170`: `pattern_guard` 0 errors, `check_docs` 0 errors. The web source was missing on this host; shallow-cloned `SFenton/FortniteFestivalLeaderboardScraper` master (read-only) at the documented path `~/repos/FortniteFestivalLeaderboardScraper`.
