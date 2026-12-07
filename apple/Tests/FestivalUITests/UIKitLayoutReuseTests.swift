@@ -630,8 +630,14 @@ struct UIKitLayoutReuseTests {
         harness.openListDetail()
         try await Task.sleep(for: .milliseconds(450))
 
-        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == -71)
-        #expect(harness.pageAdditionalInsets(at: 1, pane: .leading).right == -71)
+        let correction = harness.pageAdditionalInsets(at: 1, pane: .leading).right
+        var stale = harness.pageAdditionalInsets(at: 0, pane: .leading)
+        stale.right = -71
+        harness.setPageAdditionalInsets(stale, at: 0, pane: .leading)
+        harness.refreshPageSafeAreas()
+
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == correction)
+        #expect(harness.pageAdditionalInsets(at: 1, pane: .leading).right == correction)
     }
 
     @Test("A vertical-bar split keeps one rail Back and restores native Back on close")

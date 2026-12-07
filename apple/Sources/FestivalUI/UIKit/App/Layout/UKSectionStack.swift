@@ -1106,6 +1106,23 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         return navigation?.viewControllers[index].view.safeAreaInsets ?? .zero
     }
 
+    /// Seeds a stale page correction to verify that a pane refresh reaches non-top pages.
+    ///
+    /// - Parameters:
+    ///   - insets: The stale additional insets.
+    ///   - index: The page's navigation-stack index.
+    ///   - pane: The pane to mutate.
+    func setPageAdditionalInsets(_ insets: UIEdgeInsets, at index: Int, pane: Pane) {
+        let navigation = pane == .leading ? stack.leading : stack.trailing
+        navigation?.viewControllers[index].additionalSafeAreaInsets = insets
+    }
+
+    /// Re-publishes the pane layout and its page safe-area corrections.
+    func refreshPageSafeAreas() {
+        stack.layoutDidChange()
+        stack.view.layoutIfNeeded()
+    }
+
     private func publishWindowSafeArea() {
         let layout = chromeLayout.safeAreaInsets
         let isRTL = stack.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
