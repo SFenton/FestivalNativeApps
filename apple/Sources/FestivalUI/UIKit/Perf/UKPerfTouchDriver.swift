@@ -778,12 +778,14 @@ private final class UKPerfTouchRun {
                     } else {
                         toggleControl.sendActions(for: .primaryActionTriggered)
                     }
-                    await waitForVisualAnimations(in: toggleControl)
+                    try await Task.sleep(for: .seconds(plan.settleDuration))
                 }
             case .flicks, .sustainedDrags, .deepFlicks, .deepDrags:
                 preconditionFailure("transition branch received a gesture workload")
             }
-            try await Task.sleep(for: .seconds(plan.settleDuration))
+            if plan.workload != .toggleCycle {
+                try await Task.sleep(for: .seconds(plan.settleDuration))
+            }
         }
         precondition(
             transitionIndex == plan.actionCount * plan.workload.transitionWindowsPerAction
@@ -823,26 +825,6 @@ private final class UKPerfTouchRun {
                 kind: plan.workload.rawValue, index: index
             )
             throw error
-        }
-    }
-
-    private func waitForVisualAnimations(in view: UIView) async {
-        let deadline = CACurrentMediaTime() + 1.5
-        var stableFrames = 0
-        repeat {
-            await UKPerfNextFrame.wait()
-            if Self.hasActiveAnimations(in: view.layer) {
-                stableFrames = 0
-            } else {
-                stableFrames += 1
-            }
-        } while stableFrames < 2 && CACurrentMediaTime() < deadline
-    }
-
-    private static func hasActiveAnimations(in layer: CALayer) -> Bool {
-        if layer.animationKeys()?.isEmpty == false { return true }
-        return (layer.sublayers ?? []).contains {
-            hasActiveAnimations(in: $0)
         }
     }
 
