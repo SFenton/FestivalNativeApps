@@ -1204,7 +1204,7 @@ final class UKSongsJourneyTests: XCTestCase {
         return app
     }
 
-    /// A compact selected-player row keeps the Shop marker centred beside the taller chip column.
+    /// Compact selected-player chips stay aligned across Shop and non-Shop rows.
     @MainActor
     func testCompactSelectedSongCentersItsShopMarker() throws {
         continueAfterFailure = false
@@ -1233,11 +1233,32 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertLessThan(chartLabel.lowerBound, bagLabel.lowerBound)
         XCTAssertLessThan(bagLabel.lowerBound, clockLabel.lowerBound)
         assertTarget(song, "Selected song")
-        XCTAssertEqual(bag.frame.midY, song.frame.midY, accuracy: 1)
-        XCTAssertLessThan(charts.frame.maxX, bag.frame.minX)
+        XCTAssertEqual(bag.frame.midY, song.frame.minY + 10 + 22, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(charts.frame.minY, bag.frame.maxY + 8)
         // SwiftUI reports the glyph's ink frame; UIKit reports the image frame.
         // Their centers match even though the bounding boxes differ.
         XCTAssertEqual(clock.frame.minX - bag.frame.midX, 14.5, accuracy: 0.6)
+
+        app.terminate()
+        app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "shop-single"
+        app.launch()
+        let shopSong = app.buttons["fst.songs.row.fixture-pulse"]
+        let otherSong = app.buttons["fst.songs.row.fixture-orbit"]
+        let shopCharts = children["fst.songs.instrument-status.fixture-pulse"]
+        let otherCharts = children["fst.songs.instrument-status.fixture-orbit"]
+        let shopBag = children["fst.songs.shop-bag.fixture-pulse"]
+        XCTAssertTrue(shopSong.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(otherSong.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(shopCharts.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(otherCharts.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(shopBag.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertFalse(children["fst.songs.shop-bag.fixture-orbit"].exists)
+        XCTAssertEqual(shopCharts.frame.minX, otherCharts.frame.minX, accuracy: 1)
+        XCTAssertEqual(shopCharts.frame.midX, otherCharts.frame.midX, accuracy: 1)
+        XCTAssertEqual(shopBag.frame.midY, shopSong.frame.minY + 10 + 22, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(shopCharts.frame.minY, shopBag.frame.maxY + 8)
+        assertTarget(shopSong, "Shop song")
+        assertTarget(otherSong, "Non-Shop song")
     }
 
     #if FST_UIKIT_PORT
@@ -1298,7 +1319,9 @@ final class UKSongsJourneyTests: XCTestCase {
         if viewport == CGSize(width: 402, height: 874) || viewport == CGSize(width: 466, height: 678) {
             let first = app.buttons["fst.songs.row.fixture-orbit"]
             XCTAssertTrue(first.isHittable)
-            XCTAssertEqual(song.frame.minY - first.frame.minY, 142 + 1.0 / 3, accuracy: 0.2)
+            // The folded rail leaves room for two chip lines; the iPhone fits one.
+            let chipHeight: CGFloat = viewport.width == 402 ? 34 : 2 * 34 + 4
+            XCTAssertEqual(song.frame.minY - first.frame.minY, 44 + 8 + chipHeight + 20 + 4, accuracy: 0.2)
         }
         SongsUITestSupport.record(app, name: "songs-compact-chips-no-accessory")
     }
