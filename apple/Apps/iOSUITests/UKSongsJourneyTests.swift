@@ -1319,7 +1319,7 @@ final class UKSongsJourneyTests: XCTestCase {
         if viewport == CGSize(width: 402, height: 874) || viewport == CGSize(width: 466, height: 678) {
             let first = app.buttons["fst.songs.row.fixture-orbit"]
             XCTAssertTrue(first.isHittable)
-            // The folded rail leaves room for two chip lines; the iPhone fits one.
+            // Full-width chip lines: one line on iPhone; the folded Duo's narrower card wraps to two.
             let chipHeight: CGFloat = viewport.width == 402 ? 34 : 2 * 34 + 4
             XCTAssertEqual(song.frame.minY - first.frame.minY, 44 + 8 + chipHeight + 20 + 4, accuracy: 0.2)
         }
