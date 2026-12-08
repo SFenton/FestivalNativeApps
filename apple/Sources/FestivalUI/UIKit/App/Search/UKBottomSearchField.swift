@@ -414,9 +414,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         guard let host, let layout = layoutProvider?() else { return }
         let view = host.view!
         guard let window = view.window else { return }
-        let tabBar = host.ukShell?.tabs.tabBar
-            ?? host.tabBarController?.tabBar
-            ?? Self.systemTabBar(in: window)
+        let existingTabBar = host.tabBarController?.tabBar
+        let tabBar = layout.pose == .standard
+            ? host.ukShell?.tabs.tabBar ?? existingTabBar ?? Self.systemTabBar(in: window)
+            : existingTabBar
         let chrome = Self.placementChrome(layout.sectionChrome, tabBar: tabBar)
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
