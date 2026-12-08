@@ -1008,29 +1008,44 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 func horizontalBand(_ frame: CGRect) -> CGRect {
                     frame.insetBy(dx: 0, dy: max(0, frame.height / 2 - 2))
                 }
-                let tabRun = try XCTUnwrap(
-                    pixels.widestRun(in: horizontalBand(
-                        CGRect(
-                            x: tabBar.frame.minX,
-                            y: regular.minY,
-                            width: max(0, search.frame.minX - tabBar.frame.minX),
-                            height: regular.height
-                        )
-                    )),
+                let fieldFrame = fieldNode.frame
+                let filterFrame = entries[indices[filter]].node.frame
+                let fieldEdge = try XCTUnwrap(
+                    pixels.paintedBoundary(
+                        near: fieldFrame.minX,
+                        in: horizontalBand(fieldFrame)
+                    ),
+                    "The Filter Songs capsule is not visible", file: file, line: line
+                )
+                let tabEdge = try XCTUnwrap(
+                    pixels.paintedBoundary(
+                        near: regular.minX,
+                        in: horizontalBand(regular)
+                    ),
                     "The regular tab capsule is not visible", file: file, line: line
                 )
-                let searchRun = try XCTUnwrap(
-                    pixels.widestRun(in: horizontalBand(search.frame.insetBy(dx: -2, dy: 0))),
+                let filterEdge = try XCTUnwrap(
+                    pixels.paintedBoundary(
+                        near: filterFrame.maxX,
+                        in: horizontalBand(filterFrame)
+                    ),
+                    "The Filter circle is not visible", file: file, line: line
+                )
+                let searchEdge = try XCTUnwrap(
+                    pixels.paintedBoundary(
+                        near: search.frame.maxX,
+                        in: horizontalBand(search.frame)
+                    ),
                     "The Search tab circle is not visible", file: file, line: line
                 )
                 XCTAssertEqual(
-                    fieldNode.frame.minX, tabRun.minX, accuracy: 1,
-                    "Filter Songs \(fieldNode.frame) does not paint to the tab capsule \(tabRun)",
+                    fieldEdge, tabEdge, accuracy: 1,
+                    "Filter Songs edge \(fieldEdge) does not paint to the tab capsule \(tabEdge)",
                     file: file, line: line
                 )
                 XCTAssertEqual(
-                    entries[indices[filter]].node.frame.maxX, searchRun.maxX, accuracy: 1,
-                    "Filter \(entries[indices[filter]].node.frame) does not paint to the Search circle \(searchRun)",
+                    filterEdge, searchEdge, accuracy: 1,
+                    "Filter edge \(filterEdge) does not paint to the Search circle \(searchEdge)",
                     file: file, line: line
                 )
                 XCTAssertEqual(

@@ -4,14 +4,6 @@ import CoreGraphics
 
 /// Measures the painted extent of Liquid Glass bottom chrome in a screenshot.
 struct ChromePlatterPixels {
-    /// A horizontal run of the brighter glass surface, in screenshot points.
-    struct Run: Equatable {
-        /// The painted leading edge.
-        let minX: CGFloat
-        /// The painted trailing edge.
-        let maxX: CGFloat
-    }
-
     private let bitmap: ButtonFillPixels
 
     /// Wraps the screenshot's RGBA bitmap.
@@ -27,57 +19,47 @@ struct ChromePlatterPixels {
         self.bitmap = bitmap
     }
 
-    /// Finds the widest continuous glass run through the supplied band.
+    /// Finds the strongest painted horizontal boundary near an accessibility edge.
     ///
     /// - Parameters:
-    ///   - frame: The horizontal band to inspect, in screenshot points.
-    ///   - minimumLuminance: A glass pixel's minimum Rec. 709 luminance.
-    ///   - minimumCoverage: Fraction of each column's sampled rows that must be glass.
-    /// - Returns: The widest painted run, or `nil` if there is no continuous platter.
-    func widestRun(
-        in frame: CGRect,
-        minimumLuminance: Int = 18,
-        minimumCoverage: Double = 0.7
-    ) -> Run? {
-        let minimumPixel = max(0, Int((frame.minX * bitmap.scale).rounded(.down)))
-        let maximumPixel = min(
+    ///   - expected: The view-reported edge in screenshot points.
+    ///   - band: Vertical screenshot points across the capsule's straight middle.
+    ///   - searchRadius: Points to either side of the reported edge.
+    ///   - minimumCoverage: Fraction of sampled rows that must share the transition.
+    /// - Returns: The painted edge, or the reported edge when a screen-edge surface
+    ///   has no outside pixels to create a transition.
+    func paintedBoundary(
+        near expected: CGFloat,
+        in band: CGRect,
+        searchRadius: CGFloat = 8,
+        minimumCoverage: Double = 0.2
+    ) -> CGFloat? {
+        let expectedPixel = Int((expected * bitmap.scale).rounded())
+        let first = max(1, expectedPixel - Int((searchRadius * bitmap.scale).rounded(.up)))
+        let last = min(
             bitmap.width - 1,
-            Int((frame.maxX * bitmap.scale).rounded(.up)) - 1
+            expectedPixel + Int((searchRadius * bitmap.scale).rounded(.up))
         )
-        let minimumRow = max(0, Int((frame.minY * bitmap.scale).rounded(.down)))
+        let minimumRow = max(0, Int((band.minY * bitmap.scale).rounded(.up)))
         let maximumRow = min(
             bitmap.height - 1,
-            Int((frame.maxY * bitmap.scale).rounded(.up)) - 1
+            Int((band.maxY * bitmap.scale).rounded(.down))
         )
-        guard minimumPixel < maximumPixel, minimumRow <= maximumRow else { return nil }
-        let required = max(1, Int((Double(maximumRow - minimumRow + 1) * minimumCoverage).rounded(.up)))
-        var start: Int?
-        var best: ClosedRange<Int>?
-        for pixel in minimumPixel...maximumPixel {
-            var glassRows = 0
+        guard first <= last, minimumRow <= maximumRow else { return nil }
+        var best = (coverage: minimumCoverage, boundary: expectedPixel)
+        for boundary in first...last {
+            var changed = 0
             for row in minimumRow...maximumRow {
-                let offset = (row * bitmap.width + pixel) * 4
-                let luminance = (2126 * Int(bitmap.pixels[offset])
-                    + 7152 * Int(bitmap.pixels[offset + 1])
-                    + 722 * Int(bitmap.pixels[offset + 2])) / 10_000
-                if luminance >= minimumLuminance { glassRows += 1 }
+                let before = (row * bitmap.width + boundary - 1) * 4
+                let after = (row * bitmap.width + boundary) * 4
+                let red = Int(bitmap.pixels[before]) - Int(bitmap.pixels[after])
+                let green = Int(bitmap.pixels[before + 1]) - Int(bitmap.pixels[after + 1])
+                let blue = Int(bitmap.pixels[before + 2]) - Int(bitmap.pixels[after + 2])
+                if red * red + green * green + blue * blue >= 25 * 25 { changed += 1 }
             }
-            if glassRows >= required {
-                if start == nil { start = pixel }
-            } else if let leading = start {
-                let range = leading...(pixel - 1)
-                if best.map({ range.count > $0.count }) ?? true { best = range }
-                start = nil
-            }
+            let coverage = Double(changed) / Double(maximumRow - minimumRow + 1)
+            if coverage > best.coverage { best = (coverage, boundary) }
         }
-        if let leading = start {
-            let range = leading...maximumPixel
-            if best.map({ range.count > $0.count }) ?? true { best = range }
-        }
-        guard let best else { return nil }
-        return Run(
-            minX: CGFloat(best.lowerBound) / bitmap.scale,
-            maxX: CGFloat(best.upperBound + 1) / bitmap.scale
-        )
+        return CGFloat(best.boundary) / bitmap.scale
     }
 }

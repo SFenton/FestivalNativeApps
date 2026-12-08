@@ -313,10 +313,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         return .tabBar
     }
 
-    /// Measures a horizontal tab bar's section controls and separate Search control.
+    /// Measures a horizontal tab bar's painted section and Search surfaces.
     ///
     /// Standard-pose phone fields use this system geometry instead of the page's card
     /// column, whose trailing inset can reserve unrelated space such as Songs' index.
+    /// On iOS 26+, Liquid Glass presents the wide section capsule and the separate,
+    /// approximately square Search capsule as direct tab-bar subviews. Public view
+    /// bounds therefore provide the painted geometry without private class names.
     ///
     /// - Parameters:
     ///   - safeFrame: The page's safe-area frame in window points.
@@ -334,21 +337,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
               let tabBar, let window = tabBar.window, !tabBar.isHidden, tabBar.alpha > 0.01,
               tabBar.bounds.width > tabBar.bounds.height else { return nil }
         tabBar.layoutIfNeeded()
-        let itemTitles = tabBar.items?.compactMap(\.title) ?? []
-        let searchTitle = itemTitles.last ?? "Search"
-        let frames = tabControlFrames(in: tabBar, titles: itemTitles)
-        let searchFrames = frames.filter { tabLabel($0.label, matches: searchTitle) }.map(\.frame)
-        let regularTitles = Array(itemTitles.dropLast())
-        let regular = frames.filter { control in
-            !tabLabel(control.label, matches: searchTitle)
-                && (regularTitles.isEmpty || regularTitles.contains {
-                    tabLabel(control.label, matches: $0)
-                })
-        }.map(\.frame)
         let row: CGRect
-        if let search = searchFrames.first, !regular.isEmpty {
-            let sectionEdge = regular.reduce(regular[0]) { $0.union($1) }
-            row = tabBar.convert(sectionEdge.union(search), to: window)
+        if let painted = tabBarPaintedSurfaces(in: tabBar) {
+            row = tabBar.convert(painted.regular.union(painted.search), to: window)
         } else {
             row = tabBar.convert(tabBar.layoutMarginsGuide.layoutFrame, to: window)
         }
@@ -366,55 +357,30 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             )
     }
 
-    /// The visible, labelled tab controls expressed in the tab bar's coordinate space.
-    private static func tabControlFrames(
-        in tabBar: UITabBar, titles: [String]
-    ) -> [(label: String, frame: CGRect)] {
-        var result: [(label: String, frame: CGRect)] = []
-        let matches = titles + ["Search"]
-        func visit(_ view: UIView) {
-            if let label = view.accessibilityLabel, !label.isEmpty {
-                let title = matches.first(where: { tabLabel(label, matches: $0) })
-                guard title != nil || titles.isEmpty else {
-                    view.subviews.forEach(visit)
-                    return
-                }
-                let frame = tabPlatterFrame(containing: view, in: tabBar)
-                if frame.width >= PageToolMetrics.minimumTarget,
-                   frame.height >= PageToolMetrics.minimumTarget {
-                    result.append((title ?? label, frame))
-                }
-            }
-            view.subviews.forEach(visit)
+    /// The two Liquid Glass surfaces UIKit lays out directly in a modern horizontal
+    /// tab bar, expressed in the tab bar's coordinate space.
+    private static func tabBarPaintedSurfaces(in tabBar: UITabBar) -> (
+        regular: CGRect, search: CGRect
+    )? {
+        guard #available(iOS 26.0, *) else { return nil }
+        let candidates = tabBar.subviews.compactMap { view -> CGRect? in
+            let frame = view.convert(view.bounds, to: tabBar)
+            guard !frame.isEmpty, !view.isHidden, view.alpha > 0.01,
+                  frame.width >= PageToolMetrics.minimumTarget,
+                  frame.height >= PageToolMetrics.minimumTarget else { return nil }
+            return frame
         }
-        tabBar.subviews.forEach(visit)
-        return result
-    }
-
-    /// Returns the Liquid Glass platter that paints a system tab control.
-    ///
-    /// The labelled tab's hit region is inset from the visible regular-tab capsule. UIKit
-    /// exposes the platter as the nearest `_UITabBarItemPlatterView` ancestor; older
-    /// runtimes and non-glass bars retain the control's own frame.
-    ///
-    /// - Parameters:
-    ///   - view: The labelled system tab control.
-    ///   - tabBar: The owning tab bar.
-    /// - Returns: The visible platter frame, or the control frame as a fallback.
-    private static func tabPlatterFrame(containing view: UIView, in tabBar: UITabBar) -> CGRect {
-        var ancestor = view.superview
-        while let candidate = ancestor, candidate !== tabBar {
-            if String(describing: type(of: candidate)) == "_UITabBarItemPlatterView" {
-                return candidate.convert(candidate.bounds, to: tabBar)
-            }
-            ancestor = candidate.superview
-        }
-        return view.convert(view.bounds, to: tabBar)
-    }
-
-    /// Matches an accessibility label that the system may append with tab position state.
-    private static func tabLabel(_ label: String, matches title: String) -> Bool {
-        label == title || label.hasPrefix(title + ",")
+        guard let regular = candidates.max(by: { $0.width < $1.width }),
+              regular.width > regular.height * 1.5,
+              let search = candidates.filter({
+                  $0 != regular
+                      && abs($0.width - regular.height) <= 4
+                      && abs($0.height - regular.height) <= 4
+              }).min(by: {
+                  abs($0.width - $0.height) < abs($1.width - $1.height)
+              }),
+              regular.maxX <= search.minX || search.maxX <= regular.minX else { return nil }
+        return (regular, search)
     }
 
     /// Finds the public system tab bar even while the containing controller is detached
