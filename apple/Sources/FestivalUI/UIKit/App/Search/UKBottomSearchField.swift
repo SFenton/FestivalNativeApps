@@ -379,7 +379,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
                     view.subviews.forEach(visit)
                     return
                 }
-                let frame = view.convert(view.bounds, to: tabBar)
+                let frame = tabPlatterFrame(containing: view, in: tabBar)
                 if frame.width >= PageToolMetrics.minimumTarget,
                    frame.height >= PageToolMetrics.minimumTarget {
                     result.append((title ?? label, frame))
@@ -389,6 +389,27 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         }
         tabBar.subviews.forEach(visit)
         return result
+    }
+
+    /// Returns the Liquid Glass platter that paints a system tab control.
+    ///
+    /// The labelled tab's hit region is inset from the visible regular-tab capsule. UIKit
+    /// exposes the platter as the nearest `_UITabBarItemPlatterView` ancestor; older
+    /// runtimes and non-glass bars retain the control's own frame.
+    ///
+    /// - Parameters:
+    ///   - view: The labelled system tab control.
+    ///   - tabBar: The owning tab bar.
+    /// - Returns: The visible platter frame, or the control frame as a fallback.
+    private static func tabPlatterFrame(containing view: UIView, in tabBar: UITabBar) -> CGRect {
+        var ancestor = view.superview
+        while let candidate = ancestor, candidate !== tabBar {
+            if String(describing: type(of: candidate)) == "_UITabBarItemPlatterView" {
+                return candidate.convert(candidate.bounds, to: tabBar)
+            }
+            ancestor = candidate.superview
+        }
+        return view.convert(view.bounds, to: tabBar)
     }
 
     /// Matches an accessibility label that the system may append with tab position state.
