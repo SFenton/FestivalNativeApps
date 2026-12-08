@@ -45,6 +45,37 @@ private actor NotificationFlingTransport: HTTPTransport {
     }
 }
 
+/// Serves one publication-matched synthetic score, including an invalid-score fallback.
+private actor SongChipLayoutTransport: HTTPTransport {
+    /// - Parameter request: Public fixture GET.
+    /// - Returns: The publication or selected player's score envelope.
+    /// - Throws: An unexpected or privileged request.
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "X-API-Key") == nil,
+              request.allHTTPHeaderFields?.keys.contains(where: {
+                  $0.lowercased().hasPrefix("x-fst-selected-")
+              }) != true else { throw FestivalAPIError.invalidResponse }
+        if request.url?.path == "/api/publication" {
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        }
+        guard request.url?.path == "/api/player/fixture-player-1",
+              request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+            throw FestivalAPIError.invalidResource
+        }
+        return HTTPResult(status: 200, data: Data("""
+        {"accountId":"fixture-player-1","displayName":"Fixture Player 1","totalScores":1,
+         "scores":[{"si":"fixture-pulse","ins":"01","sc":99900,"acc":979,"fc":false,
+          "st":5,"sn":9,"pct":0.04,"rk":1,"te":26,"ml":2.0,
+          "vs":[{"sc":95000,"acc":950,"fc":false,"st":5,"ml":0.5,
+                 "rt":[{"l":0.5,"r":3}]}]}]}
+        """.utf8), headers: ["X-FST-Publication-Id": "7"])
+    }
+}
+
 private func notificationFlingItems() -> String {
     (0..<50).map { index in
         let common = """
@@ -2784,6 +2815,114 @@ struct UIKitLayoutReuseTests {
         #expect(row.accessibilityLabel?.hasSuffix(", best score") == true)
     }
 
+    /// Verify compact chip geometry, centering and reading order across Shop states.
+    @Test("Compact Songs chips stay full-width beneath Shop accessories")
+    func compactSongChipLayoutIgnoresShopAccessories() async throws {
+        let session = try await songChipLayoutSession()
+        let song = try songChipLayoutFixture()
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 900))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for width in [CGFloat(356), 744] {
+            var input = UKSongRowInput(song: song, session: session)
+            input.catalogueObservation = 7
+            input.allowsArtwork = false
+            let plain = try songChipLayoutRow(input, width: width, host: host)
+            let plainChips = try #require(descendants(of: UKSongStatusChipsView.self, in: plain).first)
+            let art = try #require(descendants(of: UKArtworkTileView.self, in: plain).first)
+            let info = try #require(descendants(of: UKSongInfoView.self, in: plain).first)
+            #expect(plainChips.frame.minX == UKSongRowView.padH)
+            #expect(plainChips.frame.width == width - 2 * UKSongRowView.padH)
+            #expect(plainChips.frame.minY >= max(art.frame.maxY, info.frame.maxY) + 8 - 0.01)
+
+            for highlight: ShopHighlight? in [nil, .leavingTomorrow] {
+                input.inShop = true
+                input.shopHighlight = highlight
+                let shop = try songChipLayoutRow(input, width: width, host: host)
+                let chips = try #require(descendants(of: UKSongStatusChipsView.self, in: shop).first)
+                let shopArt = try #require(descendants(of: UKArtworkTileView.self, in: shop).first)
+                let children = shop.childElements(songId: song.songId)
+                let bag = try #require(children.first { $0.id == "fst.songs.shop-bag.fixture-pulse" })
+                let chartIndex = try #require(children.firstIndex { $0.id == "fst.songs.instrument-status.fixture-pulse" })
+                let bagIndex = try #require(children.firstIndex { $0.id == bag.id })
+                #expect(chips.frame == plainChips.frame)
+                #expect(chips.subviews.map(\.frame) == plainChips.subviews.map(\.frame))
+                #expect(abs(bag.frame.midY - shopArt.frame.midY) < 0.01)
+                #expect(chips.frame.minY >= shopArt.frame.maxY + 8 - 0.01)
+                #expect(chartIndex < bagIndex)
+                #expect(shop.spokenParts.first == song.title)
+                #expect(shop.spokenParts[2].contains("Lead"))
+                #expect(shop.spokenParts[3] == "In the Item Shop")
+                if highlight == .leavingTomorrow {
+                    #expect(children.contains { $0.id == "fst.songs.shop-badge.fixture-pulse" })
+                }
+                shop.removeFromSuperview()
+            }
+            plain.removeFromSuperview()
+        }
+    }
+
+    /// Verify panel chip geometry below the Shop and invalid-score accessories.
+    @Test("Wide profile-panel chips ignore Shop and invalid-score accessories")
+    func panelSongChipLayoutIgnoresAccessories() async throws {
+        let session = try await songChipLayoutSession()
+        let song = try songChipLayoutFixture()
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1000, height: 900))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        var input = UKSongRowInput(song: song, session: session)
+        input.catalogueObservation = 7
+        input.allowsArtwork = false
+        input.allowsProfilePanel = true
+        let plain = try songChipLayoutRow(input, width: 900, host: host)
+        #expect(!plain.panelCards.isEmpty)
+        let plainChips = try #require(descendants(of: UKSongStatusChipsView.self, in: plain).first)
+        let info = try #require(descendants(of: UKSongInfoView.self, in: plain).first)
+        #expect(plainChips.frame.minX == info.frame.minX)
+
+        let cases: [(Bool, ShopHighlight?, Bool)] = [
+            (true, nil, false), (true, .leavingTomorrow, false),
+            (false, nil, true), (true, .leavingTomorrow, true),
+        ]
+        for (inShop, highlight, invalid) in cases {
+            input.inShop = inShop
+            input.shopHighlight = highlight
+            input.invalidScoreLeeway = invalid ? 1 : nil
+            let row = try songChipLayoutRow(input, width: 900, host: host)
+            #expect(!row.panelCards.isEmpty)
+            let chips = try #require(descendants(of: UKSongStatusChipsView.self, in: row).first)
+            #expect(chips.frame.minX == plainChips.frame.minX)
+            #expect(chips.frame.width == plainChips.frame.width)
+            #expect(chips.subviews.map(\.frame) == plainChips.subviews.map(\.frame))
+            let rowInfo = try #require(descendants(of: UKSongInfoView.self, in: row).first)
+            #expect(chips.frame.minY >= rowInfo.frame.maxY + 4 - 0.01)
+            if invalid {
+                let glyph = try #require(row.invalidGlyphFrame)
+                #expect(chips.frame.minY >= glyph.maxY + 4 - 0.01)
+            }
+            if inShop {
+                let children = row.childElements(songId: song.songId)
+                let bag = try #require(children.first {
+                    $0.id == "fst.songs.shop-bag.fixture-pulse"
+                })
+                #expect(chips.frame.minY >= bag.frame.maxY + 4 - 0.01)
+                if highlight == .leavingTomorrow {
+                    let clock = try #require(children.first {
+                        $0.id == "fst.songs.shop-badge.fixture-pulse"
+                    })
+                    #expect(chips.frame.minY >= clock.frame.maxY + 4 - 0.01)
+                }
+            }
+            row.removeFromSuperview()
+        }
+    }
+
     @Test("A same-shape Songs reuse keeps its paint tree and preferred height")
     func songsCellReusesItsRowHierarchy() throws {
         UIKitLayoutCostProbe.beginTesting()
@@ -3141,6 +3280,54 @@ struct UIKitLayoutReuseTests {
         try JSONDecoder().decode(Song.self, from: Data("""
         {"songId":"\(id)","title":"\(title)","artist":"Fixture Artist","year":2026,"durationSeconds":180}
         """.utf8))
+    }
+
+    /// - Returns: A synthetic song with a chart matching the selected score.
+    /// - Throws: Invalid fixture JSON.
+    private func songChipLayoutFixture() throws -> Song {
+        try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"fixture-pulse","title":"Fixture Pulse","artist":"Fixture Artist",
+         "year":2026,"difficulty":{"guitar":2,"bass":3,"drums":4,"vocals":1}}
+        """.utf8))
+    }
+
+    /// - Returns: A selected player with publication-matched synthetic scores.
+    /// - Throws: Invalid fixture data or player selection.
+    private func songChipLayoutSession() async throws -> FestivalSession {
+        let client = try FestivalAPI(transport: SongChipLayoutTransport())
+        let suite = "fst-chip-layout-\(UUID().uuidString)"
+        let storage = try #require(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        let session = FestivalSession(factory: { client }, selectionStorage: storage)
+        let player = try JSONDecoder().decode(PlayerSearchResult.self, from: Data("""
+        {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
+        """.utf8))
+        try session.selectPlayer(player, from: await session.viewPlayer(player))
+        #expect(session.playerLoadState == .available)
+        #expect(session.selectedPlayerScoreObservation == 7)
+        return session
+    }
+
+    /// - Parameters:
+    ///   - input: The song, selected session and accessory state.
+    ///   - width: Card width in points.
+    ///   - host: Attached controller for realistic UIKit layout.
+    /// - Returns: A fully laid out row.
+    /// - Throws: The row did not produce status chips.
+    private func songChipLayoutRow(
+        _ input: UKSongRowInput, width: CGFloat, host: UIViewController
+    ) throws -> UKSongRowView {
+        let traits = UITraitCollection { mutable in
+            mutable.preferredContentSizeCategory = .large
+            mutable.displayScale = 3
+        }
+        let row = UKSongRowView()
+        host.view.addSubview(row)
+        row.configure(input, width: width, traits: traits)
+        row.frame = CGRect(x: 0, y: 0, width: width, height: row.height(forWidth: width))
+        row.layoutIfNeeded()
+        try #require(descendants(of: UKSongStatusChipsView.self, in: row).first).layoutIfNeeded()
+        return row
     }
 
     private func historyReuseEntry(

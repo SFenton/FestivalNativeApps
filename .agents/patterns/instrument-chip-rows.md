@@ -26,6 +26,7 @@ Nine instrument chips read as one tidy block on a narrow screen instead of a lon
 5. **R5. One reading order.** Chips keep the service's chart order, line by line, left to right. The row's accessible name speaks every chart and status in that order; chips are never separate screen-reader or Tab stops.
 6. **R6. Native divergences from the web.** Natives keep R1's balancing and R2's centring but drop the web's three-row cap, its "four chips never wrap" rule and its 16 px hysteresis. **Agent decision (#645, 2026-10-14): option A below; owner may override with `/choose`.**
 7. **R7. Not this pattern.** Songs metadata pills keep greedy, trailing-aligned wrapping (web `metadataWrap`, [metadata-pills](metadata-pills.md)); instrument pickers and the Song Detail instrument cards are separate controls.
+8. **R8. Trailing accessories never move the chips.** The Item Shop bag, Leaving Tomorrow clock, New marker and invalid-score glyph sit on the art/title line, never beside the chip lines, so the chip area's width and centre are the same on every row of a list whether or not the song is in the Shop. In the wide profile panel's leading column the chips span that column from the title's leading edge and start below the taller of the title block and those accessories. **Agent decision (2026-12-08, iOS chip shift report): option B below; owner may override with `/choose`.**
 
 ## Decision record: row cap, four-chip rule and hysteresis (#645)
 
@@ -46,15 +47,36 @@ Nine instrument chips read as one tidy block on a narrow screen instead of a lon
 
 **Chose A.** The owner's acceptance rules out clipping (B) and Fluent's lightest change is to reflow, not resize (C). The four-chip rule only matters below about 140 epx, where a single line of four would clip; letting it wrap there keeps R4. Hysteresis only damps the web's observer feedback; native layouts measure the chip area from its own width (R3), so there is no loop to damp.
 
+## Decision record: chips beside the Shop bag (R8, 2026-12-08)
+
+**Question.** Owner report: "On iOS, song row cards can have different positions for instrument chips on a selected profile based on if the song is in the shop or not." How should a compact Songs row place its chips so the Shop bag (and the Leaving clock or invalid-score glyph) can't move them?
+
+**Evidence.**
+
+- **Repro** (iPhone 17 Pro simulator, loopback `shop-single`, `fixture-player-2`): UIKit `UKSongRowView` `.plain` put the chips in the title column, whose width is the card minus the art and the trailing Shop group. The Shop row's 5 + 4 lines sat about 12 pt left of the non-Shop row's. The panel row's leading column and SwiftUI `SongRowView`'s compact branch reserve the same trailing group, so they shift too.
+- **Web** (`SongRow.tsx`, mobile): `mobileTopRow` holds the art and title; the chips follow in `mobileChipRowWrapper`, centred across the card under a `Gap.md` (8) column gap. Nothing trailing shares their line.
+- **Other natives:** Android `SongRow` puts `StatusChips` in the full-width `below` slot and `ShopBadge` in `trailing`; Windows runs the compact chip line under the art (#645).
+- **HIG Layout:** "**Align elements to make them easier to scan** … Alignment makes an app look neat and organized, and can help people track content while scrolling" (should); "**Use consistent spacing.** When content isn't consistently spaced, it no longer looks like a grid and it's harder for people to scan" (should).
+- **Precedent for option A:** the Mac one-line row reserves `SongRowLayoutPolicy.shopSlotWidth` on every row.
+
+| Option | What you'd see | Guidance (strength) | Web / pattern precedent | Trade-offs |
+|---|---|---|---|---|
+| A. Reserve the Shop group on every row | Chips stay beside the art in a column narrowed on every row by the largest Shop group (bag + clock). | HIG alignment (should): met. | Mac one-line `shopSlotWidth`. Contradicts R2 and the web. | About 60 pt of chip width lost on every row, so more 3-line wraps on small phones; the reserve depends on which accessories any row of the list might show. |
+| **B. Full-width chip lines under the art and title** | Art, title and any Shop/invalid icons share the top line; the chip lines are centred across the whole card below it. | HIG alignment and spacing (should): met. | Web `mobileChipRowWrapper`, R2, Android, Windows. | Visibly changes iOS compact rows; wide-screen rows without the A–Z rail fit nine chips on one line. |
+| C. Keep the chips in the title column but pin the Shop icons to the title's line | Chips beside the art, Shop icons top-trailing. | HIG alignment (should): met. | No web or native precedent. | Third iOS-only layout to maintain; still contradicts R2. |
+
+**Chose B.** The registered pattern (R2), the web, Android and Windows already agree; the iOS column layout was an undocumented native divergence (precedence: web behaviour beats an undocumented native copy). B also keeps every chip's full width (R4) instead of reserving space for accessories most rows don't show.
+
 ## Canonical implementation
 
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
-| Balanced, centred lines (R1–R4) | `apple/Sources/FestivalUI/Features/Songs/SongInstrumentStatusChips.swift` `SongChipRows` | `android/app/src/main/java/com/festivalscoretracker/android/ui/songs/SongRow.kt` `ChipGrid` (drawn by `StatusChips`) | `windows/Festival.Core/Domain/InstrumentChipRows.cs` `InstrumentChipRows` (split), laid out by `windows/Festival.App/Controls/FlowPanel.cs` `FlowPanel` (`BalanceLines`, `LineAlignment = Center`) |
+| Balanced, centred lines (R1–R4) | `apple/Sources/FestivalUI/Features/Songs/SongInstrumentStatusChips.swift` `SongChipRows` (SwiftUI); UIKit `UKSongStatusChipsView` | `android/app/src/main/java/com/festivalscoretracker/android/ui/songs/SongRow.kt` `ChipGrid` (drawn by `StatusChips`) | `windows/Festival.Core/Domain/InstrumentChipRows.cs` `InstrumentChipRows` (split), laid out by `windows/Festival.App/Controls/FlowPanel.cs` `FlowPanel` (`BalanceLines`, `LineAlignment = Center`) |
+| Chip area beneath the art/title line (R2, R8) | UIKit `apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongRowView.swift` `computePlan` (`.plain`, `.panel`); SwiftUI `SongRowView` `rowContent` compact branch and `profilePanelRow`; top gap `SongRowLayoutPolicy.chipLinesTopGap` (web `Gap.md`, 8) | `SongRow` `below` slot | `SongsPage.xaml.cs` `BuildTrailing` / `SetWrapped(fullWidth: true)` |
 
 Consumers:
 
-- Apple: `SongInstrumentStatusChips` on Songs rows (`SongRowView`), Suggestions cards (`SuggestionCategoryCardView`) and the First Run Songs demo (`FirstRunNativeSongsDemos`).
+- Apple: `SongInstrumentStatusChips` on Songs rows (`SongRowView`), Suggestions cards (`SuggestionCategoryCardView`) and the First Run Songs demo (`FirstRunNativeSongsDemos`); UIKit `UKSongStatusChipsView` on `UKSongRowView` (Songs rows and First Run guide examples on iPhone, iPad and Duo).
 - Android: `StatusChips` on Songs rows (`SongRow`) and the First Run demo (`FirstRunRotatingDemos`).
 - Windows: Songs rows (`Pages/SongsPage.xaml.cs` `BuildTrailing` puts compact-layout chips in `SongRowCard.Secondary` with `BalanceLines` and centred lines, and `SetWrapped(fullWidth: true)` runs that line under the art). The First Run Songs icons demo (`Controls/FirstRunDemo.Slides.cs` `BuildSongList`) shows four chips, which fit one line at every demo width. The Item Shop list's `SongRowCard`s show no chips. Metadata pills in the same `Secondary` slot turn `BalanceLines` off and align right (R7).
 - Windows tests: `InstrumentChipRowsTests` (balanced split, rounding tolerance, never more chips per line than fit); UIA `tools/windows/journeys/a11y-songs-chip-rows.json`, run by `windows-ui` as `songs-chip-rows` and `songs-chip-rows-text-225` (`tools/windows/ui_ci.py`, checked by `test_ui_ci.test_songs_chip_rows_run_at_default_and_largest_text`): at a 360 epx window, 5 + 4 lines (`assertlevel`, `assertbelow`), each centred on the row within 4 epx (`assertmidline`), lines apart, 21-epx chip icons and the row's spoken order, at 100% and 150–225% text; back at the compact preset, one centred line below the title.
@@ -64,6 +86,7 @@ Consumers:
 | Debt | Breaks | Plan |
 |---|---|---|
 | Android `ChipGrid` puts `ceil(count / rows)` chips on every line but the last, so seven chips at three per line read 3 + 3 + 1 (only below about 148 dp of chip area) | R1 | Android lane |
+| macOS compact SwiftUI rows: the macOS-hosted List orders a row's elements by geometry, so the invalid-score button (`InvalidScoreIndicatorStop.readsAfterTallRow`) hangs a 44×60 pt frame from the glyph's top-leading corner to read after the song link; its hit region reaches about 16 pt into the chip line and onto the Shop bag's leading edge | R8 (tap target, not layout) | Replace with an order that doesn't depend on geometry once one exists; `filteredScoresShowEffectiveScoresAndAnIndicatorAfterTheSong` guards the order |
 
 ## Guards (`tools/pattern_guard.py`)
 

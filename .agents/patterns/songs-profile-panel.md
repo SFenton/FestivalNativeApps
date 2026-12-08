@@ -54,7 +54,7 @@ In book pose, UIKit uses `UKHinge` across the row's safe content span, inside th
 
 UIKit's player cards fit the decorative chart artwork to the same 24 pt image inside a 28 pt slot as SwiftUI ([HIG Icons](https://developer.apple.com/design/human-interface-guidelines/icons): add padding for alignment when needed). Card stops use the panel's layout plan as soon as the row has placed the panel, not geometry saved by a later subview layout callback. `UKSongsJourneyTests.testBookSongsExposeBothPlayerScoreCardsInRowOrder` checks two adjacent scored rows and their separate card stops.
 
-The leading half measures title and chips after reserving the spacer and stack gaps before the invalid-score and Shop groups. Shop badges keep their own internal spacing; they are not independent stack items. Let the chips wrap within that proposal rather than shrinking their glyphs or borrowing fold clearance ([HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout): adapt content to the available space).
+The leading half measures the title after reserving the spacer and stack gaps before the invalid-score and Shop groups. Shop badges keep their own internal spacing; they are not independent stack items. The chips do not reserve those groups: they span the leading column from the title's leading edge, below the taller of the title block and the icon groups, so Shop and non-Shop rows centre their chips identically ([instrument-chip-rows](instrument-chip-rows.md) R8). Let the chips wrap within that width rather than shrinking their glyphs or borrowing fold clearance ([HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout): adapt content to the available space).
 
 ## Agent decision (#340, 2026-10-07)
 

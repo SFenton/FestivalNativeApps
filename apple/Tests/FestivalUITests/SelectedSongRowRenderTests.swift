@@ -262,6 +262,84 @@ private func selectedSongRow(
     #expect(largest.fills.gold > 10 && largest.fills.green > 10)
 }
 
+/// Compare the painted status chips and spoken order with and without a bag.
+@MainActor
+@Test func compactSelectedSongChipLinesIgnoreShopBag() async throws {
+    let fixtures = try selectedRowFixtures()
+    let player = try await selectedRowSession(accountId: "fixture-player-2", fixtures: fixtures)
+    for width in [CGFloat(356), 420] {
+        let size = CGSize(width: width, height: 220)
+        func chipBounds(inShop: Bool) throws -> CGRect {
+            let host = nativeHostedView(
+                SongRowView(
+                    song: fixtures.song, instrument: nil, session: player,
+                    highContrast: false, inShop: inShop, profileChart: .lead,
+                    catalogueObservation: 7, currentSeason: fixtures.season
+                )
+                .frame(width: width, height: size.height, alignment: .top)
+                .preferredColorScheme(.dark)
+                .defaultAppStorage(deterministicGlassDefaults())
+                .background(BrandTokens.appBackground),
+                size: size
+            )
+            let window = nativeHostedWindow(host, size: size)
+            defer { window.close() }
+            let image = try nativeHostedImage(host)
+            let spoken = try #require(macAccessibilityTree(host).first {
+                $0.spokenName.hasPrefix("Fixture Pulse")
+            }).spokenName
+            let chart = try #require(spoken.range(of: "Lead, full combo"))
+            if inShop {
+                let bag = try #require(spoken.range(of: "In the Item Shop"))
+                #expect(chart.lowerBound < bag.lowerBound)
+            } else {
+                #expect(!spoken.contains("In the Item Shop"))
+            }
+            let pixelWidth = image.width
+            let pixelHeight = image.height
+            var bytes = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
+            let drew = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(
+                    data: buffer.baseAddress, width: pixelWidth, height: pixelHeight,
+                    bitsPerComponent: 8, bytesPerRow: pixelWidth * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+                return true
+            }
+            #expect(drew)
+            var minX = pixelWidth, maxX = 0, minY = pixelHeight, maxY = 0, count = 0
+            for y in 0..<pixelHeight {
+                for x in 0..<pixelWidth {
+                    let offset = (y * pixelWidth + x) * 4
+                    let r = Double(bytes[offset]) / 255
+                    let g = Double(bytes[offset + 1]) / 255
+                    let b = Double(bytes[offset + 2]) / 255
+                    let status = (r > 0.7 && g > 0.5 && b < 0.25)
+                        || (r > 0.5 && g < 0.3 && b < 0.35)
+                    if status {
+                        minX = min(minX, x)
+                        maxX = max(maxX, x)
+                        minY = min(minY, y)
+                        maxY = max(maxY, y)
+                        count += 1
+                    }
+                }
+            }
+            #expect(count > 500)
+            return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        }
+        let plain = try chipBounds(inShop: false)
+        let shop = try chipBounds(inShop: true)
+        #expect(abs(plain.minX - shop.minX) <= 1)
+        #expect(abs(plain.midX - shop.midX) <= 1)
+        #expect(abs(plain.width - shop.width) <= 1)
+        #expect(abs(plain.minY - shop.minY) <= 1)
+        #expect(abs(plain.height - shop.height) <= 1)
+    }
+}
+
 /// Wide rows split only for a selected player with a current score index (#340): no
 /// profile, a narrow row or an accessibility size keeps the plain row pixel for pixel.
 /// Filter Invalid Scores splits too, with effective scores (#613).
