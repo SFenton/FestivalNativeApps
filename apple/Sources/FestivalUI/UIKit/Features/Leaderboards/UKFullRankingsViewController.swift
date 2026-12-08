@@ -125,7 +125,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     }
 
     private var showsPinnedTitle: Bool {
-        switch state {
+        if combo == nil { return true }
+        return switch state {
         case .loaded: titleHidden
         case .failed: true
         case .loading: titleHidden || board == nil
@@ -469,7 +470,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     }
 
     private func scrolled(_ scroll: UIScrollView) {
-        guard usesInstrumentTitle, case .loaded = state, let frame = boardView.headFrame("title") else { return }
+        guard combo != nil, usesInstrumentTitle, case .loaded = state,
+              let frame = boardView.headFrame("title") else { return }
         let maxY = frame.maxY - (scroll.contentOffset.y + scroll.adjustedContentInset.top)
         let hidden = SongDetailPinnedTitlePolicy.isHeroHidden(titleMaxY: maxY)
         if hidden != titleHidden {
@@ -504,7 +506,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 instrument: combo == nil ? instrument : nil, title: pageTitle, style: .pinned, identifier: "fst.full-rankings.pinned-title"
             ))
         }
-        slot.setShown(showsPinnedTitle, animated: true)
+        slot.setShown(showsPinnedTitle, animated: titleHidden)
     }
 
     /// Prove the visible board has bound real entries even when its count header has scrolled offscreen.
@@ -533,7 +535,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             statusView = UKServiceStatusView(issue, title: "Rankings unavailable") { [weak self] in self?.startLoad() }
         case let .loaded(payload):
             let entries = payload.rankings.entries
-            if usesInstrumentTitle || combo != nil {
+            if combo != nil {
                 let titleKey = "\(scope.id)|\(pageTitle)|\(usesInstrumentTitle)"
                 if titleView == nil || titleKey2 != titleKey {
                     titleKey2 = titleKey

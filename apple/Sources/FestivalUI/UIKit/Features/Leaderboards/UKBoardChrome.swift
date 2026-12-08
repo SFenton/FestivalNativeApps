@@ -144,7 +144,7 @@ final class UKPagerBadge: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = framed ? 0.7 : 0.5
-        if !framed { label.font = UKFont.font(.subheadline, weight: .semibold, monospacedDigit: true) }
+        label.font = UKFont.font(.subheadline, weight: .semibold, monospacedDigit: true)
         if let plate {
             plate.translatesAutoresizingMaskIntoConstraints = false
             addSubview(plate)
@@ -160,7 +160,7 @@ final class UKPagerBadge: UIView {
             label.topAnchor.constraint(equalTo: topAnchor), label.bottomAnchor.constraint(equalTo: bottomAnchor),
             minimumHeight, minimumWidth,
         ])
-        label.setContentCompressionResistancePriority(UILayoutPriority(250), for: .horizontal)
+        label.setContentCompressionResistancePriority(UILayoutPriority(251), for: .horizontal)
         setContentCompressionResistancePriority(UILayoutPriority(250), for: .horizontal)
         isAccessibilityElement = true
         accessibilityLabel = "Page"
@@ -284,7 +284,7 @@ final class UKRankingsPagerView: UKChromeContainerView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
-        stack.spacing = rowStyle.metrics.spacing
+        stack.spacing = min(rowStyle.metrics.spacing, 8)
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -321,7 +321,7 @@ final class UKRankingsPagerView: UKChromeContainerView {
 
     private func applyStyle(for layout: DeviceLayout) {
         rowStyle = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
-        stack.spacing = rowStyle.metrics.spacing
+        stack.spacing = min(rowStyle.metrics.spacing, 8)
         let controlStyle = (rowStyle.metrics.controlHeight, rowStyle.surface)
         for button in buttons.values { button.style = controlStyle }
         badge.style = controlStyle

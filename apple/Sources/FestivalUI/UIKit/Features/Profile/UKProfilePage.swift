@@ -317,7 +317,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     /// Tells the shell the page's tools changed and re-places the bar items.
     func pageToolsChanged() {
         if !usesShellBarItems {
-            let floats = ukShell?.floatsPageTools ?? false
+            let floats = ukPageToolsFloat
             var items = ukPinnedBarItems
             if !floats { items += ukPageTools.sorted { $0.order < $1.order }.map(\.item) }
             navigationItem.rightBarButtonItems = items.reversed()

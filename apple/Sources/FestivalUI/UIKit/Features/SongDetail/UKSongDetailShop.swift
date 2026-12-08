@@ -165,6 +165,7 @@ enum UKSongDetailShopAction {
         item.accessibilityTraits = .link
         item.accessibilityIdentifier = identifier
         item.tintColor = chrome.isVerticalBar ? .systemBlue : BrandUIColors.textPrimary
+        if #available(iOS 26.0, *), !floating { item.sharesBackground = true }
         UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
         return UKPageTool(order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph)
     }

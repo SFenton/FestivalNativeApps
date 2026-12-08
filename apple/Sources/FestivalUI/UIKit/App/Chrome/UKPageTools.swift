@@ -87,6 +87,9 @@ extension UIViewController {
         return nil
     }
 
+    /// Whether this page's tools draw in the floating row rather than the header.
+    var ukPageToolsFloat: Bool { ukShell?.pageToolsUseFloatingRow ?? false }
+
     /// Tells the shell the page's tools changed.
     func ukPageToolsDidChange() { ukShell?.refreshChrome() }
 

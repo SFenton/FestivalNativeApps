@@ -68,6 +68,8 @@ enum UKSurface: Sendable, Equatable {
 final class UKShellState {
     /// The resolved device layout (pose, hinge, width class, safe area).
     var layout: DeviceLayout?
+    /// The window is an ordinary, single-screen iPhone.
+    var isSlabPhone = false
     /// The shell's navigation style and section set for the window.
     var presentation: ShellPresentation?
     /// The selected root section (underneath Search while it is open). Shell lane.

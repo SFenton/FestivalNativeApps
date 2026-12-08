@@ -57,7 +57,9 @@ extension UKSongsViewController: UISearchResultsUpdating {
         let layout = context.shell?.layout ?? ukWindowLayout
         updateStatusHinge(layout.splitHinge)
         layoutNavigationNotice(in: layout)
-        let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
+        let placement = SongsFilterFieldPlacement.resolve(
+            pose: layout.pose, slabPhone: context.shell?.isSlabPhone ?? false
+        )
         if placement == lastPlacement, navigationItem.searchController != nil || placement == .bottom {
             bottomField?.refreshPlacement()
             return
@@ -818,7 +820,7 @@ extension UKSongsViewController {
             return
         }
 
-        let floating = ukShell?.floatsPageTools ?? false
+        let floating = ukPageToolsFloat
         let folds: Bool
         if floating {
             folds = FloatingPageToolsFit.folds(
