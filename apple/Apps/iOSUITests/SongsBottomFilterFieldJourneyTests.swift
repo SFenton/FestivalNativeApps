@@ -109,9 +109,16 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(label) width at \(name)")
             XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(label) height at \(name)")
             XCTAssertGreaterThan(actionIndex, index, "\(label) reads before Filter Songs\n\(dump)")
+            XCTAssertEqual(action.frame.width, action.frame.height, accuracy: 0.5,
+                           "\(label) is not circular at \(name): \(action.frame)")
+            XCTAssertEqual(action.frame.height, fieldElement.frame.height, accuracy: 0.5,
+                           "\(label) does not match the field height at \(name): \(action.frame) vs \(fieldElement.frame)")
             actionIndices.append(actionIndex)
         }
         XCTAssertEqual(actionIndices, actionIndices.sorted(), "Sort and Filter read out of order\n\(dump)")
+        try assertActionGlyphsMatchMagnifier(
+            in: app, field: fieldElement.frame, name: name
+        )
         #endif
 
         // At the bottom, inside the window, read after the bar and the rows above it.
@@ -191,19 +198,29 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 0.5,
                                      "\(first.label) \(first.frame) is not drawn before \(second.label) \(second.frame)")
         }
+        for action in after {
+            XCTAssertEqual(action.frame.width, action.frame.height, accuracy: 0.5,
+                           "\(action.label) consumed a non-circular slot at AX5: \(action.frame)")
+            XCTAssertEqual(action.frame.width, fieldElement.frame.height, accuracy: 0.5,
+                           "\(action.label) is not sized to the field at AX5: \(action.frame)")
+        }
         if typeSize == Self.ax5 {
-            for action in after + [clearNode] {
-                XCTAssertEqual(action.frame.width, 44, accuracy: 0.5,
-                               "\(action.label) consumed editing width at AX5: \(action.frame)")
-            }
+            XCTAssertEqual(clearNode.frame.width, 44, accuracy: 0.5,
+                           "Clear Search consumed editing width at AX5: \(clearNode.frame)")
         }
         #endif
         XCTAssertEqual(typed[typedField].value as? String, Self.query, "the field's value")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
 
         let reading = RecognizedText.recognize(fieldElement, label: Self.query, frame: fieldElement.frame)
-        XCTAssertTrue(RecognizedText.showsWhole(Self.query, in: reading.text),
-                      "The field paints '\(reading.text ?? "")', not '\(Self.query)'")
+        if typeSize == Self.ax5, let painted = reading.text?
+            .replacingOccurrences(of: " ", with: ""), !painted.isEmpty {
+            XCTAssertTrue(Self.query.hasSuffix(painted),
+                          "The scrolled AX5 field paints '\(painted)', not the caret-visible tail of '\(Self.query)'")
+        } else {
+            XCTAssertTrue(RecognizedText.showsWhole(Self.query, in: reading.text),
+                          "The field paints '\(reading.text ?? "")', not '\(Self.query)'")
+        }
         try audit(app, name: name)
 
         clear.tap()
@@ -213,6 +230,31 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         let value = (fieldElement.value as? String) ?? ""
         XCTAssertTrue(value.isEmpty || value == "Filter Songs", "the field kept '\(value)'")
         return (frame, try XCTUnwrap(reading.lineHeight))
+    }
+
+    /// The field magnifier and each icon-only action paint to the same visual height.
+    @MainActor
+    private func assertActionGlyphsMatchMagnifier(
+        in app: XCUIApplication, field: CGRect, name: String
+    ) throws {
+        let window = app.windows.firstMatch.frame
+        let screenshot = app.screenshot()
+        let magnifier = try SongsUITestSupport.brightSymbolHeight(
+            in: screenshot, window: window, control: field, centerX: field.minX + 20
+        )
+        for identifier in ["fst.songs.sort", "fst.songs.filter"] {
+            let action = app.buttons[identifier]
+            let symbol = try SongsUITestSupport.brightSymbolHeight(
+                in: screenshot, window: window, control: action.frame,
+                centerX: action.frame.midX
+            )
+            XCTAssertEqual(symbol, magnifier, accuracy: 1,
+                           "\(identifier) glyph is \(symbol) pt vs magnifier \(magnifier) pt at \(name)")
+            let attachment = XCTAttachment(screenshot: screenshot)
+            attachment.name = "songs-duo-filter-glyphs-\(name)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     /// The scoped audit: only the field and Clear Search (other regions have their own

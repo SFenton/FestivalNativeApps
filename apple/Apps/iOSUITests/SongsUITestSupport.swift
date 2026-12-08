@@ -1213,6 +1213,64 @@ enum SongsUITestSupport {
         return final - initial + 1
     }
 
+    /// Measures the painted height of a near-white symbol in one composited control.
+    ///
+    /// - Parameters:
+    ///   - screenshot: The app capture containing the symbol.
+    ///   - window: The app's window frame.
+    ///   - control: The enclosing control's screen frame.
+    ///   - centerX: The symbol center in screen points.
+    /// - Returns: The foreground symbol's vertical painted bounds.
+    /// - Throws: A missing symbol or inaccessible screenshot pixels.
+    @MainActor
+    static func brightSymbolHeight(
+        in screenshot: XCUIScreenshot,
+        window: CGRect,
+        control: CGRect,
+        centerX: CGFloat
+    ) throws -> CGFloat {
+        let image = try uprightDuoBitmap(screenshot, window: window)
+        let pixels = try bitmapPixels(image)
+        let scaleX = CGFloat(image.width) / window.width
+        let scaleY = CGFloat(image.height) / window.height
+        let halfWidth: CGFloat = 14
+        let halfHeight = min(32, control.height * 0.35)
+        let sample = CGRect(
+            x: max(control.minX, centerX - halfWidth),
+            y: control.midY - halfHeight,
+            width: min(control.maxX, centerX + halfWidth)
+                - max(control.minX, centerX - halfWidth),
+            height: halfHeight * 2
+        )
+        let minX = max(0, Int(((sample.minX - window.minX) * scaleX).rounded(.up)))
+        let maxX = min(image.width - 1, Int(((sample.maxX - window.minX) * scaleX).rounded(.down)))
+        let minY = max(0, Int(((sample.minY - window.minY) * scaleY).rounded(.up)))
+        let maxY = min(image.height - 1, Int(((sample.maxY - window.minY) * scaleY).rounded(.down)))
+        XCTAssertLessThan(minX, maxX, "Symbol sample lies outside the screenshot: \(sample)")
+        XCTAssertLessThan(minY, maxY, "Symbol sample lies outside the screenshot: \(sample)")
+
+        var first: Int?
+        var last: Int?
+        for y in minY...maxY {
+            var painted = 0
+            for x in minX...maxX {
+                let offset = (y * image.width + x) * 4
+                let red = Int(pixels[offset])
+                let green = Int(pixels[offset + 1])
+                let blue = Int(pixels[offset + 2])
+                if min(red, green, blue) >= 100 && max(red, green, blue) - min(red, green, blue) <= 70 {
+                    painted += 1
+                }
+            }
+            guard painted >= 3 else { continue }
+            if first == nil { first = y }
+            last = y
+        }
+        let initial = try XCTUnwrap(first, "No near-white glyph pixels in \(sample)")
+        let final = try XCTUnwrap(last, "No near-white glyph pixels in \(sample)")
+        return CGFloat(final - initial + 1) / scaleY
+    }
+
     /// Sample an interior 16-by-16 grid from one screenshot, avoiding native chrome.
     ///
     /// - Parameter app: Visible native Songs destination.

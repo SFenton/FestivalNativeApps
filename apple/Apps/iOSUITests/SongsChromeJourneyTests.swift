@@ -6,14 +6,18 @@ import XCTest
 /// tab bar, and the bell needs a selected profile. Loopback fixture only.
 final class SongsChromeJourneyTests: XCTestCase {
     @MainActor
-    private func fixtureApp(profile: Bool) -> XCUIApplication {
+    private func fixtureApp(profile: Bool, typeSize: String? = nil) -> XCUIApplication {
         var env = [
             "FST_API_BASE_URL": "http://127.0.0.1:8765",
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_STILL_BACKGROUND": "1",
         ]
         if profile { env["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1" }
-        return FestivalApp.makeApp(env)
+        let app = FestivalApp.makeApp(env)
+        if let typeSize {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", typeSize]
+        }
+        return app
     }
 
     /// The avatar remains alone; selecting a profile adds the unread count to it.
@@ -100,13 +104,27 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// Sort and Filter beside (not inside) the field and no bottom search row.
     @MainActor
     func testSlabPhoneFilterActionsSitBesideTheTopField() throws {
+        try assertSlabPhoneFilterActions(typeSize: "UICTContentSizeCategoryL", name: "standard")
+    }
+
+    /// The same top-row circles and search-matched glyphs persist at AX5.
+    @MainActor
+    func testSlabPhoneFilterActionsStayCircularAtAX5() throws {
+        try assertSlabPhoneFilterActions(
+            typeSize: "UICTContentSizeCategoryAccessibilityXXXL",
+            name: "ax5"
+        )
+    }
+
+    @MainActor
+    private func assertSlabPhoneFilterActions(typeSize: String, name: String) throws {
         let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
             "Slab iPhone only"
         )
         continueAfterFailure = false
-        let app = fixtureApp(profile: true)
+        let app = fixtureApp(profile: true, typeSize: typeSize)
         app.launch()
         defer { app.terminate() }
         let field = app.descendants(matching: .any)["fst.songs.filter-field"]
@@ -125,15 +143,26 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(name) height")
         }
         let window = app.windows.firstMatch.frame
-        // The pre-#884 stacked search capsule is 44 pt high and fully rounded.
-        XCTAssertEqual(field.frame.height, 44, accuracy: 0.5)
-        XCTAssertEqual(field.frame.height / 2, 22, accuracy: 0.5)
-        XCTAssertEqual(field.frame.minY - window.minY, 116, accuracy: 1,
-                       "the field lost the pre-#884 top anchor")
+        // The standard pre-#884 stacked search capsule is 44 pt high and fully rounded;
+        // native Dynamic Type owns its larger AX geometry.
+        if typeSize == "UICTContentSizeCategoryL" {
+            XCTAssertEqual(field.frame.height, 44, accuracy: 0.5)
+            XCTAssertEqual(field.frame.height / 2, 22, accuracy: 0.5)
+            XCTAssertEqual(field.frame.minY - window.minY, 116, accuracy: 1,
+                           "the field lost the pre-#884 top anchor")
+        }
         XCTAssertEqual(sort.frame.midY, field.frame.midY, accuracy: 1)
         XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 1)
         XCTAssertEqual(sort.frame.height, field.frame.height, accuracy: 0.5)
         XCTAssertEqual(filter.frame.height, field.frame.height, accuracy: 0.5)
+        XCTAssertEqual(sort.frame.width, field.frame.height, accuracy: 0.5,
+                       "Sort is not a field-height circle at \(name): \(sort.frame)")
+        XCTAssertEqual(filter.frame.width, field.frame.height, accuracy: 0.5,
+                       "Filter is not a field-height circle at \(name): \(filter.frame)")
+        XCTAssertEqual(sort.frame.width, sort.frame.height, accuracy: 0.5,
+                       "Sort is not square at \(name): \(sort.frame)")
+        XCTAssertEqual(filter.frame.width, filter.frame.height, accuracy: 0.5,
+                       "Filter is not square at \(name): \(filter.frame)")
         XCTAssertGreaterThanOrEqual(sort.frame.minX, field.frame.maxX)
         XCTAssertGreaterThanOrEqual(filter.frame.minX, sort.frame.maxX)
         XCTAssertLessThan(field.frame.maxY, firstSong.frame.minY, "the field is not above the first song card")
@@ -146,6 +175,26 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["fst.songs.filter-top-row"].exists)
         let floating = app.descendants(matching: .any)["fst.page-tools"]
         XCTAssertFalse(floating.exists && floating.isHittable)
+
+        let screenshot = app.screenshot()
+        let glyphAttachment = XCTAttachment(screenshot: screenshot)
+        glyphAttachment.name = "songs-slab-filter-glyphs-\(name)"
+        glyphAttachment.lifetime = .keepAlways
+        add(glyphAttachment)
+        let magnifier = try SongsUITestSupport.brightSymbolHeight(
+            in: screenshot, window: window, control: field.frame,
+            centerX: field.frame.minX + 20
+        )
+        for action in [sort, filter] {
+            let glyph = try SongsUITestSupport.brightSymbolHeight(
+                in: screenshot, window: window, control: action.frame,
+                centerX: action.frame.midX
+            )
+            XCTAssertEqual(glyph, magnifier, accuracy: 1,
+                           "\(action.label) glyph is \(glyph) pt vs magnifier \(magnifier) pt at \(name); "
+                               + "field \(field.frame), action \(action.frame)")
+        }
+        guard typeSize == "UICTContentSizeCategoryL" else { return }
 
         let pulse = app.buttons["fst.songs.row.fixture-pulse"]
         let orbit = app.buttons["fst.songs.row.fixture-orbit"]

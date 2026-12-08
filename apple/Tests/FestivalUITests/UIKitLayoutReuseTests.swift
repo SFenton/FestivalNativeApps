@@ -515,6 +515,33 @@ struct UIKitLayoutReuseTests {
             #expect(buttons.allSatisfy { abs($0.bounds.width - $0.bounds.height) <= 0.5 })
             #expect(buttons.allSatisfy { $0.bounds.height >= PageToolMetrics.minimumTarget })
         }
+        actions.update(
+            showLabels: false,
+            canFilter: true,
+            sortValue: "Title, descending",
+            filterValue: "No filters",
+            sortActive: true,
+            filterActive: false
+        )
+        owner.traitOverrides.accessibilityContrast = .high
+        owner.updateTraitsIfNeeded()
+        owner.view.layoutIfNeeded()
+        for button in actions.orderedAccessibilityElements.compactMap({ $0 as? UIButton }) {
+            #expect(abs(button.bounds.width - button.bounds.height) <= 0.5)
+            #expect(button.configuration?.background.strokeWidth == 1)
+        }
+        actions.update(
+            showLabels: true,
+            canFilter: true,
+            sortValue: "Title, ascending",
+            filterValue: "No filters",
+            sortActive: false,
+            filterActive: false
+        )
+        owner.view.layoutIfNeeded()
+        #expect(actions.orderedAccessibilityElements.allSatisfy {
+            $0.bounds.width > $0.bounds.height
+        })
     }
 
     @Test("A Compete-shaped stack keeps its visible retained card through child-grid reflow")

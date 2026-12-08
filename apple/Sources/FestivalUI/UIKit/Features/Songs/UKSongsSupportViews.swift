@@ -158,6 +158,8 @@ final class UKSongsFilterActions: UIView {
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
+    private let sortGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.sort))
+    private let filterGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.filter))
     private weak var field: UITextField?
     private weak var overlayHost: UIView?
     private var splitPresentation = false
@@ -169,11 +171,13 @@ final class UKSongsFilterActions: UIView {
     private var overlayConstraints: [NSLayoutConstraint] = []
     private var overlayEdge: NSLayoutConstraint?
     private var contentColumn: ContentColumnInsets = .standard
-    private lazy var accessibilityIconWidths = [sort, filter].map { button in
-        let width = button.widthAnchor.constraint(equalTo: button.heightAnchor)
-        // Let the stack collapse an unavailable action.
-        width.priority = UILayoutPriority(999)
-        return width
+    private var searchGlyphHeight: CGFloat?
+    private lazy var iconWidths = [sort, filter].map { button in
+        let exact = button.widthAnchor.constraint(equalTo: button.heightAnchor)
+        let minimum = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
+        minimum.priority = UILayoutPriority(999)
+        minimum.isActive = true
+        return (exact: exact, minimum: minimum)
     }
 
     override init(frame: CGRect) {
@@ -188,19 +192,24 @@ final class UKSongsFilterActions: UIView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
-        for (button, symbol) in [
-            (sort, PageToolSymbols.sort),
-            (filter, PageToolSymbols.filter),
-        ] {
+        for button in [sort, filter] {
             var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(systemName: symbol)
             button.configuration = configuration
-            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
-            minimumWidth.priority = UILayoutPriority(999)
-            minimumWidth.isActive = true
+            let glyph = glyph(for: button)
+            glyph.adjustsImageSizeForAccessibilityContentSizeCategory = false
+            glyph.isUserInteractionEnabled = false
+            glyph.accessibilityElementsHidden = true
+            glyph.translatesAutoresizingMaskIntoConstraints = false
+            glyph.tintColor = BrandUIColors.textPrimary
+            button.addSubview(glyph)
+            NSLayoutConstraint.activate([
+                glyph.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                glyph.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            ])
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.showsLargeContentViewer = true
             stack.addArrangedSubview(button)
+            setIconOnly(true, for: button)
         }
         sort.accessibilityIdentifier = "fst.songs.sort"
         sort.accessibilityLabel = "Sort"
@@ -337,7 +346,7 @@ final class UKSongsFilterActions: UIView {
             let previous = button.configuration
             let sizingButton = UIButton(configuration: UKPageToolAppearance.configuration(
                 active: button.isSelected, surface: .bottomRow, title: title,
-                image: previous?.image,
+                image: symbolImage(for: button),
                 symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
                 traits: traitCollection
             ))
@@ -366,40 +375,63 @@ final class UKSongsFilterActions: UIView {
 
     private func apply(_ button: UIButton, title: String?, active: Bool) {
         let previous = button.configuration
+        let glyph = glyph(for: button)
+        let customGlyph = title == nil
+        glyph.isHidden = !customGlyph
         button.configuration = UKPageToolAppearance.configuration(
             active: active, surface: .bottomRow, title: title,
-            image: previous?.image,
+            image: customGlyph ? nil : symbolImage(for: button),
             symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
             traits: traitCollection
         )
+        setIconOnly(title == nil, for: button)
         UKPageToolAppearance.applyState(active: active, to: button)
         refreshAccessibilityOrder()
+    }
+
+    private func setIconOnly(_ iconOnly: Bool, for button: UIButton) {
+        let index = button === sort ? 0 : 1
+        iconWidths[index].exact.isActive = iconOnly
     }
 
     private func refreshAccessibilityOrder() {
         accessibilityElements = orderedAccessibilityElements
     }
 
-    /// Keep icon-only actions inside row-height slots at accessibility sizes.
-    ///
-    /// Text and native text-field editing keep their own Dynamic Type sizing.
+    /// Match the field magnifier while text and labelled actions keep native scaling.
     private func refreshSymbolSizes() {
         labelledSortWidth = nil
         labelledFilterWidth = nil
-        let fixedWidth = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        for width in accessibilityIconWidths { width.isActive = fixedWidth }
-        for button in [sort, filter] {
+        searchGlyphHeight = UKPageToolAppearance.searchCompanionGlyphHeight(
+            for: traitCollection
+        )
+        for (button, symbol) in [
+            (sort, PageToolSymbols.sort),
+            (filter, PageToolSymbols.filter),
+        ] {
             guard var configuration = button.configuration else { continue }
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-                pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+            let image = UKPageToolAppearance.searchGlyphImage(
+                for: symbol, traits: traitCollection, targetHeight: searchGlyphHeight
             )
+            glyph(for: button).image = image
+            glyph(for: button).preferredSymbolConfiguration = nil
+            configuration.preferredSymbolConfigurationForImage = nil
+            configuration.image = button.configuration?.title == nil ? nil : image
             button.configuration = configuration
             button.largeContentTitle = button.accessibilityLabel
-            button.largeContentImage = configuration.image
+            button.largeContentImage = image
         }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
         field?.setNeedsLayout()
+    }
+
+    private func glyph(for button: UIButton) -> UIImageView {
+        button === sort ? sortGlyph : filterGlyph
+    }
+
+    private func symbolImage(for button: UIButton) -> UIImage? {
+        glyph(for: button).image
     }
 
     override var intrinsicContentSize: CGSize {
