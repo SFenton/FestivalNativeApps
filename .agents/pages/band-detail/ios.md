@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for `/bands/:bandId`. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md).
 
+- **Slab iPhone header (2026-12, R42 option B):** Rank By is a native header menu before Profile; the command home never splits by tool. HIG `references/hig/toolbars.md`.
+
 - Empty Rank History uses the [padded content card note](../../patterns/surface-materials.md#rules), not a zero-height plot or a retry action. The note stays one static text element and grows at accessibility text sizes, following [HIG Typography — Supporting Dynamic Type](https://developer.apple.com/design/human-interface-guidelines/typography#Supporting-Dynamic-Type).
 
 Source: `FortniteFestivalWeb/src/pages/band/BandPage.tsx` (Members, Summary, Statistics, Rank History, Songs sections). Service: the web page calls `GET /api/bands/{bandId}` (`FSTService/Api/RankingsEndpoints.cs:811`) — **this app never calls it.** Its handler unconditionally calls `GlobalLeaderboardPersistence.GetBandConfigurations`, which calls `EnsureBandTeamConfigurations`, which runs a `DELETE`+`INSERT` transaction against `band_team_configurations` on a cache miss (`GlobalLeaderboardPersistence.cs:4192-4206`, `BandLeaderboardPersistence.cs:1028-1137`) — a write side effect from a GET, in the same family as the already-blocked band-search fallback and band sync-status reads. This was found while implementing this page and is not yet in [service-safety.md](../../platforms/service-safety.md)'s table; treat `/api/bands/{bandId}` as blocked pending an explicit service-owner review, the same as band search and sync-status.

@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for `/songs/:songId/bands/:bandType`. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md).
 
+- **Slab iPhone header (2026-12, R42 option B):** Band Size is a header menu before Profile; the pager remains below the rows and keeps the full page count. HIG `references/hig/toolbars.md` and `references/hig/labels.md`.
+
 - The shared `UKSongBoardViewController` supplies the song's focused cover through `UKBackgroundProviding`; no band-board lifecycle registration is allowed ([artwork-background](../../patterns/artwork-background.md) R4).
 - **UIKit score rows:** Follow the [shared score-footer fit](../../patterns/leaderboard-row.md#canonical-implementation). Keep the rank intact rather than matching the SwiftUI reference's wrapped or missing digits at the largest standard size. [HIG Typography — Supporting Dynamic Type](https://developer.apple.com/design/human-interface-guidelines/typography#Supporting-Dynamic-Type) recommends keeping truncation to a minimum as type grows. `SongBandRevealAccessibilityJourneyTests` checks the painted rank, score and percentage and the selected button's semantics after a cold launch at that size.
 

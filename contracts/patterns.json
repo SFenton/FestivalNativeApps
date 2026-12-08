@@ -1123,7 +1123,7 @@
       "title": "Page tools and navigation chrome",
       "status": "current",
       "doc": ".agents/patterns/page-tools-and-nav-chrome.md",
-      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants. The Apple tab bar explicitly never minimizes on scroll (R40). On standard horizontal tab bars one avatar carries the unread badge and opens a Profile/Notifications menu through RootAccountChrome (R41).",
+      "summary": "Native shell navigation owns destinations; Apple page tools use the shared registry on horizontal bars and native groups on sidebars/rails, with list-local Duo tools opting into one bottom row. UIKit stateful tools are neutral by default and prominent when non-default through UKPageToolAppearance, with PageToolMetrics matching tools beside Search to the field's live 48/62 pt height (R33); active state has no badge. On the Duo rail, Menu or Back alone owns the leading slot and every overflow represents at least two actions (R34); only the rail owner keeps account/page chrome after reshape, and a vertical split has one Back. Item Shop and Suggestions opt their list tools into the reusable bottom row (R35). Hidden pages use their visible host (R36), and the selected player's compact profile is canonicalized under Songs through FestivalTabPolicy.ownership (R37). UIKit root titles declare role: .root and resolve once to leading editor chrome or inline-large iPad chrome (R38); non-root pane titles retain UKPaneTitleView (R6). Board pagers share UKPageToolAppearance (R33); pager and shell rows share PageToolMetrics / PageToolSymbols, and labelled bottom-row tools fit or fall back to icons (R35). Bottom rows derive width from ContentColumnInsets / UKContentColumnProviding (R39), never rail constants. The Apple tab bar explicitly never minimizes on scroll (R40). On standard horizontal tab bars one avatar carries the unread badge and opens a Profile/Notifications menu through RootAccountChrome (R41); a badged slab iPhone uses the existing shared-glass pill so the system badge anchors correctly. Slab iPhones route every page tool to the navigation bar, keep Songs Sort/Filter in the R31 bottom field, and reserve no floating row (R42).",
       "keywords": [
         "navigation",
         "page tools",
@@ -1162,7 +1162,10 @@
         "pager row alignment",
         "content column",
         "PageToolSymbols",
-        "tab bar minimize"
+        "tab bar minimize",
+        "slab iPhone",
+        "header page tools",
+        "SlabPhoneChrome"
       ],
       "web": [
         {
@@ -1287,6 +1290,14 @@
           {
             "path": "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift",
             "symbol": "PageToolsRowPolicy"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift",
+            "symbol": "SlabPhoneChrome"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift",
+            "symbol": "pageToolsUseFloatingRow"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
@@ -1491,6 +1502,14 @@
             "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"
           ],
           "message": "Account items and their glass are built only by UKRootChrome from RootAccountChrome (R41, R8)."
+        },
+        {
+          "id": "apple-uikit-slab-float-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/**/*.swift",
+          "regex": "ukShell\\?\\.floatsPageTools",
+          "allow": [],
+          "debt": [],
+          "message": "Feature pages read ukPageToolsFloat so slab iPhone rendering follows the R42 routing policy."
         },
         {
           "id": "apple-uikit-pane-title",
@@ -2084,7 +2103,7 @@
       "title": "Leaderboard row",
       "status": "current",
       "doc": ".agents/patterns/leaderboard-row.md",
-      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; SwiftUI, Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant retained for SwiftUI/macOS but superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards and one-column Full/Band Rankings draw page rows in one card with separators (wide UIKit boards draw one card per row, R6.1), while anonymous rows reserve an invisible chevron so fixed columns align, extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (in-card GroupedRows slices, View All inside the card), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594).",
+      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; SwiftUI, Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant retained for SwiftUI/macOS but superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards and one-column Full/Band Rankings draw page rows in one card with separators (wide UIKit boards draw one card per row, R6.1), while anonymous rows reserve an invisible chevron so fixed columns align, extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (in-card GroupedRows slices, View All inside the card), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594). UIKit's decorative page-tool plate never drives pager width, and the pager label keeps full `n / total` content (#882).",
       "keywords": [
         "leaderboard",
         "ranking",
@@ -2184,6 +2203,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
             "symbol": "UKRankingsPagerView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKPageToolAppearance.swift",
+            "symbol": "UKPageToolPlate"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SelectedScoreFooterRow.swift",
@@ -2443,6 +2466,14 @@
           "allow": [],
           "debt": [],
           "message": "Board pagination stays in the content under the board as RankingsPagerView, never as toolbar or rail items (leaderboard-row R5, #345)."
+        },
+        {
+          "id": "apple-uikit-pager-full-label",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+          "regex": "label\\.setContentCompressionResistancePriority\\(UILayoutPriority\\(250\\)",
+          "allow": [],
+          "debt": [],
+          "message": "The pager label resists at 251 so UKPageToolPlate cannot collapse the full page / total value (leaderboard-row R5, #882)."
         },
         {
           "id": "apple-pinned-footer-control",

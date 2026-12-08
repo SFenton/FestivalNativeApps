@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation and decisions for the Shop route. **Read when:** changing Shop on iPhone (Lane S). Behavior: [spec.md](spec.md); offers/badges: [shop-offers/ios.md](../../controls/shop-offers/ios.md).
 
+- **Slab iPhone header (2026-12, R42 option B):** View, Sort and Filter move together into the header before Profile, with system overflow when constrained. HIG `references/hig/toolbars.md`: do not add page-local folding.
+
 - **Navigation (owner decision, 2026-11-24):** UIKit opens Item Shop on the Songs stack, not as a root destination or on whichever tab opened the drawer. Back leads to Songs; other tabs retain their paths. Hide Item Shop still removes the entry. This supersedes root or current-tab Shop navigation on Apple touch devices. [HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars) recommends using tabs for top-level sections.
 - **Duo list tools (page-tools R35, 2026-12):** Sort, Filter and the List/Grid toggle render in the shell's bottom row beside a vertical system bar at the rail Search button's centre; they stay in the iPhone floating row and regular iPad bar elsewhere. The row does not share the Menu or account rail.
 - **Title (#375, S3.2; [page-tools-and-nav-chrome](../../patterns/page-tools-and-nav-chrome.md) R38):** Item Shop is a pushed root under Songs and declares `role: .root`. It keeps the Songs root's leading title on phone/Duo and inline-large on regular iPad, never a Shop-specific pane title, display mode or font. HIG Navigation bars: "Use a large title to help people stay oriented" (should). Test: `DuoPageTitleJourneyTests.testItemShopTitleMatchesRootTitleSize{,Unfolded}`.

@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the Suggestions tab. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (still a stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
+- **Slab iPhone header (2026-12, R42):** Filter is a trailing bar item separate from Profile and keeps its selected state/value. HIG `references/hig/toolbars.md`: trailing actions remain distinct from account groups.
+
 Source: `FortniteFestivalWeb/src/pages/suggestions/SuggestionsPage.tsx`, `.../suggestionsHelpers.ts`, `.../modals/SuggestionsFilterModal.tsx`, `.../components/{CategoryCard,VirtualizedSuggestionsList,SuggestionsLoadSentinel}.tsx`; core algorithm `packages/core/src/suggestions/{suggestionGenerator.ts (2221 lines),suggestionFilterConfig.ts}`. Suggestions are entirely client-computed from the catalogue (`GET /api/songs`) and the selected player's own compact score index (`GET /api/player/{accountId}`) — both pure, keyless, already-fetched reads; no suggestion-specific endpoint exists.
 
 ## Implemented

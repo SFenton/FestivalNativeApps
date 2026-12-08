@@ -2,6 +2,8 @@
 
 > **What:** what the iPhone Settings page implements, native decisions and open gaps. **Read when:** changing Settings on iPhone (Lane A owns `Features/Settings`). Behavior: [spec.md](spec.md).
 
+- **Slab iPhone header (2026-12, R42):** Quick Links is a native navigation-bar pull-down before Profile, never a bottom floating circle. HIG `references/hig/pull-down-buttons.md` and `references/hig/toolbars.md`.
+
 - The Settings list passes page-tools R38's root role; topic pages pass `.page`, so only the root gets the leading root-sized title and a split topic keeps its existing pane title.
 
 ## Implemented propagation

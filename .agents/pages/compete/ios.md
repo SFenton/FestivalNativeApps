@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the Compete phone hub. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
+- **Slab iPhone header (2026-12, R42):** Quick Links is a header pull-down before Profile, not a floating row item. HIG `references/hig/pull-down-buttons.md` and `references/hig/toolbars.md`.
+
 Source: `FortniteFestivalWeb/src/pages/compete/CompetePage.tsx`. This is the phone tab shown once a player is selected (`FestivalSection.compete`, wired up by Lane A's `FestivalRootView`); `CompeteScreen` receives `festivalRootChrome` from `FestivalRootView.tabStack(_:)` externally and must not apply it again itself.
 
 - Compete declares page-tools R38's root title role, so the title is leading and root-sized in the tab bar, Duo rail and regular iPad shell; it never inherits a centred pane title.

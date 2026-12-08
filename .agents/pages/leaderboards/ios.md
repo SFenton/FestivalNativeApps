@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the leaderboards overview cards. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (currently a stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
+- **Slab iPhone header (2026-12, R42):** Rank By (when enabled) and Quick Links are header items before Profile. Page-owned pagers still show complete `n / total` text. HIG `references/hig/toolbars.md`, `references/hig/labels.md`, `references/hig/accessibility.md`.
+
 Source: `FortniteFestivalWeb/src/pages/leaderboards/LeaderboardsOverviewPage.tsx`, `.../components/RankingCard.tsx`, `.../components/BandRankingCard.tsx`, `.../helpers/rankingHelpers.ts`, `.../helpers/bandRankingHelpers.ts`. Service: `FSTService/Api/RankingsEndpoints.cs:187` (`/api/rankings/{instrument}`) and `:680` (`/api/rankings/bands/{bandType}`) — both pure, keyless `GET`s (read-only DB query, no writes), confirmed by reading the handler bodies.
 
 - On iPhone and compact iPhone Duo windows, drawer navigation selects the Compete tab and resets it to Compete › Leaderboards; it never leaves the overview on whichever tab happened to be selected (page-tools R36).
