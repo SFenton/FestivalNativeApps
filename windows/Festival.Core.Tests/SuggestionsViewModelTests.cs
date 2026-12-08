@@ -363,6 +363,33 @@ public sealed class SuggestionsViewModelTests
     }
 
     [Fact]
+    public async Task SessionBackedLiveSwitchKeepsTheOpenFilterSwitches()
+    {
+        var harness = new Harness();
+        var model = new SuggestionsViewModel(harness.Session, () => 1);
+        await model.LoadAsync();
+        var draft = model.FilterDraft;
+        draft.Begin();
+        draft.SelectedInstrument = Instrument.Bass;
+        var lead = draft.InstrumentToggles[0];
+
+        // The live save changes Settings; the open filter keeps the focused switch and the selection (#715).
+        lead.IsOn = false;
+        Assert.Same(lead, draft.InstrumentToggles[0]);
+        Assert.Equal(Instrument.Bass, draft.SelectedInstrument);
+        Assert.False(harness.Session.Settings.SuggestionFilter.IsInstrumentEnabled(Instrument.Lead));
+        Assert.False(model.Filter.IsInstrumentEnabled(Instrument.Lead));
+        lead.IsOn = true;
+        Assert.Same(lead, draft.InstrumentToggles[0]);
+        Assert.True(harness.Session.Settings.SuggestionFilter.IsInstrumentEnabled(Instrument.Lead));
+
+        // A change to the saved filter from elsewhere still refreshes the open switches.
+        harness.Session.UpdateSettings(s => s with { SuggestionFilter = s.SuggestionFilter.WithInstrument(Instrument.Lead, false) });
+        Assert.False(draft.InstrumentToggles[0].IsOn);
+        Assert.False(model.Filter.IsInstrumentEnabled(Instrument.Lead));
+    }
+
+    [Fact]
     public async Task HeaderHidesWhileLoading()
     {
         var harness = new Harness();

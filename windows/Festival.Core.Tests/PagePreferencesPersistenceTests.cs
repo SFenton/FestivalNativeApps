@@ -257,6 +257,26 @@ public sealed class PagePreferencesPersistenceTests : IDisposable
         Assert.Equal((SongSortMode.Year, false), (Session().Settings.SongSort, Session().Settings.SongSortAscending));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LaunchOnlyPlayerKeepsSavedPlayerSortsWithoutPersistingThePlayer(bool legacySuggestions)
+    {
+        // An in-memory launch profile (FST_DEBUG_PROFILE) is the sort's player input (#715); the file has none.
+        Write(SettingsPath, legacySuggestions
+            ? """{"songSort":"LastPlayed","songSortAscending":false}"""
+            : """{"songSort":"LastPlayed","songSortAscending":false,"suggestionFilter":{}}""");
+        if (legacySuggestions) new JsonFileSuggestionFilterStore(LegacyPath).Save(SuggestionFilterSettings.Default.WithInstrument(Instrument.Bass, false));
+        var player = new SelectedPlayer("launch-only", "Launch Player");
+        var launch = new JsonFileSettingsStore(SettingsPath).Load(s => s with { SelectedPlayer = player });
+        Assert.Equal(player, launch.SelectedPlayer);
+        Assert.Equal((SongSortMode.LastPlayed, false), (launch.SongSort, launch.SongSortAscending));
+        Assert.Equal(legacySuggestions, !launch.SuggestionFilter.IsInstrumentEnabled(Instrument.Bass));
+        Assert.DoesNotContain("launch-only", File.ReadAllText(SettingsPath), StringComparison.Ordinal);
+        // Without a player the same file still normalizes to Title (page-preferences R5).
+        Assert.Equal((SongSortMode.Title, true), (Session().Settings.SongSort, Session().Settings.SongSortAscending));
+    }
+
     [Fact]
     public void ResetAppSettingsKeepsPageChoicesOnWindows()
     {

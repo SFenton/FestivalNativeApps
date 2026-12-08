@@ -73,9 +73,10 @@ public partial class App : Application
         var http = new HttpClient(handler);
         http.DefaultRequestHeaders.UserAgent.ParseAdd($"FestivalScoreTracker-Windows/{Festival.Core.Domain.AppVersionInfo.Display(typeof(App).Assembly)}");
         var api = new FestivalApiClient(new RequestGate(http), Options.BaseUri);
-        ISettingsStore store = new JsonFileSettingsStore(Options.SettingsPath ?? JsonFileSettingsStore.DefaultPath);
-        if (Options.InMemorySettings)
-            store = new InMemorySettingsStore(store.Load() with { SelectedPlayer = Options.DebugProfile });
+        var fileStore = new JsonFileSettingsStore(Options.SettingsPath ?? JsonFileSettingsStore.DefaultPath);
+        ISettingsStore store = Options.InMemorySettings
+            ? new InMemorySettingsStore(fileStore.Load(settings => settings with { SelectedPlayer = Options.DebugProfile }))
+            : fileStore;
         Session = new FestivalSession(api, store) { AppStateFolder = AppDataPaths.Folder };
         if (HooksEnabled && Options.ControlLab is { } lab)
         {

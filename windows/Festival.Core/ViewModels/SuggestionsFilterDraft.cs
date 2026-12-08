@@ -121,6 +121,12 @@ public sealed partial class SuggestionsFilterDraft : ObservableObject
     /// <summary>Whether switches apply immediately (set once <see cref="Begin"/> finishes loading).</summary>
     public bool IsLive { get; private set; }
 
+    /// <summary>
+    /// Whether the open filter no longer matches the page: Settings changed the visible charts, or the applied filter
+    /// changed outside this draft. The draft's own live save is not stale, so its switches are not rebuilt.
+    /// </summary>
+    public bool IsStale => !instruments.SequenceEqual(owner.VisibleInstruments) || !Draft.Equals(owner.Filter);
+
     /// <summary>Starts editing from the applied filter (flyout opening).</summary>
     public void Begin()
     {

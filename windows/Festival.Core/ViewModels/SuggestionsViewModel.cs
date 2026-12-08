@@ -587,8 +587,9 @@ public sealed partial class SuggestionsViewModel : ObservableObject
                     {
                         OnPropertyChanged(nameof(VisibleInstruments));
                         OnPropertyChanged(nameof(IsFilterActive));
-                        // An open filter follows Settings at once (instrument list, selector and switch states).
-                        if (FilterDraft.IsLive) FilterDraft.Begin();
+                        // An open filter follows Settings at once (instrument list, selector and switch states); its
+                        // own live save also changes Settings, which must not rebuild the switch under focus.
+                        if (FilterDraft.IsLive && FilterDraft.IsStale) FilterDraft.Begin();
                         Refilter();
                     }
                 }
