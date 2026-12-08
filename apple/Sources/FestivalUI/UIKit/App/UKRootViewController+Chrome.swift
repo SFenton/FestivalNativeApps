@@ -54,6 +54,7 @@ extension UKRootViewController: UKChromeActions {
     var chromeLayout: DeviceLayout { layout }
     /// Page tools float above a horizontal tab bar (never the iPad flyout).
     var chromeFloatsPageTools: Bool { floatsPageTools }
+    var chromeIsSlabPhone: Bool { isSlabPhone }
 }
 
 // MARK: - Installing and refreshing
@@ -65,6 +66,19 @@ extension UKRootViewController {
     var floatsPageTools: Bool {
         UKFloatingPageToolsView.floats(in: layout, flyout: presentation.navigation == .flyout)
     }
+
+    /// The device is a phone; hosted tests may simulate compact iPad chrome.
+    var deviceIsPhone: Bool { deviceIsPhoneOverride ?? !FestivalLaunch.supportsSidebar }
+
+    /// Whether this window is a standard-pose, single-screen iPhone.
+    var isSlabPhone: Bool {
+        SlabPhoneChrome.applies(
+            floatsPageTools: floatsPageTools, pose: layout.pose, isPhone: deviceIsPhone
+        )
+    }
+
+    /// Whether page tools still belong in the floating row in this window.
+    var pageToolsUseFloatingRow: Bool { floatsPageTools && !isSlabPhone }
 
     /// The page on top of the selected section's frontmost pane.
     var frontPage: UIViewController? {
@@ -85,7 +99,8 @@ extension UKRootViewController {
                 floatsAboveTabBar: floatsPageTools,
                 verticalBar: layout.sectionChrome.isVerticalBar,
                 staysInBar: provider?.ukToolsStayInBar ?? false,
-                prefersBottomRail: $0.verticalBarPlacement == .bottomRail
+                prefersBottomRail: $0.verticalBarPlacement == .bottomRail,
+                slabPhone: isSlabPhone
             ) == .bar
         }.map(\.item)
     }
@@ -98,7 +113,8 @@ extension UKRootViewController {
                 floatsAboveTabBar: floatsPageTools,
                 verticalBar: layout.sectionChrome.isVerticalBar,
                 staysInBar: provider?.ukToolsStayInBar ?? false,
-                prefersBottomRail: $0.verticalBarPlacement == .bottomRail
+                prefersBottomRail: $0.verticalBarPlacement == .bottomRail,
+                slabPhone: isSlabPhone
             ) == .floatingRow
         }
     }

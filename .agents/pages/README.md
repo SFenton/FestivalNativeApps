@@ -18,12 +18,12 @@ Status of record: [contracts/parity-backlog.json](../../contracts/parity-backlog
 | all-rivals | `/rivals/all` | player | absent | [spec (stub)](all-rivals/spec.md) | [ios](all-rivals/ios.md) · [android](all-rivals/android.md) · [windows](all-rivals/windows.md) |
 | rival-detail | `/rivals/:rivalId` | player | absent | [spec (stub)](rival-detail/spec.md) | [ios](rival-detail/ios.md) · [android](rival-detail/android.md) · [windows](rival-detail/windows.md) |
 | rivalry | `/rivals/:rivalId/rivalry` | player | absent | [spec (stub)](rivalry/spec.md) | [ios](rivalry/ios.md) · [android](rivalry/android.md) · [windows](rivalry/windows.md) |
-| statistics | `/statistics` | selection | absent | [spec (stub)](statistics/spec.md) | [android](statistics/android.md) · [windows](statistics/windows.md) |
+| statistics | `/statistics` | selection | absent | [spec (stub)](statistics/spec.md) | [ios](statistics/ios.md) · [android](statistics/android.md) · [windows](statistics/windows.md) |
 | suggestions | `/suggestions` | selection | absent | [spec (stub)](suggestions/spec.md) | [ios](suggestions/ios.md) · [ipados](suggestions/ipados.md) · [android](suggestions/android.md) · [windows](suggestions/windows.md) |
 | shop | `/shop` | none | partial | [spec](shop/spec.md) | [ios](shop/ios.md) · [ipados](shop/ipados.md) · [android](shop/android.md) · [windows](shop/windows.md) |
 | leaderboards | `/leaderboards` | none | placeholder | [spec (stub)](leaderboards/spec.md) | [ios](leaderboards/ios.md) · [android](leaderboards/android.md) · [windows](leaderboards/windows.md) |
 | full-rankings | `/leaderboards/all` | none | absent | [spec (stub)](full-rankings/spec.md) | [ios](full-rankings/ios.md) · [android](full-rankings/android.md) · [windows](full-rankings/windows.md) |
-| band-rankings | `/leaderboards/bands/:bandType` | none | absent | [spec (stub)](band-rankings/spec.md) | [android](band-rankings/android.md) · [windows](band-rankings/windows.md) |
+| band-rankings | `/leaderboards/bands/:bandType` | none | absent | [spec (stub)](band-rankings/spec.md) | [ios](band-rankings/ios.md) · [android](band-rankings/android.md) · [windows](band-rankings/windows.md) |
 | player-bands | `/bands/player/:accountId` | none | absent | [spec (stub)](player-bands/spec.md) | [ios](player-bands/ios.md) · [android](player-bands/android.md) · [windows](player-bands/windows.md) |
 | bands | `/bands` | none | absent | [spec (stub)](bands/spec.md) | [ios](bands/ios.md) · [android](bands/android.md) · [windows](bands/windows.md) |
 | band-detail | `/bands/:bandId` | none | absent | [spec](band-detail/spec.md) | [ios](band-detail/ios.md) · [ipados](band-detail/ipados.md) · [android](band-detail/android.md) · [windows](band-detail/windows.md) |

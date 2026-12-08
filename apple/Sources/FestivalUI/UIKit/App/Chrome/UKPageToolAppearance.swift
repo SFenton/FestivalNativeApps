@@ -136,6 +136,10 @@ final class UKPageToolPlate: UIButton {
     init(surface: UKPageToolSurface) {
         self.surface = surface
         super.init(frame: .zero)
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            setContentHuggingPriority(.fittingSizeLevel, for: axis)
+            setContentCompressionResistancePriority(.fittingSizeLevel, for: axis)
+        }
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true

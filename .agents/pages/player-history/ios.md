@@ -2,6 +2,8 @@
 
 > **What:** where the selected player's score history lives on iPhone. **Read when:** changing score history, its page, its sort, its deep link or its endpoint. Behavior: [spec.md](spec.md). Endpoint safety: [service-safety](../../platforms/service-safety.md).
 
+- **Slab iPhone header (2026-12, R42 option B):** the Instrument picker is a native header item before Profile; other form factors keep their placement. HIG `references/hig/toolbars.md`.
+
 Source: `FortniteFestivalWeb/src/pages/songinfo/components/chart/ScoreHistoryChart.tsx` (+ `components/common/GraphCard.tsx`, `hooks/chart/useChartData.ts`), `src/pages/leaderboard/player/PlayerHistoryPage.tsx`, `modals/PlayerScoreSortModal.tsx`, `hooks/data/useSortedScoreHistory.ts`. Service: `FSTService/Api/PlayerEndpoints.cs:733-790` (`/api/player/{accountId}/history`), a pure keyless `GET` of a precomputed cache.
 
 - **Preview on the song page, every score on its own page (issue #324, owner request; supersedes operator batch 6.39's in-place expansion).** `SongScoreHistorySection` (`Features/SongDetail/SongScoreHistorySection.swift`) sits after Intensity on Song Detail when a player is selected and has history for the song. One read per song on every instrument: `FestivalAPI.songHistory(accountId:songId:)` (`FestivalCore/FestivalAPI+SongHistory.swift`, the same endpoint without `instrument`; 404 unregistered, 202 syncing). Anything but available rows hides the section, like the web. The full list moves to its own page because the owner asked for it and the web (`ScoreHistoryChart` → `PlayerHistoryPage`) and Android do the same ([view-all-cta](../../patterns/view-all-cta.md) R8); the HIG "limit the number of rows" advice is watchOS-only and is not the rationale.

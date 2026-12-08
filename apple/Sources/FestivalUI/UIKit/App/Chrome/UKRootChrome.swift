@@ -20,6 +20,12 @@ protocol UKChromeActions: AnyObject {
     var chromeLayout: DeviceLayout { get }
     /// Page tools float above a horizontal tab bar (never the iPad flyout).
     var chromeFloatsPageTools: Bool { get }
+    /// The window is an ordinary single-screen iPhone.
+    var chromeIsSlabPhone: Bool { get }
+}
+
+extension UKChromeActions {
+    var chromeIsSlabPhone: Bool { false }
 }
 
 // MARK: - Bar items
@@ -123,16 +129,24 @@ enum UKRootChrome {
         let scale = UIScreen.main.scale
         let name = session.selectedPlayer?.displayName
         let isVertical = layout.sectionChrome.isVerticalBar
+        let unread = session.notificationsCenter.unreadCount
+        let usesSlabBadgedPill: Bool
+        if actions.chromeIsSlabPhone, case .combinedMenu = mode, unread > 0 {
+            usesSlabBadgedPill = true
+        } else {
+            usesSlabBadgedPill = false
+        }
         let action = UIAction { [weak actions] _ in actions?.chromePressProfile() }
         if let name {
             let metrics = RootProfileButton.MonogramMetrics.current(
-                inAccountPill: isVertical || !mode.avatarFillsItem
+                inAccountPill: isVertical || !mode.avatarFillsItem || usesSlabBadgedPill
             )
             action.title = "Profile: \(name)"
-            item.image = UKMonogram.image(
+            let image = UKMonogram.image(
                 name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
                 overhang: metrics.overhang
             )
+            item.image = image
         } else {
             action.title = "Choose Profile"
             item.image = UIImage(systemName: "person.crop.circle")
@@ -140,14 +154,15 @@ enum UKRootChrome {
         item.primaryAction = action
         item.tintColor = BrandUIColors.textPrimary
         if #available(iOS 26.0, *) {
-            item.hidesSharedBackground = name != nil && !isVertical && mode.avatarFillsItem
+            item.hidesSharedBackground = name != nil && !isVertical
+                && mode.avatarFillsItem && !usesSlabBadgedPill
         }
         item.accessibilityIdentifier = "fst.shell.profile"
         assignIdentifier("fst.shell.profile", to: item)
         item.largeContentSizeImage = UIImage(systemName: "person.crop.circle")
 
         if case .combinedMenu = mode, let name {
-            let count = session.notificationsCenter.unreadCount
+            let count = unread
             let key = "\(name)|\(count)"
             if installation.profileMenuKey != key {
                 let profileAction = UIAction(
@@ -462,7 +477,9 @@ fileprivate final class UKRootChromeInstallation {
     /// - Parameter item: The possible shell-owned item.
     /// - Returns: True for page, account, drawer or separating items installed here.
     func owns(_ item: UIBarButtonItem) -> Bool {
-        if item === drawer || item === bell || item === profile || item === fixedSpace { return true }
+        if item === drawer || item === bell || item === profile || item === fixedSpace {
+            return true
+        }
         return pageItems.values.contains { $0 === item }
     }
 

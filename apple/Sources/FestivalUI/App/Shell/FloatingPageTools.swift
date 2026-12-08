@@ -438,6 +438,25 @@ enum FloatingPageToolsFit {
 
 // MARK: - Placement policy
 
+// MARK: - Slab iPhone
+
+/// The page-tool chrome policy for an ordinary, single-screen iPhone.
+enum SlabPhoneChrome {
+    /// Whether the window is a slab iPhone.
+    ///
+    /// - Parameters:
+    ///   - floatsPageTools: The window has a horizontal tab bar that would normally float
+    ///     page tools.
+    ///   - pose: The window's ``DeviceLayout/pose``.
+    ///   - isPhone: The device idiom is phone.
+    /// - Returns: True only for a standard-pose phone with horizontal tab chrome.
+    nonisolated static func applies(
+        floatsPageTools: Bool, pose: DeviceLayout.Pose, isPhone: Bool
+    ) -> Bool {
+        floatsPageTools && pose == .standard && isPhone
+    }
+}
+
 /// Chooses a page tool's system bar or floating-row destination.
 enum PageToolsRowPolicy {
     /// The shared row or the native bar.
@@ -451,10 +470,11 @@ enum PageToolsRowPolicy {
         floatsAboveTabBar: Bool,
         verticalBar: Bool,
         staysInBar: Bool,
-        prefersBottomRail: Bool
+        prefersBottomRail: Bool,
+        slabPhone: Bool = false
     ) -> Destination {
         if staysInBar { return .bar }
-        if floatsAboveTabBar { return .floatingRow }
+        if floatsAboveTabBar { return slabPhone ? .bar : .floatingRow }
         return verticalBar && prefersBottomRail ? .floatingRow : .bar
     }
 }

@@ -40,6 +40,9 @@ final class UKRootViewController: UIViewController {
     var selected: FestivalSection
     var searchActive = false
     var layout: DeviceLayout = .standardPhone
+    /// Hosted tests override the device idiom to keep compact-iPad chrome coverage on a
+    /// phone simulator.
+    var deviceIsPhoneOverride: Bool?
     var hingeState: HingeState?
     var appliedRegularSet: Bool?
     var presentation = ShellPresentation.resolve(layout: .standardPhone, usesSidebarShell: false)

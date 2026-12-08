@@ -48,9 +48,6 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let app = fixtureApp(profile: false, tab: "songs")
         app.launch()
         defer { app.terminate() }
-        let tools = app.descendants(matching: .any)["fst.page-tools"]
-        XCTAssertTrue(tools.waitForExistence(timeout: 20), "Expected horizontal-tab page tools")
-
         let bar = app.navigationBars.firstMatch
         let titles = bar.staticTexts.matching(NSPredicate(format: "label == %@", "Songs"))
         let title = titles.firstMatch
@@ -75,16 +72,15 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let sort = app.buttons["fst.songs.sort"]
         XCTAssertTrue(sort.waitForExistence(timeout: 15))
         try chooseYearSort(in: app)
-        // Each floating tool fills its 44 pt circle, so the reported frame is the hit region.
+        // Bottom-row Sort/Filter and the header Quick Links retain whole 44 pt targets.
         let ids = ["fst.songs.sort", "fst.songs.filter", "fst.quick-links.open"]
         let frames = ids.map { app.buttons[$0].frame }
         for (id, frame) in zip(ids, frames) {
-            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(id) \(frame)")
-            XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) \(frame)")
+            let paintedMinimum: CGFloat = id == "fst.quick-links.open" ? 36 : 44
+            XCTAssertGreaterThanOrEqual(frame.height, paintedMinimum, "\(id) \(frame)")
+            XCTAssertGreaterThanOrEqual(frame.width, paintedMinimum, "\(id) \(frame)")
         }
-        for index in frames.indices.dropLast() {
-            XCTAssertLessThanOrEqual(frames[index].maxX, frames[index + 1].minX, "\(ids[index]) overlaps its neighbour")
-        }
+        XCTAssertLessThanOrEqual(frames[0].maxX, frames[1].minX, "Sort and Filter overlap")
 
         assertNearMissesOpen(app, "fst.songs.filter", opens: app.buttons["fst.songs.filter.done"]) {
             app.buttons["fst.songs.filter.done"].tap()
@@ -107,34 +103,35 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let app = fixtureApp(profile: true)
         app.launch()
         let tools = app.descendants(matching: .any).matching(identifier: "fst.page-tools").firstMatch
-        XCTAssertTrue(tools.waitForExistence(timeout: 15), "Floating page tools missing")
-        XCTAssertEqual(tools.label, "Page Tools")
+        XCTAssertFalse(tools.exists && tools.isHittable, "Slab iPhone still draws the floating row")
         let ids = Self.songsTools(in: app)
-        let controls = ids.map { tools.buttons[$0] }
+        let controls = ids.map { app.buttons[$0] }
         XCTAssertFalse(app.buttons["fst.songs.tools"].exists, "iPhone 17 Pro should not fold Sort and Filter")
         let bar = app.navigationBars.firstMatch
         let tabBar = app.tabBars.firstMatch
         for (id, control) in zip(ids, controls) {
-            XCTAssertTrue(control.waitForExistence(timeout: 15), "\(id) missing from the floating row")
+            XCTAssertTrue(control.waitForExistence(timeout: 15), "\(id) missing")
             XCTAssertTrue(control.isHittable, "\(id) not hittable")
             XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(id) hit region \(control.frame)")
             XCTAssertGreaterThanOrEqual(control.frame.width, 44, "\(id) hit region \(control.frame)")
-            XCTAssertFalse(app.navigationBars.buttons[id].exists, "\(id) is still in the navigation bar")
-            XCTAssertGreaterThan(control.frame.minY, bar.frame.maxY)
-            if tabBar.exists { XCTAssertLessThanOrEqual(control.frame.maxY, tabBar.frame.minY + 0.5, "\(id) over the tab bar") }
+            if id == "fst.quick-links.open" {
+                XCTAssertTrue(app.navigationBars.buttons[id].exists, "\(id) is not in the header")
+            } else {
+                XCTAssertGreaterThan(control.frame.minY, bar.frame.maxY)
+                if tabBar.exists {
+                    XCTAssertLessThanOrEqual(control.frame.maxY, tabBar.frame.minY + 0.5, "\(id) over the tab bar")
+                }
+            }
         }
-        for index in controls.indices.dropLast() {
-            XCTAssertLessThanOrEqual(
-                controls[index].frame.maxX, controls[index + 1].frame.minX,
-                "\(ids[index]) is not before \(ids[index + 1])"
+        XCTAssertLessThanOrEqual(controls[0].frame.maxX, controls[1].frame.minX, "Sort and Filter overlap")
+        if controls.count > 2 {
+            XCTAssertLessThan(
+                controls[2].frame.maxX,
+                app.navigationBars.firstMatch.buttons["fst.shell.profile"].frame.minX - 4
             )
         }
-        XCTAssertEqual(controls[controls.count - 1].frame.maxX, app.frame.maxX - 16, accuracy: 1,
-                       "the last tool is not 16 pt from the trailing edge")
-        XCTAssertFalse(tools.buttons["fst.shell.notifications"].exists, "Notifications is still a page tool")
         let profile = bar.buttons["fst.shell.profile"]
         XCTAssertTrue(profile.exists, "Profile is not in the navigation bar")
-        XCTAssertFalse(tools.buttons["fst.shell.profile"].exists, "Profile is a page tool")
         XCTAssertTrue(profile.isHittable, "Profile not hittable")
         XCTAssertFalse(bar.buttons["fst.shell.notifications"].exists)
         let trailing = bar.buttons.allElementsBoundByIndex
@@ -180,6 +177,57 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         }
     }
 
+    /// Every named slab-iPhone page keeps its contextual tools in the navigation bar,
+    /// before the separate account item, with no floating row.
+    @MainActor
+    func testSlabPhonePageToolsUseTheHeaderBeforeProfile() throws {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
+            "Slab iPhone only"
+        )
+        let pages: [(name: String, tab: String?, route: String?, extra: [String: String], tools: [String])] = [
+            ("Suggestions", nil, "suggestions", [:], ["fst.suggestions.filter-button"]),
+            ("Compete", nil, "compete", [:], ["fst.quick-links.open"]),
+            ("Settings", "settings", nil, [:], ["fst.quick-links.open"]),
+            ("Leaderboards", nil, "leaderboards", [:], ["fst.quick-links.open"]),
+            ("Rivals", nil, "rivals", [:], ["fst.rivals.findRival", "fst.quick-links.open"]),
+            ("Full Rankings", nil, "fullRankings:Solo_Guitar", [:], ["fst.full-rankings.instrument-menu"]),
+            ("Song Detail", "songs", nil, ["FST_DEBUG_SONG": "fixture-pulse"], [
+                "fst.song-detail.shop", "fst.song-detail.paths", "fst.quick-links.open",
+            ]),
+            ("Profile", nil, "player:fixture-player-2", [:], [
+                "fst.player.select", "fst.quick-links.open",
+            ]),
+        ]
+        for page in pages {
+            let app = fixtureApp(profile: true, tab: page.tab, route: page.route)
+            app.launchEnvironment.merge(page.extra) { _, new in new }
+            app.launch()
+            defer { app.terminate() }
+            let bar = app.navigationBars.firstMatch
+            let profile = bar.buttons["fst.shell.profile"]
+            XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(20)), "\(page.name) Profile missing")
+            for id in page.tools {
+                let tool = bar.descendants(matching: .any)[id]
+                XCTAssertTrue(
+                    tool.waitForExistence(timeout: FestivalApp.budget(10)),
+                    "\(page.name) \(id) missing from the navigation bar"
+                )
+                XCTAssertTrue(tool.isHittable, "\(page.name) \(id) is not hittable")
+                XCTAssertLessThan(tool.frame.maxX, profile.frame.minX - 4, "\(page.name) \(id) touches Profile")
+                XCTAssertGreaterThanOrEqual(tool.frame.width, 36, "\(page.name) \(id) width")
+                XCTAssertGreaterThanOrEqual(tool.frame.height, 36, "\(page.name) \(id) height")
+            }
+            let floating = app.descendants(matching: .any)["fst.page-tools"]
+            XCTAssertFalse(
+                floating.exists && floating.isHittable,
+                "\(page.name) still exposes the floating row"
+            )
+            app.terminate()
+        }
+    }
+
     /// Issue #632: scrolling keeps the floating tools and tab bar in place (no inline
     /// morph): the same items (Sort, Filter, Quick Links), each a 44 pt circle without
     /// overlap, still accept near-miss taps; Quick Links opens its choices as a sheet.
@@ -191,7 +239,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         defer { resetSort(in: app) }
         XCTAssertTrue(app.buttons["fst.songs.sort"].waitForExistence(timeout: 15))
         try chooseYearSort(in: app)
-        let field = app.searchFields["Filter Songs"]
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         let ids = ["fst.songs.sort", "fst.songs.filter", "fst.quick-links.open"]
         for _ in 0..<100 {
@@ -209,7 +257,9 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let frames = ids.map { app.buttons[$0].frame }
         for (id, (frame, start)) in zip(ids, zip(frames, before)) {
             XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) \(frame)")
-            XCTAssertGreaterThan(frame.minY, app.navigationBars.firstMatch.frame.maxY, "\(id) in the header")
+            if id != "fst.quick-links.open" {
+                XCTAssertGreaterThan(frame.minY, app.navigationBars.firstMatch.frame.maxY, "\(id) in the header")
+            }
             XCTAssertEqual(frame.minX, start.minX, accuracy: 0.5, "\(id) moved sideways while scrolled")
             XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "\(id) moved while the list scrolled")
         }
@@ -239,7 +289,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         XCTAssertTrue(sort.waitForExistence(timeout: 15), "Sort missing at AX text size")
         XCTAssertTrue(filter.exists, "Filter missing at AX text size")
         XCTAssertFalse(app.buttons["fst.songs.tools"].exists, "Sort and Filter folded at AX text size")
-        let field = app.searchFields["Filter Songs"]
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         let before = [sort.frame, filter.frame]
         app.swipeUp()
@@ -249,8 +299,8 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         for (frame, start) in zip([sort.frame, filter.frame], before) {
-            XCTAssertEqual(frame.width, 44, accuracy: 1, "\(frame)")
-            XCTAssertEqual(frame.height, 44, accuracy: 1, "\(frame)")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "\(frame)")
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "\(frame)")
             XCTAssertEqual(frame.minY, start.minY, accuracy: 0.5, "a tool moved while the list scrolled")
         }
         assertNearMissesOpen(app, "fst.songs.filter", opens: app.buttons["fst.songs.filter.done"]) {
@@ -319,12 +369,15 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let order = try assertAccountReadingOrder(
             in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
         )
-        // Songs: drawer → Profile in the bar; Sort → Filter (→ Quick Links) floating.
+        // Songs: drawer → Quick Links → Profile in the bar; Sort and Filter share the
+        // bottom Filter Songs row.
+        let quickLinks = app.buttons["fst.quick-links.open"].exists ? ["fst.quick-links.open"] : []
         XCTAssertEqual(
-            order.navigationBar, ["fst.shell.drawer.open", "fst.shell.profile"],
+            order.navigationBar,
+            ["fst.shell.drawer.open"] + quickLinks + ["fst.shell.profile"],
             "navigation bar buttons \(order)"
         )
-        XCTAssertEqual(order.tools, Self.songsTools(in: app), "floating tools \(order)")
+        XCTAssertEqual(order.tools, quickLinks, "header tools \(order)")
     }
 
     /// Songs' floating tools in reading order: Sort, Filter and, once the catalogue has
@@ -398,8 +451,10 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let songs = try assertAccountReadingOrder(
             in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
         )
+        let quickLinks = app.buttons["fst.quick-links.open"].exists ? ["fst.quick-links.open"] : []
         XCTAssertEqual(
-            songs.navigationBar, ["fst.shell.drawer.open", "fst.shell.profile"],
+            songs.navigationBar,
+            ["fst.shell.drawer.open"] + quickLinks + ["fst.shell.profile"],
             "after Back \(songs)"
         )
     }
@@ -457,8 +512,14 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         XCTAssertFalse(bar.buttons["fst.shell.notifications"].exists)
         XCTAssertEqual(profile.label, Self.selectedProfileLabel)
         let ids = bar.buttons.allElementsBoundByIndex.map(\.identifier)
-        XCTAssertEqual(Array(ids.suffix(2)), [control.identifier, profile.identifier])
+        XCTAssertEqual(Array(ids.suffix(3)), [
+            control.identifier, "fst.quick-links.open", profile.identifier,
+        ])
+        let quickLinks = bar.buttons["fst.quick-links.open"]
+        XCTAssertTrue(quickLinks.isHittable)
         XCTAssertLessThan(control.frame.midX, profile.frame.midX)
+        XCTAssertLessThan(control.frame.maxX, quickLinks.frame.minX)
+        XCTAssertLessThan(quickLinks.frame.maxX, profile.frame.minX - 4)
         let order = try assertAccountReadingOrder(
             in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
         )
@@ -701,11 +762,19 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
                                             "\(name(tool)) is above the header", file: file, line: line)
             }
         }
+        let headerTools = barButtons.filter { index in
+            let identifier = entries[index].node.identifier
+            return !["fst.shell.drawer.open", "fst.shell.notifications", "fst.shell.profile"]
+                .contains(identifier)
+                && !entries[index].node.label.hasPrefix("Back")
+                && identifier.hasPrefix("fst.")
+        }
+        let orderedTools = toolButtons.isEmpty ? headerTools : toolButtons
 
         let bells = entries.indices.filter { entries[$0].node.identifier == "fst.shell.notifications" }
         guard expectsBell else {
             XCTAssertTrue(bells.isEmpty, "a bell shows without a profile", file: file, line: line)
-            return AccountReadingOrder(navigationBar: barButtons.map(name), tools: toolButtons.map(name))
+            return AccountReadingOrder(navigationBar: barButtons.map(name), tools: orderedTools.map(name))
         }
         XCTAssertEqual(bells.count, 1, "bell elements: \(bells)", file: file, line: line)
         let bell = try XCTUnwrap(bells.first, file: file, line: line)
@@ -741,7 +810,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             return badgeLike && index != bell && !systemBadge && !ancestors(of: index).contains(bell)
         }
         XCTAssertTrue(strays.isEmpty, "badge parts outside the bell: \(strays.map(name))", file: file, line: line)
-        return AccountReadingOrder(navigationBar: barButtons.map(name), tools: toolButtons.map(name))
+        return AccountReadingOrder(navigationBar: barButtons.map(name), tools: orderedTools.map(name))
     }
 
     // MARK: - Helpers

@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the selected player's rivals hub. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
+- **Slab iPhone header (2026-12, R42):** Find Rival and Quick Links share the contextual header group before fixed-space Profile. HIG `references/hig/toolbars.md`: one contextual group plus one account group.
+
 Source: `FortniteFestivalWeb/src/pages/rivals/RivalsPage.tsx`, `LeaderboardRivalsTab.tsx`, `components/RivalRow.tsx`, `helpers/comboUtils.ts`. Service: `FSTService/Api/RivalsEndpoints.cs` (`GET /api/player/{accountId}/rivals/{combo}`) and `LeaderboardRivalsEndpoints.cs` (`GET /api/player/{accountId}/leaderboard-rivals/{instrument}`) — both pure, keyless, unauthenticated `GET`s with `RequireRateLimiting("public")` and no `RequireAuthorization()`; confirmed by reading the handler bodies (they only read `IMetaDatabase`/`ResponseCacheService`, never write). The one side-effecting Rivals route, `POST .../rivals/recompute`, is `RequireAuthorization()`-gated and is never called from this app.
 
 - On iPhone and compact iPhone Duo windows, drawer navigation selects the Compete tab and resets it to Compete › Rivals rather than pushing Rivals on the current tab (page-tools R36).

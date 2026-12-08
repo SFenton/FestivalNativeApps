@@ -66,6 +66,49 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(waitForDisappearance(of: element(app, "fst.shell.drawer"), timeout: 5), "the flyout closes")
     }
 
+    /// Instrument Rankings keeps its compact bar title and never adds the old
+    /// in-content heading on the iPad shell.
+    @MainActor
+    func testInstrumentRankingsTitleNeverCollapses() throws {
+        let app = fixtureApp(profile: true)
+        app.launchEnvironment["FST_DEBUG_ROUTE"] = "fullRankings:Solo_Guitar"
+        app.launch()
+        defer { app.terminate() }
+        let pinned = element(app, "fst.full-rankings.pinned-title")
+        XCTAssertTrue(pinned.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertFalse(element(app, "fst.full-rankings.title").exists)
+        let before = pinned.frame
+        app.collectionViews["fst.full-rankings.rows"].swipeUp()
+        RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
+        XCTAssertEqual(pinned.frame.minY, before.minY, accuracy: 1)
+        XCTAssertEqual(pinned.frame.height, before.height, accuracy: 1)
+    }
+
+    /// Compact iPad remains a horizontal-tab iPad, not a slab iPhone: Songs keeps its
+    /// system drawer field and the R28 floating tools.
+    @MainActor
+    func testCompactSongsKeepsFloatingToolsAndDrawerField() throws {
+        let app = fixtureApp(profile: true)
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(
+            WindowResize.fill(app), "Could not start in a full iPad window: \(app.windows.firstMatch.frame)"
+        )
+        XCTAssertTrue(
+            app.descendants(matching: .any)["fst.songs.list"]
+                .waitForExistence(timeout: FestivalApp.budget(20)),
+            "Songs did not load"
+        )
+        XCTAssertTrue(WindowResize.resize(app, toScreenFraction: 0.25), "The window did not compact")
+        XCTAssertLessThan(app.windows.firstMatch.frame.width, 500)
+        let floating = app.descendants(matching: .any)["fst.page-tools"]
+        XCTAssertTrue(floating.waitForExistence(timeout: 15))
+        XCTAssertTrue(floating.isHittable)
+        XCTAssertTrue(floating.buttons["fst.songs.sort"].exists)
+        XCTAssertTrue(floating.buttons["fst.songs.filter"].exists)
+        XCTAssertTrue(app.navigationBars.firstMatch.searchFields["Filter Songs"].exists)
+    }
+
     // MARK: - Flyout
 
     /// Regular width: no persistent sidebar and no tab bar; the overlay flyout lists Search

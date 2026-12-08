@@ -2,6 +2,8 @@
 
 > **What:** the SwiftUI Sort sheet as built and its layout lessons. **Read when:** changing Songs sorting on iPhone. Spec: [spec.md](spec.md).
 
+- **Slab iPhone (2026-12, R31/R42):** Sort is the 44+ pt bottom-row button immediately after `Filter Songs`; its spoken value names mode and direction. HIG `references/hig/search-fields.md`, `references/hig/buttons.md`.
+
 - `SongCatalogSort` (Core) + `Features/Songs/SongsSortSheet.swift`: Title, Artist, Year, Duration, plus Item Shop only when Shop is visible (disabled until a validated feed loads). Changes apply as they are made (operator, 2026-09-28); the shared `FestivalModal`'s system Close dismisses (`fst.songs.sort.done` kept). Inline ↑/↓ direction control (`fst.songs.sort.direction.{ascending,descending}`); in-Form Reset.
 - **Title and shell:** UIKit presents the task as **Sort Songs**. It uses `UKModalListViewController` and the shared **Reset Sort Settings** section; R4 owns only the mode and direction content. `UKSongsSortSheetController` must plug through `addSection`, `radioRow` and `customRow`, never rebuild heading/fade/reset plumbing.
 - **Selected-player sorts (R4):** with a selected player, Sort Mode adds **Has FC** and **Last Played**. With one instrument, "Filtered Instrument Sort Mode" (`fst.songs.sort.player-mode`) offers **Score, Percentage, Percentile, Stars, Season, Intensity, Difficulty, Max Score %, Max Score Diff** in web order. The first seven follow Settings metadata visibility; max-score modes remain available. Only a resolved score index observed with the retained catalogue may sort score modes; mismatches and unavailable indexes pause to Title with a visible reason. Deselect resets every player/single-chart mode; clearing the instrument resets every `needsChart` mode.

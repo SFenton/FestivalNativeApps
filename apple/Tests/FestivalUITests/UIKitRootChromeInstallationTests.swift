@@ -13,11 +13,13 @@ private final class TestUKChromeActions: UKChromeActions {
     let chromeSession: FestivalSession
     var chromeLayout: DeviceLayout
     var chromeFloatsPageTools: Bool
+    var chromeIsSlabPhone: Bool
     var pressedProfile = 0
     var openedNotifications = 0
 
     init(
-        layout: DeviceLayout, floatsPageTools: Bool = false, session: FestivalSession? = nil
+        layout: DeviceLayout, floatsPageTools: Bool = false, slabPhone: Bool = false,
+        session: FestivalSession? = nil
     ) {
         if let session {
             chromeSession = session
@@ -36,6 +38,7 @@ private final class TestUKChromeActions: UKChromeActions {
         }
         chromeLayout = layout
         chromeFloatsPageTools = floatsPageTools
+        chromeIsSlabPhone = slabPhone
     }
 
     func chromeOpenDrawer() {}
@@ -118,6 +121,58 @@ struct UIKitRootChromeInstallationTests {
         safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
+
+    @Test("Slab iPhone page tools share one header group before the account spacer")
+    func slabPhoneSongDetailToolsShareHeaderGroup() throws {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let actions = TestUKChromeActions(
+            layout: phone, floatsPageTools: true, slabPhone: true
+        )
+        let controller = UIViewController()
+        let shop = pageItem(identifier: "fst.song-detail.shop", label: "Item Shop")
+        let paths = pageItem(identifier: "fst.song-detail.paths", label: "Paths")
+        let quick = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false,
+            pageItems: [shop, paths, quick], showsNotifications: true
+        )
+
+        let ordered = Array(
+            (try #require(controller.navigationItem.rightBarButtonItems)).reversed()
+        )
+        #expect(ordered.map(\.accessibilityIdentifier) == [
+            "fst.song-detail.shop", "fst.song-detail.paths", "fst.quick-links.open",
+            nil, "fst.shell.profile",
+        ])
+    }
+
+    @Test("Slab iPhone profile identity and Quick Links precede the account spacer")
+    func slabPhoneProfileIdentitySharesHeaderBeforeAccount() throws {
+        let phone = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 402, height: 874), widthClass: .compact
+        ))
+        let actions = TestUKChromeActions(
+            layout: phone, floatsPageTools: true, slabPhone: true
+        )
+        let controller = UIViewController()
+        let identity = pageItem(identifier: "fst.player.select", label: "Switch Profile")
+        let quick = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: false,
+            pageItems: [identity, quick], showsNotifications: true
+        )
+
+        let ordered = Array(
+            (try #require(controller.navigationItem.rightBarButtonItems)).reversed()
+        )
+        #expect(ordered.map(\.accessibilityIdentifier) == [
+            "fst.player.select", "fst.quick-links.open", nil, "fst.shell.profile",
+        ])
+    }
 
     @Test("Page controls and account retain independent stable rail groups")
     func pageAndAccountGroupsStayIndependent() throws {
@@ -502,6 +557,46 @@ struct UIKitNotificationSeenTests {
     @MainActor
     @Suite("UIKit account menu")
     struct UIKitAccountMenuTests {
+        @Test("The combined account label retains exact unread counts", arguments: [0, 1, 24])
+        func combinedAccountLabelKeepsExactUnreadCount(_ count: Int) async throws {
+            let client = try FestivalAPI(
+                baseURL: URL(string: "http://localhost")!,
+                transport: S2NotificationsTransport(rowCount: count)
+            )
+            let suite = "fst.tests.s2-count.\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(
+                Data(#"{"accountId":"fixture-1","displayName":"Fixture Player 1"}"#.utf8),
+                forKey: SelectedPlayerIdentity.storageKey
+            )
+            let session = FestivalSession(factory: { client }, selectionStorage: defaults)
+            await session.notificationsCenter.refresh(session: session)
+            let phone = DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 402, height: 874), widthClass: .compact
+            ))
+            let controller = UIViewController()
+
+            UKRootChrome.install(
+                on: controller,
+                actions: TestUKChromeActions(
+                    layout: phone, floatsPageTools: true, slabPhone: true, session: session
+                ),
+                drawer: true
+            )
+
+            let profile = try #require(controller.navigationItem.rightBarButtonItems?.first)
+            let suffix = count == 1 ? "1 unread notification" : "\(count) unread notifications"
+            #expect(profile.accessibilityLabel == "Profile: Fixture Player 1, \(suffix)")
+            #expect(profile.accessibilityValue == "")
+            #expect((profile.menu?.children.last as? UIAction)?.subtitle
+                    == (count == 0 ? nil : "\(count) unread"))
+            if #available(iOS 26.0, *) {
+                #expect(profile.badge == NotificationBadge.text(unreadCount: count)
+                    .map { UIBarButtonItem.Badge.string($0) })
+            }
+        }
+
         @Test("The selected avatar carries its badge and fixed Profile/Notifications menu")
         func selectedAvatarInstallsMenu() async throws {
             let client = try FestivalAPI(
@@ -521,7 +616,7 @@ struct UIKitNotificationSeenTests {
                 size: CGSize(width: 402, height: 874), widthClass: .compact
             ))
             let actions = TestUKChromeActions(
-                layout: phone, floatsPageTools: true, session: session
+                layout: phone, floatsPageTools: true, slabPhone: true, session: session
             )
             let controller = UIViewController()
 
@@ -539,11 +634,11 @@ struct UIKitNotificationSeenTests {
                     "Profile: Fixture Player 1, 3 unread notifications")
             #expect(profile.accessibilityValue == "")
             #expect(profile.accessibilityHint == "Shows Profile and Notifications")
-            #expect(profile.image?.size.width == 44)
-            #expect(profile.image?.alignmentRectInsets.left == -10)
+            #expect(profile.image?.size.width == 30)
+            #expect(profile.image?.alignmentRectInsets == .zero)
             if #available(iOS 26.0, *) {
                 #expect(profile.badge == UIBarButtonItem.Badge.string("3"))
-                #expect(profile.hidesSharedBackground)
+                #expect(!profile.hidesSharedBackground)
             }
 
             let originalMenu = try #require(profile.menu)

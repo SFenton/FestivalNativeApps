@@ -96,9 +96,64 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.exists)
     }
 
+    /// Slab iPhone uses the canonical bottom Filter Songs row, with Sort and Filter
+    /// beside (not inside) the field and no floating tool container.
+    @MainActor
+    func testSlabPhoneFilterActionsSitBesideTheBottomField() throws {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
+            "Slab iPhone only"
+        )
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launch()
+        defer { app.terminate() }
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"]
+        let sort = app.buttons["fst.songs.sort"]
+        let filter = app.buttons["fst.songs.filter"]
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(sort.waitForExistence(timeout: 10))
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        for (name, control) in [("field", field), ("Sort", sort), ("Filter", filter)] {
+            XCTAssertTrue(control.isHittable, "\(name) is not hittable")
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, "\(name) width")
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(name) height")
+        }
+        XCTAssertEqual(sort.frame.midY, field.frame.midY, accuracy: 1)
+        XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(sort.frame.minX, field.frame.maxX)
+        XCTAssertGreaterThanOrEqual(filter.frame.minX, sort.frame.maxX)
+        XCTAssertFalse(app.navigationBars.searchFields["Filter Songs"].exists)
+        let floating = app.descendants(matching: .any)["fst.page-tools"]
+        XCTAssertFalse(floating.exists && floating.isHittable)
+
+        let pulse = app.buttons["fst.songs.row.fixture-pulse"]
+        let orbit = app.buttons["fst.songs.row.fixture-orbit"]
+        XCTAssertTrue(pulse.waitForExistence(timeout: 15))
+        XCTAssertTrue(orbit.exists)
+        field.tap()
+        field.typeText("Pulse")
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            pulse.exists && !orbit.exists
+        })
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let rowBottom = [field.frame, sort.frame, filter.frame].map(\.maxY).max() ?? 0
+        XCTAssertLessThanOrEqual(rowBottom, keyboard.frame.minY + 1)
+        app.buttons["fst.songs.filter-clear"].tap()
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+            pulse.exists && orbit.exists
+        })
+    }
+
     /// S6.4: the native field paints a white placeholder and keeps its search role.
     @MainActor
     func testNativeFilterPlaceholderIsPrimaryAndAccessible() throws {
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom == .phone,
+            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
+        )
         continueAfterFailure = false
         let fixture = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
@@ -141,6 +196,10 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// fixture checks the same readiness at the top.
     @MainActor
     func testFilterFieldReadyAfterBackFromSongDetail() throws {
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom == .phone,
+            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
+        )
         continueAfterFailure = false
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
@@ -223,6 +282,10 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// a search ends (UIKit then restores its flat fill, which the backing clears).
     @MainActor
     func testFilterFieldIsGlassAtTopAndScrolled() throws {
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom == .phone,
+            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
+        )
         continueAfterFailure = false
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
