@@ -61,13 +61,24 @@ public sealed class JsonFileSettingsStore(string path) : ISettingsStore
     public bool RecoveredFromCorruption { get; private set; }
 
     /// <inheritdoc />
-    public AppSettings Load()
+    public AppSettings Load() => Load(static settings => settings);
+
+    /// <summary>
+    /// Loads settings with a launch-only change applied <b>before</b> sanitization and never saved, so an in-memory
+    /// launch player (<c>FST_DEBUG_PROFILE</c>) keeps a saved player-only Songs sort that a profile-less load would
+    /// normalize to Title (page-preferences R5).
+    /// </summary>
+    /// <param name="launchOverlay">Launch-only change, such as the in-memory debug profile.</param>
+    /// <returns>Sanitized settings including the overlay.</returns>
+    public AppSettings Load(Func<AppSettings, AppSettings> launchOverlay)
     {
         RecoveredFromCorruption = false;
         if (!File.Exists(FilePath))
         {
             var defaults = new AppSettings();
-            return File.Exists(LegacySuggestionFilterPath) ? MigrateSuggestionFilter(defaults) : defaults;
+            return File.Exists(LegacySuggestionFilterPath)
+                ? launchOverlay(MigrateSuggestionFilter(defaults)).Sanitized()
+                : launchOverlay(defaults);
         }
         try
         {
@@ -75,15 +86,15 @@ public sealed class JsonFileSettingsStore(string path) : ISettingsStore
             if (bytes.Length > 256_000) throw new JsonException("Settings file too large.");
             using var document = JsonDocument.Parse(bytes);
             var settings = DeserializeSettings(bytes, document.RootElement);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                   document.RootElement.TryGetProperty("suggestionFilter", out _)
-                ? settings.Sanitized()
-                : MigrateSuggestionFilter(settings);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("suggestionFilter", out _))
+                settings = MigrateSuggestionFilter(settings);
+            return launchOverlay(settings).Sanitized();
         }
         catch (Exception error) when (error is JsonException or IOException or NotSupportedException or UnauthorizedAccessException)
         {
             RecoveredFromCorruption = true;
-            return new AppSettings();
+            return launchOverlay(new AppSettings());
         }
     }
 
@@ -116,16 +127,15 @@ public sealed class JsonFileSettingsStore(string path) : ISettingsStore
 
     /// <summary>Copies the legacy Suggestions filter into settings once and makes settings authoritative.</summary>
     /// <param name="settings">Current settings loaded without a Suggestions preference.</param>
-    /// <returns>Sanitized settings with the migrated preference.</returns>
+    /// <returns>Unsanitized settings with the migrated preference (the saved copy is sanitized).</returns>
     private AppSettings MigrateSuggestionFilter(AppSettings settings)
     {
         var migrated = settings with
         {
             SuggestionFilter = new JsonFileSuggestionFilterStore(LegacySuggestionFilterPath).Load(),
         };
-        var sanitized = migrated.Sanitized();
-        Save(sanitized);
-        return sanitized;
+        Save(migrated);
+        return migrated;
     }
 
     /// <inheritdoc />
