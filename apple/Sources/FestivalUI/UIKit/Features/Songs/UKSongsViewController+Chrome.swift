@@ -12,6 +12,8 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         searchController.hidesNavigationBarDuringPresentation = false
         configureFilterSearchBar(searchController.searchBar)
         configureFilterSearchBar(topSearchBar)
+        topSearchBar.backgroundColor = .clear
+        topSearchBar.setBackgroundImage(UIImage(), for: .any, barMetrics: .default)
         topSearchBar.delegate = self
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
