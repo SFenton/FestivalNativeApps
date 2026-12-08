@@ -96,10 +96,10 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.exists)
     }
 
-    /// Slab iPhone uses the canonical bottom Filter Songs row, with Sort and Filter
-    /// beside (not inside) the field and no floating tool container.
+    /// Slab iPhone keeps the pre-#884 system Filter Songs capsule at the top, with
+    /// Sort and Filter beside (not inside) the field and no bottom search row.
     @MainActor
-    func testSlabPhoneFilterActionsSitBesideTheBottomField() throws {
+    func testSlabPhoneFilterActionsSitBesideTheTopField() throws {
         let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
@@ -115,16 +115,28 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(sort.waitForExistence(timeout: 10))
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        let firstSong = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row.")
+        ).firstMatch
+        XCTAssertTrue(firstSong.waitForExistence(timeout: FestivalApp.budget(15)))
         for (name, control) in [("field", field), ("Sort", sort), ("Filter", filter)] {
             XCTAssertTrue(control.isHittable, "\(name) is not hittable")
             XCTAssertGreaterThanOrEqual(control.frame.width, 44, "\(name) width")
             XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(name) height")
         }
+        // The pre-#884 stacked search capsule is 44 pt high and fully rounded.
+        XCTAssertEqual(field.frame.height, 44, accuracy: 0.5)
+        XCTAssertEqual(field.frame.height / 2, 22, accuracy: 0.5)
         XCTAssertEqual(sort.frame.midY, field.frame.midY, accuracy: 1)
         XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 1)
+        XCTAssertEqual(sort.frame.height, field.frame.height, accuracy: 0.5)
+        XCTAssertEqual(filter.frame.height, field.frame.height, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(sort.frame.minX, field.frame.maxX)
         XCTAssertGreaterThanOrEqual(filter.frame.minX, sort.frame.maxX)
-        XCTAssertFalse(app.navigationBars.searchFields["Filter Songs"].exists)
+        XCTAssertLessThan(field.frame.maxY, firstSong.frame.minY, "the field is not above the first song card")
+        XCTAssertLessThan(field.frame.midY, app.windows.firstMatch.frame.midY, "the field moved to the bottom")
+        XCTAssertEqual(app.searchFields.count, 1, "slab iPhone has a duplicate search row")
+        XCTAssertTrue(app.descendants(matching: .any)["fst.songs.filter-top-row"].exists)
         let floating = app.descendants(matching: .any)["fst.page-tools"]
         XCTAssertFalse(floating.exists && floating.isHittable)
 
@@ -139,9 +151,12 @@ final class SongsChromeJourneyTests: XCTestCase {
         })
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let rowBottom = [field.frame, sort.frame, filter.frame].map(\.maxY).max() ?? 0
-        XCTAssertLessThanOrEqual(rowBottom, keyboard.frame.minY + 1)
-        app.buttons["fst.songs.filter-clear"].tap()
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
+        let clear = field.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
+        ).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)))
+        clear.tap()
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
             pulse.exists && orbit.exists
         })
@@ -150,10 +165,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// S6.4: the native field paints a white placeholder and keeps its search role.
     @MainActor
     func testNativeFilterPlaceholderIsPrimaryAndAccessible() throws {
-        try XCTSkipIf(
-            UIDevice.current.userInterfaceIdiom == .phone,
-            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
-        )
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(deviceName.contains("Duo"), "The Duo uses its canonical bottom field")
         continueAfterFailure = false
         let fixture = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FST_SONGS_SCROLL_FIXTURE_URL"]
@@ -196,10 +209,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// fixture checks the same readiness at the top.
     @MainActor
     func testFilterFieldReadyAfterBackFromSongDetail() throws {
-        try XCTSkipIf(
-            UIDevice.current.userInterfaceIdiom == .phone,
-            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
-        )
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(deviceName.contains("Duo"), "The Duo uses its canonical bottom field")
         continueAfterFailure = false
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
@@ -282,10 +293,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// a search ends (UIKit then restores its flat fill, which the backing clears).
     @MainActor
     func testFilterFieldIsGlassAtTopAndScrolled() throws {
-        try XCTSkipIf(
-            UIDevice.current.userInterfaceIdiom == .phone,
-            "The system drawer belongs to iPad; slab iPhone uses the bottom field"
-        )
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(deviceName.contains("Duo"), "The Duo uses its canonical bottom field")
         continueAfterFailure = false
         let base = ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"]
             ?? "http://127.0.0.1:8765"
@@ -364,8 +373,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// HIG Buttons: "the hit region is at least 44x44 pt". The backing capsule takes no
     /// touches, so taps 21 pt from the field's centre, at the edges of its 44 pt target,
     /// must still focus the field, and XCUITest's hit-region audit must report nothing
-    /// for it. A managed drawer field ends with its navigation-bar button; the Duo
-    /// bottom field ends with its native Search key.
+    /// for it. A managed system field ends with Cancel; the Duo bottom field ends
+    /// with its native Search key.
     ///
     /// - Parameters:
     ///   - app: Foreground app on the Songs root with the field at rest (not focused).
@@ -395,9 +404,14 @@ final class SongsChromeJourneyTests: XCTestCase {
             let fieldInNavigationBar = app.navigationBars.firstMatch
                 .descendants(matching: .searchField).matching(identifier: field.identifier)
                 .firstMatch.exists
-            if fieldInNavigationBar {
-                // The system drawer owns Cancel (or iOS 26's close button) beside its field.
-                let barButtons = app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
+            let fieldInTopRow = app.descendants(matching: .any)["fst.songs.filter-top-row"].exists
+            if fieldInNavigationBar || fieldInTopRow {
+                // The system field owns Cancel (or iOS 26's close button) beside its field.
+                let barButtons = fieldInNavigationBar
+                    ? app.navigationBars.firstMatch.buttons.allElementsBoundByIndex
+                    : app.buttons.matching(
+                        NSPredicate(format: "label ==[c] %@ OR label ==[c] %@", "Cancel", "Close")
+                    ).allElementsBoundByIndex
                 let end = barButtons.first {
                     $0.isHittable && $0.frame.minX >= active.maxX - 1
                         && $0.frame.midY > active.minY && $0.frame.midY < active.maxY
@@ -482,8 +496,14 @@ final class SongsChromeJourneyTests: XCTestCase {
         let rimRows = (top + Int(bitmap.scale * 0.6))...(top + Int(bitmap.scale * 4))
         let rimPeak = rimRows.map { y in xs.map { luminance($0, y) }.max() ?? 0 }.max() ?? 0
         let middleMean = xs.map { luminance($0, middle) }.reduce(0, +) / Double(max(xs.count, 1))
-        // Exclude the rounded ends and rim; coverage lets the prompt paint over the opaque fill.
-        let interior = frame.insetBy(dx: frame.height / 2, dy: frame.height / 4)
+        // Sample the trailing central band, clear of the rounded ends, rim and prompt.
+        // The slab top row is intentionally narrower to leave Sort and Filter beside it.
+        let interior = CGRect(
+            x: frame.minX + frame.width * 0.6,
+            y: frame.minY + frame.height / 4,
+            width: frame.width * 0.3,
+            height: frame.height / 2
+        )
         let cardFill = try XCTUnwrap(bitmap.fraction(in: interior) { r, g, b in
             max(abs(r - 11), abs(g - 18), abs(b - 32)) < 12
         }, "No interior sample for \(name): \(frame)")

@@ -140,8 +140,8 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
 // MARK: - Filter row actions
 
-/// Sort and Filter beside the Duo bottom Filter Songs field; in book pose they
-/// move to the trailing pane.
+/// Sort and Filter beside the Songs Filter field; Duo book pose can move them to
+/// the trailing pane.
 final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
@@ -449,6 +449,83 @@ final class UKSongsFilterActions: UIView {
     private func maintainPresentation() {
         guard let overlayHost, superview === overlayHost else { return }
         if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
+    }
+}
+
+// MARK: - Top filter row
+
+/// The slab-iPhone Songs filter row, composed from the system search bar and the
+/// canonical page-tool actions.
+///
+/// The native search field still owns focus, Clear, keyboard and Dynamic Type behavior.
+/// Sort and Filter are arranged as trailing siblings, never as descendants or overlays
+/// of the editable field.
+final class UKSongsTopFilterRow: UIView {
+    private static let actionTrailingInset: CGFloat = 16
+    /// UIKit's detached search bar carries the stacked drawer's 11 pt pre-field
+    /// vertical padding; moving the row by this much preserves the slab field anchor.
+    static let navigationBarPaddingCorrection: CGFloat = 11
+
+    let actions: UKSongsFilterActions
+    private let searchBar: UISearchBar
+    private let stack = UIStackView()
+    private var lastControlHeight: CGFloat = 0
+
+    /// Creates a row around the configured ``UISearchBar`` used by the page's
+    /// ``UISearchController``.
+    ///
+    /// - Parameters:
+    ///   - searchBar: The native field owner.
+    ///   - actions: The canonical Sort and Filter controls.
+    init(searchBar: UISearchBar, actions: UKSongsFilterActions) {
+        self.searchBar = searchBar
+        self.actions = actions
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        accessibilityIdentifier = "fst.songs.filter-top-row"
+        isAccessibilityElement = false
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.distribution = .fill
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(
+            top: 0, leading: 0, bottom: 0, trailing: Self.actionTrailingInset
+        )
+        addSubview(stack)
+        attachSearchBar()
+        stack.addArrangedSubview(actions)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        searchBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        actions.setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Reattaches the native search bar after UIKit moves it back from its row into
+    /// another navigation item.
+    func attachSearchBar() {
+        guard searchBar.superview !== stack else { return }
+        stack.insertArrangedSubview(searchBar, at: 0)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        attachSearchBar()
+        let height = max(
+            PageToolMetrics.minimumTarget,
+            searchBar.searchTextField.bounds.height
+        )
+        guard abs(height - lastControlHeight) > 0.5 else { return }
+        lastControlHeight = height
+        actions.setControlHeight(height)
     }
 }
 

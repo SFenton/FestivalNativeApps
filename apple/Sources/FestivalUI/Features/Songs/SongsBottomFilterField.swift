@@ -4,12 +4,11 @@ import SwiftUI
 
 /// Where the Songs "Filter Songs" field sits on each device (issue #333).
 ///
-/// Slab iPhone and iPhone Duo use the bottom field within thumb reach. iPad and Mac keep
-/// the inline `.searchable` field pinned under the title
-/// (`page-tools-and-nav-chrome` R2/R31/R42). Across a
-/// book-pose fold it lies on the trailing page, clear of the fold; a flat display keeps
-/// the full width (issue #349): the shared ``BottomSearchField`` and
-/// ``BottomSearchFieldPlacement``.
+/// Slab iPhone, iPad and Mac keep the inline `.searchable` field pinned under the title.
+/// iPhone Duo uses the page's bottom field within thumb reach
+/// (`page-tools-and-nav-chrome` R2/R31/R42). Across a book-pose fold it lies on the
+/// trailing page, clear of the fold; a flat display keeps the full width (issue #349):
+/// the shared ``BottomSearchField`` and ``BottomSearchFieldPlacement``.
 enum SongsFilterFieldPlacement: Equatable {
     /// The system `.searchable` field: the navigation-bar drawer under the title on
     /// iOS, the toolbar on the Mac (``SongsScreen/filterFieldPlacement``).
@@ -24,18 +23,6 @@ enum SongsFilterFieldPlacement: Equatable {
     /// - Returns: `.bottom` on iPhone Duo, else `.system`.
     nonisolated static func resolve(pose: DeviceLayout.Pose) -> SongsFilterFieldPlacement {
         pose == .standard ? .system : .bottom
-    }
-
-    /// The placement for a UIKit window.
-    ///
-    /// - Parameters:
-    ///   - pose: The window's ``DeviceLayout/pose``.
-    ///   - slabPhone: The window is a slab iPhone (``SlabPhoneChrome``).
-    /// - Returns: `.bottom` on slab iPhone and iPhone Duo, otherwise `.system`.
-    nonisolated static func resolve(
-        pose: DeviceLayout.Pose, slabPhone: Bool
-    ) -> SongsFilterFieldPlacement {
-        slabPhone ? .bottom : resolve(pose: pose)
     }
 }
 

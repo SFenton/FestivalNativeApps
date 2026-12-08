@@ -137,7 +137,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var bottomEdge: UKScrollEdge?
     var bottomField: UKBottomSearchField?
     var bottomFilterActions: UKSongsFilterActions?
+    var topFilterRow: UKSongsTopFilterRow?
+    var topFilterRowTop: NSLayoutConstraint?
     let searchController = UISearchController(searchResultsController: nil)
+    let topSearchBar = UISearchBar()
     let rowHeightMeasurer = UKSongRowHeightMeasurer()
     let searchDrawerTransition = SearchDrawerTransitionFill.Controller()
     var searchDrawerAccessibility: UKAccessibilityObserver?
@@ -399,6 +402,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func applyPreset(instrument preset: Instrument?) {
         instrument = preset
         searchController.searchBar.text = ""
+        topSearchBar.text = ""
         bottomField?.text = ""
         searchTask?.cancel()
         searchText = ""
