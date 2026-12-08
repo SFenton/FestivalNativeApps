@@ -27,6 +27,9 @@ enum SongRowLayoutPolicy {
     static let shopSlotGap: CGFloat = 12
     /// Spacing within the catalogue row's Shop badge group.
     static let shopIconGap: CGFloat = 6
+    /// Vertical gap between a compact row's top line and its full-width chip lines
+    /// (the web mobile row's `Gap.md`, 8 pt).
+    static let chipLinesTopGap: CGFloat = 8
     /// Minimum spacer after the title and chips in a split profile row.
     static let profileInfoSpacer: CGFloat = 4
 

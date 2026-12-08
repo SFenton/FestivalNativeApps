@@ -15,6 +15,10 @@ import SwiftUI
 /// it outside the row's link (``SwiftUI/View/songInvalidScoreIndicator(songId:)``).
 struct InvalidScoreGlyph: View {
     let warning: InvalidScoreWarning
+    /// True when the glyph sits on a compact row's title line above full-width chip
+    /// lines; its button then keeps a reading frame that follows the song link (see
+    /// ``InvalidScoreIndicatorStop/readsAfterTallRow``).
+    var readsAfterTallRow = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     @Environment(\.scenePhase) private var scenePhase
@@ -53,7 +57,7 @@ struct InvalidScoreGlyph: View {
             .symbolEffect(.pulse, options: .repeating, isActive: running)
             .accessibilityHidden(true)
             .anchorPreference(key: InvalidScoreIndicatorKey.self, value: .bounds) {
-                InvalidScoreIndicatorStop(warning: warning, bounds: $0)
+                InvalidScoreIndicatorStop(warning: warning, bounds: $0, readsAfterTallRow: readsAfterTallRow)
             }
     }
 }
@@ -64,6 +68,31 @@ struct InvalidScoreGlyph: View {
 struct InvalidScoreIndicatorStop {
     let warning: InvalidScoreWarning
     let bounds: Anchor<CGRect>
+    /// The glyph sits on the title line of a compact row whose chip lines run beneath
+    /// it (`instrument-chip-rows` R8). The macOS-hosted List orders a row's elements by
+    /// geometry, and a 44 pt target centred on that glyph reads before the taller song
+    /// link. The button (its frame is also its VoiceOver frame) then hangs from the
+    /// glyph's top-leading corner, 44 pt wide and
+    /// 44 + 2 × ``SongRowLayoutPolicy/chipLinesTopGap`` tall, so it reads after the song
+    /// (measured; `filteredScoresShowEffectiveScoresAndAnIndicatorAfterTheSong` guards
+    /// it). Known debt (`instrument-chip-rows`): the target reaches into the chip line.
+    var readsAfterTallRow = false
+
+    /// The button's frame for a drawn glyph frame.
+    ///
+    /// - Parameter glyph: The glyph's frame in the overlay's space.
+    /// - Returns: The frame that sets the button's reading position.
+    func buttonFrame(glyph: CGRect) -> CGRect {
+        let target = InvalidScoreIndicatorButton.minimumTarget
+        guard readsAfterTallRow else {
+            let width = max(glyph.width, target), height = max(glyph.height, target)
+            return CGRect(x: glyph.midX - width / 2, y: glyph.midY - height / 2, width: width, height: height)
+        }
+        return CGRect(
+            x: glyph.minX, y: glyph.minY, width: max(glyph.width, target),
+            height: target + 2 * SongRowLayoutPolicy.chipLinesTopGap
+        )
+    }
 }
 
 /// One Songs row's invalid-score glyph, if it drew one.
@@ -126,13 +155,11 @@ extension View {
         .overlayPreferenceValue(InvalidScoreIndicatorKey.self) { stop in
             if let stop {
                 GeometryReader { proxy in
-                    let frame = proxy[stop.bounds]
+                    let glyph = proxy[stop.bounds]
+                    let frame = stop.buttonFrame(glyph: glyph)
                     InvalidScoreIndicatorButton(warning: stop.warning, songId: songId)
-                        .frame(
-                            width: max(frame.width, InvalidScoreIndicatorButton.minimumTarget),
-                            height: max(frame.height, InvalidScoreIndicatorButton.minimumTarget)
-                        )
-                        .position(x: frame.midX, y: frame.midY)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
                 }
                 .accessibilitySortPriority(1)
             }

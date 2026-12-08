@@ -268,9 +268,15 @@ struct SongRowView: View {
 
     /// The indicator's glyph; ``SwiftUI/View/songInvalidScoreIndicator(songId:)`` puts
     /// its button over it, outside the row's link.
-    @ViewBuilder private var invalidScoreGlyph: some View {
+    ///
+    /// - Parameter readsAfterTallRow: The glyph sits above full-width chip lines.
+    /// - Returns: The decorative warning glyph, when one applies.
+    @ViewBuilder private func invalidScoreGlyph(readsAfterTallRow: Bool = false) -> some View {
         if let invalidScoreWarning {
-            InvalidScoreGlyph(warning: invalidScoreWarning)
+            InvalidScoreGlyph(
+                warning: invalidScoreWarning,
+                readsAfterTallRow: readsAfterTallRow
+            )
         }
     }
 
@@ -449,9 +455,13 @@ struct SongRowView: View {
         return inShop ? ShopStatusTone(highlight: shopHighlight) : nil
     }
 
-    private var trailingContent: some View {
+    /// Draws compact-row invalid-score and Item Shop accessories.
+    ///
+    /// - Parameter readsAfterTallRow: The glyph sits above full-width chip lines.
+    /// - Returns: The row's source-ordered trailing accessories.
+    private func trailingContent(readsAfterTallRow: Bool = false) -> some View {
         trailingLayout {
-            invalidScoreGlyph
+            invalidScoreGlyph(readsAfterTallRow: readsAfterTallRow)
             shopIcons
         }
     }
@@ -474,7 +484,7 @@ struct SongRowView: View {
                                 .fixedSize()
                                 .layoutPriority(1)
                         }
-                        invalidScoreGlyph
+                        invalidScoreGlyph()
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -483,7 +493,7 @@ struct SongRowView: View {
                             HStack {
                                 Spacer(minLength: 0)
                                 SongMetadataFieldView(field: primary, songId: song.songId)
-                                invalidScoreGlyph
+                                invalidScoreGlyph()
                             }
                         }
                     }
@@ -561,17 +571,36 @@ struct SongRowView: View {
         _ tiles: [SongProfilePanelTile], arrangement: SongProfilePanelPolicy.Arrangement
     ) -> some View {
         HingeRow(spacing: SongProfilePanelPolicy.gap) {
-            HStack(alignment: .top, spacing: 12) {
-                artworkTile
-                VStack(alignment: .leading, spacing: 4) {
-                    songInfo
-                    if usesInstrumentChips {
+            Group {
+                if usesInstrumentChips {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 12) {
+                            artworkTile
+                            songInfo
+                                .accessibilitySortPriority(2)
+                            Spacer(minLength: SongRowLayoutPolicy.profileInfoSpacer)
+                            invalidScoreGlyph()
+                                .accessibilitySortPriority(0)
+                            shopIcons
+                                .accessibilitySortPriority(0)
+                        }
                         profileContent
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.leading, 44 + 12)
+                            .padding(.trailing, SongRowLayoutPolicy.profileInfoSpacer)
+                            .accessibilitySortPriority(1)
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        artworkTile
+                        VStack(alignment: .leading, spacing: 4) {
+                            songInfo
+                        }
+                        Spacer(minLength: SongRowLayoutPolicy.profileInfoSpacer)
+                        invalidScoreGlyph()
+                        shopIcons
                     }
                 }
-                Spacer(minLength: SongRowLayoutPolicy.profileInfoSpacer)
-                invalidScoreGlyph
-                shopIcons
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             SongProfilePanel(
@@ -628,7 +657,7 @@ struct SongRowView: View {
                     HStack(alignment: .top, spacing: 12) {
                         artworkTile
                         Spacer(minLength: 0)
-                        trailingContent
+                        trailingContent()
                     }
                     profileContent
                 }
@@ -638,8 +667,22 @@ struct SongRowView: View {
                     artworkTile
                     songInfo.frame(minWidth: SongRowLayoutPolicy.infoMinimumWidth, maxWidth: .infinity, alignment: .leading)
                     profileContent.fixedSize()
-                    trailingContent
+                    trailingContent()
                         .frame(minWidth: SongRowLayoutPolicy.shopSlotWidth, alignment: .trailing)
+                }
+            } else if usesInstrumentChips {
+                VStack(alignment: .leading, spacing: SongRowLayoutPolicy.chipLinesTopGap) {
+                    HStack(spacing: 12) {
+                        artworkTile
+                        songInfo
+                            .accessibilitySortPriority(2)
+                        Spacer(minLength: 4)
+                        trailingContent(readsAfterTallRow: true)
+                            .accessibilitySortPriority(0)
+                    }
+                    profileContent
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .accessibilitySortPriority(1)
                 }
             } else {
                 HStack(spacing: 12) {
@@ -649,7 +692,7 @@ struct SongRowView: View {
                         profileContent
                     }
                     Spacer(minLength: 4)
-                    trailingContent
+                    trailingContent()
                 }
             }
         }

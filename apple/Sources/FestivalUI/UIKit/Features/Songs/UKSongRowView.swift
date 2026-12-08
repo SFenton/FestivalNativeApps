@@ -807,6 +807,7 @@ final class UKSongRowView: UIView {
             let panelX = content - panelWidth
             let shop = shopIconItems()
             let shopHeight = shop.map(\.1.height).max() ?? 0
+            var accessoryHeight = shopHeight
             var x = leftWidth
             for (index, item) in shop.reversed().enumerated() {
                 if index > 0 { x -= SongRowLayoutPolicy.shopIconGap }
@@ -820,17 +821,20 @@ final class UKSongRowView: UIView {
                 let side = size(glyph, max: leftWidth)
                 x -= side.width
                 frames.append((glyph, CGRect(origin: CGPoint(x: x, y: 0), size: side)))
+                accessoryHeight = max(accessoryHeight, side.height)
                 x -= Self.gap
             }
             let infoX = art + Self.gap
             let infoWidth = max(0, x - infoX - Self.gap - SongRowLayoutPolicy.profileInfoSpacer)
             let infoHeight = info.height(forWidth: infoWidth)
-            var leftHeight = infoHeight
+            let chipWidth = max(0, leftWidth - infoX - SongRowLayoutPolicy.profileInfoSpacer)
+            let chipY = max(infoHeight, accessoryHeight) + 4
+            var leftHeight = max(infoHeight, accessoryHeight)
             var chipsFrame: (UIView, CGRect)?
             if let chips = pieces.chips {
-                let h = chips.height(forWidth: infoWidth)
-                chipsFrame = (chips, CGRect(x: infoX, y: infoHeight + 4, width: infoWidth, height: h))
-                leftHeight += 4 + h
+                let h = chips.height(forWidth: chipWidth)
+                chipsFrame = (chips, CGRect(x: infoX, y: chipY, width: chipWidth, height: h))
+                leftHeight = chipY + h
             }
             let panelHeight = pieces.panel?.height(forWidth: panelWidth) ?? 0
             contentHeight = max(art, leftHeight, panelHeight)
@@ -843,38 +847,64 @@ final class UKSongRowView: UIView {
             let items = trailingItems(maxWidth: content)
             let trailWidth = items.reduce(CGFloat.zero) { $0 + $1.gap + $1.size.width }
             let infoX = art + Self.gap
-            // SwiftUI keeps the spacer's stack gaps for compact chips and statuses even with no trailing icons.
+            // SwiftUI keeps the spacer's stack gaps on the top line for compact chips and statuses.
             let reservesTrailingGaps = !items.isEmpty || pieces.presentation?.usesInstrumentChips == true
                 || !statusLabel.isHidden
             let spacerWidth: CGFloat = reservesTrailingGaps ? 4 + 2 * Self.gap : 4
             let infoWidth = max(0, content - infoX - trailWidth - spacerWidth)
             let infoHeight = info.height(forWidth: infoWidth)
-            var y = infoHeight
-            frames.append((info, CGRect(x: infoX, y: 0, width: infoWidth, height: infoHeight)))
-            if let chips = pieces.chips {
-                y += 4
-                let h = chips.height(forWidth: infoWidth)
-                frames.append((chips, CGRect(x: infoX, y: y, width: infoWidth, height: h)))
-                y += h
-            } else if let flow = pieces.flow {
-                y += 4
-                let h = flow.height(forWidth: infoWidth)
-                frames.append((flow, CGRect(x: infoX, y: y, width: infoWidth, height: h)))
-                y += h
-            } else if !statusLabel.isHidden {
-                y += 4
-                y += placeStatus(x: infoX, y: y, width: infoWidth)
-            }
             let trailHeight = items.map(\.size.height).max() ?? 0
-            contentHeight = max(art, y, trailHeight)
-            let infoOffset = (contentHeight - y) / 2
-            frames = frames.map { ($0.0, $0.1.offsetBy(dx: 0, dy: infoOffset)) }
-            frames.append((self.art, CGRect(x: 0, y: (contentHeight - art) / 2, width: art, height: art)))
-            var x = content - trailWidth
-            for (view, side, gap) in items {
-                x += gap
-                frames.append((view, CGRect(x: x, y: (contentHeight - side.height) / 2, width: side.width, height: side.height)))
-                x += side.width
+            if let chips = pieces.chips {
+                let topLineHeight = max(art, infoHeight, trailHeight)
+                frames.append((self.art, CGRect(
+                    x: 0, y: (topLineHeight - art) / 2, width: art, height: art
+                )))
+                frames.append((info, CGRect(
+                    x: infoX, y: (topLineHeight - infoHeight) / 2,
+                    width: infoWidth, height: infoHeight
+                )))
+                var x = content - trailWidth
+                for (view, side, gap) in items {
+                    x += gap
+                    frames.append((view, CGRect(
+                        x: x, y: (topLineHeight - side.height) / 2,
+                        width: side.width, height: side.height
+                    )))
+                    x += side.width
+                }
+                let chipY = topLineHeight + SongRowLayoutPolicy.chipLinesTopGap
+                let chipHeight = chips.height(forWidth: content)
+                frames.append((chips, CGRect(
+                    x: 0, y: chipY, width: content, height: chipHeight
+                )))
+                contentHeight = chipY + chipHeight
+            } else {
+                var y = infoHeight
+                frames.append((info, CGRect(x: infoX, y: 0, width: infoWidth, height: infoHeight)))
+                if let flow = pieces.flow {
+                    y += 4
+                    let h = flow.height(forWidth: infoWidth)
+                    frames.append((flow, CGRect(x: infoX, y: y, width: infoWidth, height: h)))
+                    y += h
+                } else if !statusLabel.isHidden {
+                    y += 4
+                    y += placeStatus(x: infoX, y: y, width: infoWidth)
+                }
+                contentHeight = max(art, y, trailHeight)
+                let infoOffset = (contentHeight - y) / 2
+                frames = frames.map { ($0.0, $0.1.offsetBy(dx: 0, dy: infoOffset)) }
+                frames.append((self.art, CGRect(
+                    x: 0, y: (contentHeight - art) / 2, width: art, height: art
+                )))
+                var x = content - trailWidth
+                for (view, side, gap) in items {
+                    x += gap
+                    frames.append((view, CGRect(
+                        x: x, y: (contentHeight - side.height) / 2,
+                        width: side.width, height: side.height
+                    )))
+                    x += side.width
+                }
             }
             hide(chartLabel)
         }
