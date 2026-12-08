@@ -22,24 +22,6 @@ struct UKPageToolAppearanceTests {
         #expect(horizontal.surface == .floating)
     }
 
-    @Test("Search-adjacent glyphs share the magnifier's optical height")
-    func searchGlyphOpticalHeight() {
-        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-            let traits = UITraitCollection(preferredContentSizeCategory: category)
-            let search = UKPageToolAppearance.searchGlyphImage(
-                for: "magnifyingglass", traits: traits
-            )
-            let target = UKPageToolAppearance.searchCompanionGlyphHeight(for: traits)
-                ?? search.size.height
-            for symbol in [PageToolSymbols.sort, PageToolSymbols.filter] {
-                let action = UKPageToolAppearance.searchGlyphImage(
-                    for: symbol, traits: traits, targetHeight: target
-                )
-                #expect(abs(action.size.height - target) <= 1 / action.scale)
-            }
-        }
-    }
-
     @Test("Default bar tools are neutral and non-default tools are prominent")
     func barState() {
         let item = UIBarButtonItem()

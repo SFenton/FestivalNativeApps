@@ -15,7 +15,7 @@ enum UKPageToolSurface: Equatable {
 /// The shared neutral/default and prominent/non-default appearance for page tools.
 @MainActor
 enum UKPageToolAppearance {
-    private static var glyphImages: [String: UIImage] = [:]
+    private static let accessibilitySearchPointScale: CGFloat = 0.8
 
     /// Resolves the shared metrics and surface for page tools in this chrome.
     ///
@@ -56,144 +56,28 @@ enum UKPageToolAppearance {
         item.accessibilityTraits.contains(.selected)
     }
 
-    /// The field's Body-text symbol metric, shared with its companion actions.
+    /// The system search field's Body-font symbol metric, shared with its companions.
     ///
     /// - Parameter traits: The field's current Dynamic Type traits.
     /// - Returns: A symbol configuration that follows the search text's Body font.
     static func searchGlyphConfiguration(
         for traits: UITraitCollection
     ) -> UIImage.SymbolConfiguration {
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let preferred = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let pointSize: CGFloat
+        if traits.preferredContentSizeCategory.isAccessibilityCategory {
+            let standard = UIFont.preferredFont(
+                forTextStyle: .body,
+                compatibleWith: UITraitCollection(
+                    preferredContentSizeCategory: .large
+                )
+            )
+            pointSize = standard.pointSize * Self.accessibilitySearchPointScale
+        } else {
+            pointSize = preferred.pointSize
+        }
+        let font = preferred.withSize(pointSize)
         return UIImage.SymbolConfiguration(font: font, scale: .medium)
-    }
-
-    /// The magnifier's rendered height after native accessibility optical scaling.
-    ///
-    /// - Parameter traits: The native search field's Dynamic Type traits.
-    /// - Returns: The visible symbol height to use for sibling action images.
-    static func searchCompanionGlyphHeight(for traits: UITraitCollection) -> CGFloat? {
-        guard traits.preferredContentSizeCategory.isAccessibilityCategory else { return nil }
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
-        return font.capHeight * caption.pointSize / font.pointSize
-    }
-
-    /// Crops one SF Symbol to its real alpha bounds and sizes it to the search font.
-    ///
-    /// The source symbol uses the field's Body font, regular weight and medium scale.
-    /// Cropping removes the symbol-specific canvas and cap-height sizing gives Search,
-    /// Sort and Filter one optical height without borrowing the floating tools' cap.
-    ///
-    /// - Parameters:
-    ///   - symbol: The symbol to normalize.
-    ///   - traits: The field and action's current Dynamic Type traits.
-    /// - Returns: A template image with the shared painted height.
-    static func searchGlyphImage(
-        for symbol: String,
-        traits: UITraitCollection,
-        targetHeight: CGFloat? = nil
-    ) -> UIImage {
-        let category = traits.preferredContentSizeCategory.rawValue
-        let height = targetHeight.map { max(1, $0) } ?? UIFont.preferredFont(
-            forTextStyle: .body, compatibleWith: traits
-        ).capHeight
-        let cacheKey = "\(category)|\(symbol)|\(String(format: "%.3f", height))"
-        if let cached = glyphImages[cacheKey] { return cached }
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        let configuration = UIImage.SymbolConfiguration(font: font, scale: .medium)
-        guard let source = UIImage(systemName: symbol, withConfiguration: configuration) else {
-            preconditionFailure("Missing search-row SF Symbol \(symbol)")
-        }
-        let rendered = rasterizedGlyph(source)
-        guard let cropped = rendered.cropping(to: alphaBounds(of: rendered)) else {
-            preconditionFailure("Could not crop search-row SF Symbol \(symbol)")
-        }
-        let scale: CGFloat = 3
-        let targetHeightPixels = max(1, Int(round(height * scale)))
-        let targetWidth = max(1, Int(round(
-            CGFloat(cropped.width) * CGFloat(targetHeightPixels) / CGFloat(cropped.height)
-        )))
-        var pixels = [UInt8](repeating: 0, count: targetWidth * targetHeightPixels * 4)
-        let result = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
-            guard let context = CGContext(
-                data: buffer.baseAddress,
-                width: targetWidth,
-                height: targetHeightPixels,
-                bitsPerComponent: 8,
-                bytesPerRow: targetWidth * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
-                    | CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return nil }
-            context.interpolationQuality = .high
-            context.draw(cropped, in: CGRect(
-                x: 0, y: 0, width: targetWidth, height: targetHeightPixels
-            ))
-            return context.makeImage()
-        }
-        guard let image = result else {
-            preconditionFailure("Could not normalize search-row SF Symbol \(symbol)")
-        }
-        let normalized = UIImage(
-            cgImage: image,
-            scale: scale,
-            orientation: .up
-        ).withRenderingMode(.alwaysTemplate)
-        glyphImages[cacheKey] = normalized
-        return normalized
-    }
-
-    private static func rasterizedGlyph(_ image: UIImage) -> CGImage {
-        let scale: CGFloat = 3
-        let width = max(1, Int(ceil(image.size.width * scale)))
-        let height = max(1, Int(ceil(image.size.height * scale)))
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let result = pixels.withUnsafeMutableBytes { buffer -> CGImage? in
-            guard let context = CGContext(
-                data: buffer.baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
-                    | CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return nil }
-            context.scaleBy(x: scale, y: scale)
-            UIGraphicsPushContext(context)
-            image.withTintColor(.white, renderingMode: .alwaysOriginal)
-                .draw(in: CGRect(origin: .zero, size: image.size))
-            UIGraphicsPopContext()
-            return context.makeImage()
-        }
-        guard let rendered = result else {
-            preconditionFailure("Could not rasterize search-row SF Symbol")
-        }
-        return rendered
-    }
-
-    private static func alphaBounds(of image: CGImage) -> CGRect {
-        guard let data = image.dataProvider?.data,
-              let pixels = CFDataGetBytePtr(data) else {
-            preconditionFailure("Search-row glyph raster has no pixels")
-        }
-        var minX = image.width, minY = image.height, maxX = -1, maxY = -1
-        for y in 0..<image.height {
-            for x in 0..<image.width {
-                let alpha = Int(pixels[y * image.bytesPerRow + x * 4 + 3])
-                guard alpha >= Int(UInt8.max / 2) else { continue }
-                minX = min(minX, x)
-                minY = min(minY, y)
-                maxX = max(maxX, x)
-                maxY = max(maxY, y)
-            }
-        }
-        guard maxX >= minX, maxY >= minY else {
-            preconditionFailure("Search-row glyph raster is empty")
-        }
-        return CGRect(
-            x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1
-        )
     }
 
     /// Builds the capsule configuration for an app-drawn page tool.

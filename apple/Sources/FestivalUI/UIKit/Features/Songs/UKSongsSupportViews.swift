@@ -146,6 +146,7 @@ final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
     private static let spacing = BottomSearchFieldPlacement.actionGap
+    private static let horizontalGlyphOpticalScale: CGFloat = 1.6
     private(set) var controlHeight: CGFloat = PageToolMetrics.minimumTarget
     /// Minimum pane budget for two icon buttons and their gap.
     static func minimumBookWidth(controlHeight: CGFloat) -> CGFloat {
@@ -171,7 +172,6 @@ final class UKSongsFilterActions: UIView {
     private var overlayConstraints: [NSLayoutConstraint] = []
     private var overlayEdge: NSLayoutConstraint?
     private var contentColumn: ContentColumnInsets = .standard
-    private var searchGlyphHeight: CGFloat?
     private lazy var iconWidths = [sort, filter].map { button in
         let exact = button.widthAnchor.constraint(equalTo: button.heightAnchor)
         let minimum = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
@@ -402,7 +402,7 @@ final class UKSongsFilterActions: UIView {
     private func refreshSymbolSizes() {
         labelledSortWidth = nil
         labelledFilterWidth = nil
-        searchGlyphHeight = UKPageToolAppearance.searchCompanionGlyphHeight(
+        let symbolConfiguration = UKPageToolAppearance.searchGlyphConfiguration(
             for: traitCollection
         )
         for (button, symbol) in [
@@ -410,16 +410,30 @@ final class UKSongsFilterActions: UIView {
             (filter, PageToolSymbols.filter),
         ] {
             guard var configuration = button.configuration else { continue }
-            let image = UKPageToolAppearance.searchGlyphImage(
-                for: symbol, traits: traitCollection, targetHeight: searchGlyphHeight
-            )
+            let image = UIImage(systemName: symbol)
             glyph(for: button).image = image
-            glyph(for: button).preferredSymbolConfiguration = nil
-            configuration.preferredSymbolConfigurationForImage = nil
+            glyph(for: button).preferredSymbolConfiguration = symbolConfiguration
+            glyph(for: button).transform = button === filter
+                ? CGAffineTransform(
+                    scaleX: Self.horizontalGlyphOpticalScale,
+                    y: Self.horizontalGlyphOpticalScale
+                )
+                : .identity
+            configuration.preferredSymbolConfigurationForImage = symbolConfiguration
             configuration.image = button.configuration?.title == nil ? nil : image
             button.configuration = configuration
+            button.imageView?.adjustsImageSizeForAccessibilityContentSizeCategory = false
+            button.imageView?.transform = button === filter
+                ? CGAffineTransform(
+                    scaleX: Self.horizontalGlyphOpticalScale,
+                    y: Self.horizontalGlyphOpticalScale
+                )
+                : .identity
             button.largeContentTitle = button.accessibilityLabel
-            button.largeContentImage = image
+            button.largeContentImage = UIImage(
+                systemName: symbol,
+                withConfiguration: symbolConfiguration
+            )
         }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()

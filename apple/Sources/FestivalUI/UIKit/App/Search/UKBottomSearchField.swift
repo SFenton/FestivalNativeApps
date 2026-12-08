@@ -84,7 +84,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var bottom: NSLayoutConstraint?
     private var contentTrailing: NSLayoutConstraint?
     private var clearWidth: NSLayoutConstraint?
-    private var iconWidth: NSLayoutConstraint?
     private weak var host: UIViewController?
     private var prompt: String
     private var layoutProvider: (() -> DeviceLayout)?
@@ -117,7 +116,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         icon.tintColor = BrandUIColors.textPrimary
         refreshIconSymbol()
         icon.adjustsImageSizeForAccessibilityContentSizeCategory = false
-        icon.contentMode = .scaleAspectFit
+        icon.contentMode = .center
         icon.setContentHuggingPriority(.required, for: .horizontal)
         icon.isAccessibilityElement = false
         applyPrompt(prompt)
@@ -158,8 +157,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12)
         self.contentTrailing = contentTrailing
         clearWidth = clearButton.widthAnchor.constraint(equalToConstant: GlobalSearchField.clearTarget)
-        let iconWidth = icon.widthAnchor.constraint(equalToConstant: icon.intrinsicContentSize.height)
-        self.iconWidth = iconWidth
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -169,7 +166,6 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
             contentTrailing,
-            iconWidth,
             clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: GlobalSearchField.clearTarget),
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(focusField))
@@ -219,11 +215,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     private func refreshIconSymbol() {
-        icon.image = UKPageToolAppearance.searchGlyphImage(
-            for: "magnifyingglass", traits: traitCollection
+        icon.preferredSymbolConfiguration = UKPageToolAppearance.searchGlyphConfiguration(
+            for: traitCollection
         )
-        icon.preferredSymbolConfiguration = nil
-        iconWidth?.constant = icon.image?.size.height ?? icon.intrinsicContentSize.height
         icon.invalidateIntrinsicContentSize()
         setNeedsLayout()
     }

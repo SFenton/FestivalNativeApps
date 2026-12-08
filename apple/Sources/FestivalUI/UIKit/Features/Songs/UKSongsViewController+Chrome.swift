@@ -12,9 +12,6 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         searchController.hidesNavigationBarDuringPresentation = false
         configureFilterSearchBar(searchController.searchBar)
         configureFilterSearchBar(topSearchBar)
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
-            (songs: UKSongsViewController, _) in songs.refreshFilterSearchGlyphs()
-        }
         topSearchBar.backgroundColor = .clear
         topSearchBar.setBackgroundImage(UIImage(), for: .any, barMetrics: .default)
         topSearchBar.delegate = self
@@ -45,34 +42,13 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         let field = searchBar.searchTextField
         UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
         field.textColor = BrandUIColors.textPrimary
-        let icon = UIImageView(image: UKPageToolAppearance.searchGlyphImage(
-            for: "magnifyingglass", traits: field.traitCollection
-        ))
-        icon.tintColor = BrandUIColors.textPrimary
-        icon.adjustsImageSizeForAccessibilityContentSizeCategory = false
-        field.leftView = icon
-        field.leftViewMode = .always
+        field.leftView?.tintColor = BrandUIColors.textPrimary
         field.accessibilityIdentifier = "fst.songs.filter-field"
         field.accessibilityLabel = "Filter Songs"
         field.addAction(UIAction { [weak self, weak field] _ in
             field?.resignFirstResponder()
             self?.topSearchBar.setShowsCancelButton(false, animated: true)
         }, for: .editingDidEndOnExit)
-    }
-
-    private func refreshFilterSearchGlyphs() {
-        for field in [
-            searchController.searchBar.searchTextField,
-            topSearchBar.searchTextField,
-        ] {
-            guard let icon = field.leftView as? UIImageView else { continue }
-            icon.image = UKPageToolAppearance.searchGlyphImage(
-                for: "magnifyingglass", traits: field.traitCollection
-            )
-            icon.preferredSymbolConfiguration = nil
-            icon.adjustsImageSizeForAccessibilityContentSizeCategory = false
-            icon.invalidateIntrinsicContentSize()
-        }
     }
 
     /// Keep the system drawer in sync with both app and system accessibility settings.
