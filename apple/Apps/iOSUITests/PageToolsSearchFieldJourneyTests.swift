@@ -38,6 +38,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private static let filter = Tool(id: "fst.songs.filter", label: "Filter Songs")
     private static let quickLinks = Tool(id: "fst.quick-links.open", label: "Quick Links")
 
+    private static var isSlabPhone: Bool {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        return UIDevice.current.userInterfaceIdiom == .phone && !deviceName.contains("Duo")
+    }
+
     // MARK: - Songs
 
     /// Songs (Year sort) at the default text size: Sort, Filter Songs and Quick Links are
@@ -48,7 +53,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let app = try launchSongs(typeSize: nil, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-default"
+            in: app,
+            tools: Self.isSlabPhone
+                ? [Self.quickLinks, Self.sort, Self.filter]
+                : [Self.sort, Self.filter, Self.quickLinks],
+            name: "songs-default", checksAppliedState: Self.isSlabPhone
         )
     }
 
@@ -60,7 +69,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let app = try launchSongs(typeSize: Self.ax5, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5"
+            in: app,
+            tools: Self.isSlabPhone
+                ? [Self.quickLinks, Self.sort, Self.filter]
+                : [Self.sort, Self.filter, Self.quickLinks],
+            name: "songs-ax5", checksAppliedState: Self.isSlabPhone
         )
     }
 

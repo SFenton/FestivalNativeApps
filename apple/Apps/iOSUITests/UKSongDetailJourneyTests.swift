@@ -70,6 +70,41 @@ final class UKSongDetailJourneyTests: XCTestCase {
 
     // MARK: - Journeys
 
+    /// Shop, Paths and Quick Links share one slab-iPhone header cluster, with Profile
+    /// separated by the account spacer.
+    @MainActor
+    func testSlabPhoneSongToolsShareHeaderCluster() throws {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
+            "Slab iPhone only"
+        )
+        let app = try openSongDetail()
+        defer { app.terminate() }
+        let bar = app.navigationBars.firstMatch
+        let ids = ["fst.song-detail.shop", "fst.song-detail.paths", "fst.quick-links.open"]
+        let tools = ids.map { bar.descendants(matching: .any)[$0] }
+        for (id, tool) in zip(ids, tools) {
+            XCTAssertTrue(tool.waitForExistence(timeout: FestivalApp.budget(10)), "\(id) missing from header")
+            XCTAssertTrue(tool.isHittable)
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 36)
+            XCTAssertGreaterThanOrEqual(tool.frame.height, 36)
+        }
+        for (left, right) in zip(tools, tools.dropFirst()) {
+            XCTAssertLessThanOrEqual(right.frame.minX - left.frame.maxX, 16)
+        }
+        let profile = bar.buttons["fst.shell.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 10))
+        let innerGap = zip(tools, tools.dropFirst()).map { $1.frame.minX - $0.frame.maxX }.max() ?? 0
+        let accountGap = profile.frame.minX - tools[2].frame.maxX
+        XCTAssertGreaterThan(accountGap, innerGap)
+
+        tools[2].tap()
+        let row = FestivalApp.quickLinkRow("intensity", label: "Intensity", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+    }
+
     #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     private func debugRectValue(_ value: String?) throws -> CGRect {
@@ -351,8 +386,8 @@ final class UKSongDetailJourneyTests: XCTestCase {
             XCTAssertTrue(paths.waitForExistence(timeout: 5))
             XCTAssertEqual(paths.label, "Paths")
             XCTAssertTrue(paths.isHittable)
-            XCTAssertGreaterThanOrEqual(paths.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(paths.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(paths.frame.width, 36)
+            XCTAssertGreaterThanOrEqual(paths.frame.height, 36)
             paths.tap()
         }
         XCTAssertTrue(PathsUITestSupport.element("fst.paths.display", in: app).waitForExistence(timeout: 10))

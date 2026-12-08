@@ -992,12 +992,39 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         }
         XCTAssertGreaterThan(glyphPixels, 10, "the disabled First Page glyph is visible over the card")
         XCTAssertTrue(element("fst.full-rankings.ranked-count", in: app).exists)
-        XCTAssertTrue(element("fst.full-rankings.title", in: app).exists)
+        XCTAssertTrue(element("fst.full-rankings.pinned-title", in: app).isHittable)
+        XCTAssertFalse(element("fst.full-rankings.title", in: app).exists)
         let firstRow = app.buttons["fst.rankings.row.fixture-player-1"]
         let secondRow = app.buttons["fst.rankings.row.fixture-player-2"]
         XCTAssertTrue(firstRow.exists && secondRow.exists)
         XCTAssertEqual(secondRow.frame.minY - firstRow.frame.minY, 49, accuracy: 1.0 / 3.0,
                        "row pitch includes the 48 pt content and 1 pt separator")
+    }
+
+    /// Instrument Rankings keeps one compact bar title from load through scroll; on slab
+    /// iPhone its Instrument menu is a header tool before Profile.
+    @MainActor
+    func testInstrumentRankingsTitleNeverCollapses() throws {
+        let app = launch(route: "fullRankings:Solo_Guitar")
+        let pinned = element("fst.full-rankings.pinned-title", in: app)
+        XCTAssertTrue(pinned.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertFalse(element("fst.full-rankings.title", in: app).exists)
+        let bar = app.navigationBars.firstMatch
+        let initialTitle = pinned.frame
+        let initialBar = bar.frame
+        let rows = app.collectionViews["fst.full-rankings.rows"]
+        for _ in 0..<3 { rows.swipeUp() }
+        RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
+        XCTAssertEqual(pinned.frame.minY, initialTitle.minY, accuracy: 1)
+        XCTAssertEqual(pinned.frame.height, initialTitle.height, accuracy: 1)
+        XCTAssertEqual(bar.frame.height, initialBar.height, accuracy: 1)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let instrument = bar.buttons["fst.full-rankings.instrument-menu"]
+            let profile = bar.buttons["fst.shell.profile"]
+            XCTAssertTrue(instrument.isHittable)
+            XCTAssertTrue(profile.isHittable)
+            XCTAssertLessThan(instrument.frame.maxX, profile.frame.minX - 4)
+        }
     }
 
     /// At AX5 the rows stack and grow, nothing is clipped past the screen edges, and the
