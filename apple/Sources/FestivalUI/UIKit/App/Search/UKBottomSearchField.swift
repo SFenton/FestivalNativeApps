@@ -313,11 +313,111 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         return .tabBar
     }
 
+    /// Measures a horizontal tab bar's section controls and separate Search control.
+    ///
+    /// Standard-pose phone fields use this system geometry instead of the page's card
+    /// column, whose trailing inset can reserve unrelated space such as Songs' index.
+    ///
+    /// - Parameters:
+    ///   - safeFrame: The page's safe-area frame in window points.
+    ///   - tabBar: The host's visible horizontal tab bar.
+    ///   - layout: The current window layout.
+    ///   - layoutDirection: The row's reading direction.
+    /// - Returns: Logical leading and trailing safe-area padding for the full row.
+    private static func tabBarRowPadding(
+        safeFrame: CGRect,
+        tabBar: UITabBar?,
+        layout: DeviceLayout,
+        layoutDirection: LayoutDirection
+    ) -> (leading: CGFloat, trailing: CGFloat)? {
+        guard layout.pose == .standard, !layout.sectionChrome.isVerticalBar,
+              let tabBar, let window = tabBar.window, !tabBar.isHidden, tabBar.alpha > 0.01,
+              tabBar.bounds.width > tabBar.bounds.height else { return nil }
+        tabBar.layoutIfNeeded()
+        let itemTitles = tabBar.items?.compactMap(\.title) ?? []
+        let searchTitle = itemTitles.last ?? "Search"
+        let frames = tabControlFrames(in: tabBar, titles: itemTitles)
+        let searchFrames = frames.filter { tabLabel($0.label, matches: searchTitle) }.map(\.frame)
+        let regularTitles = Array(itemTitles.dropLast())
+        let regular = frames.filter { control in
+            !tabLabel(control.label, matches: searchTitle)
+                && (regularTitles.isEmpty || regularTitles.contains {
+                    tabLabel(control.label, matches: $0)
+                })
+        }.map(\.frame)
+        let row: CGRect
+        if let search = searchFrames.first, !regular.isEmpty {
+            let sectionEdge = regular.reduce(regular[0]) { $0.union($1) }
+            row = tabBar.convert(sectionEdge.union(search), to: window)
+        } else {
+            row = tabBar.convert(tabBar.layoutMarginsGuide.layoutFrame, to: window)
+        }
+        let alignedMinX = max(row.minX, safeFrame.minX)
+        let alignedMaxX = min(row.maxX, safeFrame.maxX)
+        guard alignedMaxX > alignedMinX else { return nil }
+        return layoutDirection == .leftToRight
+            ? (
+                leading: max(0, alignedMinX - safeFrame.minX),
+                trailing: max(0, safeFrame.maxX - alignedMaxX)
+            )
+            : (
+                leading: max(0, safeFrame.maxX - alignedMaxX),
+                trailing: max(0, alignedMinX - safeFrame.minX)
+            )
+    }
+
+    /// The visible, labelled tab controls expressed in the tab bar's coordinate space.
+    private static func tabControlFrames(
+        in tabBar: UITabBar, titles: [String]
+    ) -> [(label: String, frame: CGRect)] {
+        var result: [(label: String, frame: CGRect)] = []
+        let matches = titles + ["Search"]
+        func visit(_ view: UIView) {
+            if let label = view.accessibilityLabel, !label.isEmpty {
+                let title = matches.first(where: { tabLabel(label, matches: $0) })
+                guard title != nil || titles.isEmpty else {
+                    view.subviews.forEach(visit)
+                    return
+                }
+                let frame = view.convert(view.bounds, to: tabBar)
+                if frame.width >= PageToolMetrics.minimumTarget,
+                   frame.height >= PageToolMetrics.minimumTarget {
+                    result.append((title ?? label, frame))
+                }
+            }
+            view.subviews.forEach(visit)
+        }
+        tabBar.subviews.forEach(visit)
+        return result
+    }
+
+    /// Matches an accessibility label that the system may append with tab position state.
+    private static func tabLabel(_ label: String, matches title: String) -> Bool {
+        label == title || label.hasPrefix(title + ",")
+    }
+
+    /// Finds the public system tab bar even while the containing controller is detached
+    /// during a tab-set or window transition.
+    private static func systemTabBar(in window: UIWindow) -> UITabBar? {
+        func find(in view: UIView) -> UITabBar? {
+            if let tabBar = view as? UITabBar,
+               !tabBar.isHidden, tabBar.alpha > 0.01,
+               tabBar.bounds.width > tabBar.bounds.height {
+                return tabBar
+            }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return find(in: window)
+    }
+
     private func refreshPlacement(keyboardActive: Bool) {
         guard let host, let layout = layoutProvider?() else { return }
         let view = host.view!
         guard let window = view.window else { return }
-        let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
+        let tabBar = host.ukShell?.tabs.tabBar
+            ?? host.tabBarController?.tabBar
+            ?? Self.systemTabBar(in: window)
+        let chrome = Self.placementChrome(layout.sectionChrome, tabBar: tabBar)
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
         reportControlHeight(max(minimumHeight, bounds.height))
@@ -338,7 +438,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             container: container, hinge: hinge, actionWidth: trailingActionWidth,
             layoutDirection: direction
         )
-        let padding = contentColumn.safeAreaPadding(from: relativePadding)
+        let padding: (leading: CGFloat, trailing: CGFloat)
+        if split == nil,
+           let tabPadding = Self.tabBarRowPadding(
+               safeFrame: safeFrame, tabBar: tabBar,
+               layout: layout, layoutDirection: direction
+           ) {
+            let reservation = trailingActionWidth > 0
+                ? trailingActionWidth + BottomSearchFieldPlacement.actionGap : 0
+            padding = direction == .leftToRight
+                ? (tabPadding.leading, tabPadding.trailing + reservation)
+                : (tabPadding.leading + reservation, tabPadding.trailing)
+        } else {
+            padding = contentColumn.safeAreaPadding(from: relativePadding)
+        }
         let before: PaintedSpans?
         if bookActionMinimumWidth != nil, let previous = lastLayout, previous.size == layout.size,
            previous.splitHinge != layout.splitHinge, DuoScrollReflowPolicy.tracks(from: previous, to: layout),

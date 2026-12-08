@@ -57,7 +57,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             tools: Self.isSlabPhone
                 ? [Self.quickLinks, Self.sort, Self.filter]
                 : [Self.sort, Self.filter, Self.quickLinks],
-            name: "songs-default", checksAppliedState: Self.isSlabPhone
+            name: "songs-default", checksAppliedState: Self.isSlabPhone,
+            alignsBottomRowWithTabBar: Self.isSlabPhone
         )
     }
 
@@ -73,7 +74,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
             tools: Self.isSlabPhone
                 ? [Self.quickLinks, Self.sort, Self.filter]
                 : [Self.sort, Self.filter, Self.quickLinks],
-            name: "songs-ax5", checksAppliedState: Self.isSlabPhone
+            name: "songs-ax5", checksAppliedState: Self.isSlabPhone,
+            alignsBottomRowWithTabBar: Self.isSlabPhone
         )
     }
 
@@ -854,6 +856,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private func assertToolsApartFromField(
         in app: XCUIApplication, tools: [Tool], field: Bool = true, name: String,
         checksAppliedState: Bool = false,
+        alignsBottomRowWithTabBar: Bool = false,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         for tool in tools {
@@ -974,6 +977,32 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 XCTAssertFalse(entries[index].node.frame.intersects(fieldNode.frame),
                                "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
                                file: file, line: line)
+            }
+            if alignsBottomRowWithTabBar,
+               let filter = tools.firstIndex(where: { $0.id == Self.filter.id }) {
+                let tabBar = app.tabBars.firstMatch
+                let search = tabBar.buttons.matching(
+                    NSPredicate(format: "label == %@", "Search")
+                ).firstMatch
+                XCTAssertTrue(search.waitForExistence(timeout: FestivalApp.budget(5)),
+                              "Search tab is missing", file: file, line: line)
+                let tabs = tabBar.buttons.allElementsBoundByIndex.filter {
+                    $0.label != "Search" && $0.isHittable
+                }.map(\.frame)
+                let tabLeading = try XCTUnwrap(
+                    tabs.map(\.minX).min(),
+                    "The tab bar has no section tab", file: file, line: line
+                )
+                XCTAssertEqual(
+                    fieldNode.frame.minX, tabLeading, accuracy: 1,
+                    "Filter Songs does not align with the tab bar's leading edge",
+                    file: file, line: line
+                )
+                XCTAssertEqual(
+                    entries[indices[filter]].node.frame.maxX, search.frame.maxX, accuracy: 1,
+                    "Filter does not align with the Search tab's trailing edge",
+                    file: file, line: line
+                )
             }
             // The Duo bottom row reads Quick Links, the field, then Sort and Filter (R31).
             if !checksAppliedState, let first = indices.first, let last = indices.last {
