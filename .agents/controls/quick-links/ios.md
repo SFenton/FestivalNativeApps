@@ -2,6 +2,8 @@
 
 > **What:** the native iPhone design decision for Quick Links (jump to a section of a page), the shared API in `Common/QuickLinks/`, deliberate differences from the web, and a per-page adoption checklist. **Read when:** adding section navigation to any iPhone page, or adopting Quick Links on a page your lane owns.
 
+- **Slab iPhone toolbar menu (2026-12, R42):** Quick Links is always a navigation-bar item and opens native `UIMenu`; journeys use `FestivalApp.quickLinkRow` because iOS 27 drops row IDs. The compact choice sheet remains for genuine floating rows such as compact iPad. HIG `references/hig/pull-down-buttons.md`.
+
 ## Verdict
 
 **Portable, with no blockers.** Every web behavior has a native equivalent: an ordered section list, a jump with animated scroll, active-section tracking with jump ownership, and a shell-independent entry point. The platform provides `Menu`, `ScrollViewReader`, `onGeometryChange` and `accessibilityRotor`. Everything back-deploys to iOS 17, and nothing needs `if #available`. It shipped first on Leaderboards.

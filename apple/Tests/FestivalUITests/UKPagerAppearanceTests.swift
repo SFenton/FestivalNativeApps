@@ -139,6 +139,78 @@ struct UKPagerAppearanceTests {
         #expect(order.last?.accessibilityIdentifier == "fst.test-band.size")
     }
 
+    @Test("The text pager widens to show the full page label", arguments: [393.0, 466.0])
+    func pagerBadgeFitsFullLabel(_ width: CGFloat) throws {
+        let shell = UKShellState()
+        shell.layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: width, height: 852), widthClass: .compact
+        ))
+        let pager = UKRankingsPagerView(idPrefix: "fst.test-pager", shell: shell)
+        pager.show(RankingsPagerState(page: 12_345, totalPages: 34_757))
+        let (host, window) = host(pager, width: width)
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+
+        let badge = try #require(element(
+            UKPagerBadge.self, identifier: "fst.test-pager.page-info", in: pager
+        ))
+        let label = try #require(descendants(of: badge).compactMap { $0 as? UILabel }.first)
+        #expect(label.text == "12,345 / 34,757")
+        #expect(label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 1).width + 0.5
+                >= label.intrinsicContentSize.width)
+        #expect(badge.bounds.width + 0.5 >= label.intrinsicContentSize.width + 28)
+        #expect(badge.accessibilityValue == "12,345 of 34,757")
+    }
+
+    @Test("The floating bar badge widens to show the full page label")
+    func floatingBarBadgeFitsFullLabel() throws {
+        let bar = UKRankingsFloatingBar(
+            idPrefix: "fst.test-band",
+            menuIdentifier: "fst.test-band.size",
+            menuIcon: "person.2",
+            shell: nil
+        )
+        bar.show(
+            state: RankingsPagerState(page: 12_345, totalPages: 34_757),
+            menu: UIMenu(children: []), menuTitle: "Duos", verticalBar: false
+        )
+        let (host, window) = host(bar, width: 600)
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+
+        let badge = try #require(element(
+            UKPagerBadge.self, identifier: "fst.test-band.page-info", in: bar
+        ))
+        let label = try #require(descendants(of: badge).compactMap { $0 as? UILabel }.first)
+        #expect(label.text == "12,345 / 34,757")
+        #expect(label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 1).width + 0.5
+                >= label.intrinsicContentSize.width)
+        #expect(badge.bounds.width + 0.5 >= label.intrinsicContentSize.width + 12)
+    }
+
+    @Test("Page-tool plates never drive layout")
+    func platesNeverDriveLayout() {
+        let plate = UKPageToolPlate(surface: .floating)
+        for axis in [NSLayoutConstraint.Axis.horizontal, .vertical] {
+            #expect(plate.contentHuggingPriority(for: axis) == .fittingSizeLevel)
+            #expect(plate.contentCompressionResistancePriority(for: axis) == .fittingSizeLevel)
+        }
+    }
+
+    private func host(_ content: UIView, width: CGFloat) -> (UIViewController, UIWindow) {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 200))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+            content.centerYAnchor.constraint(equalTo: host.view.centerYAnchor),
+        ])
+        return (host, window)
+    }
+
     private func element<T: UIView>(
         _ type: T.Type,
         identifier: String,

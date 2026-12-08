@@ -101,6 +101,59 @@ final class ProfileAvatarFillJourneyTests: XCTestCase {
         try assertAvatarFillsCircle(in: app, "Item Shop after Search")
     }
 
+    /// Rung 3 keeps the system badge and moves its anchor to the avatar's top-right by
+    /// using the standard 30 pt monogram inside the 44 pt shared-glass item.
+    @MainActor
+    func testSlabPhoneBadgeSitsAtTopTrailingCorner() throws {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        try XCTSkipIf(
+            UIDevice.current.userInterfaceIdiom != .phone || deviceName.contains("Duo"),
+            "Slab iPhone only"
+        )
+        let app = fixtureApp()
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-notify-many:Notify Many"
+        app.launch()
+        defer { app.terminate() }
+        let profile = app.navigationBars.buttons["fst.shell.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                profile.label.contains("24 unread notifications")
+            },
+            "Profile did not expose all 24 unread items: \(profile.label)"
+        )
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let frame = profile.frame
+        let window = app.windows.firstMatch.frame
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let pixels = try XCTUnwrap(ProfileAvatarPixels(image: image, pointWidth: window.width))
+        let local = frame.offsetBy(dx: -window.minX, dy: -window.minY)
+        let avatar = try XCTUnwrap(pixels.measure(around: local))
+        let badge = try XCTUnwrap(pixels.badge(around: local))
+        XCTAssertGreaterThan(badge.pixelCount, 20)
+        XCTAssertTrue((CGFloat(28)...CGFloat(32)).contains(avatar.width))
+        XCTAssertTrue((CGFloat(28)...CGFloat(32)).contains(avatar.height))
+        XCTAssertGreaterThanOrEqual(
+            badge.centroid.x, avatar.center.x + 0.25 * avatar.width,
+            "Badge centroid \(badge.centroid) is not on the avatar's trailing corner \(avatar.center)"
+        )
+        XCTAssertLessThanOrEqual(
+            badge.centroid.y, avatar.center.y - 0.25 * avatar.height,
+            "Badge centroid \(badge.centroid) is not on the avatar's top corner \(avatar.center)"
+        )
+        XCTAssertGreaterThanOrEqual(frame.width, 36)
+        XCTAssertGreaterThanOrEqual(frame.height, 36)
+        let gap = window.maxX - frame.maxX
+        XCTAssertTrue(
+            Self.trailingGap.contains(gap),
+            "The shared-glass profile item is \(gap) pt from the trailing edge"
+        )
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "slab-badge-rung3"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: - Helpers
 
     /// Open the drawer (iPhone) or flyout (iPad) and choose a destination.
@@ -155,19 +208,26 @@ final class ProfileAvatarFillJourneyTests: XCTestCase {
             "\(place): no avatar pixels near \(frame)", file: file, line: line
         )
         let center = CGPoint(x: avatar.center.x + window.minX, y: avatar.center.y + window.minY)
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        let badgedSlab = UIDevice.current.userInterfaceIdiom == .phone
+            && !deviceName.contains("Duo")
+            && profile.label.contains("unread notifications")
+        let expectedDiameter: ClosedRange<CGFloat> = badgedSlab ? 28...32 : Self.diameter
         XCTAssertTrue(
-            Self.diameter.contains(avatar.width) && Self.diameter.contains(avatar.height),
-            "\(place): avatar is \(avatar.width)×\(avatar.height) pt, not \(Self.diameter) pt",
+            expectedDiameter.contains(avatar.width) && expectedDiameter.contains(avatar.height),
+            "\(place): avatar is \(avatar.width)×\(avatar.height) pt, not \(expectedDiameter) pt",
             file: file, line: line
         )
         XCTAssertLessThanOrEqual(
             abs(avatar.width - avatar.height), 2, "\(place): avatar is clipped or not round", file: file, line: line
         )
-        XCTAssertLessThanOrEqual(
-            avatar.rimLift, Self.maximumRimLift,
-            "\(place): a lighter ring (\(avatar.rimLift)) surrounds the avatar: exposed glass or outline",
-            file: file, line: line
-        )
+        if !badgedSlab {
+            XCTAssertLessThanOrEqual(
+                avatar.rimLift, Self.maximumRimLift,
+                "\(place): a lighter ring (\(avatar.rimLift)) surrounds the avatar: exposed glass or outline",
+                file: file, line: line
+            )
+        }
         XCTAssertTrue(
             frame.insetBy(dx: -2, dy: -2).contains(center),
             "\(place): avatar centre \(center) is outside its button \(frame)", file: file, line: line
@@ -182,7 +242,7 @@ final class ProfileAvatarFillJourneyTests: XCTestCase {
             $0.frame.minX >= frame.maxX && abs($0.frame.midY - frame.midY) < 22
         }
         guard !trailing else { return }
-        let gap = window.maxX - (center.x + avatar.width / 2)
+        let gap = badgedSlab ? window.maxX - frame.maxX : window.maxX - (center.x + avatar.width / 2)
         XCTAssertTrue(
             Self.trailingGap.contains(gap),
             "\(place): avatar sits \(gap) pt from the trailing edge, not where the glass circle was",

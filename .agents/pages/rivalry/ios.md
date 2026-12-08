@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the full song list of one rivalry category. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
+- **Slab iPhone header (2026-12, R42 option B):** View Profile is a trailing item before Profile; Rivalry still has no Quick Links under Quick Links R8. HIG `references/hig/toolbars.md`.
+
 Source: `FortniteFestivalWeb/src/pages/rivals/RivalryPage.tsx`. Reached from a `RivalDetailScreen` category's "View All" via `AppRoute.rivalry(rivalId:mode:name:)`, where `mode` is a `RivalCategory.key` (`closest_battles`, `almost_passed`, `slipping_away`, `barely_winning`, `pulling_forward`, `dominating_them`) — see [rival-detail/ios.md](../rival-detail/ios.md).
 
 - Implemented: `RivalryScreen` (`Features/Rivals/RivalryScreen.swift`) re-fetches the same rival detail as `RivalDetailScreen` via the shared `FestivalSession.rivalDetail(forScope:rivalId:visibleInstruments:)` resolver, re-runs `RivalCategorization.categorize` and renders every song in the requested bucket inside one `FestivalGlassSection` (no 5-song cap). Toolbar (iPhone: floating page tool, #632) "View Profile" pushes `AppRoute.player`; song rows push `AppRoute.songDetail` when resolvable against the loaded catalogue, same as the detail page.

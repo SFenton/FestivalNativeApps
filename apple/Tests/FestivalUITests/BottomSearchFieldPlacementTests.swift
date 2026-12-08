@@ -12,8 +12,11 @@ struct BottomSearchFieldPlacementTests {
     /// the trailing vertical bar.
     private let innerRow = CGRect(x: 0, y: 600, width: 867, height: 60)
 
-    @Test func onlyIPhoneDuoMovesTheFieldToTheBottom() {
+    @Test("Slab iPhone and iPhone Duo move Filter Songs to the bottom")
+    func slabAndDuoUseTheBottomField() {
         #expect(SongsFilterFieldPlacement.resolve(pose: .standard) == .system)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .standard, slabPhone: true) == .bottom)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .standard, slabPhone: false) == .system)
         #expect(SongsFilterFieldPlacement.resolve(pose: .folded) == .bottom)
         #expect(SongsFilterFieldPlacement.resolve(pose: .unfolded) == .bottom)
         #expect(SongsFilterFieldPlacement.resolve(pose: .partiallyFolded) == .bottom)

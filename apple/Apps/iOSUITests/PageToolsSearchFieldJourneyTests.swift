@@ -38,6 +38,11 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private static let filter = Tool(id: "fst.songs.filter", label: "Filter Songs")
     private static let quickLinks = Tool(id: "fst.quick-links.open", label: "Quick Links")
 
+    private static var isSlabPhone: Bool {
+        let deviceName = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? UIDevice.current.name
+        return UIDevice.current.userInterfaceIdiom == .phone && !deviceName.contains("Duo")
+    }
+
     // MARK: - Songs
 
     /// Songs (Year sort) at the default text size: Sort, Filter Songs and Quick Links are
@@ -48,7 +53,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let app = try launchSongs(typeSize: nil, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-default"
+            in: app,
+            tools: Self.isSlabPhone
+                ? [Self.quickLinks, Self.sort, Self.filter]
+                : [Self.sort, Self.filter, Self.quickLinks],
+            name: "songs-default", checksAppliedState: Self.isSlabPhone,
+            alignsBottomRowWithTabBar: Self.isSlabPhone
         )
     }
 
@@ -60,7 +70,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let app = try launchSongs(typeSize: Self.ax5, duoWindow: nil)
         defer { app.terminate() }
         try assertToolsApartFromField(
-            in: app, tools: [Self.sort, Self.filter, Self.quickLinks], name: "songs-ax5"
+            in: app,
+            tools: Self.isSlabPhone
+                ? [Self.quickLinks, Self.sort, Self.filter]
+                : [Self.sort, Self.filter, Self.quickLinks],
+            name: "songs-ax5", checksAppliedState: Self.isSlabPhone,
+            alignsBottomRowWithTabBar: Self.isSlabPhone
         )
     }
 
@@ -841,6 +856,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private func assertToolsApartFromField(
         in app: XCUIApplication, tools: [Tool], field: Bool = true, name: String,
         checksAppliedState: Bool = false,
+        alignsBottomRowWithTabBar: Bool = false,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         for tool in tools {
@@ -869,7 +885,8 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         attachment.name = "page-tools-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let screenshot = app.screenshot()
+        let shot = XCTAttachment(screenshot: screenshot)
         shot.name = "page-tools-\(name)"
         shot.lifetime = .keepAlways
         add(shot)
@@ -961,6 +978,66 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 XCTAssertFalse(entries[index].node.frame.intersects(fieldNode.frame),
                                "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
                                file: file, line: line)
+            }
+            if alignsBottomRowWithTabBar,
+               let filter = tools.firstIndex(where: { $0.id == Self.filter.id }) {
+                let tabBar = app.tabBars.firstMatch
+                let search = tabBar.buttons.matching(
+                    NSPredicate(format: "label == %@", "Search")
+                ).firstMatch
+                XCTAssertTrue(search.waitForExistence(timeout: FestivalApp.budget(5)),
+                              "Search tab is missing", file: file, line: line)
+                let tabs = tabBar.buttons.allElementsBoundByIndex.filter {
+                    $0.label != "Search" && $0.isHittable
+                }
+                let regular = try XCTUnwrap(
+                    tabs.map(\.frame).reduce(nil) { result, frame in
+                        result?.union(frame) ?? frame
+                    },
+                    "The tab bar has no section tab", file: file, line: line
+                )
+                let pixels = try XCTUnwrap(
+                    screenshot.image.cgImage.flatMap {
+                        ChromePlatterPixels(
+                            image: $0,
+                            pointWidth: app.windows.firstMatch.frame.width
+                        )
+                    },
+                    "The bottom chrome screenshot has no bitmap", file: file, line: line
+                )
+                func horizontalBand(_ frame: CGRect) -> CGRect {
+                    frame.insetBy(dx: 0, dy: max(0, frame.height / 2 - 2))
+                }
+                let tabRun = try XCTUnwrap(
+                    pixels.widestRun(in: horizontalBand(
+                        CGRect(
+                            x: tabBar.frame.minX,
+                            y: regular.minY,
+                            width: max(0, search.frame.minX - tabBar.frame.minX),
+                            height: regular.height
+                        )
+                    )),
+                    "The regular tab capsule is not visible", file: file, line: line
+                )
+                let searchRun = try XCTUnwrap(
+                    pixels.widestRun(in: horizontalBand(search.frame.insetBy(dx: -2, dy: 0))),
+                    "The Search tab circle is not visible", file: file, line: line
+                )
+                XCTAssertEqual(
+                    fieldNode.frame.minX, tabRun.minX, accuracy: 1,
+                    "Filter Songs \(fieldNode.frame) does not paint to the tab capsule \(tabRun)",
+                    file: file, line: line
+                )
+                XCTAssertEqual(
+                    entries[indices[filter]].node.frame.maxX, searchRun.maxX, accuracy: 1,
+                    "Filter \(entries[indices[filter]].node.frame) does not paint to the Search circle \(searchRun)",
+                    file: file, line: line
+                )
+                XCTAssertEqual(
+                    tabBar.frame.minY - fieldNode.frame.maxY, 8, accuracy: 1,
+                    "Bottom row spacing changed: field \(fieldNode.frame), tab bar \(tabBar.frame)",
+                    file: file, line: line
+                )
             }
             // The Duo bottom row reads Quick Links, the field, then Sort and Filter (R31).
             if !checksAppliedState, let first = indices.first, let last = indices.last {

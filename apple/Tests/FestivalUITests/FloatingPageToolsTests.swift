@@ -79,15 +79,17 @@ struct PageToolsRowPolicyTests {
             for vertical in [false, true] {
                 for stays in [false, true] {
                     for bottom in [false, true] {
-                        let destination = PageToolsRowPolicy.destination(
-                            floatsAboveTabBar: floats, verticalBar: vertical,
-                            staysInBar: stays, prefersBottomRail: bottom
-                        )
-                        let floating = !stays && (floats || (vertical && bottom))
-                        #expect(
-                            destination == (floating ? .floatingRow : .bar),
-                            "floats=\(floats) vertical=\(vertical) stays=\(stays) bottom=\(bottom)"
-                        )
+                        for slab in [false, true] {
+                            let destination = PageToolsRowPolicy.destination(
+                                floatsAboveTabBar: floats, verticalBar: vertical,
+                                staysInBar: stays, prefersBottomRail: bottom, slabPhone: slab
+                            )
+                            let floating = !stays && ((floats && !slab) || (vertical && bottom && !floats))
+                            #expect(
+                                destination == (floating ? .floatingRow : .bar),
+                                "floats=\(floats) vertical=\(vertical) stays=\(stays) bottom=\(bottom) slab=\(slab)"
+                            )
+                        }
                     }
                 }
             }
@@ -108,6 +110,32 @@ struct PageToolsRowPolicyTests {
         #expect(PageToolsRowPolicy.destination(
             floatsAboveTabBar: true, verticalBar: true, staysInBar: true, prefersBottomRail: true
         ) == .bar)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: true, verticalBar: false, staysInBar: false,
+            prefersBottomRail: false, slabPhone: true
+        ) == .bar)
+    }
+}
+
+@Suite("Slab iPhone chrome")
+struct SlabPhoneChromeTests {
+    @Test("Only a standard-pose phone with a horizontal tab bar is a slab iPhone")
+    func formFactors() {
+        #expect(SlabPhoneChrome.applies(
+            floatsPageTools: true, pose: .standard, isPhone: true
+        ))
+        #expect(!SlabPhoneChrome.applies(
+            floatsPageTools: true, pose: .standard, isPhone: false
+        ))
+        #expect(!SlabPhoneChrome.applies(
+            floatsPageTools: true, pose: .folded, isPhone: true
+        ))
+        #expect(!SlabPhoneChrome.applies(
+            floatsPageTools: true, pose: .unfolded, isPhone: true
+        ))
+        #expect(!SlabPhoneChrome.applies(
+            floatsPageTools: false, pose: .standard, isPhone: true
+        ))
     }
 }
 

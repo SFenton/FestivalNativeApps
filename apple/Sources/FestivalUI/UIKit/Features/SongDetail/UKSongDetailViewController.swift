@@ -320,7 +320,7 @@ final class UKSongDetailViewController:
 
     var ukPageTools: [UKPageTool] {
         var result: [UKPageTool] = []
-        let floating = ukShell?.floatsPageTools ?? false
+        let floating = ukPageToolsFloat
         let chrome = ukWindowLayout.sectionChrome
         if tools.shop, let offer = shopOffer {
             let key = "\(offer.shopUrl.absoluteString)|\(shopTone.map { "\($0)" } ?? "")|\(floating)|\(chrome.isVerticalBar)"

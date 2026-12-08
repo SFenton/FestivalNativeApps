@@ -222,6 +222,12 @@ final class RivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: 15))
         let quickLinks = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(quickLinks.waitForExistence(timeout: 15))
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.buttons["fst.quick-links.open"].exists)
+        XCTAssertLessThan(
+            quickLinks.frame.maxX,
+            bar.buttons["fst.shell.profile"].frame.minX - 4
+        )
         quickLinks.tap()
         XCTAssertTrue(FestivalApp.quickLinkRow("leaderboards", label: "Leaderboards", in: app).waitForExistence(timeout: 10))
         XCTAssertTrue(FestivalApp.quickLinkRow("rivals", label: "Rivals", in: app).exists)

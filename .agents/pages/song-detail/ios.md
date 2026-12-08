@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state, native decisions, gotchas and open gaps for Song Detail. **Read when:** changing Song Detail on iPhone. Behavior: [spec.md](spec.md).
 
+- **Slab iPhone header (2026-12, R42):** Item Shop, Paths and Quick Links share one trailing navigation-bar cluster before Profile. The breathing Shop item explicitly shares system background. HIG `references/hig/toolbars.md`: group by function/frequency and separate account chrome.
+
 ## Implemented (partial)
 
 - UIKit's Song Detail conforms to `UKBackgroundProviding` and declares its static song cover; the window owns registration. Pushing a profile or opening Search returns to the carousel by default, and Back restores the song cover through the same transition ([artwork-background](../../patterns/artwork-background.md) R4).

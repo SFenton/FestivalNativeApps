@@ -25,6 +25,14 @@ struct ProfileAvatarPixels {
         let rimLift: Double
     }
 
+    /// The painted pixels of the system red badge near the avatar.
+    struct BadgeMeasurement: Equatable {
+        /// Number of pixels whose colour matches the badge.
+        let pixelCount: Int
+        /// Badge centroid in screenshot points.
+        let centroid: CGPoint
+    }
+
     /// RGBA bytes, premultiplied, row-major.
     let pixels: [UInt8]
     /// Bitmap width in pixels.
@@ -147,6 +155,42 @@ struct ProfileAvatarPixels {
             width: widthPixels / scale, height: heightPixels / scale,
             center: CGPoint(x: center.x / scale, y: center.y / scale),
             rimLift: lifts.isEmpty ? 0 : lifts[lifts.count / 2]
+        )
+    }
+
+    /// Measures the system red badge around the avatar item.
+    ///
+    /// - Parameters:
+    ///   - frame: The profile item's frame in screenshot points.
+    ///   - margin: Points to search beyond the item.
+    /// - Returns: The red-pixel count and centroid, or nil when no badge is painted.
+    func badge(around frame: CGRect, margin: CGFloat = 12) -> BadgeMeasurement? {
+        let search = frame.insetBy(dx: -margin, dy: -margin)
+        let minX = max(Int((search.minX * scale).rounded(.down)), 0)
+        let maxX = min(Int((search.maxX * scale).rounded(.up)), width - 1)
+        let minY = max(Int((search.minY * scale).rounded(.down)), 0)
+        let maxY = min(Int((search.maxY * scale).rounded(.up)), height - 1)
+        guard minX < maxX, minY < maxY else { return nil }
+        var count = 0
+        var xTotal = 0
+        var yTotal = 0
+        for y in minY...maxY {
+            for x in minX...maxX {
+                let offset = (y * width + x) * 4
+                if pixels[offset] > 200, pixels[offset + 1] < 80, pixels[offset + 2] < 80 {
+                    count += 1
+                    xTotal += x
+                    yTotal += y
+                }
+            }
+        }
+        guard count > 0 else { return nil }
+        return BadgeMeasurement(
+            pixelCount: count,
+            centroid: CGPoint(
+                x: CGFloat(xTotal) / CGFloat(count) / scale,
+                y: CGFloat(yTotal) / CGFloat(count) / scale
+            )
         )
     }
 

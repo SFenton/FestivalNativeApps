@@ -95,6 +95,7 @@ extension UKRootViewController {
         } else if shellState.layout == nil {
             shellState.layout = next
         }
+        shellState.isSlabPhone = isSlabPhone
         #if DEBUG
         refreshDebugDuoWindowReadout()
         #endif

@@ -2,6 +2,8 @@
 
 > **What:** iPhone implementation state and decisions for the player-profile page, both viewed (someone else, or no selection) and selected ("this is me"). **Read when:** changing `Features/Profile/PlayerProfileContent.swift`, `PlayerProfileScreen.swift` or `Features/Statistics/StatisticsScreen.swift`. Behavior: [spec.md](spec.md) (currently a stub — this file is the source of truth for what's actually built until spec.md is promoted). Selection/session mechanics: [profile-selection/ios.md](../../controls/profile-selection/ios.md).
 
+- **Slab iPhone header (2026-12, R42):** Select/Switch stays `.prominent`, followed by Quick Links, fixed space and Profile. HIG `references/hig/buttons.md`: use a prominent style for the most likely action; `references/hig/toolbars.md`: separate the account group.
+
 Source: `FortniteFestivalWeb/src/pages/leaderboard/player/components/PlayerContent.tsx`, `.../pages/player/PlayerPage.tsx`, `.../pages/player/sections/OverallSummarySection.tsx`, `.../sections/InstrumentStatsSection.tsx`, `.../components/player/StatBox.tsx`. `App.tsx:95-105` also points the `/statistics` route at `PlayerPage` for the tracked/selected account. Service: `FSTService/Api/PlayerEndpoints.cs:14-83,190-259` (`GET /api/player/{accountId}`, side-effect-free per `.agents/controls/profile-selection/spec.md`).
 
 ## Implemented
