@@ -124,9 +124,12 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(control.frame.width, 44, "\(name) width")
             XCTAssertGreaterThanOrEqual(control.frame.height, 44, "\(name) height")
         }
+        let window = app.windows.firstMatch.frame
         // The pre-#884 stacked search capsule is 44 pt high and fully rounded.
         XCTAssertEqual(field.frame.height, 44, accuracy: 0.5)
         XCTAssertEqual(field.frame.height / 2, 22, accuracy: 0.5)
+        XCTAssertEqual(field.frame.minY - window.minY, 116, accuracy: 1,
+                       "the field lost the pre-#884 top anchor")
         XCTAssertEqual(sort.frame.midY, field.frame.midY, accuracy: 1)
         XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 1)
         XCTAssertEqual(sort.frame.height, field.frame.height, accuracy: 0.5)
@@ -135,7 +138,6 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(filter.frame.minX, sort.frame.maxX)
         XCTAssertLessThan(field.frame.maxY, firstSong.frame.minY, "the field is not above the first song card")
         XCTAssertLessThan(field.frame.midY, app.windows.firstMatch.frame.midY, "the field moved to the bottom")
-        let window = app.windows.firstMatch.frame
         XCTAssertEqual(field.frame.minX - window.minX, 16, accuracy: 0.5,
                        "the field lost the pre-#884 leading inset")
         XCTAssertEqual(window.maxX - filter.frame.maxX, 16, accuracy: 0.5,

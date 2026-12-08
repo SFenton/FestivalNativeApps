@@ -463,9 +463,12 @@ final class UKSongsFilterActions: UIView {
 final class UKSongsTopFilterRow: UIView {
     private static let searchLeadingInsetCorrection: CGFloat = 8
     private static let actionTrailingInset: CGFloat = 16
-    /// UIKit's detached search bar carries the stacked drawer's 11 pt pre-field
-    /// vertical padding; moving the row by this much preserves the slab field anchor.
+    /// UIKit's detached search bar carries 11 pt of pre-field search-row padding
+    /// that the navigation-owned field did not expose.
     static let navigationBarPaddingCorrection: CGFloat = 11
+    /// The system bar keeps this much internal top clearance after detachment.
+    /// Move its painted stack and the catalogue gate together.
+    static let contentVerticalCorrection: CGFloat = 10
 
     let actions: UKSongsFilterActions
     private let searchBar: UISearchBar
@@ -503,8 +506,14 @@ final class UKSongsTopFilterRow: UIView {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.topAnchor.constraint(
+                equalTo: topAnchor,
+                constant: -Self.contentVerticalCorrection
+            ),
+            stack.bottomAnchor.constraint(
+                equalTo: bottomAnchor,
+                constant: -Self.contentVerticalCorrection
+            ),
         ])
         searchBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         actions.setContentHuggingPriority(.required, for: .horizontal)

@@ -424,7 +424,10 @@ extension UKSongsViewController {
             )
             top.isActive = true
             topFilterRowTop = top
-            gateTop = gate.topAnchor.constraint(equalTo: row.bottomAnchor)
+            gateTop = gate.topAnchor.constraint(
+                equalTo: row.bottomAnchor,
+                constant: -UKSongsTopFilterRow.contentVerticalCorrection
+            )
         } else if let banner = navigationBanner {
             gateTop = gate.topAnchor.constraint(equalTo: banner.bottomAnchor)
         } else {
