@@ -135,6 +135,11 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(filter.frame.minX, sort.frame.maxX)
         XCTAssertLessThan(field.frame.maxY, firstSong.frame.minY, "the field is not above the first song card")
         XCTAssertLessThan(field.frame.midY, app.windows.firstMatch.frame.midY, "the field moved to the bottom")
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(field.frame.minX - window.minX, 16, accuracy: 0.5,
+                       "the field lost the pre-#884 leading inset")
+        XCTAssertEqual(window.maxX - filter.frame.maxX, 16, accuracy: 0.5,
+                       "the row no longer spans the pre-#884 field column")
         XCTAssertEqual(app.searchFields.count, 1, "slab iPhone has a duplicate search row")
         XCTAssertTrue(app.descendants(matching: .any)["fst.songs.filter-top-row"].exists)
         let floating = app.descendants(matching: .any)["fst.page-tools"]

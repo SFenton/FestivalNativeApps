@@ -461,6 +461,7 @@ final class UKSongsFilterActions: UIView {
 /// Sort and Filter are arranged as trailing siblings, never as descendants or overlays
 /// of the editable field.
 final class UKSongsTopFilterRow: UIView {
+    private static let searchLeadingInsetCorrection: CGFloat = 8
     private static let actionTrailingInset: CGFloat = 16
     /// UIKit's detached search bar carries the stacked drawer's 11 pt pre-field
     /// vertical padding; moving the row by this much preserves the slab field anchor.
@@ -491,7 +492,10 @@ final class UKSongsTopFilterRow: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.isLayoutMarginsRelativeArrangement = true
         stack.directionalLayoutMargins = NSDirectionalEdgeInsets(
-            top: 0, leading: 0, bottom: 0, trailing: Self.actionTrailingInset
+            top: 0,
+            leading: Self.searchLeadingInsetCorrection,
+            bottom: 0,
+            trailing: Self.actionTrailingInset
         )
         addSubview(stack)
         attachSearchBar()
