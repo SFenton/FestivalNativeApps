@@ -187,7 +187,7 @@
     Evaluates gates from live `@AppStorage` settings + `session.selectedPlayer` on appear and on
     every relevant setting/profile change, presents a `.sheet` when unseen gate-passing slides
     exist and the shared slot can be claimed, and marks them seen (releasing the slot) in the
-    sheet's `onDismiss` — so a swipe-to-dismiss is handled identically to tapping Skip/Done.
+    sheet's `onDismiss` — so a swipe-to-dismiss is handled identically to Close/Done.
   - `FirstRunCarouselView.swift` — the paged carousel (operator batches 6–7): `TabView(.page)`
     with the system dots hidden and white `FirstRunPageDots` (current solid, others 35 %; one
     adjustable "Page, n of m" element); the system toolbar **Close** from the shared
@@ -200,14 +200,11 @@
     Toolbars: "Leading: back/previous-document … controls, then the view title"; only after
     page one, never disabled); one large **Next/Done** drawn with the app's prominent action,
     `festivalProminentButton()` (`.borderedProminent` on `AccentText.prominentFill` with its
-    Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626); then a
-    full-width `.borderless` accent-tinted **Skip** beneath it (body text, ≥48 pt row; issue
-    #380, see [Native controls and web motion](#native-controls-and-web-motion-issue-380)) until
-    the last page. The Skip row stays reserved on the last page so Done doesn't move; a one-page
-    guide shows only Done (`FirstRunControls` in `FestivalCore/FirstRunViewing.swift`:
-    `showsBack`, `showsSkip`, `reservesSkipRow`, `minimumHeight`). iOS 26 draws the 86 % sheet
-    about 0.96× scaled, so 48 pt layouts read ≈46 pt in XCUITest frames; the toolbar Back/Close
-    report 34.6 pt frames but take system-expanded hit regions (near-miss taps at ±20 pt land).
+    Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626). Apple has no
+    **Skip** action or reserved Skip row: Close is the only early dismissal, and it records
+    every displayed slide exactly as the removed Skip action did. A one-page guide shows only
+    Done (`FirstRunControls` in `FestivalCore/FirstRunViewing.swift` has only
+    `primaryTitle`, `primaryFinishes` and `showsBack`).
     Embedded real sheets in demos (Sort/Filter) set `festivalModalPreview`, so `FestivalModal`
     renders only their content: a nested `NavigationStack` would otherwise merge its title
     ("Sort By") and a second, working Close into the guide's bar. Presented at an 86 % detent
@@ -228,6 +225,30 @@
     cannot reproduce (a hosted `NavigationStack` bridges no window title), so a simulator journey,
     not a hosted test, is its evidence. Animations skip under Reduce Motion. Each slide's
     title and description fade up after its demo cascade (`FirstRunMotion.textDelays`).
+  - **UIKit modal shell:** `UKFirstRunPresentation` presents one `UKSheet` and keeps that
+    controller through fold, unfold and rotation. Regular width uses a 520 pt form sheet;
+    compact width uses the fitting `fst.first-run` page-sheet detent; compact height uses the
+    system full-height adaptation. The presented frame on SE 667×375 and Pro Max 956×440 equals
+    the window bounds, verified by `testSlabLandscapePresentedFrameEqualsWindowBounds`.
+  - **Duo chrome:** Back and Close are `horizontalOnly`. If native 40 pt rail items miss the
+    44 pt gate (measured on iOS 27.3), the first-run variant uses the shared Close visual and a
+    native chevron inside 44 pt custom-view targets with expanded hit/accessibility bounds. It
+    does not change search sheets or disable the scene rail. Folded portrait and both
+    folded-landscape rotations pass `testDuoGuideHeaderStaysClearOfFoldedRails`; the inset-card
+    fallback is not needed.
+  - **Demo stage:** a demo adopts `UKFirstRunDemoHosting` to receive a pixel-rounded
+    `FirstRunStage(size:isSplit:reduceMotion:)`. The active slide alone is mounted.
+    `UKFirstRunDemoSlot` publishes a nonzero size, hides decorative demos from VoiceOver and
+    scales only non-interactive legacy fixed compositions with uncropped uniform fit. Interactive
+    demos opt in through `FirstRunDemoMetrics.interactive`; they reflow at native control sizes,
+    never receive a transform, and expose their own named controls after the narration in
+    accessibility order.
+  - **Motion and input:** page requests fade the committed demo/narration group over 200 ms
+    `ease-in`, drop while busy, then remount the target and play 400 ms ease-out entrances
+    (+12 pt, title at `125·N` ms and description at `125·(N+1)` ms). A 50 pt body swipe and
+    arrow keys feed the same state machine. Close remains active from every phase. System
+    Reduce Motion settles instantly; app-only Reduce Motion and the Debug still override also
+    present/dismiss without animation.
   - **Seen pages only**: the carousel records every page shown in a `FirstRunViewing` binding;
     the presenter's `onDismiss` marks only those seen (however it closed), so unviewed pages
     show next time (web new-info rule). Settings replays do the same after resetting the page.
@@ -244,6 +265,8 @@
   behavior in DEBUG. Release always behaves as `.normal` (real behavior), ignoring the env var
   entirely. No `FST_DEBUG_FIRST_RUN` handling existed anywhere on `master` at the time this landed
   (checked via `git log`/`grep` before starting), so there was nothing to reconcile with Lane X.
+  `FST_DEBUG_ORIENTATIONS=all` is read only in a Debug build so the slab compact-height
+  acceptance journey can rotate; Release and the Info.plist declaration remain unchanged.
 
 - **Slot sharing:** the launch What's New sheet claims `FirstRunCenter` slot `whats-new`, so a
   carousel and the changelog never present together ([whats-new](../whats-new/ios.md)).
@@ -273,8 +296,8 @@
 
 `Demo/FirstRunNativeSongsDemos.swift`. The presenter injects `\.firstRunSession`; demos show
 three live catalogue songs with art (the cached keyless `/api/songs`, as the web demos switch to
-catalogue songs once loaded). Demos are inert (no hit testing, hidden from VoiceOver; the slide's
-title/description is the accessible content).
+catalogue songs once loaded). Existing demos remain decorative (no hit testing and hidden
+from VoiceOver); follow-up demo agents may opt into the stage protocol above for real controls.
 
 ### Demo songs come from the catalogue (issue #26)
 
@@ -293,15 +316,15 @@ Every song-using demo (Songs, `statistics-top-songs`, `rivals-detail`,
   static `FirstRunDemoPool` numbers (Top Songs uses the web's `DEMO_PERCENTILES`).
 - Song demos are decorative (HIG VoiceOver: "Exclude purely decorative images that convey no
   useful or actionable information"): placeholders and catalogue songs alike stay hidden, and
-  the slide reads only "title. description", then dots, Next, Skip. Pinned per song demo in both
+  the slide reads only "title. description", then dots and Next/Done. Pinned per song demo in both
   states, at Large and AX5, by `FirstRunDemoSongsAccessibilityTests` (#401), and on iOS at AX5
   with `performAccessibilityAudit` by `FirstRunJourneyTests.testSongDemoSlideAccessibleAtLargestText`
   (in `apple-ci`'s simulator journeys).
-- At accessibility text sizes (`dynamicTypeSize.isAccessibilitySize`) the slide takes the
-  compact-height path: a 120 pt demo and the text in a `ScrollView` (#401: at AX5 the full layout
-  cut the Song List description off after "Tap a song to see" under the dots). HIG Typography:
-  "Keep text truncation to a minimum as font size increases." The combined slide keeps
-  `.isStaticText` so the scroll path still reads as text.
+- At accessibility text sizes (`dynamicTypeSize.isAccessibilitySize`) the measured layout
+  reserves the full Dynamic Type primary target, then scrolls narration; if the demo and one
+  complete narration line cannot fit, the combined demo/narration body scrolls. Header and
+  footer controls stay reachable. HIG Typography: "Keep text truncation to a minimum as font
+  size increases."
 
 | Slide id | Demo | Real UI used |
 |---|---|---|
@@ -322,6 +345,24 @@ Owner: "every single FRE needs a deep pass … to actually use platform UX that 
 match web behaviors for animations, fades, infinite scrolls … and iOS needs a pass on
 Next/Skip/Back". HIG Onboarding: "make onboarding fast, fun, and optional" and teach through the
 app's own interface.
+
+### Agent decision (FRE modal, 2026-12-09): keep guide items horizontal and 44 pt
+
+Question: the owner reported "On Duo the modal's controls sit partly under the status bar
+Wi-Fi/5G area." How should the first-run guide keep its Close and Back clear without changing
+every sheet?
+
+| Option | What you'd see | HIG guidance and strength | Trade-off |
+|---|---|---|---|
+| A | Native vertical rail items in the usual system order | Designing for iPhone Duo: "in general, don't override the default bar placement" (guidance); preserve element access across poses (must) | Measured on iOS 27.3 as 40×40 pt, failing the 44 pt acceptance gate. |
+| **B (chosen)** | A horizontal in-sheet bar with `.horizontalOnly`; if native items still render 40 pt, wrap the shared Close visual/chevron in 44 pt custom-view targets | HIG Accessibility: iOS/iPadOS recommended control size is 44×44 pt (recommended); HIG Sheets: provide platform-conventional dismissal; Toolbars: standard Back retraces a hierarchy | First-run-only custom targets; does not alter modal-shell R20 search sheets. |
+| C | An inset card with a complete in-card header and 0.6 scrim | Duo: reserved-region APIs keep important elements clear (guidance) | Visually broader modal treatment; the consensus gate requires it only after B fails. |
+
+**Chose B** after A failed the measured target-size gate. It keeps the owner's existing
+Back/Close semantics and passes the folded portrait and both landscape rotations; C remains
+unnecessary. The source files are `apple-hig/references/hig/designing-for-iphone-duo.md`,
+`sheets.md`, `toolbars.md`, `accessibility.md` and `motion.md`. Owner may override with
+`/choose A` or `/choose C`.
 
 - **Rule: a demo shows the real control.** When the page has a reusable view for what the slide
   teaches, the demo embeds it inert (`firstRunInert()`), and sheets go in a
@@ -352,17 +393,15 @@ app's own interface.
 - **Pulses** reuse the Item Shop row pulse (`ShopPulseLayer`, `ShopRowPulseBorder`; see
   [Apple architecture](../../platforms/apple/architecture.md)). Accent blue marks a CTA. Song rows and the
   Song Details action pulse in their own Item Shop tone.
-- **Skip (agent decision, #380; the owner may override with `/choose`).**
-  - Skip is now a full-width `.borderless` button: body text tinted `AccentText.blue`, ≥48 pt.
-    It replaces the white plain text, which read as a web link.
-  - Next/Done keep a prominent style (`festivalProminentButton()` since #626). HIG Buttons: "use a prominent style
-    (accent-color background) for the most likely action" and "Distinguish the preferred choice
-    by style, not size". This prominent primary with a tinted borderless secondary is the
-    layout of Apple's own setup screens.
-  - Back stays the system toolbar chevron (HIG Toolbars), and the white page dots stay (an
-    operator decision).
-  - Rejected: a bordered Skip, which competes with Next; and Skip in the toolbar, where Close
-    already dismisses.
+- **Skip removed (agent decision, FRE modal 2026-12-09; the owner may override).**
+  - Close is the only early dismissal. It follows the same `closed()` bookkeeping path as the
+    old Skip, so only committed/displayed slides are recorded.
+  - `FirstRunControls` no longer exposes `showsSkip` or `reservesSkipRow`; the 48 pt row and its
+    spacing are gone on the last slide as well as earlier slides.
+  - Next/Done keep the app's prominent action and Back remains the leading native chevron.
+    The white page dots stay (owner decision).
+  - Rejected: retaining a no-op hidden row, or moving Skip into the toolbar where it would
+    duplicate Close.
 - **Next/Done use the app's prominent action (agent decision, #626; the owner may override with
   `/choose`).** The brand-blue `.glassProminent` Next failed `performAccessibilityAudit` contrast
   at AX5 on iOS 27 (iPhone and Duo folded), although its rendered fill measured about 4.95:1
@@ -385,21 +424,20 @@ app's own interface.
       exposes an element through `accessibilityChildren`.
     - The 10 real-control slides (Sort, Navigation, Filter, View All, Paths, Item Shop button,
       Player History sort, Select Player, both Suggestions filters) each read as one
-      `AXStaticText` "title. description" with no custom actions. They are read before the dots,
-      Next and Skip, with nothing else reachable.
+      `AXStaticText` "title. description" with no custom actions. They are read before the dots
+      and Next/Done, with nothing else reachable.
     - System and app Reduce Motion show the title and description at rest from the first frame;
       with motion allowed they fade in. Reduce Motion also holds the infinite scroll still.
     - Reduce Transparency, Less Transparency, Increase Contrast and More Contrast each remove
       its bottom fade while leaving the top unchanged ([scroll-edge](../../patterns/scroll-edge.md) R7).
-    - Skip's `AccentText.blue` keeps ≥ 4.5:1 on the sheet.
   - iPhone and the simulated folded Duo at AX5
     (`FirstRunJourneyTests/testSongsGuideRealControlDemosAccessibleAtLargestText[DuoFolded]`,
     `apple-ci` journeys). The test walks all six Songs pages:
     - each slide's exact name;
     - no button, tab, toggle, cell or text from the real Sort sheet, tab bar or rows inside the
       slide;
-    - reading order slide → dots → Next/Done → Skip;
-    - named 44 pt Next, Done and Skip, and Back from page two;
+    - reading order slide → dots → Next/Done;
+    - named 44 pt Next and Done, and Back from page two;
     - `performAccessibilityAudit` on Sort, Navigation and the last page (clipped text, hit
       regions, descriptions, element detection, contrast), with no issue accepted.
   - **Rule: a real control's UIKit views need UIKit hiding.** `accessibilityHidden` is a SwiftUI
@@ -569,8 +607,9 @@ rotation on the web either.
 
 Simplified vs. the web on every demo: song-using demos show catalogue songs and their art, but
 ranks, scores and percentiles are static demo numbers rather than the player's session data
-(matching the web's own first-run pools), and there are no interactive taps (the carousel demos are
-inert previews, same as Songs').
+(matching the web's own first-run pools). Existing demos remain inert; the stage API is ready
+for the nine follow-up demo agents to opt individual demos into accessible interaction and
+recomposed native sizing.
 
 ## Known gaps / follow-ups
 
@@ -579,14 +618,15 @@ inert previews, same as Songs').
 - `ready` is always `true`: `FestivalSession` resolves the selected-player identity synchronously
   from storage at init, so there's no async gap where gates could evaluate against stale data on
   this platform. Revisit if a future async gate dependency is added.
-- XCUITest: `FirstRunJourneyTests.swift` (Next first with Skip beneath and Back in the bar
-  before the title (`testNextFirstThenBackAppears`), Done on the last page, ≥44 pt Next/Skip
-  frames and near-miss taps on Back/Next/Skip/Close read as buttons
+- XCUITest: `FirstRunJourneyTests.swift` (Next first and Back in the bar
+  before the title (`testNextFirstThenBackAppears`), Done on the last page, ≥44 pt Next/Done
+  frames and near-miss taps on Back/Next/Close read as buttons
   (`testControlsAcceptNearMissesAndReadAsButtons`), one Close and the guide title on every
   slide (`testEmbeddedSheetDemosKeepOneCloseAndTheGuideTitle`), native navigation-bar
   Close labelled "Close" (`testCloseIsNativeToolbarButton`), the page's navigation title on launch
-  and on a Settings replay (`testGuideShowsPageTitleInNavigationBar`), swipe-down and tap-outside dismissal, viewed-pages-only across a relaunch; needs `mock_service.py --port 8765`).
-  Tap-outside must land below the status bar (a status-bar tap is scroll-to-top).
+  and on a Settings replay (`testGuideShowsPageTitleInNavigationBar`), slab and Duo rail
+  geometry gates, swipe-down dismissal, viewed-pages-only across a relaunch; needs
+  `mock_service.py --port 8765`).
 - `contracts/product.json` has no `first-run` control entry yet (orchestrator-owned file, not
   edited by this lane) — `check_docs.py` reports the same pending "topic not in contracts"
   warning that `songs-section-index` already has on `master`.
