@@ -1958,7 +1958,7 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     // MARK: - First Run replay
 
-    /// Show on a First Run Guides row opens that page's guide with page dots, Next, Skip and
+    /// Show on a First Run Guides row opens that page's guide with page dots, Next and
     /// Close; Next moves to a second page with Back; Done on the last page closes it.
     @MainActor
     func testFirstRunReplayFromSettings() throws {
@@ -1988,12 +1988,12 @@ final class UKSettingsJourneyTests: XCTestCase {
         let dots = element(app, "fst.first-run.dots")
         XCTAssertTrue(dots.exists)
         XCTAssertTrue((dots.value as? String ?? "").hasPrefix("1 of "), "Dots read the first page")
-        XCTAssertTrue(app.buttons["fst.first-run.skip"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
         XCTAssertFalse(app.buttons["fst.first-run.back"].exists)
         next.tap()
         XCTAssertTrue(app.buttons["fst.first-run.back"].waitForExistence(timeout: 10))
         SongsUITestSupport.record(app, name: "first-run-replay-second-page")
-        app.buttons["fst.first-run.skip"].tap()
+        app.buttons["fst.first-run.close"].tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: next)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
     }

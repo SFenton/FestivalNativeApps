@@ -13,20 +13,19 @@ import FestivalDesign
 /// Filter sheets, a real system tab bar, Player History's sort sheet, Suggestions' filter
 /// sheet, the Profile Select Player button, View All, the Song Details Item Shop button and
 /// paths. It also ported the web's motion: rows cascade in, the title and description fade
-/// up after them, the Suggestions infinite scroll glides behind 36 pt edge fades, and Skip
-/// became a borderless accent-tinted button. The #401/#402 checks cover the song and rotating
+/// up after them and the Suggestions infinite scroll glides behind 36 pt edge fades.
+/// The #401/#402 checks cover the song and rotating
 /// demos; these hosted checks pin the rest on the shared SwiftUI every Apple platform runs:
 /// - every catalogue demo exposes nothing to VoiceOver, real buttons and toggles included
 ///   (HIG VoiceOver: "Exclude purely decorative images that convey no useful or actionable
 ///   information");
 /// - in the carousel, a slide whose demo holds a real control still reads as one text element
-///   named by its title and description, before the page dots, Next and Skip;
+///   named by its title and description, before the page dots and Next;
 /// - system or in-app Reduce Motion shows the entrance at rest and holds the glide still
 ///   (HIG Accessibility: "When Reduce Motion is on, reduce automatic and repetitive
 ///   animation"; load-transition R6);
 /// - Reduce Transparency, Less Transparency, Increase Contrast and More Contrast make the
 ///   glide's fades hard edges (scroll-edge R7);
-/// - Skip's accent text keeps WCAG AA 4.5:1 on the sheet (HIG Accessibility contrast table).
 @MainActor
 @Suite(.serialized)
 struct FirstRunNativeDemosAccessibilityTests {
@@ -180,7 +179,7 @@ struct FirstRunNativeDemosAccessibilityTests {
 
     /// In the carousel, each slide whose demo embeds a real control is one static-text element
     /// named by its title and description (the combined slide absorbs no button, toggle or tab
-    /// from its demo), it reads before the page dots, Next and Skip, and nothing else in the
+    /// from its demo), it reads before the page dots and Next, and nothing else in the
     /// sheet is reachable.
     @Test(arguments: realControlSlides)
     func realControlSlideReadsAsTextBeforeTheActions(_ entry: CatalogueSlide) async throws {
@@ -190,7 +189,7 @@ struct FirstRunNativeDemosAccessibilityTests {
         let slide = try Self.slide(entry.page, entry.id)
         let (host, window, _) = try Self.hostCarousel(entry.page, first: slide, session: session, storage: storage)
         defer { window.orderOut(nil) }
-        try await nativeHostedSettle(host, untilText: [slide.title, "Page", "Next", "Skip"])
+        try await nativeHostedSettle(host, untilText: [slide.title, "Page", "Next"])
         try await Task.sleep(for: .seconds(Self.entranceSeconds(entry.id)))
 
         let reached = FirstRunDemoRotationAccessibilityTests.reachable(host)
@@ -201,10 +200,10 @@ struct FirstRunNativeDemosAccessibilityTests {
         #expect(element.role == "AXStaticText", "\(entry.id) slide reads as text, not a control: \(element)")
         let actions = (reached[slideIndex].object.value(forKey: "accessibilityCustomActions") as? [Any]) ?? []
         #expect(actions.isEmpty, "\(entry.id) slide carries its demo's actions: \(actions)")
-        let order = ["#fst.first-run.dots", "#fst.first-run.next", "#fst.first-run.skip"].map { names.firstIndex(of: $0) }
-        #expect(order.allSatisfy { $0 != nil }, "\(entry.id): dots, Next and Skip reachable in \(names)")
+        let order = ["#fst.first-run.dots", "#fst.first-run.next"].map { names.firstIndex(of: $0) }
+        #expect(order.allSatisfy { $0 != nil }, "\(entry.id): dots and Next reachable in \(names)")
         let indices = order.compactMap { $0 }
-        #expect([slideIndex] + indices == ([slideIndex] + indices).sorted(), "\(entry.id): slide, dots, Next, Skip: \(names)")
+        #expect([slideIndex] + indices == ([slideIndex] + indices).sorted(), "\(entry.id): slide, dots, Next: \(names)")
         let extra = reached.indices.filter { index in
             let node = reached[index].node
             // The macOS carousel's unnamed page containers (tab group, page hosting view).
@@ -383,35 +382,5 @@ struct FirstRunNativeDemosAccessibilityTests {
         }
     }
 
-    // MARK: - Skip contrast
-
-    /// WCAG relative luminance of an sRGB colour.
-    static func luminance(_ color: Color) throws -> Double {
-        let rgb = try #require(NSColor(color).usingColorSpace(.sRGB), "sRGB \(color)")
-        func channel(_ value: CGFloat) -> Double {
-            let c = Double(value)
-            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * channel(rgb.redComponent) + 0.7152 * channel(rgb.greenComponent)
-            + 0.0722 * channel(rgb.blueComponent)
-    }
-
-    /// WCAG contrast ratio of two colours.
-    static func contrast(_ a: Color, _ b: Color) throws -> Double {
-        let (la, lb) = (try luminance(a), try luminance(b))
-        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-
-    /// Skip is regular 17 pt body text in ``AccentText/blue`` since #380. On the guide's opaque
-    /// sheet (``BrandTokens/cardBackground``, used under Reduce Transparency, Less Transparency
-    /// and More Contrast) and on the darkest app background it keeps WCAG AA 4.5:1 for text up
-    /// to 17 pt (HIG Accessibility contrast table), unlike the brand fill blue it replaced as
-    /// a text colour.
-    @Test func skipAccentTextKeepsAAContrastOnTheSheet() throws {
-        for background in [BrandTokens.cardBackground, BrandTokens.appBackground] {
-            let ratio = try Self.contrast(AccentText.blue, background)
-            #expect(ratio >= 4.5, "Skip text contrast \(ratio):1 on \(background)")
-        }
-    }
 }
 #endif

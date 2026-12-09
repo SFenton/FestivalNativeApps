@@ -192,16 +192,16 @@ struct FirstRunDemoSongsAccessibilityTests {
             size: size
         )
         let window = nativeHostedWindow(host, size: size)
-        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next", "Skip"])
+        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next"])
         let entrance = FirstRunMotion.textDelays(slideId: slides[0].id).description + FirstRunDemoTiming.fadeSeconds + 0.3
         try await Task.sleep(for: .seconds(entrance))
-        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next", "Skip"])
+        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next"])
         return (host, window, slides)
     }
 
     /// The slide is one element named by its title and description only; the song demo
     /// adds no words to it and nothing else in the sheet reads a placeholder or a song.
-    /// The slide reads before the page dots, then Next, then Skip, and both actions keep
+    /// The slide reads before the page dots and Next, and the action keeps
     /// full-size targets (``assertTargets(in:)``).
     @Test func carouselReadsTheSlideNotItsSongsThenTheActions() async throws {
         let session = try await Self.liveSession()
@@ -218,7 +218,7 @@ struct FirstRunDemoSongsAccessibilityTests {
     }
 
     /// At the largest accessibility text size the slide keeps its whole name, still reads
-    /// before the actions, and Next and Skip stay on screen with full-size targets. The slide
+    /// before the action, and Next stays on screen with a full-size target. The slide
     /// scrolls (compact demo in a `ScrollView`) instead of cutting its description off under
     /// the dots, as it did before #401 ("Tap a song to see" on iPhone; HIG Typography: "Keep
     /// text truncation to a minimum as font size increases").
@@ -238,16 +238,15 @@ struct FirstRunDemoSongsAccessibilityTests {
         try Self.assertTargets(in: host)
     }
 
-    /// Next and Skip are on screen, span the sheet's width and meet the platform's control
-    /// size: Skip's row is at least 44 pt (``FirstRunControls/minimumHeight``) everywhere;
-    /// Next is the system large button, at least 28 pt on the Mac (HIG Accessibility, macOS
+    /// Next is on screen, spans the sheet's width and meets the platform's control size:
+    /// at least 28 pt on the Mac (HIG Accessibility, macOS
     /// default) and checked at 44 pt on iPhone by
     /// `FirstRunJourneyTests.testSongDemoSlideAccessibleAtLargestText`.
     ///
     /// - Parameter host: The hosted carousel.
     /// - Throws: A missing control.
     static func assertTargets(in host: NSView) throws {
-        let minimum: [String: CGFloat] = ["fst.first-run.next": 28, "fst.first-run.skip": 44]
+        let minimum: [String: CGFloat] = ["fst.first-run.next": 28]
         for (id, height) in minimum {
             let frame = try #require(nativeHostedAccessibilityFrame(id, in: host), "\(id) frame")
             #expect(frame.height >= height - 0.5, "\(id) is at least \(height) pt tall: \(frame)")
@@ -274,8 +273,7 @@ struct FirstRunDemoSongsAccessibilityTests {
 
         let dots = try #require(order.firstIndex { $0.identifier == "fst.first-run.dots" }, "dots in\n\(dump)")
         let next = try #require(order.firstIndex { $0.identifier == "fst.first-run.next" }, "Next in\n\(dump)")
-        let skip = try #require(order.firstIndex { $0.identifier == "fst.first-run.skip" }, "Skip in\n\(dump)")
-        #expect(slideIndex < dots && dots < next && next < skip, "slide, dots, Next, Skip: \([slideIndex, dots, next, skip])")
+        #expect(slideIndex < dots && dots < next, "slide, dots, Next: \([slideIndex, dots, next])")
         #expect(order[dots].spokenName == "Page", "\(order[dots])")
     }
 }

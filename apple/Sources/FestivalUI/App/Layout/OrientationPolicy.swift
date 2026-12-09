@@ -52,15 +52,29 @@ public struct SupportedOrientations: OptionSet, Sendable, Hashable {
 /// `onHingeChange`, never by product name) additionally rotates on its outer display;
 /// its inner display ignores supported orientations anyway (Apple tech talk T461).
 enum OrientationPolicy {
+    /// Launch-environment value enabling all iPhone orientations for modal Debug evidence.
+    static let debugOrientationsEnvironment = "FST_DEBUG_ORIENTATIONS"
+
+    /// Parses the Debug orientation override.
+    ///
+    /// - Parameter environment: Process environment.
+    /// - Returns: True only for the exact launch value `all`.
+    static func debugAll(in environment: [String: String]) -> Bool {
+        environment[debugOrientationsEnvironment] == "all"
+    }
+
     /// Resolve the supported orientations.
     ///
     /// - Parameters:
     ///   - declared: The Info.plist declaration for this idiom; empty when missing.
     ///   - hasHinge: A hinge has been observed on this device.
-    /// - Returns: Every orientation on a hinged device, otherwise the declaration
-    ///   (portrait when nothing is declared).
-    static func supported(declared: SupportedOrientations, hasHinge: Bool) -> SupportedOrientations {
-        if hasHinge { return .all }
+    ///   - debugAll: Debug-only opt-in that enables all orientations for a launch.
+    /// - Returns: Every orientation on a hinged device or a debug override,
+    ///   otherwise the declaration (portrait when nothing is declared).
+    static func supported(
+        declared: SupportedOrientations, hasHinge: Bool, debugAll: Bool = false
+    ) -> SupportedOrientations {
+        if debugAll || hasHinge { return .all }
         return declared.isEmpty ? .portrait : declared
     }
 
@@ -155,8 +169,13 @@ public enum FestivalOrientationSupport {
         let declared = OrientationPolicy.declared(
             in: Bundle.main.infoDictionary ?? [:], isPad: idiom == .pad
         )
+        #if DEBUG
+        let debugAll = OrientationPolicy.debugAll(in: ProcessInfo.processInfo.environment)
+        #else
+        let debugAll = false
+        #endif
         return OrientationPolicy.supported(
-            declared: declared, hasHinge: HingePresence.shared.hasHinge
+            declared: declared, hasHinge: HingePresence.shared.hasHinge, debugAll: debugAll
         ).interfaceOrientationMask
     }
 }
