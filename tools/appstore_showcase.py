@@ -961,6 +961,106 @@ class Showcase:
         entry = self._entry_for(instrument, "totalscore", self.player_rank(instrument, "totalscore"))
         return {**entry, "instrument": instrument, "totalRankedAccounts": self.ranking_total(instrument)}
 
+    def combo_rank(self, instruments: list[str], metric: str) -> int:
+        """Return the player's combo-board rank: the rounded mean of their instrument ranks.
+
+        Args:
+            instruments: The combo's instrument keys.
+            metric: One of ``RANK_METRICS``.
+
+        Returns:
+            The 1-based rank.
+        """
+        return max(1, round(sum(self.player_rank(i, metric) for i in instruments) / len(instruments)))
+
+    def combo_total(self, instruments: list[str]) -> int:
+        """Return a combo board's ranked-account count (half the smallest instrument board).
+
+        Args:
+            instruments: The combo's instrument keys.
+
+        Returns:
+            Total ranked accounts.
+        """
+        return min(self.ranking_total(i) for i in instruments) // 2
+
+    def _combo_entry(self, combo: str, instruments: list[str], metric: str, rank: int) -> dict:
+        """Build one ``ComboRankingEntry`` row, scaled from the player's combined values.
+
+        Args:
+            combo: Lowercase hex combo id.
+            instruments: The combo's instrument keys.
+            metric: Ranking metric the board is read for.
+            rank: 1-based rank under that metric.
+
+        Returns:
+            A wire ``ComboRankingEntry`` object.
+        """
+        stats = [self.player_stats(i) for i in instruments]
+        played = sum(s["played"] for s in stats)
+        charted = sum(self.charted_counts[i] for i in instruments)
+        fc, total = sum(s["fc"] for s in stats), sum(s["total"] for s in stats)
+        max_percent = sum(s["max_percent"] * s["played"] for s in stats) / max(played, 1)
+        mine, accounts = self.combo_rank(instruments, metric), self.combo_total(instruments)
+        is_player = rank == mine
+        if not is_player:
+            ratio = (mine + 10) / (rank + 10)
+            played = max(6, min(charted, round(played * ratio ** 0.15)))
+            fc = min(played, round(played * fc / max(sum(s["played"] for s in stats), 1) * ratio ** 0.12))
+            total = round(total * ratio ** 0.9)
+            max_percent = min(0.9995, max_percent * ratio ** 0.05)
+        offset = int(_rng("combo-name-offset", combo, metric).random() * len(FAN_NAMES))
+        return {
+            "rank": rank,
+            "accountId": PLAYER_ID if is_player else f"showcase-{metric}-{combo}-{rank}",
+            "displayName": PLAYER_NAME if is_player else fan_name(offset + rank - 1),
+            "adjustedRating": round(rank / accounts, 6),
+            "weightedRating": round(min(1.0, rank / accounts * 1.1), 6),
+            "fcRate": round(fc / max(played, 1), 4), "totalScore": int(total),
+            "maxScorePercent": round(max_percent, 4), "songsPlayed": played,
+            "totalChartedSongs": charted, "fullComboCount": fc,
+            "computedAt": f"{self.as_of.isoformat()}T06:00:00Z",
+        }
+
+    def combo_rankings_page(self, combo: str, metric: str, page: int, size: int) -> dict | None:
+        """Build ``GET /api/rankings/combo?combo=&rankBy=&page=&pageSize=``.
+
+        Args:
+            combo: Lowercase hex combo id (already validated as within-group).
+            metric: Ranking metric.
+            page: 1-based page.
+            size: Page size.
+
+        Returns:
+            The combo page body, or None when the player is unranked on a combo instrument.
+        """
+        instruments = self.scope_instruments(combo)
+        if not instruments or any(not self.player_stats(i)["played"] for i in instruments):
+            return None
+        accounts = self.combo_total(instruments)
+        start = (page - 1) * size
+        ranks = range(start + 1, min(start + size, accounts) + 1)
+        return {
+            "comboId": combo, "rankBy": metric, "page": page, "pageSize": size, "totalAccounts": accounts,
+            "entries": [self._combo_entry(combo, instruments, metric, r) for r in ranks],
+        }
+
+    def player_combo_ranking(self, combo: str, metric: str) -> dict | None:
+        """Build ``GET /api/rankings/combo/{accountId}?combo=&rankBy=`` for the selected player.
+
+        Args:
+            combo: Lowercase hex combo id.
+            metric: Ranking metric.
+
+        Returns:
+            The player's flat combo row, or None when unranked.
+        """
+        instruments = self.scope_instruments(combo)
+        if not instruments or any(not self.player_stats(i)["played"] for i in instruments):
+            return None
+        entry = self._combo_entry(combo, instruments, metric, self.combo_rank(instruments, metric))
+        return {**entry, "comboId": combo, "rankBy": metric, "totalAccounts": self.combo_total(instruments)}
+
     def rank_history(self, instrument: str, days: int) -> dict:
         """Build ``GET /api/rankings/{instrument}/{accountId}/history`` with an improving trend.
 
@@ -1331,6 +1431,9 @@ ROUTES = {
         rf"^/api/player/({ACCOUNT_ID})/leaderboard-rivals/({SCOPE})/({ACCOUNT_ID})$"),
     "lb_rivals_list": re.compile(rf"^/api/player/({ACCOUNT_ID})/leaderboard-rivals/({SCOPE})$"),
     "band_rankings": re.compile(r"^/api/rankings/bands/([A-Za-z_]+)$"),
+    # Before the instrument routes, whose instrument segment would match "combo".
+    "combo_rankings": re.compile(r"^/api/rankings/combo$"),
+    "player_combo_ranking": re.compile(rf"^/api/rankings/combo/({ACCOUNT_ID})$"),
     "rank_history": re.compile(rf"^/api/rankings/([A-Za-z_]+)/({ACCOUNT_ID})/history$"),
     "player_ranking": re.compile(rf"^/api/rankings/([A-Za-z_]+)/({ACCOUNT_ID})$"),
     "rankings": re.compile(r"^/api/rankings/([A-Za-z_]+)$"),
@@ -1558,6 +1661,42 @@ class ShowcaseHandler(mock_service.FixtureHandler):
         elif self._pin_ok():
             self._reply(self.overlay.rankings_page(instrument, rank_by, page, size))
 
+    def _combo_query(self, query: dict, allowed: set[str]) -> tuple[str, str] | None:
+        """Validate a combo board query like the service (400 malformed, 404 cross-group).
+
+        Args:
+            query: Parsed query string.
+            allowed: Accepted parameter names.
+
+        Returns:
+            The lowercase combo id and metric, or None after an error response was sent.
+        """
+        combo, rank_by = query.get("combo", [""]), query.get("rankBy", ["totalscore"])
+        if set(query) - allowed or len(combo) != 1 or len(rank_by) != 1 or rank_by[0] not in RANK_METRICS:
+            self._json(400, {"status": "invalid_combo_query"})
+            return None
+        status = mock_service._combo_id_status(combo[0].lower())
+        if status is not None:
+            self._json(status, {"status": "invalid_combo" if status == 400 else "unsupported_combo"})
+            return None
+        return combo[0].lower(), rank_by[0]
+
+    def _get_combo_rankings(self, query: dict) -> None:
+        """Serve one combo rankings page."""
+        parsed = self._combo_query(query, {"combo", "rankBy", "page", "pageSize"})
+        if parsed is None:
+            return
+        page, size = self._int(query, "page", 1, 1, 100_000), self._int(query, "pageSize", 10, 1, 200)
+        if page is not None and size is not None and self._pin_ok():
+            self._reply(self.overlay.combo_rankings_page(*parsed, page, size), missing="unsupported_combo")
+
+    def _get_player_combo_ranking(self, query: dict, account_id: str) -> None:
+        """Serve the selected player's combo row (404 when unranked)."""
+        parsed = self._combo_query(query, {"combo", "rankBy"})
+        if parsed is not None and self._pin_ok():
+            body = self.overlay.player_combo_ranking(*parsed) if account_id == PLAYER_ID else None
+            self._reply(body, missing="account_not_ranked")
+
     def _get_player_ranking(self, query: dict, instrument: str, account_id: str) -> None:
         """Serve the selected player's ranking entry (404 when unranked)."""
         if instrument not in mock_service.INSTRUMENTS:
@@ -1659,32 +1798,69 @@ SHOTS = (
         "waitFor:fst.player.overview", "tap:fst.quick-links.open",
         "tap:fst.quick-links.item.global", "wait:{wait}",
     )),
-    # Drag (momentum-free) so the Bass header sits under the collapsed nav bar
-    # (Overview button and Lead card off-screen); load first so layout is final.
-    Shot("04-compete", "compete", steps=(
-        "waitFor:fst.compete.leaderboard-card.Solo_Guitar", "wait:{wait}",
-        "drag:0.5,0.8,0.5,0.26", "wait:2",
-    )),
-    Shot("05-rivals", "compete", "rivals"),
+    # Tap-only: the hub opens on the Lead + Bass + Drums + Tap Vocals combo board,
+    # then the four tap boards (no Pro combo, Pro or Karaoke cards).
+    Shot("04-compete", "compete", launch_args=TAP_ONLY_ARGS),
+    # Tap-only: a visible Karaoke list (the player has none) empties Common Rivals and,
+    # spanning groups, drops the combo card, leaving Song Rivals empty.
+    Shot("05-rivals", "compete", "rivals", launch_args=TAP_ONLY_ARGS),
 )
 
 
-def shot_commands(port: int, out_dir: Path, device: str, wait: float) -> list[list[str]]:
+@dataclass(frozen=True)
+class ShootProfile:
+    """One App Store device class to capture.
+
+    Attributes:
+        device: Default ``ios_sim.py`` device alias.
+        app: ``ios_sim.py --app`` product, when not the iPhone default.
+        pose: iPhone Duo pose set through Device Hub before each page.
+        panel: Duo panel (``outer``/``inner``) captured; ``None`` for one-display devices.
+        size: Expected screenshot size in pixels (width, height).
+    """
+
+    device: str
+    app: str | None = None
+    pose: str | None = None
+    panel: str | None = None
+    size: tuple[int, int] = (1320, 2868)
+
+
+#: App Store device classes. Pass the 13-inch iPad's UDID with ``--device`` for ``ipad``:
+#: the ``ipad`` alias is the 11-inch lane simulator (2420x1668 is not an App Store size).
+SHOOT_PROFILES = {
+    "iphone": ShootProfile("promax"),
+    "ipad": ShootProfile("ipad", app="ipad", size=(2064, 2752)),
+    "duo-folded": ShootProfile("duo", pose="folded", panel="outer", size=(1398, 2034)),
+    "duo-unfolded": ShootProfile("duo", pose="unfolded", panel="inner", size=(2853, 2007)),
+}
+
+
+def shot_commands(port: int, out_dir: Path, device: str | None, wait: float,
+                  profile: str = "iphone") -> list[list[str]]:
     """Build one ``ios_sim.py`` argv per App Store page.
 
     Pages without steps use ``shot`` (``simctl`` launch and framebuffer capture);
-    pages with steps use ``drive`` and end with a driver ``shot:`` step.
+    pages with steps use ``drive`` and end with a driver ``shot:`` step, or a
+    ``host:capture`` of the profile's panel on iPhone Duo.
 
     Args:
         port: Loopback port of the running showcase server.
         out_dir: Directory receiving ``<stem>.png`` files.
-        device: ``ios_sim.py`` device alias or UDID (``promax`` = 6.9-inch).
+        device: ``ios_sim.py`` device alias or UDID; ``None`` uses the profile's.
         wait: Seconds to let each page load before capturing.
+        profile: ``SHOOT_PROFILES`` key.
 
     Returns:
         Argument vectors, in ``SHOTS`` order.
     """
+    spec = SHOOT_PROFILES[profile]
     tool = str(Path(__file__).resolve().parent / "ios_sim.py")
+    target = ["--device", device or spec.device]
+    if spec.app:
+        target += ["--app", spec.app]
+    if spec.pose:
+        target += ["--pose", spec.pose, "--set-pose"]
     env = ["--env", f"FST_API_BASE_URL=http://127.0.0.1:{port}",
            "--env", f"FST_DEBUG_PROFILE={PLAYER_ID}:{PLAYER_NAME}"]
     commands = []
@@ -1692,40 +1868,71 @@ def shot_commands(port: int, out_dir: Path, device: str, wait: float) -> list[li
         out = str(out_dir / f"{shot.stem}.png")
         route = ["--route", shot.route] if shot.route else []
         page_env = [arg for pair in shot.env for arg in ("--env", pair)]
+        launch_args = [f"--launch-arg={arg}" for arg in shot.launch_args]
         if shot.steps:
-            steps = [step.format(wait=wait) for step in shot.steps] + [f"shot:{out}"]
-            argv = [sys.executable, tool, "drive", "--device", device, "--tab", shot.tab, *route,
-                    "--clean-status-bar", "--animate", *env, *page_env, "--steps", "; ".join(steps)]
+            capture = f"host:capture {spec.panel} {out}" if spec.panel else f"shot:{out}"
+            steps = [step.format(wait=wait) for step in shot.steps] + [capture]
+            argv = [sys.executable, tool, "drive", *target, "--tab", shot.tab, *route,
+                    "--clean-status-bar", "--animate", *env, *page_env, *launch_args,
+                    "--steps", "; ".join(steps)]
         else:
-            argv = [sys.executable, tool, "shot", "--device", device, "--tab", shot.tab, *route,
-                    "--wait", str(wait), "--clean-status-bar", *env, *page_env, "--out", out]
-            argv += [f"--launch-arg={arg}" for arg in shot.launch_args]
+            argv = [sys.executable, tool, "shot", *target, "--tab", shot.tab, *route,
+                    "--wait", str(wait), "--clean-status-bar", *env, *page_env, "--out", out, *launch_args]
+            if spec.panel:
+                argv += ["--display", spec.panel]
         commands.append(argv)
     return commands
 
 
-def shoot(catalogue: dict, out_dir: Path, device: str, wait: float, run=subprocess.run) -> int:
+def png_size(path: Path) -> tuple[int, int] | None:
+    """Read a PNG's pixel size from its IHDR chunk.
+
+    Args:
+        path: File to read.
+
+    Returns:
+        (width, height), or ``None`` when the file is missing or not a PNG.
+    """
+    try:
+        header = path.read_bytes()[:24]
+    except OSError:
+        return None
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+
+
+def shoot(catalogue: dict, out_dir: Path, device: str | None, wait: float, run=subprocess.run,
+          profile: str = "iphone") -> int:
     """Serve the overlay on a free loopback port and capture every ``SHOTS`` page.
 
     Args:
         catalogue: Public catalogue envelope.
         out_dir: Output directory (created if missing).
-        device: ``ios_sim.py`` device alias or UDID.
+        device: ``ios_sim.py`` device alias or UDID; ``None`` uses the profile's.
         wait: Per-page load wait in seconds.
         run: Subprocess runner (injected by tests).
+        profile: ``SHOOT_PROFILES`` key.
 
     Returns:
-        0 when every capture succeeded, else the first failing exit code.
+        0 when every capture succeeded, the first failing exit code, or 2 when a
+        capture is not the profile's App Store size (either orientation).
     """
     out_dir.mkdir(parents=True, exist_ok=True)
+    expected = SHOOT_PROFILES[profile].size
     server = build_server(catalogue, 0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        for argv in shot_commands(server.server_port, out_dir, device, wait):
+        for shot, argv in zip(SHOTS, shot_commands(server.server_port, out_dir, device, wait, profile)):
             code = run(argv).returncode
             if code:
                 return code
+            size = png_size(out_dir / f"{shot.stem}.png")
+            if size is not None and size not in (expected, expected[::-1]):
+                print(f"{shot.stem}.png is {size[0]}x{size[1]}, not the {profile} App Store size "
+                      f"{expected[0]}x{expected[1]}", file=sys.stderr)
+                return 2
     finally:
         server.shutdown()
         server.server_close()
@@ -1903,7 +2110,9 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check", help="build the overlay and print a JSON summary")
     shoot_cmd = sub.add_parser("shoot", help="capture the App Store pages via ios_sim.py (macOS)")
     shoot_cmd.add_argument("--out-dir", required=True)
-    shoot_cmd.add_argument("--device", default="promax", help="ios_sim.py alias; promax is the 6.9-inch size")
+    shoot_cmd.add_argument("--profile", choices=sorted(SHOOT_PROFILES), default="iphone",
+                           help="App Store device class (iphone = 6.9-inch; ipad needs a 13-inch --device)")
+    shoot_cmd.add_argument("--device", help="ios_sim.py alias or UDID (default: the profile's)")
     shoot_cmd.add_argument("--wait", type=float, default=12.0)
     shoot_win = sub.add_parser("shoot-windows", help="capture the Store pages via tools/windows (sfenton-music)")
     shoot_win.add_argument("--out-dir", required=True)
@@ -1921,7 +2130,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         return 0 if summary["ok"] else 1
     if args.command == "shoot":
-        return shoot(load_catalogue(args.catalogue), Path(args.out_dir).expanduser(), args.device, args.wait)
+        return shoot(load_catalogue(args.catalogue), Path(args.out_dir).expanduser(), args.device, args.wait,
+                     profile=args.profile)
     if args.command == "shoot-windows":
         return shoot_windows(load_catalogue(args.catalogue), Path(args.out_dir).expanduser(), args.wait)
     if not 0 <= args.port <= 65535:

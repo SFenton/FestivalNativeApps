@@ -297,6 +297,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.get("/api/unknown")[0], 404)
         self.assertEqual(self.get("/api/publication")[0], 200)
 
+    def test_combo_rankings(self) -> None:
+        """The tap combo board ranks StageDiver; malformed and cross-group combos are refused."""
+        status, board, _ = self.get("/api/rankings/combo?combo=0f&rankBy=totalscore&page=1&pageSize=5")
+        self.assertEqual(status, 200)
+        mine = [e for e in board["entries"] if e["accountId"] == showcase.PLAYER_ID]
+        self.assertEqual(mine[0]["rank"], 4)
+        status, own, _ = self.get(f"/api/rankings/combo/{showcase.PLAYER_ID}?combo=0f")
+        self.assertEqual((status, own["rank"]), (200, 4))
+        self.assertEqual(self.get("/api/rankings/combo/someone-else?combo=0f")[0], 404)
+        self.assertEqual(self.get("/api/rankings/combo?combo=11")[0], 404)
+        self.assertEqual(self.get("/api/rankings/combo?combo=01")[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -348,8 +360,7 @@ class ShootTests(unittest.TestCase):
         self.assertEqual(set(hidden.values()), {"<false/>"})
         self.assertEqual(set(hidden), {f"-fst.settings.show{n}" for n in
                                        ("ProLead", "ProBass", "Karaoke", "ProCymbals", "ProDrums")})
-        for stem in ("02-suggestions", "05-rivals"):
-            self.assertFalse(any(a.startswith("--launch-arg") for a in commands[stem]), stem)
+        self.assertFalse(any(a.startswith("--launch-arg") for a in commands["02-suggestions"]))
 
     def test_statistics_scrolls_past_profile_card_before_capture(self) -> None:
         """Statistics is driven to the Global Statistics quick link, then captured last."""
@@ -361,15 +372,59 @@ class ShootTests(unittest.TestCase):
         self.assertEqual(steps, ["waitFor:fst.player.overview", "tap:fst.quick-links.open",
                                  "tap:fst.quick-links.item.global", "wait:7.0", "shot:/o/03-statistics.png"])
 
-    def test_compete_drags_past_overview_button_after_loading(self) -> None:
-        """Compete waits for the first leaderboard card, then drags to the Bass header before capturing."""
+    def test_compete_and_rivals_are_tap_only_shots(self) -> None:
+        """Compete and Rivals hide Pro/Karaoke so the tap combo board and Song Rivals fill."""
         from pathlib import Path
 
-        argv = showcase.shot_commands(1, Path("/o"), "promax", 7.0)[3]
-        self.assertEqual(argv[2], "drive")
-        steps = [s.strip() for s in argv[argv.index("--steps") + 1].split(";")]
-        self.assertEqual(steps, ["waitFor:fst.compete.leaderboard-card.Solo_Guitar", "wait:7.0",
-                                 "drag:0.5,0.8,0.5,0.26", "wait:2", "shot:/o/04-compete.png"])
+        for index in (3, 4):
+            argv = showcase.shot_commands(1, Path("/o"), "promax", 7.0)[index]
+            self.assertEqual(argv[2], "shot")
+            launch = [a.split("=", 1)[1] for a in argv if a.startswith("--launch-arg=")]
+            self.assertEqual(tuple(launch), showcase.TAP_ONLY_ARGS)
+
+    def test_profiles_target_app_pose_and_panel(self) -> None:
+        """iPad runs the iPad product; Duo sets its pose and captures the profile's panel."""
+        from pathlib import Path
+
+        ipad = showcase.shot_commands(1, Path("/o"), "ADAF", 7.0, profile="ipad")
+        self.assertTrue(all(a[a.index("--device") + 1] == "ADAF" and a[a.index("--app") + 1] == "ipad"
+                            for a in ipad))
+        self.assertTrue(ipad[2][ipad[2].index("--steps") + 1].endswith("shot:/o/03-statistics.png"))
+        duo = showcase.shot_commands(1, Path("/o"), None, 7.0, profile="duo-unfolded")
+        for argv in duo:
+            self.assertEqual(argv[argv.index("--device") + 1], "duo")
+            self.assertEqual(argv[argv.index("--pose") + 1], "unfolded")
+            self.assertIn("--set-pose", argv)
+        self.assertEqual(duo[0][duo[0].index("--display") + 1], "inner")
+        self.assertTrue(duo[2][duo[2].index("--steps") + 1].endswith("host:capture inner /o/03-statistics.png"))
+        self.assertEqual(showcase.shot_commands(1, Path("/o"), None, 7.0)[0][4], "promax")
+
+    def test_shoot_rejects_a_capture_of_the_wrong_size(self) -> None:
+        """An 11-inch iPad capture (2420x1668) fails the ipad profile's size check."""
+        import struct
+        import zlib
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        def png(width: int, height: int) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + struct.pack(
+                ">I", zlib.crc32(b"IHDR" + ihdr))
+
+        def run_writing(size: tuple[int, int]):
+            def fake_run(argv: list[str]) -> SimpleNamespace:
+                out = argv[argv.index("--out") + 1] if argv[2] == "shot" else \
+                    argv[argv.index("--steps") + 1].rsplit("shot:", 1)[1]
+                Path(out).write_bytes(png(*size))
+                return SimpleNamespace(returncode=0)
+            return fake_run
+
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(showcase.shoot(synthetic_catalogue(), Path(tmp), "x", 1.0,
+                                            run=run_writing((1668, 2420)), profile="ipad"), 2)
+            self.assertEqual(showcase.shoot(synthetic_catalogue(), Path(tmp), "x", 1.0,
+                                            run=run_writing((2752, 2064)), profile="ipad"), 0)
 
     def test_shoot_stops_on_first_failure(self) -> None:
         """A failing capture returns its exit code without running later pages."""

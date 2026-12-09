@@ -346,11 +346,14 @@ enum DriverStep {
 /// script builds this target once with `build-for-testing`, then repeatedly
 /// re-runs `testDrive` with `test-without-building` under the shared
 /// simulator lock. `FST_DRIVER_CONTENT_SIZE` (a `UIContentSizeCategory` raw
-/// value) launches the app at that Dynamic Type size.
+/// value) launches the app at that Dynamic Type size; `FST_DRIVER_LAUNCH_ARGS`
+/// (a JSON string array, from `drive --launch-arg`) is appended to the app's
+/// launch arguments, e.g. argument-domain settings defaults.
 final class DriverTests: XCTestCase {
     /// Environment keys the driver itself consumes rather than forwarding to the app.
     private static let controlKeys: Set<String> = [
         "FST_DRIVER_STEPS", "FST_DRIVER_STEPS_FILE", "FST_DRIVER_CONTENT_SIZE", "FST_DRIVER_HOST_DIR",
+        "FST_DRIVER_LAUNCH_ARGS",
     ]
 
     /// A step script was neither inline nor found at the given file path.
@@ -397,6 +400,13 @@ final class DriverTests: XCTestCase {
         // Dynamic Type size (a `UIContentSizeCategory` raw value) without touching device settings.
         if let contentSize = environment["FST_DRIVER_CONTENT_SIZE"], !contentSize.isEmpty {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
+        }
+        if let raw = environment["FST_DRIVER_LAUNCH_ARGS"], !raw.isEmpty {
+            guard let extra = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
+                XCTFail("FST_DRIVER_LAUNCH_ARGS is not a JSON string array: \(raw)")
+                return
+            }
+            app.launchArguments += extra
         }
         app.launch()
 

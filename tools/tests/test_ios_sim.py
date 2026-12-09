@@ -222,6 +222,19 @@ class UnitTestCommandTests(unittest.TestCase):
                 ios_sim.main(["unittest"])
 
 
+class CleanStatusBarTests(unittest.TestCase):
+    """Marketing status bars show 9:41 on a fixed date; iPads hide cellular."""
+
+    def test_ipad_hides_cellular_and_sets_marketing_date(self):
+        flags = ios_sim.clean_status_bar_flags("com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB")
+        self.assertEqual(flags[flags.index("--cellularMode") + 1], "notSupported")
+        self.assertTrue(flags[flags.index("--time") + 1].startswith("2024-01-09T09:41:00.000"))
+
+    def test_phone_keeps_cellular_bars(self):
+        flags = ios_sim.clean_status_bar_flags("com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max")
+        self.assertEqual(flags[flags.index("--cellularMode") + 1], "active")
+
+
 class HostDevicesTests(unittest.TestCase):
     """A host-local JSON file may remap aliases when the shared UDIDs are gone."""
 
