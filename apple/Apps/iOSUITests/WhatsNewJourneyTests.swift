@@ -9,7 +9,10 @@ import XCTest
 /// gate only), so the relaunch assertion exercises the actual persisted `{version, hash}`.
 final class WhatsNewJourneyTests: XCTestCase {
     private static let fixture = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:18791"
-    private static let releaseNote = "The first release of Festival Score Tracker for iPhone."
+    /// The first `ReleaseNotes` bullet, under the first heading, so it is on screen at launch.
+    private static let releaseNote = "Songs you haven't scored show song information without a repeated no-score line or intensity meter."
+    /// The note's last painted line at the 402 pt viewport (it wraps to three lines).
+    private static let releaseNoteEnd = "meter."
 
     @MainActor
     private func app(_ extra: [String: String]) -> XCUIApplication {
@@ -35,9 +38,8 @@ final class WhatsNewJourneyTests: XCTestCase {
         XCTAssertEqual(close.label, "Close")
         XCTAssertTrue(close.isHittable)
         XCTAssertFalse(app.buttons["fst.whats-new.dismiss"].exists)
-        XCTAssertTrue(app.staticTexts["Version 2610.01.01"].waitForExistence(timeout: FestivalApp.budget(10)))
         let note = app.staticTexts[Self.releaseNote]
-        XCTAssertTrue(note.exists)
+        XCTAssertTrue(note.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertGreaterThan(note.frame.height, 37, "The release note wraps before the vertical rail")
         XCTAssertLessThanOrEqual(note.frame.maxX, close.frame.minX - 20)
         assertPaintedReleaseNote(note, in: app)
@@ -55,8 +57,8 @@ final class WhatsNewJourneyTests: XCTestCase {
         first.launch()
         let dismiss = first.buttons["fst.whats-new.dismiss"]
         XCTAssertTrue(dismiss.waitForExistence(timeout: 20), "What's New did not present at launch")
-        // The checked-in WhatsNew.json placeholder; release builds regenerate it.
-        XCTAssertTrue(first.staticTexts["Version 2610.01.01"].exists)
+        // The hardcoded ReleaseNotes.
+        XCTAssertTrue(first.staticTexts[Self.releaseNote].waitForExistence(timeout: 10))
         SongsUITestSupport.record(first, name: "whats-new-launch")
         dismiss.tap()
         XCTAssertTrue(dismiss.waitForNonExistence(timeout: 10))
@@ -109,9 +111,9 @@ final class WhatsNewJourneyTests: XCTestCase {
         let note = app.staticTexts[Self.releaseNote]
         XCTAssertTrue(note.waitForExistence(timeout: FestivalApp.budget(15)))
         let width = app.windows.firstMatch.frame.width
-        try XCTSkipUnless(abs(width - 402) < 1, "Needs the 402 pt iPhone viewport where the note wraps to two lines")
+        try XCTSkipUnless(abs(width - 402) < 1, "Needs the 402 pt iPhone viewport where the note wraps")
         let frame = note.frame
-        XCTAssertGreaterThan(frame.height, 37, "Two subheadline lines keep their interline space")
+        XCTAssertGreaterThan(frame.height, 37, "Wrapped subheadline lines keep their interline space")
         assertPaintedReleaseNote(note, in: app)
 
         let dismiss = app.buttons["fst.whats-new.dismiss"]
@@ -123,13 +125,13 @@ final class WhatsNewJourneyTests: XCTestCase {
         XCTAssertTrue(dismiss.waitForNonExistence(timeout: FestivalApp.budget(10)))
     }
 
-    /// Checks the painted two-line note, including the short phrase that moves as a unit.
+    /// Checks the painted wrapped note, including the short phrase that moves as a unit.
     @MainActor
     private func assertPaintedReleaseNote(_ note: XCUIElement, in app: XCUIApplication) {
         let frame = note.frame
         let lines = RecognizedText.lines(in: app.screenshot()).filter { frame.intersects($0.frame) }.map(\.text)
         XCTAssertTrue(RecognizedText.showsWhole(Self.releaseNote, in: lines.joined(separator: " ")))
-        XCTAssertTrue(RecognizedText.showsWhole("for iPhone.", in: lines.last), "Release note line break: \(lines)")
+        XCTAssertTrue(RecognizedText.showsWhole(Self.releaseNoteEnd, in: lines.last), "Release note line break: \(lines)")
     }
 
     /// Settings → Version → What's New "Show" replays the sheet; Close dismisses it.

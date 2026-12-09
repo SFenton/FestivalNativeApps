@@ -41,7 +41,7 @@ Consequences: never boot or drive a simulator outside a hold (a direct `simctl b
 
 Off on purpose, each checked against what the app uses:
 
-- `store` (push, StoreKit): the app has no entitlements and no push; Debug builds never call StoreKit (`AppDistributionResolver` answers `.development` or `FST_DEBUG_DISTRIBUTION`), and Release falls back after its timeout.
+- `store` (push, StoreKit): the app has no entitlements, no push and no StoreKit calls (What's New stopped detecting the install channel on 2026-12-07).
 - `widgets`, `siri`: no widget, Live Activity or App Intents target.
 - `web`, including `webbookmarksd`: Safari's Add to Home Screen and launching the web clip standalone both work without it (`pwa_ios.py install` and `launchIcon` on a loopback page, 2026-10-25), so the PWA lab needs nothing kept.
 - The rest (`search`, `icloud`, `pim`, `family`, `health`, `apps`, `messaging`, `connectivity`, `telemetry`, `other`): nothing in the app uses them. Share sheets keep `sharingd` and XCUITest launches keep `gamed`, which simslim never disables; networking (`NWPathMonitor`), accessibility settings, the keyboard, XCUITest's services and Vision text recognition in the test runner are core.

@@ -4,13 +4,12 @@ import XCTest
 // MARK: - What's New at AX5 (issue #80, backfilled by #434)
 
 /// The What's New cover at the largest accessibility text size (AX5) on iPhone and iPad, in
-/// portrait and landscape, with the grouped tester notes #80 added.
+/// portrait and landscape, with the category headings #80 added.
 ///
-/// The app loads `tools/windows/fixtures/whats-new-grouped.json` through the Debug hook
-/// `FST_DEBUG_WHATS_NEW_FILE` (the same document Windows' journeys load) on a development
-/// install, so the cover lists "Changes Since Release 2610.08.01" with six category headings,
-/// then two older versions. Each launch is measured twice, at the default size and at AX5:
-/// every heading and bullet must be read in page order (headings with the header trait), grow
+/// The cover lists the hardcoded `ReleaseNotes` (owner, 2026-12-07); ``readingOrder`` is a
+/// subset of them (eight category headings, each with one or two notes) that the order check
+/// filters for. Each launch is measured twice, at the default size and at AX5:
+/// every listed heading and bullet must be read in page order (headings with the header trait), grow
 /// by more than 1.35× (recognized line height), come wholly into view between the navigation
 /// bar and the Dismiss bar and read back untruncated from the capture; Close and Dismiss stay
 /// hittable, Dismiss's own title grows by more than 1.35× too, and Dismiss closes the cover. A
@@ -35,44 +34,33 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     private static let fixtureService = ProcessInfo.processInfo.environment["FST_WHATS_NEW_FIXTURE_URL"]
         ?? "http://127.0.0.1:8765"
 
-    /// The grouped changelog fixture, read by the app from the host file system.
-    private static var notesFile: String {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("tools/windows/fixtures/whats-new-grouped.json").path
-    }
-
     /// One line VoiceOver reads: its text and whether it is a heading.
     private struct Note: Equatable {
         let text: String
         let heading: Bool
     }
 
-    /// The tester list a development install reads, then the older versions, in order.
+    /// Headings and notes from `ReleaseNotes`, in the order the cover lists them. Long notes
+    /// are left out so one note still fits the list region at AX5 on iPhone.
     private static let readingOrder: [Note] = [
-        Note(text: "Changes Since Release 2610.08.01", heading: true),
         Note(text: "Songs", heading: true),
-        Note(text: "Fixture tester note one is new in this build.", heading: false),
-        Note(text: "Fixture tester note two shares the Songs heading.", heading: false),
+        Note(text: "Filters have pinned sections, value summaries, instrument icons and focused sub-pages.", heading: false),
+        Note(text: "Sort choices follow your profile and the charts available, with clear spoken labels.", heading: false),
         Note(text: "Song Details", heading: true),
-        Note(text: "Fixture tester note three follows Songs.", heading: false),
+        Note(text: "Paths keeps the song name visible on the inner iPhone Duo display.", heading: false),
+        Note(text: "The animated artwork returns after you leave a song for a profile.", heading: false),
         Note(text: "Rivals", heading: true),
-        Note(text: "Fixture tester note four follows Song Details.", heading: false),
+        Note(text: "Rivals cards no longer overlap after scrolling.", heading: false),
         Note(text: "Navigation", heading: true),
-        Note(text: "Fixture tester note five follows Rivals.", heading: false),
+        Note(text: "The navigation menu uses the system Close button.", heading: false),
+        Note(text: "Performance", heading: true),
+        Note(text: "Scrolling is smoother and long lists keep up better throughout the app.", heading: false),
         Note(text: "General", heading: true),
-        Note(text: "Fixture tester note six is the last category.", heading: false),
-        Note(text: "Other", heading: true),
-        Note(text: "Fixture tester note seven has no category and comes last.", heading: false),
-        Note(text: "Version 2610.08.01", heading: true),
-        Note(text: "Leaderboards", heading: true),
-        Note(text: "Fixture released note.", heading: false),
-        Note(text: "Other", heading: true),
-        Note(text: "Fixture released note without a category.", heading: false),
-        Note(text: "Version 2610.07.01", heading: true),
-        Note(text: "Fixture note from a document without groups.", heading: false),
+        Note(text: "Filters, sorts and Rank By choices are now remembered when you reopen the app.", heading: false),
     ]
+
+    /// A note only the cover shows, which finds its list.
+    private static let anchor = readingOrder[1].text
 
     override func tearDown() {
         XCUIDevice.shared.orientation = .portrait
@@ -93,47 +81,6 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     func testWhatsNewIsReadableAtAX5Landscape() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone, "iPhone runs portrait only")
         try assertReadableAtAX5(.landscapeLeft, name: "landscape")
-    }
-
-    /// Replaying What's New before launch detection finishes shows one named spinner, not release notes.
-    @MainActor
-    func testPendingInstallChannelShowsNamedIndicatorThenTesterNotes() {
-        continueAfterFailure = false
-        let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": Self.fixtureService,
-            "FST_UI_TEST_CLEAR_PROFILE": "1",
-            "FST_DEBUG_TAB": "settings",
-            "FST_DEBUG_ROUTE": "settingsTopic:version",
-            "FST_DEBUG_FIRST_RUN": "off",
-            "FST_DEBUG_STILL_BACKGROUND": "0",
-            "FST_DEBUG_WHATS_NEW": "off",
-            "FST_DEBUG_WHATS_NEW_FILE": Self.notesFile,
-            "FST_DEBUG_DISTRIBUTION": "delayed-testflight",
-        ])
-        app.launch()
-        let show = app.buttons["fst.settings.whats-new"]
-        ShellUITestSupport.openSettingsTopic("version", showing: show, in: app)
-        XCTAssertTrue(show.waitForExistence(timeout: FestivalApp.budget(8)), "Settings offers What's New replay")
-        show.tap()
-        let close = app.buttons["fst.whats-new.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(8)))
-        let indicators = app.activityIndicators.matching(identifier: "fst.whats-new.pending")
-        let pending = indicators.firstMatch
-        XCTAssertTrue(pending.waitForExistence(timeout: FestivalApp.budget(8)), app.debugDescription)
-        XCTAssertEqual(pending.label, "Getting notes for this install")
-        XCTAssertEqual(indicators.count, 1)
-        let tester = app.staticTexts[Self.readingOrder[0].text]
-        XCTAssertFalse(tester.exists)
-        XCTAssertFalse(app.staticTexts["Version 2610.08.01"].exists)
-        XCTAssertTrue(close.isHittable, "The sheet remains dismissible while the install channel is unknown")
-        record(app, name: "whats-new-install-channel-pending")
-
-        XCTAssertTrue(tester.waitForExistence(timeout: FestivalApp.budget(24)))
-        XCTAssertFalse(pending.exists)
-        XCTAssertTrue(close.isHittable)
-        record(app, name: "whats-new-install-channel-testflight")
-        close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: FestivalApp.budget(8)))
     }
 
     // MARK: - Assertions
@@ -262,7 +209,7 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Launch and scrolling
 
-    /// Launch with the grouped notes presented at `contentSize`.
+    /// Launch with the release notes presented at `contentSize`.
     ///
     /// - Parameter contentSize: `UIContentSizeCategory` raw value.
     /// - Returns: The app with the cover's Dismiss on screen.
@@ -272,14 +219,12 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
             "FST_API_BASE_URL": Self.fixtureService,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_WHATS_NEW": "force",
-            "FST_DEBUG_WHATS_NEW_FILE": Self.notesFile,
-            "FST_DEBUG_DISTRIBUTION": "development",
         ])
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
         app.launch()
         XCTAssertTrue(app.buttons["fst.whats-new.dismiss"].waitForExistence(timeout: FestivalApp.budget(30)), "What's New presented")
-        XCTAssertTrue(app.staticTexts[Self.readingOrder[0].text].waitForExistence(timeout: FestivalApp.budget(15)),
-                      "grouped fixture notes loaded from \(Self.notesFile)")
+        XCTAssertTrue(app.staticTexts[Self.anchor].waitForExistence(timeout: FestivalApp.budget(15)),
+                      "the release notes are listed")
         return app
     }
 
@@ -332,7 +277,7 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     @MainActor
     private static func list(in root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
         if root.elementType == .scrollView,
-           texts(in: root).contains(where: { $0.label == readingOrder[0].text }) {
+           texts(in: root).contains(where: { $0.label == anchor }) {
             return root
         }
         for child in root.children {

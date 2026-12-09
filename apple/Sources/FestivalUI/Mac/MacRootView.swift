@@ -123,7 +123,7 @@ public struct MacRootView: View {
                 .festivalSheet(.large)
         }
         .whatsNewPresentation(isPresented: $navigation.whatsNewPresented) {
-            WhatsNewChannelSheet(version: WhatsNewGate.appVersion()) {
+            WhatsNewSheet(version: WhatsNewGate.appVersion()) {
                 ChangelogSeenStore().markSeen(version: WhatsNewGate.appVersion())
                 navigation.whatsNewPresented = false
             }

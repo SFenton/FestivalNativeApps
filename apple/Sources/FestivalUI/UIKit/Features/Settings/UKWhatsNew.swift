@@ -8,7 +8,6 @@ import UIKit
 /// The native "What's New" changelog (``WhatsNewSheet``): a titled, scrolling list of
 /// sections with bullet items and a full-width Dismiss button in an opaque bottom bar, so the
 /// list scrolls above it. Pulling the list down past its top and letting go dismisses it too.
-/// The list shows a spinner while the install channel is still being detected.
 @MainActor
 final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     private let version: String
@@ -17,15 +16,10 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
     private let column = UIStackView()
     private var rowFade: UKPinnedFadeStack?
     private var fadeObserver: UKAccessibilityObserver?
-    private let pending = UKLoadingView(
-        accessibilityLabel: "Getting notes for this install", identifier: "fst.whats-new.pending", size: .large
-    )
     private let bar = UIView()
     private var barHeightHidden: NSLayoutConstraint!
     private var dismissBottom: NSLayoutConstraint!
-    private let observations = UKObservationBag()
     private var pull: UKPullDownToDismiss?
-    private var shownEntries: [ChangelogEntry]??
 
     var ukModalScrollView: UIScrollView? { scroll }
 
@@ -91,11 +85,7 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
         fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         pull = UKPullDownToDismiss(scrollView: scroll) { [weak self] in self?.onDismiss() }
         scroll.ukScrollsOnlyWhenOverflowing(keepsPullGesture: true)
-        observations.observe { [weak self] in
-            let channel = AppDistributionResolver.shared.channel
-            self?.render(entries: channel.map { Changelog.displayEntries(distribution: $0) })
-        }
-        Task { _ = await AppDistributionResolver.shared.current() }
+        render(entries: Changelog.displayEntries())
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -124,24 +114,10 @@ final class UKWhatsNewViewController: UIViewController, UKModalScrollProviding {
         }
     }
 
-    private func render(entries: [ChangelogEntry]?) {
-        defer {
-            scroll.layoutIfNeeded()
-            rowFade?.update()
-        }
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        guard let entries else {
-            let holder = UIView()
-            holder.addSubview(pending)
-            NSLayoutConstraint.activate([
-                pending.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-                pending.topAnchor.constraint(equalTo: holder.topAnchor, constant: 36),
-                pending.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-            ])
-            column.addArrangedSubview(holder)
-            return
-        }
+    private func render(entries: [ChangelogEntry]) {
         for entry in entries { column.addArrangedSubview(entryView(entry)) }
+        scroll.layoutIfNeeded()
+        rowFade?.update()
     }
 
     private func entryView(_ entry: ChangelogEntry) -> UIView {
@@ -285,9 +261,6 @@ final class UKWhatsNewLaunch {
 
     /// Wait for the launch carousel to claim the slot, then present if nothing else holds it.
     private func presentWhenSettled() async {
-        // Detect the install channel at every launch, so the sheet and Settings' replay open with
-        // the right notes.
-        _ = await AppDistribution.current()
         let launcher = WhatsNewLauncher.shared
         guard launcher.resolveIfNeeded(), !presented else { return }
         try? await Task.sleep(for: WhatsNewGate.settleDelay)
