@@ -51,11 +51,13 @@ iPhone 17 Pro on iOS 26.5 (Liquid Glass).
 from __future__ import annotations
 
 import argparse
+import datetime
 import fcntl
 import signal
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -128,6 +130,47 @@ CLEAN_STATUS_BAR = (
     "--cellularMode", "active", "--cellularBars", "4", "--operatorName", "",
     "--batteryState", "charged", "--batteryLevel", "100",
 )
+
+
+def clean_status_bar_flags(device_type: str) -> list[str]:
+    """``simctl status_bar override`` flags for marketing captures on one device type.
+
+    The time is an ISO date (9 January 2024, 9:41 local), so iPads, which also show the
+    date, read a fixed "Jan 9" rather than today's date (the app's own status bar shows
+    a different weekday from the Home Screen's). iPads get a Wi-Fi-only status bar, as
+    on a Wi-Fi iPad; the bold app name after the date is iPadOS chrome and stays.
+
+    Args:
+        device_type: The simulator's ``deviceTypeIdentifier`` (empty when unknown).
+
+    Returns:
+        The override flags.
+    """
+    flags = list(CLEAN_STATUS_BAR)
+    marketing_time = datetime.datetime(2024, 1, 9, 9, 41).astimezone()
+    flags[flags.index("--time") + 1] = marketing_time.isoformat(timespec="milliseconds")
+    if "iPad" in device_type:
+        flags[flags.index("--cellularMode") + 1] = "notSupported"
+    return flags
+
+
+def apply_clean_status_bar(udid: str) -> None:
+    """Override a booted simulator's status bar for marketing captures.
+
+    Args:
+        udid: Booted simulator.
+    """
+    listing = _run(["xcrun", "simctl", "list", "devices", "-j"], capture_output=True, text=True, check=False)
+    device_type = ""
+    try:
+        for devices in json.loads(listing.stdout or "{}").get("devices", {}).values():
+            for device in devices:
+                if device.get("udid") == udid:
+                    device_type = device.get("deviceTypeIdentifier", "")
+    except json.JSONDecodeError:
+        pass
+    _run(["xcrun", "simctl", "status_bar", udid, "override", *clean_status_bar_flags(device_type)],
+         capture_output=True)
 
 #: Source trees that, if changed, require rebuilding the driver's UI-test bundle.
 DRIVER_HASH_ROOTS = ("Sources", "Apps/iOS", "Apps/iOSUITests", "Apps/iPadOSUITests", "Package.swift", "project.yml")
@@ -905,9 +948,13 @@ EXIT_NO_CONTROL = 5
 #: windows on macOS 27, so JXA cannot see it; the AX API addressed by pid can).
 DEVICE_HUB_HELPER_SOURCE = REPO_ROOT / "tools" / "device_hub_ax.swift"
 DEVICE_HUB_HELPER = APPLE_DIR / "DerivedData" / "sim-tool" / "device_hub_ax"
-DEVICE_HUB_EXECUTABLE = DEVICE_HUB_APP / "Contents" / "MacOS" / "DeviceHub"
 XCODE_APP = Path(DEVELOPER_DIR).parent.parent
-XCODE_EXECUTABLE = XCODE_APP / "Contents" / "MacOS" / "Xcode"
+#: ``pgrep -f`` patterns for any installed Xcode and its Device Hub. Xcode copies share
+#: one bundle id, so ``open -a Xcode.app`` only activates an already-running
+#: ``Xcode-beta.app``; accept whichever copy is running.
+XCODE_PROCESS = r"^/Applications/Xcode[^/]*\.app/Contents/MacOS/Xcode( |$)"
+DEVICE_HUB_PROCESS = (r"^/Applications/Xcode[^/]*\.app/Contents/Applications/DeviceHub\.app"
+                      r"/Contents/MacOS/DeviceHub( |$)")
 
 #: Menu paths: Xcode's entry to Device Hub, and Device Hub's new-window command.
 XCODE_DEVICE_HUB_MENU = ("Xcode", "Open Developer Tool", "Device Hub")
@@ -1197,16 +1244,17 @@ def ensure_hub_helper() -> Path:
     return DEVICE_HUB_HELPER
 
 
-def process_pids(executable: Path) -> list[int]:
+def process_pids(executable: Path | str) -> list[int]:
     """List the pids running an executable (``pgrep -f``; read-only).
 
     Args:
-        executable: Absolute executable path.
+        executable: Absolute executable path, or a ``pgrep -f`` extended regex.
 
     Returns:
         Matching pids, ascending.
     """
-    found = subprocess.run(["pgrep", "-f", str(executable)], capture_output=True, text=True, check=False)
+    pattern = "^" + re.escape(str(executable)) + "( |$)" if isinstance(executable, Path) else executable
+    found = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, check=False)
     return sorted(int(token) for token in found.stdout.split() if token.isdigit())
 
 
@@ -1335,7 +1383,7 @@ def hub_windows() -> list[dict]:
     Returns:
         ``device_hub_ax windows`` entries; empty when Device Hub is not running.
     """
-    pids = process_pids(DEVICE_HUB_EXECUTABLE)
+    pids = process_pids(DEVICE_HUB_PROCESS)
     return _device_hub_script("windows", *pids).get("windows", []) if pids else []
 
 
@@ -1400,10 +1448,10 @@ def open_device_hub_window(udid: str, timeout: float = HUB_OPEN_TIMEOUT) -> HubW
     name = hub_device_name(udid)
     if (found := find_device_hub_window(udid)) is not None:
         return found
-    if not process_pids(XCODE_EXECUTABLE):
+    if not process_pids(XCODE_PROCESS):
         print("launching Xcode for Device Hub ...", file=sys.stderr)
         _run(["open", "-g", "-a", str(XCODE_APP)], check=False)
-    xcode = _wait_for(lambda: process_pids(XCODE_EXECUTABLE), timeout)
+    xcode = _wait_for(lambda: process_pids(XCODE_PROCESS), timeout)
     if not xcode:
         raise DeviceHubError(f"Xcode did not start within {timeout:.0f}s.", EXIT_NO_CONTROL)
 
@@ -1419,7 +1467,7 @@ def open_device_hub_window(udid: str, timeout: float = HUB_OPEN_TIMEOUT) -> HubW
     if not _wait_for(press_menu, timeout, interval=2.0):
         raise DeviceHubError(f"Xcode's menu {' > '.join(XCODE_DEVICE_HUB_MENU)} was not available within "
                              f"{timeout:.0f}s. Open Device Hub by hand and select \"{name}\".", EXIT_NO_CONTROL)
-    if not _wait_for(lambda: process_pids(DEVICE_HUB_EXECUTABLE), timeout):
+    if not _wait_for(lambda: process_pids(DEVICE_HUB_PROCESS), timeout):
         raise DeviceHubError(f"Device Hub did not start within {timeout:.0f}s.", EXIT_NO_CONTROL)
     if (found := _wait_for(lambda: find_device_hub_window(udid), 8.0, interval=2.0)) is not None:
         return found
@@ -1429,7 +1477,7 @@ def open_device_hub_window(udid: str, timeout: float = HUB_OPEN_TIMEOUT) -> HubW
         frontmost = _device_hub_script("frontmost").get("pid")
     except DeviceHubError:
         frontmost = None
-    pid = choose_hub_process(process_pids(DEVICE_HUB_EXECUTABLE), frontmost)
+    pid = choose_hub_process(process_pids(DEVICE_HUB_PROCESS), frontmost)
     print(f"opening a new Device Hub window for \"{name}\" ...", file=sys.stderr)
     _device_hub_script("menu", pid, *DEVICE_HUB_NEW_WINDOW_MENU)
 
@@ -1850,7 +1898,7 @@ def cmd_shot(args: argparse.Namespace) -> int:
     with sim_lock(udid, "shot"):
         boot_exclusive(udid)
         if args.clean_status_bar:
-            _run(["xcrun", "simctl", "status_bar", udid, "override", *CLEAN_STATUS_BAR], capture_output=True)
+            apply_clean_status_bar(udid)
         problem = require_pose(udid, args.pose, args.set_pose)
         if problem:
             print(problem, file=sys.stderr)
@@ -1957,6 +2005,8 @@ def cmd_drive(args: argparse.Namespace) -> int:
     for pair in args.env or []:
         key, _, value = pair.partition("=")
         launch_env[f"TEST_RUNNER_{key}"] = value
+    if args.launch_arg:
+        launch_env["TEST_RUNNER_FST_DRIVER_LAUNCH_ARGS"] = json.dumps(args.launch_arg)
 
     result_bundle = derived / "Results" / f"drive-{uuid.uuid4().hex}.xcresult"
     result_bundle.parent.mkdir(parents=True, exist_ok=True)
@@ -1967,7 +2017,7 @@ def cmd_drive(args: argparse.Namespace) -> int:
         with sim_lock(udid, "drive"):
             boot_exclusive(udid)
             if args.clean_status_bar:
-                _run(["xcrun", "simctl", "status_bar", udid, "override", *CLEAN_STATUS_BAR], capture_output=True)
+                apply_clean_status_bar(udid)
             problem = require_pose(udid, args.pose, args.set_pose)
             if problem:
                 print(problem, file=sys.stderr)
@@ -2917,6 +2967,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="iPhone Duo panel to record with --record (default: simctl's first display); "
                             "recordings see transitions that shot: steps cannot")
     drive.add_argument("--env", action="append", help="extra KEY=VALUE app launch environment")
+    drive.add_argument("--launch-arg", action="append",
+                       help="app launch argument (repeatable; use --launch-arg=-key form), as for shot")
     drive.add_argument("--clean-status-bar", action="store_true",
                        help="override the status bar (9:41, full bars, charged) for marketing captures")
     drive.add_argument("--steps", help="';'-separated step script, e.g. 'tap:x; shot:/tmp/a.png'")
