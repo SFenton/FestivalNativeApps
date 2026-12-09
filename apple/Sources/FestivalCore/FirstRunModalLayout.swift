@@ -119,6 +119,14 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             return tightStacked
         }
 
+        // Step 5 keeps the wide body side by side: only the narration column scrolls beside Dmin.
+        if let scrollingSplit = split(
+            input, margins: (input.leadingMargin, input.trailingMargin), gap: (12, 12),
+            narrationScrolls: true
+        ) {
+            return scrollingSplit
+        }
+
         return fallback(input)
     }
 
@@ -164,7 +172,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
 
     private static func split(
         _ input: Input, margins: (leading: Double, trailing: Double),
-        gap: (top: Double, bottom: Double)
+        gap: (top: Double, bottom: Double), narrationScrolls: Bool = false
     ) -> FirstRunModalLayout? {
         let body = content(input, margins: margins)
         guard body.width >= 480 else { return nil }
@@ -177,13 +185,14 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         let textWidth = body.width - columnGap - demoWidth
         let slotHeight = input.height - input.inlineFooterHeight - gap.top - gap.bottom
         guard demoWidth >= 240, textWidth >= 220,
-              input.splitNarrationHeight <= slotHeight,
-              slotHeight >= input.minimumDemoHeight
+              narrationScrolls || input.splitNarrationHeight <= slotHeight,
+              slotHeight >= input.minimumDemoHeight,
+              slotHeight >= input.minimumNarrationLineHeight
         else { return nil }
         return FirstRunModalLayout(
             arrangement: .split,
             footerArrangement: input.singleSlide ? .single : .inline,
-            scrollMode: .none,
+            scrollMode: narrationScrolls ? .narration : .none,
             stage: .init(x: body.x, y: gap.top, width: demoWidth, height: slotHeight),
             narration: .init(
                 x: body.x + demoWidth + columnGap, y: gap.top,

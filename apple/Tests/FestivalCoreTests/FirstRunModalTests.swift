@@ -73,6 +73,21 @@ struct FirstRunModalTests {
     #expect(body.footer.height + body.stage.height <= 180)
 }
 
+@Test func modalLayoutKeepsWideShortBodiesSplitWhenOnlyTheNarrationOverflows() {
+    // SE landscape: the longest guide narration is taller than the split slot.
+    let plan = FirstRunModalLayout.solve(.init(
+        width: 667, height: 310, leadingMargin: 24, trailingMargin: 24,
+        stackedNarrationHeight: 160, splitNarrationHeight: 260,
+        minimumNarrationLineHeight: 22, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 106
+    ))
+    #expect(plan.arrangement == .split)
+    #expect(plan.scrollMode == .narration)
+    #expect(plan.stage.height >= 180)
+    #expect(plan.narration.height == plan.stage.height)
+    #expect(plan.footer.y + plan.footer.height <= 310)
+}
+
 @Test func formAndDetentSizingKeepTheWebReferenceWithinTheWindow() {
     let form = FirstRunModalSizing.regular(
         windowWidth: 834, windowHeight: 1_210, safeWidth: 834, safeHeight: 1_210,

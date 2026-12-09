@@ -239,7 +239,8 @@
   - **Demo stage:** a demo adopts `UKFirstRunDemoHosting` to receive a pixel-rounded
     `FirstRunStage(size:isSplit:reduceMotion:)`. The active slide alone is mounted.
     `UKFirstRunDemoSlot` publishes a nonzero size, hides decorative demos from VoiceOver and
-    scales only non-interactive legacy fixed compositions with uncropped uniform fit. Interactive
+    scales only non-interactive legacy fixed compositions with uncropped uniform fit (a 520 pt-wide
+    design grown to the tallest measured content, minimum 300 pt, so tall stacks never clip). Interactive
     demos opt in through `FirstRunDemoMetrics.interactive`; they reflow at native control sizes,
     never receive a transform, and expose their own named controls after the narration in
     accessibility order.
@@ -321,7 +322,8 @@ Every song-using demo (Songs, `statistics-top-songs`, `rivals-detail`,
   with `performAccessibilityAudit` by `FirstRunJourneyTests.testSongDemoSlideAccessibleAtLargestText`
   (in `apple-ci`'s simulator journeys).
 - At accessibility text sizes (`dynamicTypeSize.isAccessibilitySize`) the measured layout
-  reserves the full Dynamic Type primary target, then scrolls narration; if the demo and one
+  reserves the full Dynamic Type primary target, then scrolls narration (beside the demo when the
+  body is wide enough to split, as on slab landscape; stacked otherwise); if the demo and one
   complete narration line cannot fit, the combined demo/narration body scrolls. Header and
   footer controls stay reachable. HIG Typography: "Keep text truncation to a minimum as font
   size increases."

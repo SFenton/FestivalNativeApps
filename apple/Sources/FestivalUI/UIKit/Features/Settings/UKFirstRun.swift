@@ -270,7 +270,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             string: slide.description, attributes: [.paragraphStyle: paragraph]
         )
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
-        return ceil(title.sizeThatFits(size).height + 8 + description.sizeThatFits(size).height)
+        return ceil(title.sizeThatFits(size).height + 10 + description.sizeThatFits(size).height)
     }
 
     // MARK: Paging
@@ -759,13 +759,13 @@ final class UKFirstRunSlideView: UIView {
         titleLabel.translatesAutoresizingMaskIntoConstraints = true
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = true
         isAccessibilityElement = true
-        accessibilityTraits = [.staticText]
+        accessibilityTraits = [.staticText, .header]
         accessibilityIdentifier = "fst.first-run.narration"
         accessibilityLabel = "\(slide.title). \(slide.description)"
         titleLabel.isAccessibilityElement = false
         descriptionLabel.isAccessibilityElement = false
         narrationScroll.isAccessibilityElement = true
-        narrationScroll.accessibilityTraits = [.staticText]
+        narrationScroll.accessibilityTraits = [.staticText, .header]
         narrationScroll.accessibilityIdentifier = "fst.first-run.narration"
         narrationScroll.accessibilityLabel = "\(slide.title). \(slide.description)"
         updateAccessibility()
@@ -844,7 +844,7 @@ final class UKFirstRunSlideView: UIView {
             x: 24, y: 0, width: width, height: ceil(titleSize.height)
         )
         descriptionLabel.frame = CGRect(
-            x: 24, y: titleLabel.frame.maxY + 8,
+            x: 24, y: titleLabel.frame.maxY + 10,
             width: width, height: ceil(descriptionSize.height)
         )
         narrationHeight = descriptionLabel.frame.maxY

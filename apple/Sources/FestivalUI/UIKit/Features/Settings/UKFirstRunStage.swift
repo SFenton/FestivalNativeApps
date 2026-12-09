@@ -134,7 +134,7 @@ final class UKFirstRunDemoSlot: UIView {
             return
         }
 
-        let design = CGSize(width: 520, height: 300)
+        let design = legacyDesignSize()
         let fit = FirstRunDemoFit.fittedRect(
             availableWidth: publication.size.width, availableHeight: publication.size.height,
             designWidth: design.width, designHeight: design.height
@@ -147,6 +147,22 @@ final class UKFirstRunDemoSlot: UIView {
         )
         let ratio = CGFloat(fit.width / design.width)
         demo.transform = CGAffineTransform(scaleX: ratio, y: ratio)
+    }
+
+    /// The 520 pt-wide legacy design, grown to the demo's measured content height so
+    /// taller compositions scale down whole instead of clipping before the transform.
+    private func legacyDesignSize() -> CGSize {
+        let saved = demo.transform
+        demo.transform = .identity
+        defer { demo.transform = saved }
+        let target = CGSize(width: 520, height: UIView.layoutFittingCompressedSize.height)
+        // Centered compositions pin only centerY, so their direct content measures taller than the host.
+        let heights = ([demo] + demo.subviews).map {
+            $0.systemLayoutSizeFitting(
+                target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height
+        }
+        return CGSize(width: 520, height: max(300, ceil(heights.max() ?? 0)))
     }
 
     /// Allows the containing transition to suppress an opted-in interactive demo.
