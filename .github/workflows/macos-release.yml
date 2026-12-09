@@ -27,8 +27,9 @@ jobs:
       # TODO(orchestrator): mirror ios_appstore_build.sh for the FestivalDesktop scheme.
       #   1. Add tools/release/macos_appstore_build.sh (archive `generic/platform=macOS`, a Mac App Store
       #      ExportOptions plist, FST_GIT_SHA stamping, `fst_release.py macos record-build`). Like
-      #      ios_appstore_build.sh it checks out `inputs.version_tag`, writes apple/Apps/macOS/WhatsNew.json
-      #      from `fst_release.py macos released-versions` and emits macOS-only TestFlight/store notes.
+      #      ios_appstore_build.sh it checks out `inputs.version_tag`, reads `fst_release.py macos
+      #      released-versions` and emits macOS-only TestFlight/store notes (the in-app What's New
+      #      is hardcoded in apple/Sources/FestivalCore/ReleaseNotes.swift).
       #   2. Enable CODE_SIGNING_ALLOWED for FestivalDesktop on the command line only.
       #   3. The orchestrator then uses `fst_release.py macos status|submit`, which already
       #      targets ASC platform MAC_OS (bundle id com.sfenton.festivalscoretracker.mac).

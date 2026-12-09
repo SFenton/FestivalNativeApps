@@ -187,7 +187,7 @@ struct SettingsScreen: View {
         }
         .accessibilityFocusMove(feedbackFocusReturn)
         .whatsNewPresentation(isPresented: $showingWhatsNew) {
-            WhatsNewChannelSheet(version: WhatsNewGate.appVersion()) {
+            WhatsNewSheet(version: WhatsNewGate.appVersion()) {
                 ChangelogSeenStore().markSeen(version: WhatsNewGate.appVersion())
                 showingWhatsNew = false
             }

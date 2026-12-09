@@ -94,7 +94,7 @@ final class WhatsNewLauncher {
     /// - Parameters:
     ///   - store: Dismissal persistence.
     ///   - environment: Launch environment for `WhatsNewDebugMode`.
-    ///   - changelogHash: Hash of the changelog to gate on (the bundled `WhatsNew.json` in the app).
+    ///   - changelogHash: Hash of the changelog to gate on (``ReleaseNotes`` in the app).
     init(
         store: ChangelogSeenStore = ChangelogSeenStore(),
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -158,15 +158,12 @@ struct WhatsNewLaunchModifier: ViewModifier {
                 Task { await presentWhenSettled() }
             }
             .whatsNewPresentation(isPresented: $presented, onDismiss: { launcher.finish(in: session.firstRunCenter) }) {
-                WhatsNewChannelSheet(version: WhatsNewGate.appVersion()) { presented = false }
+                WhatsNewSheet(version: WhatsNewGate.appVersion()) { presented = false }
             }
     }
 
     /// Wait for the launch carousel to claim the slot, then present if nothing else holds it.
     @MainActor private func presentWhenSettled() async {
-        // Detect the install channel at every launch, so the sheet and Settings' replay open with
-        // the right notes (a StoreKit answer that arrives later still updates them).
-        _ = await AppDistribution.current()
         guard launcher.resolveIfNeeded(), !presented else { return }
         try? await Task.sleep(for: WhatsNewGate.settleDelay)
         guard !presented, launcher.claim(in: session.firstRunCenter) else { return }

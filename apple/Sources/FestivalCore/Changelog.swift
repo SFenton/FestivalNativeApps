@@ -3,11 +3,11 @@ import Foundation
 // MARK: - Model
 
 /// One titled group of changelog bullets: a page category's notes ("Songs", "Other"), or an
-/// unheaded list when none of an entry's notes has a category.
+/// unheaded list.
 public struct ChangelogSection: Sendable, Equatable, Identifiable {
     /// Heading, e.g. "Song Details"; empty for an unheaded list.
     public let title: String
-    /// Bullet sentences, in release-note order.
+    /// Bullet sentences, in display order.
     public let items: [String]
 
     public var id: String { title }
@@ -26,43 +26,21 @@ public struct ChangelogSection: Sendable, Equatable, Identifiable {
     public var displayTitle: String { Changelog.titleCase(title) }
 }
 
-/// One app version's worth of changelog sections.
+/// One group of changelog sections, optionally under a heading.
 public struct ChangelogEntry: Sendable, Equatable {
-    /// App version (`YYMM.DD.NN`) the notes belong to; nil for ad-hoc entries.
-    public let version: String?
-    /// Whether that version had reached the App Store when this build was made (the built
-    /// version itself is listed unreleased).
-    public let released: Bool
-    /// Heading above the sections ("Version 2610.01.01"); nil for none.
+    /// Heading above the sections; nil for none.
     public let heading: String?
-    /// Category sections in display order (`versioning.py` page order, "Other" last).
+    /// Category sections in display order.
     public let sections: [ChangelogSection]
-    /// Heading of the tester list ("Changes since release 2610.01.03"); nil without one.
-    public let testerHeading: String?
-    /// TestFlight category sections for the unreleased built version: every change since the
-    /// latest release, the same list as TestFlight's "What to Test". Empty otherwise. Shown
-    /// instead of `sections` to testers only.
-    public let testerSections: [ChangelogSection]
 
     /// Create an entry.
     ///
     /// - Parameters:
-    ///   - version: App version the notes belong to.
-    ///   - released: Whether that version was already released at build time.
     ///   - heading: Heading above the sections.
     ///   - sections: Sections in display order.
-    ///   - testerHeading: Heading of the tester list.
-    ///   - testerSections: Tester-only replacement sections.
-    public init(
-        version: String? = nil, released: Bool = true, heading: String? = nil, sections: [ChangelogSection],
-        testerHeading: String? = nil, testerSections: [ChangelogSection] = []
-    ) {
-        self.version = version
-        self.released = released
+    public init(heading: String? = nil, sections: [ChangelogSection]) {
         self.heading = heading
         self.sections = sections
-        self.testerHeading = testerHeading
-        self.testerSections = testerSections
     }
 
     /// Native Title Case heading, or nil.
@@ -71,221 +49,34 @@ public struct ChangelogEntry: Sendable, Equatable {
 
 // MARK: - Catalog
 
-/// The "What's New" changelog: one entry per released app version, newest first, its notes in
-/// page-category sections.
-///
-/// Release builds generate `WhatsNew.json` (bundled from `apple/Apps/<platform>/`) with
-/// `tools/release/versioning.py whats-new` from the platform's `Release-Note` commit trailers
-/// and App Store Connect's released versions, so intermediate TestFlight builds fold into
-/// the next released version. The checked-in file is a development placeholder. The card
-/// shows whenever the content hash differs from the dismissed one (see `ChangelogSeenStore`).
+/// The "What's New" changelog: the hardcoded ``ReleaseNotes`` for this release, in page-category
+/// sections. The sheet shows whenever their content hash differs from the dismissed one (see
+/// ``ChangelogSeenStore``).
 public enum Changelog {
-    /// Bundle resource name of the generated changelog.
-    public static let resourceName = "WhatsNew"
+    /// The app's changelog.
+    public static let entries: [ChangelogEntry] = ReleaseNotes.entries
 
-    /// Most entries kept from the document (the generator writes at most 10).
-    static let maxEntries = 20
-    /// Most bullets kept per entry.
-    static let maxItems = 40
-    /// Most bullets kept in the tester list (every change since the latest release).
-    static let maxTesterItems = 120
-    /// Most category groups kept per list.
-    static let maxGroups = 24
-    /// Longest bullet kept, in characters.
-    static let maxItemLength = 600
-
-    /// Entries bundled with the app (empty when the resource is missing or invalid), or in Debug
-    /// the `FST_DEBUG_WHATS_NEW_FILE` test document (see ``resolveEntries(bundle:environment:)``).
-    public static let entries: [ChangelogEntry] = resolveEntries(
-        bundle: .main, environment: ProcessInfo.processInfo.environment
-    )
-
-    /// Debug-only override naming a `versioning.py whats-new` document to show instead of the
-    /// bundled one (same hook as Windows), so UI tests reach grouped and tester notes.
-    static let debugFileKey = "FST_DEBUG_WHATS_NEW_FILE"
-
-    /// The app's changelog: the bundled document, or in Debug the file `FST_DEBUG_WHATS_NEW_FILE`
-    /// names. The show-once hash then follows the loaded document; an unreadable or invalid file
-    /// gives no entries (never presented). Release builds ignore the variable.
-    ///
-    /// - Parameters:
-    ///   - bundle: Bundle holding the resource (`.main` in the app).
-    ///   - environment: Process environment.
-    /// - Returns: Decoded entries.
-    static func resolveEntries(bundle: Bundle, environment: [String: String]) -> [ChangelogEntry] {
-        #if DEBUG
-        if let path = environment[debugFileKey], !path.isEmpty {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return [] }
-            return (try? decode(data)) ?? []
-        }
-        #endif
-        return load(bundle: bundle)
-    }
-
-    /// Content hash of the bundled entries; drives "show once per changelog".
+    /// Content hash of ``entries``; drives "show once per changelog".
     public static var currentHash: String { hash(entries) }
 
     /// Hash of an empty changelog; a store never shows the card for it.
     public static let emptyHash = hash([])
 
-    /// Read `WhatsNew.json` from a bundle.
-    ///
-    /// - Parameter bundle: Bundle holding the resource (`.main` in the app).
-    /// - Returns: Decoded entries, or an empty array when absent or invalid.
-    public static func load(bundle: Bundle) -> [ChangelogEntry] {
-        guard let url = bundle.url(forResource: resourceName, withExtension: "json"),
-              let data = try? Data(contentsOf: url)
-        else { return [] }
-        return (try? decode(data)) ?? []
-    }
-
-    /// Decode a `versioning.py whats-new` document
-    /// (`{schema, platform, version, baseline, entries: [{version, released, items, groups?, testflight?}]}`).
-    ///
-    /// - Parameter data: JSON document.
-    /// - Returns: One entry per version headed "Version <v>", its notes as category sections from
-    ///   `groups` (`[{category, items}]`, already in page order with prefixes stripped; the apps never
-    ///   re-classify), bounded in size; versions without notes are skipped. The unreleased built
-    ///   version's optional `testflight.groups` becomes its `testerSections`.
-    /// - Throws: `DecodingError` for malformed JSON.
-    public static func decode(_ data: Data) throws -> [ChangelogEntry] {
-        let document = try JSONDecoder().decode(WhatsNewDocument.self, from: data)
-        return document.entries.prefix(maxEntries).compactMap { entry in
-            let version = String(entry.version.prefix(32))
-            let sections = categorySections(entry.groups, fallback: entry.items)
-            guard !version.isEmpty, !sections.isEmpty else { return nil }
-            let tester = entry.testflight.map { notes in
-                categorySections(notes.groups, fallback: notes.vsRelease ?? [], limit: maxTesterItems)
-            } ?? []
-            return ChangelogEntry(
-                version: version,
-                released: entry.released ?? true,
-                heading: "Version \(version)",
-                sections: sections,
-                testerHeading: tester.isEmpty ? nil : entry.testflight.map(testerHeading),
-                testerSections: tester
-            )
-        }
-    }
-
-    /// Heading of the tester list, in `versioning.py testflight_notes` wording without the colon.
-    ///
-    /// - Parameter notes: Decoded `testflight` block.
-    /// - Returns: "Changes since release <v>", or "Changes so far (no release yet)".
-    static func testerHeading(_ notes: WhatsNewDocument.Tester) -> String {
-        let release = notes.release.map { String($0.prefix(32)) }.flatMap { $0.isEmpty ? nil : $0 }
-        return release.map { "Changes since release \($0)" } ?? "Changes so far (no release yet)"
-    }
-
-    /// Headed sections for `groups`, the way TestFlight's "What to Test" lays them out.
-    ///
-    /// A null category is "Other". When no group has a category the notes form one unheaded
-    /// section (TestFlight shows no headings then). Older documents without `groups` show `fallback`
-    /// as one unheaded section. At most `limit` bullets in total and ``maxGroups`` groups.
-    ///
-    /// - Parameters:
-    ///   - groups: Decoded `groups`, or nil when absent.
-    ///   - fallback: Flat notes for documents without `groups`.
-    ///   - limit: Most bullets kept in total.
-    /// - Returns: Non-empty sections in document order.
-    static func categorySections(
-        _ groups: [WhatsNewDocument.Group]?, fallback: [String], limit: Int = maxItems
-    ) -> [ChangelogSection] {
-        guard let all = groups, !all.isEmpty else {
-            let items = clean(fallback, limit: limit)
-            return items.isEmpty ? [] : [ChangelogSection(title: "", items: items)]
-        }
-        let groups = all.prefix(maxGroups)
-        let headed = groups.contains { !($0.category ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        var budget = limit
-        var sections: [ChangelogSection] = []
-        for group in groups where budget > 0 {
-            let items = clean(group.items, limit: budget)
-            guard !items.isEmpty else { continue }
-            budget -= items.count
-            let category = String((group.category ?? "").trimmingCharacters(in: .whitespaces).prefix(32))
-            let title = headed ? (category.isEmpty ? "Other" : category) : ""
-            if let index = sections.firstIndex(where: { $0.title == title }) {
-                sections[index] = ChangelogSection(title: title, items: sections[index].items + items)
-            } else {
-                sections.append(ChangelogSection(title: title, items: items))
-            }
-        }
-        return sections
-    }
-
-    /// Trim, drop empty and bound bullet text.
-    ///
-    /// - Parameters:
-    ///   - items: Raw bullets.
-    ///   - limit: Most bullets kept.
-    /// - Returns: At most `limit` non-empty bullets of at most ``maxItemLength`` characters.
-    private static func clean(_ items: [String], limit: Int) -> [String] {
-        Array(items
-            .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxItemLength)) }
-            .filter { !$0.isEmpty }
-            .prefix(limit))
-    }
-
-    /// Wire shape of the generated document (unknown keys ignored).
-    struct WhatsNewDocument: Decodable {
-        struct Entry: Decodable {
-            let version: String
-            let released: Bool?
-            let items: [String]
-            let groups: [Group]?
-            let testflight: Tester?
-        }
-
-        /// One `versioning.py groups_json` group: a page category (null = uncategorized) and its
-        /// notes without the prefix.
-        struct Group: Decodable {
-            let category: String?
-            let items: [String]
-        }
-
-        /// The `testflight` block: every note since the store release `release` (`vs_release`) and the
-        /// same notes grouped by category (`groups`).
-        struct Tester: Decodable {
-            let release: String?
-            let vsRelease: [String]?
-            let groups: [Group]?
-
-            enum CodingKeys: String, CodingKey {
-                case release, groups
-                case vsRelease = "vs_release"
-            }
-        }
-
-        let entries: [Entry]
-    }
-
     // MARK: Display
 
     /// Entries as natives display them: the deprecated Manual feature is never advertised, so
     /// any section titled Manual or bullet naming it is dropped, and empty sections removed.
-    /// TestFlight and development installs see an entry's tester list (heading and sections) in
-    /// place of its release notes.
     ///
-    /// - Parameters:
-    ///   - entries: Bundled entries.
-    ///   - distribution: Install channel (`AppDistribution.current()`); App Store by default.
+    /// - Parameter entries: Entries to show; the app's ``entries`` by default.
     /// - Returns: Entries safe to render natively.
-    public static func displayEntries(
-        _ entries: [ChangelogEntry] = entries, distribution: AppDistribution = .appStore
-    ) -> [ChangelogEntry] {
+    public static func displayEntries(_ entries: [ChangelogEntry] = entries) -> [ChangelogEntry] {
         entries.compactMap { entry in
-            let tester = distribution.showsTesterNotes && !entry.testerSections.isEmpty
-            let source = tester ? entry.testerSections : entry.sections
-            let sections = source.compactMap { section -> ChangelogSection? in
+            let sections = entry.sections.compactMap { section -> ChangelogSection? in
                 guard !mentionsManual(section.title) else { return nil }
                 let items = section.items.filter { !mentionsManual($0) }
                 return items.isEmpty ? nil : ChangelogSection(title: section.title, items: items)
             }
-            return sections.isEmpty
-                ? nil : ChangelogEntry(version: entry.version, released: entry.released,
-                                       heading: tester ? entry.testerHeading : entry.heading, sections: sections,
-                                       testerHeading: entry.testerHeading, testerSections: entry.testerSections)
+            return sections.isEmpty ? nil : ChangelogEntry(heading: entry.heading, sections: sections)
         }
     }
 
@@ -327,8 +118,8 @@ public enum Changelog {
 
     /// Content hash in the web's `calculateChangelogHash` form: a 32-bit
     /// `((h << 5) - h) + code` over the UTF-16 code units of `JSON.stringify(entries)`'s
-    /// section shape, printed in base 36 with a sign. Entry headings carry the version, so
-    /// a newly released version always changes it. Tester sections are not hashed.
+    /// section shape, printed in base 36 with a sign. A different heading or note always
+    /// changes it.
     ///
     /// - Parameter entries: Entries to hash.
     /// - Returns: Short hash string.
