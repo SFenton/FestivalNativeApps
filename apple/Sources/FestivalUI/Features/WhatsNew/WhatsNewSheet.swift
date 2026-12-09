@@ -18,9 +18,8 @@ import FestivalDesign
 struct WhatsNewSheet: View {
     /// App version shown after the title, like the web's `What's New · 0.1.133`.
     let version: String
-    /// Entries to render (already filtered by `Changelog.displayEntries`); nil while the install
-    /// channel is still being detected, which shows a spinner rather than the wrong notes.
-    let entries: [ChangelogEntry]?
+    /// Entries to render (already filtered by `Changelog.displayEntries`).
+    var entries: [ChangelogEntry] = Changelog.displayEntries()
     /// Called once when the user closes the sheet via Dismiss or Close.
     let onDismiss: () -> Void
     @Environment(\.deviceLayout) private var layout
@@ -30,22 +29,14 @@ struct WhatsNewSheet: View {
             Self.title(version: version), closeIdentifier: "fst.whats-new.close", onClose: onDismiss
         ) {
             ScrollView {
-                if let entries {
-                    VStack(alignment: .leading, spacing: 28) {
-                        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                            WhatsNewEntryView(entry: entry)
-                        }
+                VStack(alignment: .leading, spacing: 28) {
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        WhatsNewEntryView(entry: entry)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                } else {
-                    FestivalLoadingView(accessibilityLabel: "Getting notes for this install")
-                        .controlSize(.large)
-                        .accessibilityIdentifier("fst.whats-new.pending")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 48)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
             }
             .modifier(PullDownToDismiss(action: onDismiss))
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -105,33 +96,9 @@ struct WhatsNewSheet: View {
     }
 }
 
-// MARK: - Channel-aware sheet
-
-/// ``WhatsNewSheet`` for this install: tester notes on TestFlight/development installs, release
-/// notes on App Store installs, and a spinner while ``AppDistributionResolver`` is still pending
-/// (never the App Store notes by default). Used by the launch presentation, Settings' replay
-/// and the Mac command; a late StoreKit answer re-renders the list.
-struct WhatsNewChannelSheet: View {
-    /// App version shown after the title.
-    let version: String
-    /// Called once when the user closes the sheet.
-    let onDismiss: () -> Void
-
-    private var resolver: AppDistributionResolver { .shared }
-
-    var body: some View {
-        WhatsNewSheet(
-            version: version,
-            entries: resolver.channel.map { Changelog.displayEntries(distribution: $0) },
-            onDismiss: onDismiss
-        )
-        .task { _ = await resolver.current() }
-    }
-}
-
 // MARK: - Entry
 
-/// One version's (or the tester list's) heading followed by its category sections.
+/// An optional heading followed by its category sections.
 private struct WhatsNewEntryView: View {
     let entry: ChangelogEntry
 

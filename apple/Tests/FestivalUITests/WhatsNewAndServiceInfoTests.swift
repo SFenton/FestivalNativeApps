@@ -323,14 +323,14 @@ private struct Boom: Error {}
 // MARK: - Hosted renders
 
 #if os(macOS)
-/// Two versions, as a release build's generated `WhatsNew.json` would list them.
+/// Two headed entries, the most the sheet lays out (``ReleaseNotes`` itself has one, unheaded).
 private let sampleWhatsNewEntries = [
-    ChangelogEntry(version: "2610.01.02", released: false, heading: "Version 2610.01.02", sections: [
+    ChangelogEntry(heading: "Version 2610.01.02", sections: [
         ChangelogSection(title: "Songs", items: ["Rows load faster."]),
         ChangelogSection(title: "Rivals", items: ["Rivals refresh correctly."]),
         ChangelogSection(title: "Other", items: ["Fixed a crash."]),
     ]),
-    ChangelogEntry(version: "2610.01.01", heading: "Version 2610.01.01", sections: [
+    ChangelogEntry(heading: "Version 2610.01.01", sections: [
         ChangelogSection(title: "", items: ["The first release of Festival Score Tracker for iPhone."]),
     ]),
 ]
@@ -381,11 +381,13 @@ private let sampleWhatsNewEntries = [
     assertRendersContent(host, image: image, containing: expected, notContaining: ["Dismiss"])
 }
 
+/// Without explicit entries the sheet lists the hardcoded ``ReleaseNotes`` (owner,
+/// 2026-12-07) at once: no channel detection and no pending spinner.
 @MainActor
-@Test func whatsNewSheetShowsNoNotesWhileTheChannelIsPending() async throws {
+@Test func whatsNewSheetShowsTheHardcodedNotesByDefault() async throws {
     let size = CGSize(width: 402, height: 600)
     let host = nativeHostedView(
-        WhatsNewSheet(version: "2610.01.02", entries: nil) {}
+        WhatsNewSheet(version: "2610.01.02") {}
             .frame(width: size.width, height: size.height)
             .background(BrandTokens.cardBackground)
             .preferredColorScheme(.dark),
@@ -393,11 +395,10 @@ private let sampleWhatsNewEntries = [
     )
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
-    let image = try await nativeHostedSettle(host, untilText: ["Dismiss"])
-    // Only the title, a spinner and Dismiss: a deliberately sparse page.
-    assertRendersContent(
-        host, image: image, minimumInkFraction: 0.0005, containing: ["Dismiss"], notContaining: ["Version 2610.01.02"]
-    )
+    let note = try #require(ReleaseNotes.entries.first?.sections.first?.items.first)
+    let image = try await nativeHostedSettle(host, untilText: [note, "Dismiss"])
+    // The Mac notes are one line: a deliberately sparse page.
+    assertRendersContent(host, image: image, minimumInkFraction: 0.0005, containing: [note, "Dismiss"])
 }
 
 @MainActor

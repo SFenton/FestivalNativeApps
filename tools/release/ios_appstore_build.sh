@@ -8,8 +8,9 @@
 #    "whats_new_baseline":…,"store_notes":"…","testflight_notes":"…"}   success
 #   {"blocked":"missing_signing"}                                      exit 4 (CI maps this to a neutral skip)
 # The version comes from the `ios/v<YYMM.DD.NN>` tag on HEAD (tools/release/versioning.py); the
-# build generates apple/Apps/iOS/WhatsNew.json from the released-version history in App Store
-# Connect before archiving.
+# store and TestFlight notes come from the released-version history in App Store Connect. The
+# in-app What's New is hardcoded in apple/Sources/FestivalCore/ReleaseNotes.swift (owner,
+# 2026-12-07), so the generated WhatsNew.json is only read for the marker's baseline.
 # Everything else (xcodebuild output, progress) goes to stderr. --dry-run prints every
 # command instead of running it. Documentation: .agents/workflow/release-machine.md.
 #
@@ -120,8 +121,7 @@ fi
 
 VERSIONING_PY="$ROOT/tools/release/versioning.py"
 GIT_SHA="$(git -C "$ROOT" rev-parse HEAD)"
-# WhatsNew.json is regenerated below, so it does not count as a local modification.
-if [ -n "$(git -C "$ROOT" status --porcelain -- . ':(exclude)apple/Apps/iOS/WhatsNew.json' 2>/dev/null)" ]; then
+if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]; then
   log "warning: working tree is dirty; the recorded SHA $GIT_SHA may not match the build"
 fi
 
@@ -168,11 +168,8 @@ if [ "$RELEASED" = unset ]; then
 fi
 
 NOTES_DIR="$BUILD_DIR/notes"
-WHATS_NEW_JSON="$ROOT/apple/Apps/iOS/WhatsNew.json"
-if [ "$DRY_RUN" = 1 ]; then
-  NOTES_DIR="$(mktemp -d)"
-  WHATS_NEW_JSON="$NOTES_DIR/WhatsNew.json"
-fi
+if [ "$DRY_RUN" = 1 ]; then NOTES_DIR="$(mktemp -d)"; fi
+WHATS_NEW_JSON="$NOTES_DIR/WhatsNew.json"
 mkdir -p "$NOTES_DIR"
 python3 "$VERSIONING_PY" --repo "$ROOT" whats-new --tag "$VERSION_TAG" --released "$RELEASED" \
   --out "$WHATS_NEW_JSON" --store-notes-out "$NOTES_DIR/store-notes.txt" >&2
