@@ -5,20 +5,16 @@ import UIKit
 
 // MARK: - Search field
 
-extension UKSongsViewController: UISearchResultsUpdating {
+extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
     func configureSearch() {
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
         searchController.hidesNavigationBarDuringPresentation = false
-        searchController.searchBar.placeholder = "Filter Songs"
-        searchController.searchBar.autocapitalizationType = .none
-        searchController.searchBar.overrideUserInterfaceStyle = .dark
-        let field = searchController.searchBar.searchTextField
-        UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
-        field.textColor = BrandUIColors.textPrimary
-        field.leftView?.tintColor = BrandUIColors.textPrimary
-        field.accessibilityIdentifier = "fst.songs.filter-field"
-        field.accessibilityLabel = "Filter Songs"
+        configureFilterSearchBar(searchController.searchBar)
+        configureFilterSearchBar(topSearchBar)
+        topSearchBar.backgroundColor = .clear
+        topSearchBar.setBackgroundImage(UIImage(), for: .any, barMetrics: .default)
+        topSearchBar.delegate = self
         navigationItem.hidesSearchBarWhenScrolling = false
         navigationItem.preferredSearchBarPlacement = .stacked
         definesPresentationContext = true
@@ -39,34 +35,78 @@ extension UKSongsViewController: UISearchResultsUpdating {
         updateSearchDrawerBacking()
     }
 
+    private func configureFilterSearchBar(_ searchBar: UISearchBar) {
+        searchBar.placeholder = "Filter Songs"
+        searchBar.autocapitalizationType = .none
+        searchBar.overrideUserInterfaceStyle = .dark
+        let field = searchBar.searchTextField
+        UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
+        field.textColor = BrandUIColors.textPrimary
+        field.leftView?.tintColor = BrandUIColors.textPrimary
+        field.accessibilityIdentifier = "fst.songs.filter-field"
+        field.accessibilityLabel = "Filter Songs"
+        field.addAction(UIAction { [weak self, weak field] _ in
+            field?.resignFirstResponder()
+            self?.topSearchBar.setShowsCancelButton(false, animated: true)
+        }, for: .editingDidEndOnExit)
+    }
+
     /// Keep the system drawer in sync with both app and system accessibility settings.
     private func updateSearchDrawerBacking() {
         let backing = SearchFieldBacking.resolve(
             UKAccessibility.glassSurface(traitCollection), glassAvailable: FestivalGlassSurface.glassAvailable
         )
         searchDrawerTransition.updateBacking(backing)
+        if #available(iOS 26.0, *), topFilterRow?.isHidden == false {
+            SearchFieldBackingView.apply(backing, to: topSearchBar.searchTextField)
+        }
     }
 
     func updateSearchResults(for searchController: UISearchController) {
         setSearch(searchController.searchBar.text ?? "")
     }
 
-    /// Keeps Filter Songs in the horizontal search chrome or at the bottom on iPhone Duo
-    /// (issues #333, #349).
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.searchTextField.resignFirstResponder()
+        searchBar.setShowsCancelButton(false, animated: true)
+    }
+
+    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+        guard searchBar === topSearchBar else { return }
+        searchBar.setShowsCancelButton(true, animated: true)
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        guard searchBar === topSearchBar else { return }
+        setSearch(searchText)
+    }
+
+    func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+        guard searchBar === topSearchBar else { return }
+        searchBar.text = ""
+        setSearch("")
+        searchBar.searchTextField.resignFirstResponder()
+        searchBar.setShowsCancelButton(false, animated: true)
+    }
+
+    /// Keeps Filter Songs in the slab top row, the iPad horizontal search chrome or the
+    /// iPhone Duo bottom row (issues #333, #349).
     func installFilterPlacement() {
         let layout = context.shell?.layout ?? ukWindowLayout
         updateStatusHinge(layout.splitHinge)
         layoutNavigationNotice(in: layout)
-        let placement = SongsFilterFieldPlacement.resolve(
-            pose: layout.pose, slabPhone: context.shell?.isSlabPhone ?? false
-        )
-        if placement == lastPlacement, navigationItem.searchController != nil || placement == .bottom {
+        let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
+        let slabTopRow = placement == .system && (context.shell?.isSlabPhone ?? false)
+        if placement == lastPlacement {
+            topFilterRow?.isHidden = !slabTopRow
             bottomField?.refreshPlacement()
+            updateGateContentTop()
             return
         }
         lastPlacement = placement
         if placement == .bottom {
             navigationItem.searchController = nil
+            topFilterRow?.isHidden = true
             if bottomField == nil {
                 let field = UKBottomSearchField(
                     prompt: "Filter Songs", label: "Filter Songs", identifier: "fst.songs.filter-field",
@@ -107,11 +147,36 @@ extension UKSongsViewController: UISearchResultsUpdating {
             bottomField?.isHidden = true
             bottomFilterActions?.isHidden = true
             bottomEdge = nil
-            if navigationItem.searchController == nil { navigationItem.searchController = searchController }
+            if slabTopRow {
+                navigationItem.searchController = nil
+                if topFilterRow == nil {
+                    let actions = UKSongsFilterActions()
+                    actions.onSort = { [weak self] in self?.presentSort() }
+                    actions.onFilter = { [weak self] in self?.presentFilter() }
+                    let row = UKSongsTopFilterRow(
+                        searchBar: topSearchBar, actions: actions
+                    )
+                    view.addSubview(row)
+                    NSLayoutConstraint.activate([
+                        row.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                        row.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                    ])
+                    topFilterRow = row
+                }
+                topFilterRow?.attachSearchBar()
+                topFilterRow?.isHidden = false
+            } else {
+                topFilterRow?.isHidden = true
+                if navigationItem.searchController == nil {
+                    navigationItem.searchController = searchController
+                }
+            }
         }
         toolsToken = []
         ukPageToolsDidChange()
         searchDrawerTransition.installBacking()
+        updateSearchDrawerBacking()
+        updateGateContentTop()
         constrainStatusAboveFilterField()
     }
 }
@@ -317,7 +382,6 @@ extension UKSongsViewController {
 
     /// Keeps navigation feedback above the reload region, even if no catalogue rows are visible.
     func updateNavigationNotice() {
-        gateTop.isActive = false
         navigationBanner?.removeFromSuperview()
         navigationBannerTrailing = nil
         if let message = navigationNotice {
@@ -335,9 +399,40 @@ extension UKSongsViewController {
             navigationBanner = banner
             navigationBannerTrailing = trailing
             layoutNavigationNotice(in: ukWindowLayout)
-            gateTop = gate.topAnchor.constraint(equalTo: banner.bottomAnchor)
         } else {
             navigationBanner = nil
+        }
+        updateGateContentTop()
+    }
+
+    /// Pins the slab top row above the catalogue while preserving the original
+    /// navigation/search drawer placement on iPad and Duo.
+    private func updateGateContentTop() {
+        gateTop.isActive = false
+        topFilterRowTop?.isActive = false
+        if let row = topFilterRow, !row.isHidden {
+            let anchor: NSLayoutYAxisAnchor
+            let topConstant: CGFloat
+            if let banner = navigationBanner {
+                anchor = banner.bottomAnchor
+                topConstant = 0
+            } else {
+                anchor = view.safeAreaLayoutGuide.topAnchor
+                topConstant = -UKSongsTopFilterRow.navigationBarPaddingCorrection
+            }
+            let top = row.topAnchor.constraint(
+                equalTo: anchor,
+                constant: topConstant
+            )
+            top.isActive = true
+            topFilterRowTop = top
+            gateTop = gate.topAnchor.constraint(
+                equalTo: row.bottomAnchor,
+                constant: -UKSongsTopFilterRow.contentVerticalCorrection
+            )
+        } else if let banner = navigationBanner {
+            gateTop = gate.topAnchor.constraint(equalTo: banner.bottomAnchor)
+        } else {
             gateTop = gate.topAnchor.constraint(equalTo: view.topAnchor)
         }
         gateTop.isActive = true
@@ -812,6 +907,22 @@ extension UKSongsViewController {
                     bookWidth: bottomField.bookActionWidth, companionField: bottomField
                 )
             }
+            if !tools.isEmpty {
+                tools = []
+                toolsToken = []
+                ukPageToolsDidChange()
+            }
+            return
+        }
+        if let topFilterRow, !topFilterRow.isHidden {
+            topFilterRow.actions.update(
+                showLabels: false,
+                canFilter: canFilter,
+                sortValue: sortValue,
+                filterValue: pipeline.filterAccessibilityValue,
+                sortActive: sortCustomized,
+                filterActive: filterActive
+            )
             if !tools.isEmpty {
                 tools = []
                 toolsToken = []

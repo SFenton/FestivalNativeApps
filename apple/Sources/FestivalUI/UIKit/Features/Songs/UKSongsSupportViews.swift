@@ -140,12 +140,13 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
 // MARK: - Filter row actions
 
-/// Sort and Filter beside the Duo bottom Filter Songs field; in book pose they
-/// move to the trailing pane.
+/// Sort and Filter beside the Songs Filter field; Duo book pose can move them to
+/// the trailing pane.
 final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
     private static let spacing = BottomSearchFieldPlacement.actionGap
+    private static let horizontalGlyphOpticalScale: CGFloat = 1.6
     private(set) var controlHeight: CGFloat = PageToolMetrics.minimumTarget
     /// Minimum pane budget for two icon buttons and their gap.
     static func minimumBookWidth(controlHeight: CGFloat) -> CGFloat {
@@ -158,6 +159,8 @@ final class UKSongsFilterActions: UIView {
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
+    private let sortGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.sort))
+    private let filterGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.filter))
     private weak var field: UITextField?
     private weak var overlayHost: UIView?
     private var splitPresentation = false
@@ -169,11 +172,12 @@ final class UKSongsFilterActions: UIView {
     private var overlayConstraints: [NSLayoutConstraint] = []
     private var overlayEdge: NSLayoutConstraint?
     private var contentColumn: ContentColumnInsets = .standard
-    private lazy var accessibilityIconWidths = [sort, filter].map { button in
-        let width = button.widthAnchor.constraint(equalTo: button.heightAnchor)
-        // Let the stack collapse an unavailable action.
-        width.priority = UILayoutPriority(999)
-        return width
+    private lazy var iconWidths = [sort, filter].map { button in
+        let exact = button.widthAnchor.constraint(equalTo: button.heightAnchor)
+        let minimum = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
+        minimum.priority = UILayoutPriority(999)
+        minimum.isActive = true
+        return (exact: exact, minimum: minimum)
     }
 
     override init(frame: CGRect) {
@@ -188,19 +192,24 @@ final class UKSongsFilterActions: UIView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
-        for (button, symbol) in [
-            (sort, PageToolSymbols.sort),
-            (filter, PageToolSymbols.filter),
-        ] {
+        for button in [sort, filter] {
             var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(systemName: symbol)
             button.configuration = configuration
-            let minimumWidth = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
-            minimumWidth.priority = UILayoutPriority(999)
-            minimumWidth.isActive = true
+            let glyph = glyph(for: button)
+            glyph.adjustsImageSizeForAccessibilityContentSizeCategory = false
+            glyph.isUserInteractionEnabled = false
+            glyph.accessibilityElementsHidden = true
+            glyph.translatesAutoresizingMaskIntoConstraints = false
+            glyph.tintColor = BrandUIColors.textPrimary
+            button.addSubview(glyph)
+            NSLayoutConstraint.activate([
+                glyph.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                glyph.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            ])
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.showsLargeContentViewer = true
             stack.addArrangedSubview(button)
+            setIconOnly(true, for: button)
         }
         sort.accessibilityIdentifier = "fst.songs.sort"
         sort.accessibilityLabel = "Sort"
@@ -337,7 +346,7 @@ final class UKSongsFilterActions: UIView {
             let previous = button.configuration
             let sizingButton = UIButton(configuration: UKPageToolAppearance.configuration(
                 active: button.isSelected, surface: .bottomRow, title: title,
-                image: previous?.image,
+                image: symbolImage(for: button),
                 symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
                 traits: traitCollection
             ))
@@ -366,40 +375,77 @@ final class UKSongsFilterActions: UIView {
 
     private func apply(_ button: UIButton, title: String?, active: Bool) {
         let previous = button.configuration
+        let glyph = glyph(for: button)
+        let customGlyph = title == nil
+        glyph.isHidden = !customGlyph
         button.configuration = UKPageToolAppearance.configuration(
             active: active, surface: .bottomRow, title: title,
-            image: previous?.image,
+            image: customGlyph ? nil : symbolImage(for: button),
             symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
             traits: traitCollection
         )
+        setIconOnly(title == nil, for: button)
         UKPageToolAppearance.applyState(active: active, to: button)
         refreshAccessibilityOrder()
+    }
+
+    private func setIconOnly(_ iconOnly: Bool, for button: UIButton) {
+        let index = button === sort ? 0 : 1
+        iconWidths[index].exact.isActive = iconOnly
     }
 
     private func refreshAccessibilityOrder() {
         accessibilityElements = orderedAccessibilityElements
     }
 
-    /// Keep icon-only actions inside row-height slots at accessibility sizes.
-    ///
-    /// Text and native text-field editing keep their own Dynamic Type sizing.
+    /// Match the field magnifier while text and labelled actions keep native scaling.
     private func refreshSymbolSizes() {
         labelledSortWidth = nil
         labelledFilterWidth = nil
-        let fixedWidth = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        for width in accessibilityIconWidths { width.isActive = fixedWidth }
-        for button in [sort, filter] {
+        let symbolConfiguration = UKPageToolAppearance.searchGlyphConfiguration(
+            for: traitCollection
+        )
+        for (button, symbol) in [
+            (sort, PageToolSymbols.sort),
+            (filter, PageToolSymbols.filter),
+        ] {
             guard var configuration = button.configuration else { continue }
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
-                pointSize: UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
-            )
+            let image = UIImage(systemName: symbol)
+            glyph(for: button).image = image
+            glyph(for: button).preferredSymbolConfiguration = symbolConfiguration
+            glyph(for: button).transform = button === filter
+                ? CGAffineTransform(
+                    scaleX: Self.horizontalGlyphOpticalScale,
+                    y: Self.horizontalGlyphOpticalScale
+                )
+                : .identity
+            configuration.preferredSymbolConfigurationForImage = symbolConfiguration
+            configuration.image = button.configuration?.title == nil ? nil : image
             button.configuration = configuration
+            button.imageView?.adjustsImageSizeForAccessibilityContentSizeCategory = false
+            button.imageView?.transform = button === filter
+                ? CGAffineTransform(
+                    scaleX: Self.horizontalGlyphOpticalScale,
+                    y: Self.horizontalGlyphOpticalScale
+                )
+                : .identity
             button.largeContentTitle = button.accessibilityLabel
-            button.largeContentImage = configuration.image
+            button.largeContentImage = UIImage(
+                systemName: symbol,
+                withConfiguration: symbolConfiguration
+            )
         }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
         field?.setNeedsLayout()
+    }
+
+    private func glyph(for button: UIButton) -> UIImageView {
+        button === sort ? sortGlyph : filterGlyph
+    }
+
+    private func symbolImage(for button: UIButton) -> UIImage? {
+        glyph(for: button).image
     }
 
     override var intrinsicContentSize: CGSize {
@@ -449,6 +495,96 @@ final class UKSongsFilterActions: UIView {
     private func maintainPresentation() {
         guard let overlayHost, superview === overlayHost else { return }
         if overlayHost.subviews.last !== self { overlayHost.bringSubviewToFront(self) }
+    }
+}
+
+// MARK: - Top filter row
+
+/// The slab-iPhone Songs filter row, composed from the system search bar and the
+/// canonical page-tool actions.
+///
+/// The native search field still owns focus, Clear, keyboard and Dynamic Type behavior.
+/// Sort and Filter are arranged as trailing siblings, never as descendants or overlays
+/// of the editable field.
+final class UKSongsTopFilterRow: UIView {
+    private static let searchLeadingInsetCorrection: CGFloat = 8
+    private static let actionTrailingInset: CGFloat = 16
+    /// UIKit's detached search bar carries 11 pt of pre-field search-row padding
+    /// that the navigation-owned field did not expose.
+    static let navigationBarPaddingCorrection: CGFloat = 11
+    /// The system bar keeps this much internal top clearance after detachment.
+    /// Move its painted stack and the catalogue gate together.
+    static let contentVerticalCorrection: CGFloat = 10
+
+    let actions: UKSongsFilterActions
+    private let searchBar: UISearchBar
+    private let stack = UIStackView()
+    private var lastControlHeight: CGFloat = 0
+
+    /// Creates a row around the configured ``UISearchBar`` used by the page's
+    /// ``UISearchController``.
+    ///
+    /// - Parameters:
+    ///   - searchBar: The native field owner.
+    ///   - actions: The canonical Sort and Filter controls.
+    init(searchBar: UISearchBar, actions: UKSongsFilterActions) {
+        self.searchBar = searchBar
+        self.actions = actions
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        accessibilityIdentifier = "fst.songs.filter-top-row"
+        isAccessibilityElement = false
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.distribution = .fill
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(
+            top: 0,
+            leading: Self.searchLeadingInsetCorrection,
+            bottom: 0,
+            trailing: Self.actionTrailingInset
+        )
+        addSubview(stack)
+        attachSearchBar()
+        stack.addArrangedSubview(actions)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(
+                equalTo: topAnchor,
+                constant: -Self.contentVerticalCorrection
+            ),
+            stack.bottomAnchor.constraint(
+                equalTo: bottomAnchor,
+                constant: -Self.contentVerticalCorrection
+            ),
+        ])
+        searchBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        actions.setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Reattaches the native search bar after UIKit moves it back from its row into
+    /// another navigation item.
+    func attachSearchBar() {
+        guard searchBar.superview !== stack else { return }
+        stack.insertArrangedSubview(searchBar, at: 0)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        attachSearchBar()
+        let height = max(
+            PageToolMetrics.minimumTarget,
+            searchBar.searchTextField.bounds.height
+        )
+        guard abs(height - lastControlHeight) > 0.5 else { return }
+        lastControlHeight = height
+        actions.setControlHeight(height)
     }
 }
 
