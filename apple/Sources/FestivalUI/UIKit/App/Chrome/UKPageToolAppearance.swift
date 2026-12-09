@@ -15,6 +15,8 @@ enum UKPageToolSurface: Equatable {
 /// The shared neutral/default and prominent/non-default appearance for page tools.
 @MainActor
 enum UKPageToolAppearance {
+    private static let accessibilitySearchPointScale: CGFloat = 0.8
+
     /// Resolves the shared metrics and surface for page tools in this chrome.
     ///
     /// - Parameter chrome: The window's section chrome.
@@ -52,6 +54,30 @@ enum UKPageToolAppearance {
     /// - Returns: True when the item is selected in the accessibility tree.
     static func isActive(_ item: UIBarButtonItem) -> Bool {
         item.accessibilityTraits.contains(.selected)
+    }
+
+    /// The system search field's Body-font symbol metric, shared with its companions.
+    ///
+    /// - Parameter traits: The field's current Dynamic Type traits.
+    /// - Returns: A symbol configuration that follows the search text's Body font.
+    static func searchGlyphConfiguration(
+        for traits: UITraitCollection
+    ) -> UIImage.SymbolConfiguration {
+        let preferred = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let pointSize: CGFloat
+        if traits.preferredContentSizeCategory.isAccessibilityCategory {
+            let standard = UIFont.preferredFont(
+                forTextStyle: .body,
+                compatibleWith: UITraitCollection(
+                    preferredContentSizeCategory: .large
+                )
+            )
+            pointSize = standard.pointSize * Self.accessibilitySearchPointScale
+        } else {
+            pointSize = preferred.pointSize
+        }
+        let font = preferred.withSize(pointSize)
+        return UIImage.SymbolConfiguration(font: font, scale: .medium)
     }
 
     /// Builds the capsule configuration for an app-drawn page tool.

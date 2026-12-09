@@ -3,14 +3,13 @@ import XCTest
 
 /// Accessibility of the page tools #89 moved out of the search bar (#442, for #89).
 ///
-/// Since D23, iPhone and iPad keep Sort and Filter in the page-tools row, separate
-/// from the managed Filter Songs drawer. The iPhone Duo exception keeps Sort and Filter
-/// beside its bottom `BottomSearchField`. These journeys measure production chrome that
+/// Slab iPhone keeps the managed Filter Songs field in its top row and places Sort and
+/// Filter beside it. iPad keeps the actions in its system bar, and iPhone Duo keeps them
+/// beside the bottom `BottomSearchField`. These journeys measure production chrome that
 /// hosted tests cannot reproduce:
 ///
-/// - each tool is one named button, never part of or overlapping the field; iPhone/iPad
-///   keep Sort and Filter outside the managed drawer while Duo keeps them after its bottom
-///   field;
+/// - each tool is one named button, never part of or overlapping the field; slab iPhone
+///   reads and draws field → Sort → Filter in one top row;
 /// - the tools read in their drawn order, each a 44 × 44 pt target (HIG Buttons: "the
 ///   hit region is at least 44x44 pt"; a navigation-bar item's 36 pt element gets its
 ///   44 pt region from the bar, proven by the audit), Quick Links one round icon button
@@ -58,7 +57,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 ? [Self.quickLinks, Self.sort, Self.filter]
                 : [Self.sort, Self.filter, Self.quickLinks],
             name: "songs-default", checksAppliedState: Self.isSlabPhone,
-            alignsBottomRowWithTabBar: Self.isSlabPhone
+            fieldStartsSlabRow: Self.isSlabPhone
         )
     }
 
@@ -75,7 +74,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 ? [Self.quickLinks, Self.sort, Self.filter]
                 : [Self.sort, Self.filter, Self.quickLinks],
             name: "songs-ax5", checksAppliedState: Self.isSlabPhone,
-            alignsBottomRowWithTabBar: Self.isSlabPhone
+            fieldStartsSlabRow: Self.isSlabPhone
         )
     }
 
@@ -856,7 +855,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     private func assertToolsApartFromField(
         in app: XCUIApplication, tools: [Tool], field: Bool = true, name: String,
         checksAppliedState: Bool = false,
-        alignsBottomRowWithTabBar: Bool = false,
+        fieldStartsSlabRow: Bool = false,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         for tool in tools {
@@ -979,63 +978,31 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                                "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
                                file: file, line: line)
             }
-            if alignsBottomRowWithTabBar,
-               let filter = tools.firstIndex(where: { $0.id == Self.filter.id }) {
-                let tabBar = app.tabBars.firstMatch
-                let search = tabBar.buttons.matching(
-                    NSPredicate(format: "label == %@", "Search")
-                ).firstMatch
-                XCTAssertTrue(search.waitForExistence(timeout: FestivalApp.budget(5)),
-                              "Search tab is missing", file: file, line: line)
-                let tabs = tabBar.buttons.allElementsBoundByIndex.filter {
-                    $0.label != "Search" && $0.isHittable
-                }
-                let regular = try XCTUnwrap(
-                    tabs.map(\.frame).reduce(nil) { result, frame in
-                        result?.union(frame) ?? frame
-                    },
-                    "The tab bar has no section tab", file: file, line: line
-                )
-                let pixels = try XCTUnwrap(
-                    screenshot.image.cgImage.flatMap {
-                        ChromePlatterPixels(
-                            image: $0,
-                            pointWidth: app.windows.firstMatch.frame.width
-                        )
-                    },
-                    "The bottom chrome screenshot has no bitmap", file: file, line: line
-                )
-                func horizontalBand(_ frame: CGRect) -> CGRect {
-                    frame.insetBy(dx: 0, dy: max(0, frame.height / 2 - 2))
-                }
-                let tabRun = try XCTUnwrap(
-                    pixels.widestRun(in: horizontalBand(
-                        CGRect(
-                            x: tabBar.frame.minX,
-                            y: regular.minY,
-                            width: max(0, search.frame.minX - tabBar.frame.minX),
-                            height: regular.height
-                        )
-                    )),
-                    "The regular tab capsule is not visible", file: file, line: line
-                )
-                let searchRun = try XCTUnwrap(
-                    pixels.widestRun(in: horizontalBand(search.frame.insetBy(dx: -2, dy: 0))),
-                    "The Search tab circle is not visible", file: file, line: line
-                )
-                XCTAssertEqual(
-                    fieldNode.frame.minX, tabRun.minX, accuracy: 1,
-                    "Filter Songs \(fieldNode.frame) does not paint to the tab capsule \(tabRun)",
+            if fieldStartsSlabRow {
+                let sortIndex = try XCTUnwrap(
+                    tools.firstIndex(where: { $0.id == Self.sort.id }).map { indices[$0] },
                     file: file, line: line
                 )
-                XCTAssertEqual(
-                    entries[indices[filter]].node.frame.maxX, searchRun.maxX, accuracy: 1,
-                    "Filter \(entries[indices[filter]].node.frame) does not paint to the Search circle \(searchRun)",
+                let filterIndex = try XCTUnwrap(
+                    tools.firstIndex(where: { $0.id == Self.filter.id }).map { indices[$0] },
                     file: file, line: line
                 )
-                XCTAssertEqual(
-                    tabBar.frame.minY - fieldNode.frame.maxY, 8, accuracy: 1,
-                    "Bottom row spacing changed: field \(fieldNode.frame), tab bar \(tabBar.frame)",
+                XCTAssertLessThan(fieldIndex, sortIndex, "Filter Songs reads after Sort\n\(context)",
+                                  file: file, line: line)
+                XCTAssertLessThan(sortIndex, filterIndex, "Sort reads after Filter\n\(context)",
+                                  file: file, line: line)
+                XCTAssertEqual(entries[sortIndex].node.frame.midY, fieldNode.frame.midY,
+                               accuracy: 1, file: file, line: line)
+                XCTAssertEqual(entries[filterIndex].node.frame.midY, fieldNode.frame.midY,
+                               accuracy: 1, file: file, line: line)
+                XCTAssertLessThanOrEqual(
+                    fieldNode.frame.maxX, entries[sortIndex].node.frame.minX,
+                    "Sort overlaps Filter Songs \(fieldNode.frame)",
+                    file: file, line: line
+                )
+                XCTAssertLessThanOrEqual(
+                    entries[sortIndex].node.frame.maxX, entries[filterIndex].node.frame.minX,
+                    "Filter overlaps Sort",
                     file: file, line: line
                 )
             }
