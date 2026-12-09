@@ -73,6 +73,10 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         navigationItem.largeTitleDisplayMode = .never
         primary.translatesAutoresizingMaskIntoConstraints = true
         dots.translatesAutoresizingMaskIntoConstraints = true
+        // The frame-laid split footer stretches the wrapping title label, so pin it centered.
+        primary.configuration?.titleAlignment = .center
+        primary.contentHorizontalAlignment = .center
+        primary.titleLabel?.textAlignment = .center
         body.accessibilityIdentifier = "fst.first-run.body"
         body.addSubview(dots)
         body.addSubview(primary)
