@@ -40,7 +40,15 @@
     rules and scene horizontal size class as the Suggestions page. The global and
     per-instrument filter lessons expose native switches after narration; values remain
     local to the guide and rows disappear as whole units before body overflow.
-11. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
+11. Song Info uses the same measured native demos in portrait and landscape:
+    canonical Score History charts/rows, the production Paths menus with local
+    staff art, and one intrinsic Shop capsule. iPad's form-sheet width changes
+    whole-row/bar capacity; it never switches to a fixed web drawing.
+12. Statistics consumes the same production column rule at the measured stage:
+    global and instrument tile grids shed complete rows, the percentile table keeps
+    its header with a whole-band prefix, and Top Songs uses the extracted Band row.
+    The iPad portrait/landscape row count is measured, not copied from the web.
+13. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)

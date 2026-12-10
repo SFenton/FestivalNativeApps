@@ -74,6 +74,14 @@ struct FirstRunDemoTickerPolicyTests {
         #expect(!FirstRunDemoTickerPolicy.runs(
             active: true, enabled: true, constrained: false, reduceMotion: false, stillBackground: true
         ))
+        #expect(!FirstRunDemoTickerPolicy.runs(
+            active: true, enabled: true, constrained: false, reduceMotion: false,
+            stillBackground: false, opaque: true
+        ))
+        #expect(FirstRunDemoTickerPolicy.runs(
+            active: true, enabled: true, constrained: true, reduceMotion: false,
+            stillBackground: false, opaque: false
+        ) == false)
     }
 }
 

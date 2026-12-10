@@ -59,11 +59,13 @@ enum FirstRunDemoTickerPolicy {
     ///   - reduceMotion: System or app Reduce Motion; the demo then rests on its first state,
     ///     as HIG Accessibility asks ("reduce automatic and repetitive animation").
     ///   - stillBackground: Debug override freezing decorative motion.
+    ///   - opaque: Opaque accessibility presentation, which holds automatic samples still.
     /// - Returns: True only when nothing holds the demo still.
     static func runs(
-        active: Bool, enabled: Bool, constrained: Bool, reduceMotion: Bool, stillBackground: Bool
+        active: Bool, enabled: Bool, constrained: Bool, reduceMotion: Bool,
+        stillBackground: Bool, opaque: Bool = false
     ) -> Bool {
-        active && enabled && !constrained && !reduceMotion && !stillBackground
+        active && enabled && !constrained && !reduceMotion && !stillBackground && !opaque
     }
 }
 

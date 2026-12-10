@@ -16,23 +16,20 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         case shop(FirstRunDemoSongs.ShopPreview)
         case itemShopOverview
         case itemShopRows(ShopHighlight?)
-        case songDetailShop(ShopStatusTone)
-        case rankedSongs
         var visibleCount: Int {
             switch self {
             case .songList, .shop: 3
             case .instrumentIcons: 2
-            case .metadata, .songDetailShop: 1
+            case .metadata: 1
             case .itemShopOverview, .itemShopRows(.some): 6
             case .itemShopRows(nil): 4
-            case .rankedSongs: FirstRunStatisticsSamples.topSongPercentiles.count
             }
         }
 
         var rotates: Bool {
             switch self {
-            case .songList, .instrumentIcons, .metadata, .rankedSongs: true
-            case .shop, .itemShopOverview, .itemShopRows, .songDetailShop: false
+            case .songList, .instrumentIcons, .metadata: true
+            case .shop, .itemShopOverview, .itemShopRows: false
             }
         }
 
@@ -40,7 +37,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             switch self {
             case .itemShopOverview: Double(index) * FirstRunMotion.tileStaggerSeconds
             case .itemShopRows: Double(index) * FirstRunMotion.rowStaggerSeconds
-            case .rankedSongs: Double(index + 1) * FirstRunMotion.staggerSeconds
             default: nil
             }
         }
@@ -65,7 +61,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
         @MainActor func example(for song: Song) -> UKSongRowView.GuideExample? {
             switch self {
-            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs:
+            case .songList, .shop, .itemShopOverview, .itemShopRows:
                 return nil
             case .instrumentIcons:
                 return .instrumentIcons(
@@ -81,7 +77,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     @MainActor private struct Slot {
         enum Content {
             case song(UKSongRowView, UKFirstRunSongSkeleton)
-            case ranked(UKFirstRunRankedSongRow)
         }
 
         let card = UKCardView(cornerRadius: 12)
@@ -91,18 +86,12 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
         init(kind: Kind, index: Int) {
             card.translatesAutoresizingMaskIntoConstraints = true
-            if case .rankedSongs = kind {
-                let row = UKFirstRunRankedSongRow(percentile: FirstRunStatisticsSamples.topSongPercentiles[index])
-                card.contentView.addSubview(row)
-                content = .ranked(row)
-            } else {
-                let row = UKSongRowView()
-                let skeleton = UKFirstRunSongSkeleton()
-                row.isHidden = true
-                card.contentView.addSubview(row)
-                card.contentView.addSubview(skeleton)
-                content = .song(row, skeleton)
-            }
+            let row = UKSongRowView()
+            let skeleton = UKFirstRunSongSkeleton()
+            row.isHidden = true
+            card.contentView.addSubview(row)
+            card.contentView.addSubview(skeleton)
+            content = .song(row, skeleton)
             card.addSubview(pulse)
             pulse.isHidden = true
         }
@@ -111,7 +100,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private let session: FestivalSession
     private let kind: Kind
     private let grid: UKFirstRunAlbumGrid?
-    private let shopHeader: UKFirstRunShopHeader?
     private let networkObservation = UKObservationBag()
     private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
@@ -145,11 +133,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         } else {
             grid = nil
         }
-        if case let .songDetailShop(tone) = kind {
-            shopHeader = UKFirstRunShopHeader(tone: tone, layout: layout)
-        } else {
-            shopHeader = nil
-        }
         super.init(frame: .zero)
         clipsToBounds = true
         isUserInteractionEnabled = false
@@ -158,15 +141,13 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             accessibilityIdentifier = "fst.first-run.demo.shop-overview.canvas"
         }
         if let grid { addSubview(grid) }
-        if let shopHeader { ukPin(shopHeader) }
-        for index in 0..<(grid == nil && shopHeader == nil ? kind.visibleCount : 0) {
+        for index in 0..<(grid == nil ? kind.visibleCount : 0) {
             let slot = Slot(kind: kind, index: index)
             addSubview(slot.card)
             slots.append(slot)
         }
         settingsObserver = UKAccessibilityObserver { [weak self] in
             self?.refreshPlayback()
-            self?.shopHeader?.updateAction()
         }
         networkObservation.observe { [weak self] in
             _ = ArtworkNetworkStatus.shared.isConstrained
@@ -257,7 +238,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         let visible = slots.filter { !$0.card.isHidden }
         let height = visible.reduce(0) { $0 + $1.height } + Self.rowSpacing * CGFloat(max(0, visible.count - 1))
         let centeredY = (bounds.height - height) / 2
-        var y = if case .rankedSongs = kind { centeredY } else { max(0, centeredY) }
+        var y = max(0, centeredY)
         for slot in visible {
             slot.card.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: slot.height)
             slot.card.center = CGPoint(x: bounds.midX, y: y + slot.height / 2)
@@ -265,8 +246,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             case let .song(row, skeleton):
                 row.frame = slot.card.bounds
                 skeleton.frame = slot.card.bounds
-            case let .ranked(row):
-                row.frame = slot.card.bounds
             }
             slot.pulse.frame = slot.card.bounds
             y += slot.height + Self.rowSpacing
@@ -380,10 +359,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             grid.configure(rows: overviewRows, session: mayLoadArtwork ? session : nil)
             return
         }
-        if let shopHeader {
-            shopHeader.configure(song: rotation?.rows.first, session: session, allowsArtwork: mayLoadArtwork)
-            return
-        }
         for index in slots.indices { configure(slot: index) }
         configurePulses()
         setNeedsLayout()
@@ -405,12 +380,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private func configure(slot index: Int) {
         let rows = rotation?.rows
         slots[index].card.isHidden = rows.map { !$0.indices.contains(index) } ?? false
-        if case let .ranked(row) = slots[index].content {
-            let song = rows.flatMap { $0.indices.contains(index) ? $0[index] : nil }
-            row.configure(song: song, session: session, allowsArtwork: mayLoadArtwork)
-            slots[index].height = row.preferredHeight
-            return
-        }
         guard case let .song(row, skeleton) = slots[index].content else { return }
         guard let rows, rows.indices.contains(index) else { return }
         var input = UKSongRowInput(song: rows[index], session: session)
@@ -423,210 +392,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         row.isHidden = false
         skeleton.isHidden = true
         slots[index].height = row.height(forWidth: configuredWidth)
-    }
-}
-
-// MARK: - Song Detail Shop action example
-
-/// One catalogue header and a sample Shop glyph; the action never opens a link or reads offers.
-private final class UKFirstRunShopHeader: UIView {
-    private static let inset: CGFloat = 14
-    private static let gap: CGFloat = 12
-    private static let actionGap: CGFloat = 2 * gap + 8
-    private static let artSize: CGFloat = 56
-    private static let capsuleInset: CGFloat = 12
-    private static let symbolGap: CGFloat = 8
-
-    private let tone: ShopStatusTone
-    private let layout: () -> DeviceLayout
-    private let artwork = UKArtworkTileView(size: artSize)
-    private let header = UKSongHeaderTextView(title: "", artist: "", titleFont: UKFont.font(.headline), spacing: 2)
-    private let skeleton = UKFirstRunSongSkeleton(inset: 0, gap: gap, artSize: artSize)
-    private let action = UIView()
-    private var actionContent: UIView?
-    private var titledActionParts: (title: UKLabel, icon: UIImageView)?
-    private var style: SongDetailShopActionStyle?
-    private var allowsMotion = false
-
-    /// - Parameters:
-    ///   - tone: The illustrative offer status, independent of the example song.
-    ///   - layout: Window layout supplying the current toolbar orientation.
-    init(tone: ShopStatusTone, layout: @escaping () -> DeviceLayout) {
-        self.tone = tone
-        self.layout = layout
-        super.init(frame: .zero)
-        let card = UKCardView(cornerRadius: 16)
-        let row = UIStackView(arrangedSubviews: [artwork, header, action])
-        row.spacing = Self.gap
-        row.setCustomSpacing(Self.actionGap, after: header)
-        row.alignment = .center
-        let inset = Self.inset
-        card.contentView.ukPin(row, insets: UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
-        artwork.alpha = 0
-        artwork.layer.cornerRadius = 8
-        header.alpha = 0
-        skeleton.translatesAutoresizingMaskIntoConstraints = false
-        card.contentView.addSubview(skeleton)
-        addSubview(card)
-        NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
-            card.centerYAnchor.constraint(equalTo: centerYAnchor),
-            skeleton.leadingAnchor.constraint(equalTo: artwork.leadingAnchor),
-            skeleton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            skeleton.topAnchor.constraint(equalTo: row.topAnchor), skeleton.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-        ])
-        updateAction()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        updateAction()
-    }
-
-    /// - Parameters:
-    ///   - song: The bounded catalogue example; nil keeps the row redacted.
-    ///   - session: The shared cache owner.
-    ///   - allowsArtwork: Artwork and decorative motion are permitted for this visible slide.
-    func configure(song: Song?, session: FestivalSession, allowsArtwork: Bool) {
-        allowsMotion = allowsArtwork
-        header.titleView.text = song?.title ?? ""
-        header.artistView.text = song?.artist ?? ""
-        header.titleView.animationEnabled = allowsArtwork
-        header.artistView.animationEnabled = allowsArtwork
-        artwork.configure(raw: allowsArtwork ? song?.albumArt : nil, session: session)
-        artwork.alpha = song == nil ? 0 : 1
-        header.alpha = song == nil ? 0 : 1
-        skeleton.isHidden = song != nil
-        updateAction()
-    }
-
-    /// Updates the inert action when the chrome or Shop highlighting setting changes.
-    func updateAction() {
-        let disabled = UKSettings.bool("fst.settings.disableShopHighlighting", default: false)
-        let chrome = layout().sectionChrome
-        let next = SongDetailShopActionStyle.resolve(tone: disabled ? nil : tone, chrome: chrome)
-        if style != next {
-            style = next
-            actionContent?.removeFromSuperview()
-            titledActionParts = nil
-            let content: UIView
-            switch next {
-            case let .breathing(tone):
-                let glyph = UKShopBreathingGlyphView(tone: tone)
-                glyph.allowsMotion = allowsMotion
-                content = glyph
-            case .titled:
-                content = titledAction()
-            }
-            actionContent = content
-            action.ukPin(content)
-        }
-        wrapTitleIfNeeded()
-        (actionContent as? UKShopBreathingGlyphView)?.allowsMotion = allowsMotion
-    }
-
-    private func titledAction() -> UIView {
-        let pill = UKCardView(cornerRadius: 17, capsule: true)
-        let icon = UIImageView(image: UIImage(systemName: "bag"))
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.subheadline, weight: .semibold))
-        icon.tintColor = BrandUIColors.textPrimary
-        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let title = UKLabel("Item Shop", style: .subheadline, weight: .semibold, lines: 2)
-        titledActionParts = (title, icon)
-        let row = UIStackView(arrangedSubviews: [icon, title])
-        row.spacing = Self.symbolGap
-        row.alignment = .firstBaseline
-        let inset = Self.capsuleInset
-        pill.contentView.ukPin(row, insets: UIEdgeInsets(top: 4, left: inset, bottom: 4, right: inset))
-        pill.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
-        return pill
-    }
-
-    private func wrapTitleIfNeeded() {
-        guard let (title, icon) = titledActionParts, bounds.width > 0 else { return }
-        let inlineTitle = "Item Shop"
-        let font: UIFont = title.font
-        let titleWidth = ceil((inlineTitle as NSString).size(withAttributes: [.font: font]).width)
-        let capsuleWidth = 2 * Self.capsuleInset + icon.intrinsicContentSize.width + Self.symbolGap + titleWidth
-        let headerWidth = max(header.titleView.intrinsicContentSize.width, header.artistView.intrinsicContentSize.width)
-        let remaining = bounds.width - 2 * Self.inset - Self.artSize - Self.gap - Self.actionGap
-        let text = max(0, headerWidth) + capsuleWidth > remaining ? "Item\nShop" : inlineTitle
-        if title.text != text { title.text = text }
-    }
-}
-
-// MARK: - Ranked catalogue example
-
-/// A compact, decorative Statistics row with a fixed illustrative percentile per slot.
-private final class UKFirstRunRankedSongRow: UIView {
-    private static let inset: CGFloat = 10
-    private static let gap: CGFloat = 12
-    private static let artSize: CGFloat = 44
-    private let artwork = UKArtworkTileView(size: artSize)
-    private let skeleton = UKFirstRunSongSkeleton(inset: inset, gap: gap)
-    private let title = UKRowLabel("", font: UKFont.font(.subheadline, weight: .semibold))
-    private let subtitle = UKRowLabel("", font: UKFont.font(.caption1))
-    private let lines = UIStackView()
-    private let rank: UKLabel
-
-    /// - Parameter percentile: Illustrative top percentage for this slot, not a player score.
-    init(percentile: Double) {
-        let value = percentile.formatted(.number.precision(.fractionLength(1)))
-        rank = UKLabel("Top \(value)%", style: .caption1, weight: .semibold, color: BrandUIColors.gold, lines: 1)
-        super.init(frame: .zero)
-        lines.axis = .vertical
-        lines.spacing = 2
-        lines.translatesAutoresizingMaskIntoConstraints = false
-        for label in [title, subtitle] {
-            label.wrapsAtAccessibilitySizes = false
-            lines.addArrangedSubview(label)
-        }
-        rank.setContentCompressionResistancePriority(.required, for: .horizontal)
-        rank.setContentHuggingPriority(.required, for: .horizontal)
-        skeleton.translatesAutoresizingMaskIntoConstraints = false
-        for child in [skeleton, artwork, lines, rank] { addSubview(child) }
-        NSLayoutConstraint.activate([
-            artwork.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            artwork.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lines.leadingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: Self.gap),
-            lines.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lines.trailingAnchor.constraint(equalTo: rank.leadingAnchor, constant: -2 * Self.gap),
-            rank.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            rank.centerYAnchor.constraint(equalTo: centerYAnchor),
-            skeleton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            skeleton.trailingAnchor.constraint(equalTo: lines.trailingAnchor, constant: Self.inset),
-            skeleton.topAnchor.constraint(equalTo: topAnchor),
-            skeleton.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// The padded row fits the artwork and both lines at the current text size.
-    var preferredHeight: CGFloat {
-        2 * Self.inset + max(
-            Self.artSize, rank.intrinsicContentSize.height,
-            title.intrinsicContentSize.height + lines.spacing + subtitle.intrinsicContentSize.height
-        )
-    }
-
-    /// - Parameters:
-    ///   - song: The catalogue example, or nil to redact the artwork and song text.
-    ///   - session: The shared artwork cache and service.
-    ///   - allowsArtwork: Whether the active slide can load and animate decorative content.
-    func configure(song: Song?, session: FestivalSession, allowsArtwork: Bool) {
-        title.text = song?.title ?? ""
-        subtitle.text = song.map(FirstRunStatisticsSamples.topSongSubtitle) ?? ""
-        title.font = UKFont.font(.subheadline, weight: .semibold)
-        subtitle.font = UKFont.font(.caption1)
-        artwork.configure(raw: allowsArtwork ? song?.albumArt : nil, session: session)
-        artwork.isHidden = song == nil
-        lines.isHidden = song == nil
-        skeleton.isHidden = song != nil
     }
 }
 

@@ -64,28 +64,33 @@
 - The Score History overview uses the [shared Score History row](../../patterns/leaderboard-row.md)
   with the same illustrative scores as SwiftUI. Rows cascade before the text and are
   visible immediately under Reduce Motion ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Song Info's two chart lessons draw the same three sample accuracy bars, with
-  score annotations or a selection outline and detail strip. They share the
-  [UIKit chart date axis](../../patterns/chart-date-axis.md), not the live chart's
-  score axis or loader. Only the active selection lesson rotates: it uses the
-  shared 2.5 s wait and 300 ms detail fades, and rests on the first bar under
-  Reduce Motion. The narration is the only accessible element in the slide
+- Song Info's two chart lessons use one opt-in `.demo` configuration of the
+  production `UKScoreHistoryChartView`: the same score domain, marks, colours,
+  dates and axes, with no grid, no pager or gestures, a measured visible suffix
+  and the [shared date axis](../../patterns/chart-date-axis.md). The detail
+  lesson adds the production score row and a 3 pt purple bar stroke; it advances
+  on a 2.5 s start-to-start clock with 150 ms fades around a 300 ms swap. Both
+  hosts are inert and the narration is the only accessible element
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
-- Optimal Paths reuses the viewer's collapsed selector labels with a local placeholder.
-  It creates no native menus and never requests a path. The selectors enter before
-  the placeholder; both are decorative, including at accessibility text sizes
+- Optimal Paths uses the production Instrument and Difficulty pop-up-button row
+  with local `FirstRunPathSample` paper art. The menu state is local, survives
+  geometry changes and resets on remount; there is no View menu, path request,
+  spinner or route. A 300 ms CSS-ease fade out/in changes only the selection
+  label and staves, while the menus and paper stay fixed. Instrument, Difficulty
+  and one labelled chart image are exposed in that reading order
   ([HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Song Info's three Item Shop lessons use one bounded catalogue example and the
-  real action's presentation policy: a green, gold or red disc in horizontal
-  chrome, a plain labelled capsule on the folded rail or with highlighting off.
-  In a narrow preview the capsule wraps its two words before compressing the
-  song header. In a wide preview the label stays on one line.
-  They redact song content without a catalogue, never fetch Shop offers or open
-  the store, and use the shared three-second pulse only while active and motion
-  is allowed. The narration describes the sample state without relying on colour
-  or exposing the decorative button ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Song Info's three Item Shop lessons use one `UKFirstRunPillSpecimen` beside the
+  production Shop action. The intrinsic capsule selects wide, small, wrapped or
+  stacked by measurement with 4 pt clearance; it never scales, stretches,
+  ellipsizes or reads settings/session data. All three use `ukBase`, the canonical
+  tone and 0.8 peak, a 3 s guide-local CSS-ease epoch, outline `bag`, and a
+  white/black per-sample foreground that stays at least 4.5:1. Inactive, opaque,
+  Reduce Motion and Still hold the tone; Low Data does not. The specimen is hidden
+  from VoiceOver and the narration names the native **Item Shop button in the
+  toolbar** ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
 - Suggestions' category lesson uses the production `UKSuggestionCardView` heading above one
   flush group, and fits the largest whole one-to-five-row sample into the published stage.
   It keeps the five-song template stride, production-format category keys, native pills and
@@ -111,13 +116,15 @@
   Category and scrolling demo
   nodes remain outside the accessibility tree and never open a song
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Song Info's View Player Scores and Top Scores Per Instrument lessons use the shared
-  [score rows](../../patterns/leaderboard-row.md) and [View All button](../../patterns/view-all-cta.md)
-  in one card with synthetic data. The history illustration mutes its last row;
-  the leaderboard illustration introduces the Lead heading before its rows.
-  Cascades use the 125 ms guide step. The CTA is inert and its pulse stays still
-  off-slide and under Reduce Motion. These examples add no stops or sample data to
-  the narration ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
+- Song Info's View Player Scores and Top Scores Per Instrument lessons use the
+  production [score rows](../../patterns/leaderboard-row.md),
+  [View All button](../../patterns/view-all-cta.md) and shared group card. They
+  fit the largest whole prefix plus CTA, use the production Lead heading builder,
+  and centre as one unit without scaling. View Player Scores applies a backing/rim
+  top fade only; Top Scores always keeps the Lead heading. The CTA's canonical
+  `UKRowPulseBorderView` is 2 pt outset 1, peaks at 0.70, and keeps one 2 s guide
+  epoch. The examples are hidden and the narration adds no sample data
+  ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - Global Rankings and Compete's Leaderboards slide share one measured Lead header and
   R9 grouped card of the production `UKRankingRowView`, with the songs slot omitted
@@ -163,25 +170,30 @@
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
   [HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Global Statistics, Per-Instrument Stats and Percentile Rankings use the same sample
-  data in both renderers. The UIKit previews reuse the native Statistics tiles,
-  instrument header and percentile table without linking to Songs or reading the
-  selected player's scores. The instrument header and table enter before the narration
-  with motion on. The SwiftUI grid and table replace their accessibility representation
-  so their stat links cannot appear inside the narration; the UIKit examples likewise
-  expose no sample actions
+- Global Statistics and Per-Instrument Stats use production tile builders over shared
+  session-free samples. UIKit's `UKStatGridView.maxRows` admits only complete rows
+  chosen by `StatGridColumns.fittedRows`; the canonical tile, `.stat` columns, chevrons,
+  instrument header, material and value formatting stay unchanged. Percentile Rankings
+  uses the production table with links off and a measured header-plus-row prefix. The
+  instrument header, tiles and table enter before narration and no sample action or
+  identifier reaches VoiceOver
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Select Player Profile draws a decorative Select button for the shared example player;
-  Drill Into Your Data draws the actual Statistics tiles with sample values and the
-  production chevrons. They do not change selection or apply a filter. Both reuse the
-  guide's two-second outline pulse, stationary when the slide or scene is inactive
-  or Reduce Motion is on ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Highest and Lowest Rank Breakdown centers four catalogue cards in the clipped preview.
-  The artist and optional year accompany each title, and the gold sample percentage stays
-  with its slot as two songs rotate on the shared catalogue clock. A missing catalogue
-  redacts art and song text, not the illustrative percentages. The preview is decorative;
-  only the narration reaches VoiceOver, and Reduce Motion keeps the rows still
+- Select Player Profile is one inert, centered `UKFirstRunPillSpecimen` with the native
+  **Select** label and `person.crop.circle.badge.plus` glyph. Its purple 3 s guide-local
+  breathe is the same contrast/resolver component as the Song Info Shop lessons. Drill
+  Into Your Data uses actual Statistics tiles and the canonical outset 2 pt row pulse
+  only on linked tiles. Neither specimen changes selection or applies a filter
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Highest and Lowest Rank Breakdown reuses the extracted Band
+  `UKPercentileSongRowContent`: a separate 12 pt card per row, 44 pt art, artist/year
+  text and the canonical percentile field. The largest measured whole-row prefix fills
+  the stage. A 5 s start-to-start deadline swaps distinct session-published songs without
+  calling `catalog()`; Low Data hides artwork only. No pool means wordless redacted row
+  content with the lesson's sample percentile pill. The preview is decorative, so only
+  narration reaches VoiceOver, and Reduce Motion, inactive scenes and opaque presentation
+  keep the rows still
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - The UIKit pager starts an incoming slide's fade as soon as its movement is committed,
@@ -687,8 +699,8 @@ rotation on the web either.
 |---|---|---|
 | `songinfo-chart` | `FirstRunSongInfoChartDemo` | Swift Charts `BarMark` (accuracy, gold when FC) with score annotated per bar |
 | `songinfo-bar-select` | `FirstRunSongInfoBarSelectDemo` | Same chart; the selection stroke and detail card cycle bars like the web (see rotation table) |
-| `songinfo-view-all` | `FirstRunSongInfoViewAllDemo` | Real `ScoreHistoryListRow`s (last one faded) + pulsing `PurpleActionLabel` "View All Scores" |
-| `songinfo-top-scores` | `FirstRunSongInfoTopScoresDemo` | Instrument header + top leaderboard rows + pulsing "View full leaderboard" |
+| `songinfo-view-all` | `UKFirstRunSongScoresPreview` / `FirstRunSongInfoViewAllDemo` | Real `ScoreHistoryListRow`s (last one faded) + pulsing `PurpleActionLabel` "View All Scores" |
+| `songinfo-top-scores` | `UKFirstRunSongScoresPreview` / `FirstRunSongInfoTopScoresDemo` | Instrument header + top leaderboard rows + pulsing "View full leaderboard" |
 | `songinfo-paths` | `FirstRunSongInfoPathsDemo` | The Paths sheet's real Instrument/Difficulty/View menus (`SongPathsSelectorRow`, inert) below a still path-area placeholder (no network image fetch); selectors fade in first, as on the web |
 | `songinfo-shop-button` | `FirstRunSongInfoShopPillDemo(tone: .shop)` | Song header card with the real Song Details Item Shop action (`SongDetailShopActionStyle`: breathing bag, or the titled `festivalCardCapsule` on a vertical section bar — a demo replica is a custom control, so never shipping glass (surface-materials `apple-glass-consumers`)); green |
 | `songinfo-new-in-shop` | `FirstRunSongInfoShopPillDemo(tone: .new)` | Same, gold |

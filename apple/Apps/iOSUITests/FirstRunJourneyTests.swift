@@ -722,21 +722,19 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "1 of 8")
         let chart = slide(app, titled: "Score History Chart")
         XCTAssertTrue(chart.waitForExistence(timeout: FestivalApp.budget(5)))
-        XCTAssertNotNil(RecognizedText.recognizeLine("347,100", in: chart).text)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Today", in: chart).text)
+        for label in ["400k", "100%", "Accuracy (FC)", "Score"] {
+            XCTAssertNotNil(RecognizedText.recognizeLine(label, in: chart).text, label)
+        }
 
         app.buttons["fst.first-run.next"].tap()
         waitForPage(app, "2 of 8")
         let selection = slide(app, titled: "Select a Bar for Details")
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(5)))
-        XCTAssertNotNil(RecognizedText.recognizeLine("9/12", in: selection).text)
-        if app.windows.firstMatch.frame.height >= 800 {
-            XCTAssertNotNil(RecognizedText.recognizeLine("218,400", in: selection).text)
-            XCTAssertNotNil(RecognizedText.recognizeLine("62%", in: selection).text)
-        }
+        XCTAssertNotNil(RecognizedText.recognizeLine("347,100", in: selection).text)
+        XCTAssertNotNil(RecognizedText.recognizeLine("78%", in: selection).text)
         app.buttons["fst.first-run.back"].tap()
         waitForPage(app, "1 of 8")
-        XCTAssertNotNil(RecognizedText.recognizeLine("347,100", in: chart).text)
+        XCTAssertNotNil(RecognizedText.recognizeLine("Accuracy (FC)", in: chart).text)
     }
 
     /// The sheet's scrim dims Settings, but the exposed Show capsule does not turn gray.
@@ -792,8 +790,7 @@ final class FirstRunJourneyTests: XCTestCase {
         }
     }
 
-    /// The Paths illustration shows the local placeholder and Expert selector; each Shop
-    /// lesson shows a catalogue header. On a short cover the action is titled, not a disc.
+    /// Paths exposes its production local menus; every Shop lesson shows one specimen.
     @MainActor
     func testSongInfoGuideShowsReadOnlyPathsAndShopPreviews() {
         continueAfterFailure = false
@@ -802,27 +799,25 @@ final class FirstRunJourneyTests: XCTestCase {
         openSongInfoPathsGuide(in: app)
         let paths = slide(app, titled: "Optimal Paths")
         XCTAssertTrue(paths.waitForExistence(timeout: FestivalApp.budget(5)))
-        for label in ["Path Preview", "Expert"] {
+        for label in ["Example path", "Lead", "Expert"] {
             XCTAssertNotNil(RecognizedText.recognizeLine(label, in: paths).text)
         }
         for id in ["fst.paths.instrument", "fst.paths.difficulty", "fst.paths.display"] {
             XCTAssertFalse(app.descendants(matching: .any).matching(identifier: id).firstMatch.exists)
+        }
+        for id in [
+            "fst.first-run.demo.songinfo-paths.instrument",
+            "fst.first-run.demo.songinfo-paths.difficulty",
+            "fst.first-run.demo.songinfo-paths.chart",
+        ] {
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id).firstMatch.exists, id)
         }
         for (page, title, _) in Self.songInfoActionLessons.dropFirst() {
             app.buttons["fst.first-run.next"].tap()
             waitForPage(app, "\(page) of 8")
             let shop = slide(app, titled: title)
             XCTAssertTrue(shop.waitForExistence(timeout: FestivalApp.budget(5)))
-            XCTAssertNotNil(RecognizedText.recognizeLine("Fixture Pulse", in: shop).text)
-            let illustration = shopIllustrationLines(title: title, in: shop, app: app)
-            let showsTitledAction = showsTitledShopAction(in: illustration)
-            if app.windows.firstMatch.frame.height < 800 {
-                XCTAssertTrue(showsTitledAction, "\(illustration)")
-                XCTAssertTrue(illustration.contains("Item") && illustration.contains("Shop"),
-                              "Wrap the folded action instead of taking space from the song header: \(illustration)")
-            } else {
-                XCTAssertFalse(showsTitledAction, "\(illustration)")
-            }
+            XCTAssertNotNil(RecognizedText.recognizeLine("Item Shop", in: shop).text)
             XCTAssertFalse(shop.buttons.firstMatch.exists)
         }
     }
@@ -843,10 +838,10 @@ final class FirstRunJourneyTests: XCTestCase {
         let title = "Leaving Tomorrow"
         let shop = slide(app, titled: title)
         XCTAssertTrue(shop.waitForExistence(timeout: FestivalApp.budget(5)))
-        let illustration = shopIllustrationLines(title: title, in: shop, app: app)
-        XCTAssertTrue(showsTitledShopAction(in: illustration), "\(illustration)")
-        XCTAssertFalse(illustration.contains { $0.localizedCaseInsensitiveContains("placeholder") }, "\(illustration)")
-        XCTAssertFalse(illustration.contains { $0.localizedCaseInsensitiveContains("fixture") }, "\(illustration)")
+        let text = RecognizedText.lines(in: shop.screenshot()).map(\.text).joined(separator: " ")
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("Item Shop"), text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("placeholder"), text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("fixture"), text)
     }
 
     /// Inert Paths selectors and Shop actions stay out of the reading order, even at AX5.
@@ -867,7 +862,19 @@ final class FirstRunJourneyTests: XCTestCase {
             XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
             XCTAssertEqual(narration.elementType, .staticText)
             XCTAssertTrue(narration.label.hasSuffix(ending), narration.label)
-            try assertGuidePageAccessible(app, slide: narration, page: page, last: page == 8, form: "Song Info actions AX5")
+            if page == 5 {
+                for id in [
+                    "fst.first-run.demo.songinfo-paths.instrument",
+                    "fst.first-run.demo.songinfo-paths.difficulty",
+                    "fst.first-run.demo.songinfo-paths.chart",
+                ] {
+                    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id).firstMatch.exists, id)
+                }
+            }
+            try assertGuidePageAccessible(
+                app, slide: narration, page: page, last: page == 8, form: "Song Info actions AX5",
+                interactiveDemoPrefix: page == 5 ? "fst.first-run.demo.songinfo-paths." : nil
+            )
         }
     }
 
@@ -995,7 +1002,7 @@ final class FirstRunJourneyTests: XCTestCase {
         }
     }
 
-    /// Statistics draws the illustrative Select card, tiles and percentile rows without
+    /// Statistics draws the illustrative Select specimen, tiles and percentile rows without
     /// exposing the real page's selectors or drill-down actions.
     @MainActor
     func testStatisticsGuideShowsReadOnlySampleTilesAndRanks() {
@@ -1006,11 +1013,11 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "1 of 6")
 
         let previews = [
-            (title: "Select Player Profile", anchors: ["GoldStreak"]),
-            (title: "Drill Into Your Data", anchors: ["142", "96.2%", "38 (26.8%)"]),
-            (title: "Global Statistics", anchors: ["96.2%"]),
-            (title: "Per-Instrument Stats", anchors: ["Avg Accuracy"]),
-            (title: "Percentile Rankings", anchors: ["Top 5%", "Top 10%", "Top 25%", "Top 50%"]),
+            (title: "Select Player Profile", anchors: ["Select"]),
+            (title: "Drill Into Your Data", anchors: ["142", "38 (26.8%)"]),
+            (title: "Global Statistics", anchors: ["142", "96.2%"]),
+            (title: "Per-Instrument Stats", anchors: ["Songs Played", "98"]),
+            (title: "Percentile Rankings", anchors: ["Top 1%", "Top 5%"]),
         ]
         for (index, preview) in previews.enumerated() {
             if index > 0 {
@@ -1025,8 +1032,9 @@ final class FirstRunJourneyTests: XCTestCase {
                           "\(preview.title) draws its illustrative data; recognized \(text)")
             XCTAssertFalse(narration.buttons.firstMatch.exists, "\(preview.title) exposes a sample as a button")
             XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR label == %@",
-                "fst.player.stat.first-run.", "fst.player.percentile", "GoldStreak"
+                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+                "fst.player.stat.first-run.", "fst.player.percentile",
+                "fst.first-run.demo.statistics-", "fst.first-run.demo.statistics-select-profile."
             )).firstMatch.exists, "\(preview.title) exposes decorative Statistics data")
             XCTAssertFalse(app.buttons["fst.player.select"].exists)
             SongsUITestSupport.record(app, name: "statistics-guide-\(index + 1)")
@@ -1039,9 +1047,14 @@ final class FirstRunJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = guideReplayApp()
         let page = openStatisticsTopSongsGuide(in: app)
-        for text in ["Fixture Pulse", "Top 1.2%", "Fixture Orbit", "Top 3.5%"] {
+        for text in ["Top 2%", "Top 4%"] {
             XCTAssertNotNil(RecognizedText.recognizeLine(text, in: page).text, "Missing \(text) in the artwork preview")
         }
+        let lines = RecognizedText.lines(in: page.screenshot()).map(\.text)
+        XCTAssertTrue(
+            lines.contains { $0.hasPrefix("Fixture ") },
+            "A loaded pool should replace the wordless catalogue rows: \(lines)"
+        )
         assertStatisticsTopSongsAreDecorative(in: app, page: page)
         SongsUITestSupport.record(app, name: "statistics-guide-top-songs")
     }
@@ -1053,7 +1066,7 @@ final class FirstRunJourneyTests: XCTestCase {
         let app = guideReplayApp()
         app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "error"
         let page = openStatisticsTopSongsGuide(in: app)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Top 3.5%", in: page).text)
+        XCTAssertNotNil(RecognizedText.recognizeLine("Top 4%", in: page).text)
         let lines = RecognizedText.lines(in: page.screenshot()).map(\.text)
         XCTAssertFalse(lines.contains { $0.localizedCaseInsensitiveContains("Placeholder") || $0.contains("Fixture") },
                        "An unavailable catalogue must not show song or placeholder text: \(lines)")
@@ -1081,7 +1094,10 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertEqual(page.elementType, .staticText)
         XCTAssertFalse(page.buttons.firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
-            format: "label IN %@", ["Fixture Pulse", "Fixture Orbit", "Top 1.2%", "Top 3.5%", "Top 7.8%", "Top 14.2%"]
+            format: "label IN %@", [
+                "Fixture Pulse", "Fixture Orbit",
+                "Top 2%", "Top 4%", "Top 10%", "Top 15%", "Top 25%", "Top 40%", "Top 50%",
+            ]
         )).firstMatch.exists)
     }
 
@@ -2559,6 +2575,9 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let bars = all.filter { $0.node.elementType == .navigationBar }.map(\.path)
         let slidePath = all.first { $0.node.label == slide.label }?.path
+        let interactiveRoots = interactiveDemoPrefix.map { prefix in
+            all.filter { $0.node.identifier.hasPrefix(prefix) }.map(\.path)
+        } ?? []
         // Anything VoiceOver could stop on inside the slide's on-screen area, other than the
         // slide itself and the guide's own chrome, belongs to the demo. The paged carousel's
         // unnamed cell around the slide is a container, not a stop.
@@ -2572,7 +2591,9 @@ final class FirstRunJourneyTests: XCTestCase {
             guard readableTypes.contains(node.elementType), node.frame.intersects(visibleSlide),
                   !node.identifier.hasPrefix("fst.first-run."), node.label != "Sheet Grabber",
                   interactiveDemoPrefix.map({ !node.identifier.hasPrefix($0) }) ?? true,
+                  !interactiveRoots.contains(where: { entry.path.starts(with: $0) }),
                   entry.path != slidePath,
+                  !["Next", "Done"].contains(node.label),
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }
             return true

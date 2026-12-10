@@ -1,12 +1,11 @@
 import SwiftUI
 import FestivalCore
 import FestivalDesign
+import Foundation
 
 // MARK: - statistics-select-profile
 
-/// Ported from `pages/player/firstRun/demo/SelectProfileDemo.tsx`: the player page's header
-/// with its real **Select** button (``ProfileIdentityButton``), ringed by the web's 2 s
-/// accent `pulseWrap` hint.
+/// The macOS reference's native Select treatment; UIKit uses the shared pill specimen.
 struct FirstRunStatsSelectProfileDemo: View {
     var body: some View {
         HStack(spacing: 12) {
@@ -52,24 +51,46 @@ private struct FirstRunStatTiles: View {
 enum FirstRunStatisticsSamples {
     /// Global Statistics tiles, including which examples show drill-down chevrons.
     static var overview: [StatTile] {
-        [
-            linked("played", "Songs Played", "142 / 206"),
-            linked("fc", "Full Combos", "38 (26.8%)"),
-            StatTile(id: "gold", label: "Gold Stars", value: "12", tint: BrandTokens.gold),
-            StatTile(id: "accuracy", label: "Avg Accuracy", value: "96.2%"),
-            linked("best", "Best Rank", "#4"),
-            StatTile(id: "avg-stars", label: "Avg Stars", value: "5.2"),
-        ]
+        PlayerProfileTiles.overall(
+            PlayerOverallStats(
+                songsPlayed: 142, fullComboCount: 38, fullComboPercent: 26.8,
+                goldStarCount: 12, averageAccuracy: 962_000, bestRank: 4
+            ),
+            visible: Set(Instrument.allCases),
+            link: { $0 }
+        )
     }
 
-    /// Lead's per-instrument sample tiles in reading order.
+    /// A web-equivalent Lead profile decoded through the production compact-wire model.
+    static let instrumentProfile: PlayerProfileResponse = {
+        let scores = (0..<98).map { index -> [String: Any] in
+            var row: [String: Any] = [
+                "si": "demo-\(index)",
+                "ins": "01",
+                "sc": 100_000 + 1_000 * index,
+                "acc": 900 + index,
+                "fc": index < 24,
+                "rk": index + 1,
+                "te": 500,
+            ]
+            row["st"] = index < 8 ? 6 : index < 23 ? 5 : index < 43 ? 4 : index < 55 ? 3 : 2
+            return row
+        }
+        let data = try! JSONSerialization.data(withJSONObject: [
+            "accountId": "first-run-sample",
+            "totalScores": scores.count,
+            "scores": scores,
+        ])
+        return try! JSONDecoder().decode(PlayerProfileResponse.self, from: data)
+    }()
+
+    /// Lead's production per-instrument sample tiles in reading order.
     static var instrument: [StatTile] {
-        [
-            linked("played", "Played", "98 / 206"),
-            linked("fc", "Full Combos", "24 (24.5%)"),
-            StatTile(id: "gold", label: "Gold Stars", value: "8", tint: BrandTokens.gold),
-            StatTile(id: "accuracy", label: "Avg Accuracy", value: "94.4%"),
-        ]
+        PlayerProfileTiles.instrument(
+            instrumentProfile,
+            stats: instrumentProfile.instrumentStats(.lead),
+            link: { $0 }
+        )
     }
 
     /// The chevrons in the drill-down illustration mark only the linked sample tiles.
@@ -83,11 +104,12 @@ enum FirstRunStatisticsSamples {
     }
 
     /// Illustrative top percentages in slot order, unchanged when a song rotates out.
-    static let topSongPercentiles = [1.2, 3.5, 7.8, 14.2]
+    static let topSongPercentiles = [1.2, 3.5, 7.8, 14.2, 22.6, 35.1, 48.9]
 
     /// The artist and optional release year for a ranked catalogue example.
     static func topSongSubtitle(_ song: Song) -> String {
-        [song.artist, song.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+        [song.artist, song.year.flatMap { $0 > 0 ? String($0) : nil }]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A drillable sample tile displays the production chevron.
@@ -127,7 +149,9 @@ struct FirstRunStatsInstrumentBreakdownDemo: View {
             // The Statistics page's real instrument header (`PlayerProfileContent`).
             InstrumentSectionHeader(.lead, size: .medium)
                 .firstRunStagger(0)
-            FirstRunStatTiles(tiles: FirstRunStatisticsSamples.instrument)
+            FirstRunStatTiles(tiles: Array(FirstRunStatisticsSamples.instrument.filter {
+                ["songs-played", "full-combos", "stars-6", "avg-accuracy"].contains($0.id)
+            }))
         }
         .accessibilityHidden(true)
     }
@@ -159,7 +183,7 @@ struct FirstRunStatsPercentilesDemo: View {
 struct FirstRunStatsTopSongsDemo: View {
     var body: some View {
         let percentiles = FirstRunStatisticsSamples.topSongPercentiles
-        FirstRunCatalogueSongs(count: percentiles.count, rotates: true) { songs, session in
+        FirstRunCatalogueSongs(count: 4, rotates: true) { songs, session in
             VStack(spacing: 8) {
                 ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                     HStack(spacing: 12) {
@@ -173,7 +197,7 @@ struct FirstRunStatsTopSongsDemo: View {
                         .foregroundStyle(FestivalText.primary)
                         .firstRunRedacted(song)
                         Spacer(minLength: 0)
-                        Text("Top \(percentiles[index], specifier: "%.1f")%")
+                        Text(ScoreFormatting.percentileBucket(percentile: percentiles[index]) ?? "Top 100%")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(BrandTokens.gold)
                     }

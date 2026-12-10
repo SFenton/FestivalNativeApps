@@ -144,6 +144,20 @@ final class UKStatTileView: UIControl {
         accessibilityIdentifier = "\(identifierPrefix).\(scope).\(newTile.id)"
     }
 
+    /// Measures the production tile at a required column width.
+    ///
+    /// - Parameter width: Available tile width.
+    /// - Returns: Pixel-ceiled production tile height under the live traits.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let scale = max(1, traitCollection.displayScale)
+        let measured = systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height
+        return ceil(measured * scale) / scale
+    }
+
     override var isHighlighted: Bool {
         didSet {
             guard tile.link != nil, isHighlighted != oldValue else { return }
@@ -167,6 +181,11 @@ final class UKStatGridView: UIView, UKWidthDependent {
     private let grid: UKProfileColumnGrid
     private(set) var tileViews: [UKStatTileView] = []
     private var accessible: Bool
+    private var preparedWidth: CGFloat = 0
+    /// Maximum complete source-ordered rows to expose; nil preserves every production tile.
+    var maxRows: Int? {
+        didSet { updateVisibleCells() }
+    }
     /// Follows a tapped tile's link.
     var onSelect: (PlayerStatLink) -> Void = { _ in } {
         didSet { tileViews.forEach { $0.onSelect = onSelect } }
@@ -195,6 +214,7 @@ final class UKStatGridView: UIView, UKWidthDependent {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKStatGridView, _) in
             self.accessible = UKFont.isAccessibilitySize(self.traitCollection)
             self.grid.columns = Self.rule(accessible: self.accessible)
+            self.updateVisibleCells()
         }
         setTiles(tiles)
     }
@@ -209,12 +229,35 @@ final class UKStatGridView: UIView, UKWidthDependent {
         )
     }
 
+    /// The production `.stat` column count at one measured width.
+    ///
+    /// - Parameter width: Grid width in points.
+    /// - Returns: The same 2…4 or AX 1…4 column count used by the grid plan.
+    func columnCount(forWidth width: CGFloat) -> Int {
+        let minimum = accessible ? StatGridColumns.accessibilityMinimumTileWidth
+            : StatGridColumns.minimumTileWidth
+        let minimumColumns = accessible ? StatGridColumns.accessibilityMinimumColumns
+            : StatGridColumns.minimumColumns
+        return StatGridColumns.count(
+            forWidth: Double(width), minimumTileWidth: minimum,
+            spacing: StatGridColumns.spacing, minimumColumns: minimumColumns
+        )
+    }
+
+    /// The currently admitted source-order tile prefix.
+    var visibleTileViews: [UKStatTileView] {
+        guard let maxRows else { return tileViews }
+        let columns = columnCount(forWidth: preparedWidth)
+        return Array(tileViews.prefix(min(tileViews.count, max(0, maxRows) * columns)))
+    }
+
     /// Shows new tiles: in place when the tile ids are unchanged, else rebuilt.
     ///
     /// - Parameter tiles: The tiles in display order.
     func setTiles(_ tiles: [StatTile]) {
         if tiles.map(\.id) == tileViews.map(\.tile.id) {
             for (view, tile) in zip(tileViews, tiles) { view.apply(tile) }
+            updateVisibleCells()
             return
         }
         tileViews = tiles.map { tile in
@@ -222,9 +265,20 @@ final class UKStatGridView: UIView, UKWidthDependent {
             view.onSelect = onSelect
             return view
         }
-        grid.setCells(tileViews)
+        updateVisibleCells()
     }
 
-    func prepare(width: CGFloat) { grid.prepare(width: width) }
+    func prepare(width: CGFloat) {
+        preparedWidth = max(0, width)
+        updateVisibleCells()
+        grid.prepare(width: preparedWidth)
+    }
+
+    private func updateVisibleCells() {
+        let visible = visibleTileViews
+        guard grid.cellViews.count != visible.count ||
+              zip(grid.cellViews, visible).contains(where: { $0 !== $1 }) else { return }
+        grid.setCells(visible)
+    }
 }
 #endif

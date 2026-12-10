@@ -141,6 +141,33 @@ enum FirstRunDemoPool {
         .init(label: "Today", score: 486_500, accuracy: 100, isFullCombo: true),
     ]
 
+    /// Canonical chart fixture, dated at local noon on the three calendar days ending at `now`.
+    ///
+    /// - Parameters:
+    ///   - now: Presentation date captured once by the mounted guide.
+    ///   - calendar: Calendar whose time zone and day arithmetic own the labels.
+    /// - Returns: Chronological Score History entries with the web's chart values.
+    static func chartHistory(now: Date, calendar: Calendar = .current) -> [ScoreHistoryEntry] {
+        let samples: [(offset: Int, score: Int, accuracy: Double, fullCombo: Bool)] = [
+            (-2, 218_400, 62, false), (-1, 347_100, 78, false), (0, 486_500, 100, true),
+        ]
+        return samples.compactMap { sample in
+            guard let day = calendar.date(byAdding: .day, value: sample.offset, to: now),
+                  let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) else {
+                return nil
+            }
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            formatter.timeZone = calendar.timeZone
+            return ScoreHistoryEntry(
+                songId: "first-run-demo", instrument: Instrument.lead.rawValue,
+                newScore: sample.score, newRank: sample.fullCombo ? 1 : 2,
+                accuracy: sample.accuracy * 10_000, isFullCombo: sample.fullCombo,
+                stars: sample.fullCombo ? 6 : 5, changedAt: formatter.string(from: noon)
+            )
+        }
+    }
+
     /// Top-scores leaderboard for one song/instrument, matching the web's `TopScoresDemo`.
     struct TopScoreEntry: Identifiable {
         let rank: Int
@@ -180,13 +207,14 @@ enum FirstRunDemoPool {
         "2026-09-12T12:00:00Z", "2026-09-05T12:00:00Z", "2026-08-22T12:00:00Z", "2026-08-08T12:00:00Z",
     ]
 
-    /// Five fixed Score History samples relative to one local-noon anchor.
+    /// Five fixed Score History samples relative to one local-noon anchor; shared by the
+    /// Player History and Song Info View Player Scores lessons.
     ///
     /// - Parameters:
     ///   - now: Date anchoring the relative examples.
     ///   - calendar: Calendar and time zone used for local day offsets.
     /// - Returns: Newest-first Score History entries, without service or profile data.
-    static func scoreHistoryDemo(now: Date, calendar: Calendar) -> [ScoreHistoryEntry] {
+    static func scoreHistoryDemo(now: Date, calendar: Calendar = .current) -> [ScoreHistoryEntry] {
         let noon = calendar.date(
             bySettingHour: 12, minute: 0, second: 0, of: now
         ) ?? now

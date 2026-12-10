@@ -306,12 +306,13 @@ final class UKGroupSectionView: UIView {
     /// Visible header holder, exposed so guide motion can stagger it independently.
     private(set) var headerView: UIView?
     private var contentCard: UKCardView?
-    private var separators: [ObjectIdentifier: UKHairlineView] = [:]
     /// Material or form card, exposed so guide motion never multiplies a parent fade.
     private(set) var cardView: UIView = .init()
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
+    private var rowViews: [UIView] = []
+    private var separators: [UKHairlineView] = []
 
     private static let formInset: CGFloat = 20
     private static let formDisclosureHeaderInset: CGFloat = 15
@@ -438,9 +439,11 @@ final class UKGroupSectionView: UIView {
     /// - Parameter rows: The row views.
     func setRows(_ rows: [UIView]) {
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        separators.removeAll()
+        rowViews = []
+        separators = []
         if surface == .form, case .padded = rowStyle {
-            Self.formRows(rows).forEach(rowStack.addArrangedSubview)
+            rowViews = Self.formRows(rows)
+            rowViews.forEach(rowStack.addArrangedSubview)
             return
         }
         for (index, row) in rows.enumerated() {
@@ -449,12 +452,13 @@ final class UKGroupSectionView: UIView {
                     ? UKHairlineView(leadingInset: Self.formInset, trailingInset: Self.formInset, color: .separator)
                     : UKHairlineView(leadingInset: rowStyle.separatorInset)
                 rowStack.addArrangedSubview(separator)
-                separators[ObjectIdentifier(row)] = separator
+                separators.append(separator)
             }
             switch rowStyle {
             case .padded: rowStack.addArrangedSubview(Self.paddedRow(row))
             case .flush: rowStack.addArrangedSubview(row)
             }
+            rowViews.append(row)
         }
     }
 
@@ -466,7 +470,33 @@ final class UKGroupSectionView: UIView {
     /// - Parameter row: Row passed to ``setRows(_:)``.
     /// - Returns: The separator to animate or hide with that row.
     func separator(above row: UIView) -> UKHairlineView? {
-        separators[ObjectIdentifier(row)]
+        rowViews.firstIndex { $0 === row }.flatMap(separator(aboveRow:))
+    }
+
+    /// Shows a whole prefix of rows, including the separator only above a shown row.
+    ///
+    /// - Parameter count: Number of source rows to leave visible.
+    func setVisibleRowCount(_ count: Int) {
+        let visible = min(max(0, count), rowViews.count)
+        for (index, row) in rowViews.enumerated() { row.isHidden = index >= visible }
+        for (index, separator) in separators.enumerated() {
+            separator.isHidden = index + 1 >= visible
+        }
+    }
+
+    /// Separator above a source row, or nil for the first row.
+    ///
+    /// - Parameter index: Index of the row passed to ``setRows(_:)``.
+    /// - Returns: The hairline above that row.
+    func separator(aboveRow index: Int) -> UKHairlineView? {
+        guard index > 0, index - 1 < separators.count else { return nil }
+        return separators[index - 1]
+    }
+
+    /// Fade distance applied to the material only; row text and actions remain opaque.
+    var surfaceTopFade: CGFloat? {
+        get { contentCard?.surfaceTopFade }
+        set { contentCard?.surfaceTopFade = newValue }
     }
 
     /// Builds padded form rows with the dividers inside their height. Disclosure children
@@ -575,7 +605,7 @@ final class UKGroupSectionView: UIView {
 
     /// The exact card height at `width`, including all padded rows and the in-card action.
     func fittedHeight(at width: CGFloat) -> CGFloat {
-        let rowsHeight = rowStack.arrangedSubviews.reduce(CGFloat(0)) {
+        let rowsHeight = rowStack.arrangedSubviews.filter { !$0.isHidden }.reduce(CGFloat(0)) {
             $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
         }
         var cardHeight = rowsHeight

@@ -74,6 +74,8 @@ final class UKCardView: UIView {
     private let tint = UIView()
     private let rim = UKRimView()
     private var observer: UKAccessibilityObserver?
+    private lazy var tintFade = UKEdgeFadeMask(view: tint)
+    private lazy var rimFade = UKEdgeFadeMask(view: rim)
 
     /// Corner radius (the whole card's, for a segment).
     var cornerRadius: CGFloat { didSet { applyShape() } }
@@ -94,6 +96,10 @@ final class UKCardView: UIView {
     }
     /// Material-only entrance targets; changing their alpha never fades or moves card content.
     var materialEntranceViews: [UIView] { [tint, rim] }
+    /// Fades only the card's fill and rim from clear at the top; content stays opaque.
+    var surfaceTopFade: CGFloat? {
+        didSet { updateSurfaceFade() }
+    }
     /// Creates a card.
     ///
     /// - Parameters:
@@ -135,6 +141,7 @@ final class UKCardView: UIView {
             tint.layer.cornerRadius = radius
             contentView.layer.cornerRadius = radius
         }
+        updateSurfaceFade()
     }
 
     // MARK: Look
@@ -167,6 +174,18 @@ final class UKCardView: UIView {
 
     private func applySurface() {
         applySurface(increasedContrast: UKAccessibility.systemIncreasedContrast(traitCollection))
+    }
+
+    private func updateSurfaceFade() {
+        guard let height = surfaceTopFade, height > 0, bounds.height > 0 else {
+            tintFade.remove()
+            rimFade.remove()
+            return
+        }
+        tintFade.apply(stops: [(0, 0), (height, 1)])
+        rimFade.apply(stops: [(0, 0), (height, 1)])
+        tintFade.layout()
+        rimFade.layout()
     }
 
     /// Applies the resolved translucent or opaque card state.

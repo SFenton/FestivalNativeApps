@@ -5,13 +5,11 @@ import UIKit
 
 // MARK: - Score and ranking guide previews
 
-/// Read-only scores and rankings built from the same production rows as their pages.
+/// Read-only Leaderboards rankings built from the same production rows as the page.
 @MainActor
 final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     private enum Kind {
-        case history, topScores, overview, yourRank
-
-        var isLeaderboard: Bool { self == .overview || self == .yourRank }
+        case overview, yourRank
     }
 
     private let kind: Kind
@@ -29,13 +27,11 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     private var accessibilityObserver: UKAccessibilityObserver?
     private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
 
-    /// Creates a score history, song leaderboard or Leaderboards illustration.
+    /// Creates a Leaderboards illustration.
     ///
     /// - Parameter slideID: The slide's registered catalogue identifier.
     init?(slideID: String) {
         switch slideID {
-        case "songinfo-view-all": kind = .history
-        case "songinfo-top-scores": kind = .topScores
         case "leaderboards-overview", "compete-leaderboards": kind = .overview
         case "leaderboards-your-rank": kind = .yourRank
         default: return nil
@@ -47,19 +43,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         translatesAutoresizingMaskIntoConstraints = true
 
         switch kind {
-        case .history:
-            rows = Self.historyRows()
-            action = UKPurpleActionButton(
-                title: "View All Scores", card: nil, identifier: ""
-            )
-        case .topScores:
-            header = UKInstrumentSectionHeaderView(
-                title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
-            )
-            rows = Self.topScoreRows()
-            action = UKPurpleActionButton(
-                title: "View Full Leaderboard", card: nil, identifier: ""
-            )
         case .overview:
             header = UKInstrumentSectionHeaderView(
                 title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
@@ -134,9 +117,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        guard kind.isLeaderboard else {
-            return type(of: self).firstRunDemoMetrics(for: traitCollection)
-        }
         let width: CGFloat = 240
         let minimumHeight: CGFloat
         let rowHeight = measuredRowHeights(width: width).first ?? 48
@@ -156,43 +136,36 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
         self.stage = stage
-        guard kind.isLeaderboard else { return }
         solveFit()
         layoutFittedDemo()
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        if kind.isLeaderboard {
-            var items: [(UIView, TimeInterval)] = []
-            if let header, !header.isHidden {
-                items.append((header, 0))
-            }
-            if let materials = card.cardSurface?.materialEntranceViews {
-                let delay = kind == .overview ? FirstRunMotion.rowStaggerSeconds : 0
-                items += materials.map { ($0, delay) }
-            }
-            let visible = Array(rows[visibleRowRange])
-            for (index, row) in visible.enumerated() {
-                let step = kind == .overview ? index + 1 : index
-                let delay = Double(step) * FirstRunMotion.rowStaggerSeconds
-                items.append((row, delay))
-                // Each divider enters with the row below it.
-                if let separator = card.separator(above: row), !separator.isHidden {
-                    items.append((separator, delay))
-                }
-            }
-            if let action {
-                items.append((
-                    action,
-                    Double(visible.count) * FirstRunMotion.rowStaggerSeconds
-                ))
-            }
-            return items
+        var items: [(UIView, TimeInterval)] = []
+        if let header, !header.isHidden {
+            items.append((header, 0))
         }
-        let items = ([header].compactMap { $0 } as [UIView]) + rows + [action].compactMap { $0 }
-        return items.enumerated().map {
-            ($0.element, Double($0.offset) * FirstRunMotion.staggerSeconds)
+        if let materials = card.cardSurface?.materialEntranceViews {
+            let delay = kind == .overview ? FirstRunMotion.rowStaggerSeconds : 0
+            items += materials.map { ($0, delay) }
         }
+        let visible = Array(rows[visibleRowRange])
+        for (index, row) in visible.enumerated() {
+            let step = kind == .overview ? index + 1 : index
+            let delay = Double(step) * FirstRunMotion.rowStaggerSeconds
+            items.append((row, delay))
+            // Each divider enters with the row below it.
+            if let separator = card.separator(above: row), !separator.isHidden {
+                items.append((separator, delay))
+            }
+        }
+        if let action {
+            items.append((
+                action,
+                Double(visible.count) * FirstRunMotion.rowStaggerSeconds
+            ))
+        }
+        return items
     }
 
     func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
@@ -215,12 +188,8 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if kind.isLeaderboard {
-            solveFit()
-            layoutFittedDemo()
-        } else {
-            layoutLegacyDemo()
-        }
+        solveFit()
+        layoutFittedDemo()
     }
 
     // MARK: Fit
@@ -268,8 +237,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             }
             fittedHeaderHeight = 0
             header?.isHidden = true
-        case .history, .topScores:
-            return
         }
         applyRowVisibility()
     }
@@ -305,23 +272,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         card.layoutIfNeeded()
     }
 
-    private func layoutLegacyDemo() {
-        let width = bounds.width
-        guard width > 0 else { return }
-        let headerHeight = header.map { measuredHeight(of: $0, width: width) } ?? 0
-        let gap: CGFloat = headerHeight > 0 ? UKInstrumentSectionHeaderView.spacingToCard : 0
-        let cardHeight = card.fittedHeight(at: width)
-        let contentHeight = headerHeight + gap + cardHeight
-        var y = max(0, (bounds.height - contentHeight) / 2)
-        if let header {
-            header.frame = CGRect(x: 0, y: y, width: width, height: headerHeight)
-            header.layoutIfNeeded()
-            y += headerHeight + gap
-        }
-        card.frame = CGRect(x: 0, y: y, width: width, height: cardHeight)
-        card.layoutIfNeeded()
-    }
-
     // MARK: Pulse
 
     private func refreshPulse(sceneActive: Bool? = nil) {
@@ -343,39 +293,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     // MARK: Builders and measurement
-
-    private static func historyRows() -> [UIView] {
-        let entries = FirstRunDemoPool.ownHistory
-        let columns = LeaderboardRowColumns.scoreHistory(entries.map(\.newScore))
-        return entries.enumerated().map { index, entry in
-            let row = UKScoreHistoryRowView(
-                entry: entry, isBest: index == 0, seasonColumn: false, currentSeason: nil,
-                grouped: true, scoreTemplate: columns.scoreLabel
-            )
-            guard index == entries.count - 1 else { return row }
-            row.alpha = 0.45
-            let holder = UIView()
-            holder.ukPin(row)
-            return holder
-        }
-    }
-
-    private static func topScoreRows() -> [UIView] {
-        FirstRunDemoPool.topScores.map { sample in
-            UKSongLeaderboardEntryRowView(
-                entry: LeaderboardEntry(
-                    accountId: "fre-\(sample.rank)", displayName: sample.name,
-                    score: sample.score, rank: sample.rank,
-                    accuracy: Double(sample.accuracyPercent) * 10_000,
-                    isFullCombo: sample.isFullCombo,
-                    stars: sample.isFullCombo ? 6 : 5,
-                    season: nil, difficulty: nil
-                ),
-                isPlayer: false, columns: nil, currentSeason: nil,
-                chevron: nil, horizontalPadding: 14
-            )
-        }
-    }
 
     /// Builds inert native ranking rows for Rankings and Compete lessons.
     static func rankingRows(
@@ -422,26 +339,39 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     }
 }
 
-// MARK: - Shared legacy guide pulse
+// MARK: - Guide pulse
 
-/// The existing read-only guide pulse for Statistics and other fixed compositions.
-///
-/// Leaderboards' Your Rank CTA uses ``UKRowPulseBorderView`` directly so it shares the
-/// production pulse geometry and guide epoch; this group remains for other guide consumers.
+/// One canonical outset row-pulse border on every guide CTA.
 @MainActor
 final class UKFirstRunPulseGroup {
-    private let pulses: [ShopPulseView]
-    private let shape: FirstRunGlowShape
+    private let pulses: [UKRowPulseBorderView]
+    private let radius: CGFloat
+    private var origin: CFTimeInterval?
     private var accessibilityObserver: UKAccessibilityObserver?
-    private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
+    nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
     private var active = false
 
-    /// Creates a pulse over existing guide targets.
-    init(targets: [UIView], shape: FirstRunGlowShape) {
-        self.shape = shape
-        pulses = targets.map { target in
-            let pulse = ShopPulseView()
-            target.ukPin(pulse)
+    /// Creates guide borders at the first live bind epoch.
+    init(
+        targets: [UIView], shape: FirstRunGlowShape,
+        identifier: String = "", identifiers: [String] = [],
+        origin: CFTimeInterval? = nil
+    ) {
+        radius = shape.cornerRadius ?? PurpleActionSurface.cornerRadius
+        self.origin = origin
+        pulses = targets.enumerated().map { index, target in
+            let pulse = UKRowPulseBorderView()
+            pulse.accessibilityIdentifier = identifiers.indices.contains(index)
+                ? identifiers[index]
+                : identifier.isEmpty || targets.count == 1 ? identifier : "\(identifier).\(index)"
+            pulse.translatesAutoresizingMaskIntoConstraints = false
+            target.addSubview(pulse)
+            NSLayoutConstraint.activate([
+                pulse.leadingAnchor.constraint(equalTo: target.leadingAnchor),
+                pulse.trailingAnchor.constraint(equalTo: target.trailingAnchor),
+                pulse.topAnchor.constraint(equalTo: target.topAnchor),
+                pulse.bottomAnchor.constraint(equalTo: target.bottomAnchor),
+            ])
             return pulse
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.updatePulse() }
@@ -451,8 +381,8 @@ final class UKFirstRunPulseGroup {
                 guard let scene = note.object as? UIScene else { return }
                 let sceneID = ObjectIdentifier(scene)
                 MainActor.assumeIsolated {
-                    guard let self, let scene = self.pulses.first?.window?.windowScene,
-                          ObjectIdentifier(scene) == sceneID else { return }
+                    guard let self, let own = self.pulses.first?.window?.windowScene,
+                          ObjectIdentifier(own) == sceneID else { return }
                     self.updatePulse(sceneActive: name == UIScene.didActivateNotification)
                 }
             }
@@ -461,30 +391,35 @@ final class UKFirstRunPulseGroup {
 
     deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
 
-    /// Updates the slide-active state.
+    /// Publishes whether the containing slide is active.
     func setActive(_ active: Bool) {
         self.active = active
         updatePulse()
     }
 
-    /// Replans the pulse for accessibility or scene changes.
+    /// Replans the guide ring while preserving its first-bind epoch.
     func updatePulse(sceneActive: Bool? = nil) {
-        let foreground = pulses.first?.window?.windowScene?.activationState == .foregroundActive
-        let running = FirstRunPulsePolicy.runs(
-            slideActive: active && (sceneActive ?? foreground),
+        let foreground = sceneActive ?? (pulses.first?.window?.windowScene?.activationState == .foregroundActive)
+        let allows = FirstRunPulsePolicy.runs(
+            slideActive: active && foreground,
             reduceMotion: UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground
-        )
-        let layer = ShopPulseLayer(
-            shape: shape.pulseShape,
-            color: BrandTokens.accentBlue,
-            period: ShopRowPulseBorder.period,
-            restingOpacity: ShopRowPulseBorder.peak,
-            running: running
-        ) { ShopRowPulseBorder.opacity(at: $0, animating: true) }
+        ) && !UKAccessibility.cardIsOpaque
+        if active && foreground, origin == nil { origin = CACurrentMediaTime() }
+        let pulseOrigin = origin ?? CACurrentMediaTime()
         for pulse in pulses {
-            pulse.apply(layer, color: BrandUIColors.accentBlue.cgColor)
+            pulse.configure(
+                color: BrandUIColors.accentBlue, cornerRadius: radius,
+                guideOrigin: pulseOrigin, guidePeak: ShopRowPulseBorder.peak, allowsMotion: allows
+            )
         }
+    }
+}
+
+private extension FirstRunGlowShape {
+    var cornerRadius: CGFloat? {
+        if case let .roundedRect(radius) = self { return radius }
+        return nil
     }
 }
 #endif

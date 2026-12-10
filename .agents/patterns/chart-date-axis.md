@@ -58,6 +58,10 @@ Android consumers: `ChartBandLabels` under the Profile (`ui/profile/RankHistoryC
 
 Apple consumers: `RankHistoryCharts` (Profile, Statistics, Leaderboards rank-history pane, dual-source Profile, Band Detail's Rank History for the Rank By metric since #555) and `SongScoreHistorySection` (Song Details, Player History), on iPhone, iPad, iPhone Duo and Mac. The first-run Song demos plot categorical (string) dates, which Swift Charts already centres. The UIKit Rank and Score History plots and the inert Song Info chart lessons draw dates through `UKHistoryChartViewport.drawDateLabels` using `HistoryChartWindow.dateLabelLefts`: measure at the current text size, fit the newest date first, and move dates with their bars without adding VoiceOver stops. For live charts, `UKHistoryChartViewport` fits the axes from the actual tick sizes plus the 4 pt gap and keeps the plot at the top of the chart. Rank History draws the highest tick inside the plot bounds; Score History centers its fixed 100% label on the plot edge, as Swift Charts does.
 
+The two Song Info guide lessons opt into `UKScoreHistoryChartView.Configuration.demo`:
+they keep these horizontal/centred date labels while replacing only the live paging,
+grid, height and guide-selection policy. Live Song Detail continues to use `.live`.
+
 ## Known debt
 
 | Debt | Breaks | Plan |

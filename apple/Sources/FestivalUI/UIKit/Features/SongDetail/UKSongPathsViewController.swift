@@ -682,12 +682,16 @@ enum UKSongPathsSelectorRow {
     ///   - songUsesKeyboardIcon: Whether the Lead icon is the keys variant.
     ///   - traits: The row's current text-size traits.
     ///   - layout: The window layout, including live hinge positions.
+    ///   - includeView: Optional guide override for the production View menu.
+    ///   - identifierPrefix: Identifier family; guides use a slide-scoped prefix.
     ///   - onChange: A selection handler, or nil for an inert illustration with no menus.
     /// - Returns: The horizontal, stacked or hinge-aligned row for the current layout.
     static func make(
         instrument: Instrument, difficulty: PathDifficulty, mode: PathViewMode,
         instruments: [Instrument], songUsesKeyboardIcon: Bool, traits: UITraitCollection,
-        layout layoutProvider: @escaping () -> DeviceLayout, onChange: ((Choice) -> Void)? = nil
+        layout layoutProvider: @escaping () -> DeviceLayout,
+        includeView: Bool? = nil, identifierPrefix: String = "fst.paths",
+        onChange: ((Choice) -> Void)? = nil
     ) -> UIView {
         let layout = layoutProvider()
         let accessibilitySize = UKFont.isAccessibilitySize(traits)
@@ -696,7 +700,7 @@ enum UKSongPathsSelectorRow {
         let keyboardIcon: (Instrument) -> Bool = { songUsesKeyboardIcon && ($0 == .lead || $0 == .proLead) }
 
         let instrumentMenu = menuButton(
-            title: "Instrument", value: instrument.label, identifier: "fst.paths.instrument",
+            title: "Instrument", value: instrument.label, identifier: "\(identifierPrefix).instrument",
             current: {
                 let row = UIStackView()
                 row.spacing = 6
@@ -720,7 +724,7 @@ enum UKSongPathsSelectorRow {
             fills: !hugsIcon
         )
         let difficultyMenu = menuButton(
-            title: "Difficulty", value: difficulty.label, identifier: "fst.paths.difficulty",
+            title: "Difficulty", value: difficulty.label, identifier: "\(identifierPrefix).difficulty",
             current: UKLabel(difficulty.label, lines: 1),
             options: onChange.map { select in
                 PathDifficulty.allCases.map { choice in
@@ -730,7 +734,7 @@ enum UKSongPathsSelectorRow {
             fills: true
         )
         var menus = [instrumentMenu, difficultyMenu]
-        let showsView = SongPathsPolicy.showsViewMenu(layout)
+        let showsView = includeView ?? SongPathsPolicy.showsViewMenu(layout)
         if showsView {
             let configuration = UIImage.SymbolConfiguration(
                 font: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits),
@@ -760,7 +764,7 @@ enum UKSongPathsSelectorRow {
                 current = image
             }
             menus.append(menuButton(
-                title: "View", value: mode.label, identifier: "fst.paths.display", current: current,
+                title: "View", value: mode.label, identifier: "\(identifierPrefix).display", current: current,
                 options: onChange.map { select in
                     SongPathsPolicy.modes(for: layout).map { choice in
                         UIAction(title: choice.label, image: UIImage(systemName: choice.systemImage),
