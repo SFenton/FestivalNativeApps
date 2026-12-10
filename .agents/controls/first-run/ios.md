@@ -130,7 +130,10 @@
   Selection advances every 5 s across only the visible rows, re-arms on a tap or
   visible-count change, and holds at the current selection while inactive, pressed,
   VoiceOver/Switch Control/Full Keyboard Access focused, or opaque. Re-entry resets to
-  Adjusted. There is no card, ring-dot fork, row hint, scale or crop. Compete Hub
+  Adjusted. There is no card, ring-dot fork, row hint, scale or crop. The composition keeps
+  8 pt clear of each side of the stage so the stage's 20 pt corner clip never cuts the
+  heading's first letter or a row edge ([modal-shell R24](../../patterns/modal-shell.md)).
+  Global Rankings' separators enter with their rows (same delay and rise). Compete Hub
   alternates complete ranking and canonical Above/Below groups on the fixed five-second
   clock; Compete Leaderboards reuses Global Rankings' measured R9 specimen. Compete
   Rivals and Your Rivals reuse the canonical `UKRivalRowView` group: the largest complete
