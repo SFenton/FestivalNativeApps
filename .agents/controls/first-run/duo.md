@@ -17,7 +17,11 @@
 4. Sort, Navigation and Filter expose real 44 pt controls in the demonstrated visual order.
    A short drag does not select, and a qualifying horizontal drag from a row or selector
    pages without activating it. A UISwitch keeps ownership of its native drag.
-5. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+5. Suggestions receives the window scene's horizontal size class on both outer-display
+   rail sides, so percentile metadata stacks only when the measured title column is under
+   120 pt or text is an accessibility size. Fold, rotation and rail-side changes preserve
+   the committed card/track anchor and local switch values without replaying an entrance.
+6. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.

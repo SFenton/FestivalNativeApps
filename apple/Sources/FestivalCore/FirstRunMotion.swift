@@ -135,6 +135,21 @@ public enum FirstRunAutoScroll {
         return travelled.truncatingRemainder(dividingBy: maxOffset)
     }
 
+    /// Advances one display frame without clamping real elapsed time.
+    ///
+    /// A suspension reseeds the display clock; background time must never enter `dt`.
+    ///
+    /// - Parameters:
+    ///   - offset: Current track offset.
+    ///   - dt: Raw positive elapsed time since the preceding display frame.
+    ///   - maxOffset: Track height minus viewport height.
+    /// - Returns: The next offset, or exactly zero on a completed leg.
+    public static func advance(offset: Double, dt: Double, maxOffset: Double) -> Double {
+        guard maxOffset > 0 else { return 0 }
+        let next = min(maxOffset - 0.000_001, max(0, offset)) + max(0, dt) * pointsPerSecond
+        return next >= maxOffset ? 0 : next
+    }
+
     /// The edge fades for a track position (web `atTop = offset <= 0`,
     /// `atBottom = offset >= maxOffset - 1`).
     ///
@@ -145,5 +160,48 @@ public enum FirstRunAutoScroll {
     public static func edges(offset: Double, maxOffset: Double) -> Edges {
         guard maxOffset > 0 else { return Edges(top: false, bottom: false) }
         return Edges(top: offset > 0, bottom: offset < maxOffset - 1)
+    }
+}
+
+/// Lifecycle and accessibility gates for the Suggestions infinite-scroll lesson.
+public struct InfiniteScrollPlayback: Equatable, Sendable {
+    /// Whether this is the active guide slide.
+    public let isActiveSlide: Bool
+    /// Whether system or app Reduce Motion holds the track.
+    public let reduceMotion: Bool
+    /// Whether the Debug still-background override holds the track.
+    public let stillBackground: Bool
+    /// Whether an opaque accessibility presentation disables decorative work.
+    public let opaqueCard: Bool
+    /// Whether the owning scene is foreground active.
+    public let sceneActive: Bool
+    /// Whether Low Data Mode has disabled artwork.
+    public let lowData: Bool
+    /// Current positive overflow of the track.
+    public let maxOffset: Double
+
+    /// Creates a playback state for the current frame.
+    public init(
+        isActiveSlide: Bool, reduceMotion: Bool, stillBackground: Bool,
+        opaqueCard: Bool, sceneActive: Bool, lowData: Bool, maxOffset: Double
+    ) {
+        self.isActiveSlide = isActiveSlide
+        self.reduceMotion = reduceMotion
+        self.stillBackground = stillBackground
+        self.opaqueCard = opaqueCard
+        self.sceneActive = sceneActive
+        self.lowData = lowData
+        self.maxOffset = max(0, maxOffset)
+    }
+
+    /// Whether display-linked text motion is allowed.
+    public var glides: Bool {
+        isActiveSlide && sceneActive && !reduceMotion && !stillBackground
+            && !opaqueCard && maxOffset > 0
+    }
+
+    /// Whether decorative artwork loads may run.
+    public var showsArtwork: Bool {
+        isActiveSlide && sceneActive && !lowData && !opaqueCard
     }
 }

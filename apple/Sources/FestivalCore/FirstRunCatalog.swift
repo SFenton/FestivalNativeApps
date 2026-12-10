@@ -53,6 +53,9 @@ public enum FirstRunPageKey: String, CaseIterable, Sendable, Identifiable {
 /// (this lane targets iPhone only); each such slide keeps the web's `contentKey` so its
 /// seen-state would still line up with a future desktop variant sharing the same key.
 public enum FirstRunCatalog {
+    /// Heading shared by the Suggestions per-instrument filter lesson.
+    public static let suggestionsInstrumentTypesHeading = "Per-Instrument Types"
+
     /// All slides for one page, in the same order the web page registers them.
     ///
     /// - Parameter page: Page to look up.

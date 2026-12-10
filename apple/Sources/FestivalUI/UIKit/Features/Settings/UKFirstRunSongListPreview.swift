@@ -18,7 +18,6 @@ final class UKFirstRunSongListPreview: UIView {
         case itemShopRows(ShopHighlight?)
         case songDetailShop(ShopStatusTone)
         case rankedSongs
-        case suggestions(UKFirstRunSuggestionsPreview.Mode)
         case rivalDetail
 
         var visibleCount: Int {
@@ -29,7 +28,6 @@ final class UKFirstRunSongListPreview: UIView {
             case .itemShopOverview, .itemShopRows(.some): 6
             case .itemShopRows(nil): 4
             case .rankedSongs: FirstRunStatisticsSamples.topSongPercentiles.count
-            case let .suggestions(mode): mode.songCount
             case .rivalDetail: UKFirstRunRivalDetailPreview.rowCount
             }
         }
@@ -37,7 +35,7 @@ final class UKFirstRunSongListPreview: UIView {
         var rotates: Bool {
             switch self {
             case .songList, .instrumentIcons, .metadata, .rankedSongs, .rivalDetail: true
-            case .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .suggestions: false
+            case .shop, .itemShopOverview, .itemShopRows, .songDetailShop: false
             }
         }
 
@@ -70,7 +68,7 @@ final class UKFirstRunSongListPreview: UIView {
 
         @MainActor func example(for song: Song) -> UKSongRowView.GuideExample? {
             switch self {
-            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs, .suggestions, .rivalDetail:
+            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs, .rivalDetail:
                 return nil
             case .instrumentIcons:
                 return .instrumentIcons(
@@ -117,7 +115,6 @@ final class UKFirstRunSongListPreview: UIView {
     private let kind: Kind
     private let grid: UKFirstRunAlbumGrid?
     private let shopHeader: UKFirstRunShopHeader?
-    private let suggestions: UKFirstRunSuggestionsPreview?
     private let rivalDetail: UKFirstRunRivalDetailPreview?
     private let networkObservation = UKObservationBag()
     private let sessionObservation = UKObservationBag()
@@ -133,7 +130,6 @@ final class UKFirstRunSongListPreview: UIView {
 
     /// Tiles or cards that play a staggered guide entrance, in visual order.
     var entrances: [(view: UIView, delay: TimeInterval)] {
-        if let suggestions { return suggestions.entrances }
         if let rivalDetail { return rivalDetail.entrances }
         return (grid?.tiles ?? slots.map(\.card)).enumerated().compactMap { index, view in
             kind.entranceDelay(at: index).map { (view, $0) }
@@ -157,11 +153,6 @@ final class UKFirstRunSongListPreview: UIView {
         } else {
             shopHeader = nil
         }
-        if case let .suggestions(mode) = kind {
-            suggestions = UKFirstRunSuggestionsPreview(session: session, mode: mode)
-        } else {
-            suggestions = nil
-        }
         if case .rivalDetail = kind {
             rivalDetail = UKFirstRunRivalDetailPreview(session: session)
         } else {
@@ -173,9 +164,8 @@ final class UKFirstRunSongListPreview: UIView {
         accessibilityElementsHidden = true
         if let grid { addSubview(grid) }
         if let shopHeader { ukPin(shopHeader) }
-        if let suggestions { ukPin(suggestions) }
         if let rivalDetail { ukPin(rivalDetail) }
-        for index in 0..<(grid == nil && shopHeader == nil && suggestions == nil && rivalDetail == nil ? kind.visibleCount : 0) {
+        for index in 0..<(grid == nil && shopHeader == nil && rivalDetail == nil ? kind.visibleCount : 0) {
             let slot = Slot(kind: kind, index: index)
             addSubview(slot.card)
             slots.append(slot)
@@ -265,10 +255,6 @@ final class UKFirstRunSongListPreview: UIView {
             mayLoadArtwork = artEnabled
             configureContent()
         }
-        suggestions?.setPlayback(
-            enabled: artEnabled && !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground,
-            hardEdge: UKAccessibility.hardEdge(traitCollection)
-        )
         configurePulses()
         if visible { bindSessionPool() }
         let runs = FirstRunDemoTickerPolicy.runs(
@@ -360,10 +346,6 @@ final class UKFirstRunSongListPreview: UIView {
         }
         if let shopHeader {
             shopHeader.configure(song: rotation?.rows.first, session: session, allowsArtwork: mayLoadArtwork)
-            return
-        }
-        if let suggestions {
-            suggestions.configure(songs: rotation?.rows, allowsArtwork: mayLoadArtwork)
             return
         }
         if let rivalDetail {
